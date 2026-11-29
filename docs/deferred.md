@@ -273,8 +273,12 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
   under one frame's budget; `Sort-Rows` and `Emit-Group` keep the first of two live rows sharing a chat id.
 - **What happens:** with both products installed and more chats to read than a frame has time for, an Insiders
   chat newer than every VS Code one can wait an extra frame or more. A chat live in both products under one id
-  shows whichever copy sorts first, which can be the older one. Both are the same on `main` (2026.11.29.1).
-- **Why kept:** found by Sol's round 1 on PR #7 (29 Nov 2026). Two fixes in a row each opened new classes (read
+  shows whichever copy sorts first, which can be the older one. The first is the same on `main` (2026.11.29.1).
+  The second is arbitrary on `main` too, but follows the order the roster lists chats in, which PR #7's sort fix
+  changes: for a given pair the copy shown can differ from `main`'s, in either direction (Sol's last round on PR
+  #7 showed a case where `main` showed the newer copy and the fix the older; the author's tests showed `main`
+  showing the older copy in some input orders on each runtime).
+- **Why kept:** the shared budget was found by Sol's round 1 on PR #7 (29 Nov 2026), the duplicate copy by its round 2. Two fixes in a row each opened new classes (read
   capacity; then frame latency with one product, the older copy still winning when display keys differ, and local
   write-time ticks across the autumn clock change), so the part was taken out at the three-round limit.
 - **Possible fix:** one candidate order across products without counting a later product's discovery against
