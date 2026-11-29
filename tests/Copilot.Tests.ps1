@@ -667,3 +667,99 @@ Describe 'Update-CopilotRoster: newest first' {
     Ids | Should -Be @('zzzzzzzz-newest', 'mmmmmmmm-middle')
   }
 }
+
+Describe 'newest live Copilot copy' {
+  BeforeAll { Mock Get-GitInfo { @{ Branch = '-'; Worktree = $false; Main = '' } } }
+  BeforeEach {
+    Reset-Copilot
+    $script:SortModes = @('activity', 'roster', 'start', 'cost', 'ctx', 'cache')
+    $script:SortMode = 0
+    $write = [datetime]::new(2026, 11, 1, 10, 15, 0, [DateTimeKind]::Utc)
+    $copies = @(foreach ($product in 'Code', 'Code - Insiders') {
+      $title = if ($product -eq 'Code') { 'older copy' } else { 'newer copy' }
+      $file = @{ FullName = [IO.Path]::Combine($TestDrive, $product, 'shared-chat.jsonl')
+                 LastWriteTime = $write; LastWriteTimeUtc = $write }
+      $act = @{ SessionId = 'shared-chat'; ChatState = 1; Created = [datetime]::new(2026, 11, 1, 7, 0, 0, [DateTimeKind]::Utc)
+                Ctx = 1; Cost = 1.0; Title = $title; Turns = 1 }
+      @{ File = $file; Written = $write; Act = $act; GoneAt = $null; Product = $product; Running = $true }
+      $write = $write.AddMinutes(5)
+    })
+    $older = $copies[0]; $newer = $copies[1]
+  }
+
+  It 'shows the newest live Copilot copy in <Mode> mode in both roster orders' -ForEach @(
+    foreach ($mode in 'activity', 'roster', 'start', 'cost', 'ctx', 'cache') { @{ Mode = $mode } }
+  ) {
+    $script:SortMode = [array]::IndexOf($script:SortModes, $Mode)
+    $rows = @($copies | ForEach-Object { New-CopilotRow $_ $false })
+    $chosen = @(foreach ($order in $rows, $rows[1, 0]) {
+      $shown = @(Sort-Rows $order)
+      $shown.Count | Should -Be 1
+      $shown[0]._Transcript
+    })
+    $chosen | Should -Be @($newer.File.FullName, $newer.File.FullName)
+  }
+
+  It 'shows the newest live Copilot copy when the older copy ranks first by <Reason> in <Mode> mode' -ForEach @(
+    @{ Mode = 'activity'; Reason = 'waiting state'; Key = 'ChatState'; Value = 4 }
+    @{ Mode = 'cost'; Reason = 'cost'; Key = 'Cost'; Value = 10.0 }
+    @{ Mode = 'ctx'; Reason = 'context'; Key = 'Ctx'; Value = 100 }
+    foreach ($mode in 'activity', 'roster', 'start', 'cost', 'ctx', 'cache') {
+      @{ Mode = $mode; Reason = 'start time'; Key = 'Created'; Value = [datetime]::new(2026, 11, 1, 6, 0, 0, [DateTimeKind]::Utc) }
+    }
+  ) {
+    $script:SortMode = [array]::IndexOf($script:SortModes, $Mode)
+    $older.Act[$Key] = $Value
+    $rows = @($copies | ForEach-Object { New-CopilotRow $_ $false })
+    $chosen = @(foreach ($order in $rows, $rows[1, 0]) {
+      $shown = @(Sort-Rows $order)
+      $shown.Count | Should -Be 1
+      $shown[0]._Transcript
+    })
+    $chosen | Should -Be @($newer.File.FullName, $newer.File.FullName)
+  }
+
+  It 'shows the newest live Copilot copy across the autumn clock change' {
+    # 01:50 daylight (UTC-7) precedes 01:10 standard (UTC-8), regardless of the runner's zone.
+    $older.Written = $older.File.LastWriteTime = [datetime]::new(2026, 11, 1, 1, 50, 0)
+    $newer.Written = $newer.File.LastWriteTime = [datetime]::new(2026, 11, 1, 1, 10, 0)
+    $older.File.LastWriteTimeUtc = [datetime]::new(2026, 11, 1, 8, 50, 0, [DateTimeKind]::Utc)
+    $newer.File.LastWriteTimeUtc = [datetime]::new(2026, 11, 1, 9, 10, 0, [DateTimeKind]::Utc)
+    $rows = @($copies | ForEach-Object { New-CopilotRow $_ $false })
+    $chosen = @(foreach ($order in $rows, $rows[1, 0]) {
+      $shown = @(Sort-Rows $order)
+      $shown.Count | Should -Be 1
+      $shown[0]._Transcript
+    })
+    $chosen | Should -Be @($newer.File.FullName, $newer.File.FullName)
+  }
+
+  It 'copies the newest live Copilot copy with t and uses it for the table, hover and peek' {
+    Mock Read-Roster { }; Mock Read-ProcPoll { }; Mock Update-ClineRoster { }; Mock Update-CopilotRoster { }; Mock Update-CopilotCliRoster { }; Mock Write-SwallowedErrors { }
+    Mock Next-Input { $key = $script:CopyKey; $script:CopyKey = $null; $key }
+    Mock Copy-Text { $script:CopiedChat = $text }
+    Reset-BuildRows
+    $older.Act.ChatState = 4
+    $script:CopilotRows = $copies; $script:CopilotCliRows = @()
+    $script:ReadOnly = $true; $script:FixedSize = @{ W = 100; H = 30 }
+    $script:ClineAt = Get-Date; $script:CopilotAt = Get-Date; $script:CopilotCliAt = Get-Date
+    $script:RowCache = New-RowCache; $script:AutoWidth = @{}
+    $script:Columns = @(@{ Name = 'TITLE'; Fixed = 24; Align = 'L'; Priority = 100 })
+    $script:Layouts = @('wrap', 'truncate'); $script:LayoutMode = 1
+    $view = New-View
+    $view.SelectedId = 'shared-chat'; $view.Hover = @{ X = 3; Y = 5 }
+    try {
+      $frame = Invoke-Frame $view
+      $script:CopyKey = [ConsoleKeyInfo]::new('t', [ConsoleKey]::T, $false, $false, $false)
+      $script:CopiedChat = $null
+      Read-Keys $view $frame | Out-Null
+      $script:CopiedChat | Should -BeExactly $newer.File.FullName
+      $frame.Ids | Should -Be @('shared-chat')
+      $frame.Lines[$frame.BodyY0].Text | Should -Match 'newer copy'
+      ($frame.Lines -join "`n") | Should -Match '│ newer copy'
+      $view.PeekId = $view.SelectedId
+      $peek = Invoke-Frame $view
+      ($peek.Lines -join "`n") | Should -Match ([regex]::Escape("CHAT FILE    $($newer.File.FullName)"))
+    } finally { $script:FixedSize = $null }
+  }
+}

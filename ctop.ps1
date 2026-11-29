@@ -4686,9 +4686,21 @@ function Sort-Rows([object[]]$rows) {
   # rows get a .NET sort on a string key, the mode's key computed once per row: Sort-Object with script-block
   # keys is most of the sort time with a long history (in cache mode, 52 -> 88 ms a frame at 1,000 gone rows).
   $liveP = [System.Collections.Generic.List[object]]::new(); $goneP = [System.Collections.Generic.List[object]]::new()
+  # Keep the newest live copy of each Copilot chat before applying display keys.
+  $liveChatIndex = @{}
   foreach ($r in $rows) {
     if ($r._Parent -or $isLaunched.ContainsKey($r._SessionId)) { continue }
-    if ($r._Gone) { $goneP.Add($r) } else { $liveP.Add($r) }
+    if ($r._Gone) { $goneP.Add($r); continue }
+    if ($r._Copilot) {
+      $id = $r._SessionId
+      if ($liveChatIndex.ContainsKey($id)) {
+        $i = $liveChatIndex[$id]
+        if ($r._Copilot.File.LastWriteTimeUtc -gt $liveP[$i]._Copilot.File.LastWriteTimeUtc) { $liveP[$i] = $r }
+        continue
+      }
+      $liveChatIndex[$id] = $liveP.Count
+    }
+    $liveP.Add($r)
   }
   $parents = @($liveP | Sort-Object @{ e = { & $key $_ } },
                                     @{ e = { if ($_._StartedAt) { $_._StartedAt.Ticks } else { [long]::MaxValue } } },
