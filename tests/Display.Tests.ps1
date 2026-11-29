@@ -326,22 +326,26 @@ Describe 'terminal cell widths' {
     Get-CellWidth ([char]::ConvertFromUtf32(0x1F1FA) + [char]::ConvertFromUtf32(0x1F1F8)) | Should -Be 2
   }
   It 'Limit-Chars and Last-Chars cut only where the cells see a character end: <Name>' -ForEach @(
-    @{ Name = 'an emoji sequence (woman, joiner, laptop)'; Seq = [char]::ConvertFromUtf32(0x1F469) + [char]0x200D + [char]::ConvertFromUtf32(0x1F4BB) }
-    @{ Name = 'a flag (two regional indicators)'; Seq = [char]::ConvertFromUtf32(0x1F1FA) + [char]::ConvertFromUtf32(0x1F1F8) }
+    # $Split: where in $Seq the cut falls. On PowerShell 7 each $Seq is one text element (one character to the
+    # cells); Windows PowerShell 5.1's older rules split some, and its cells split them the same way.
+    @{ Name = 'an emoji sequence (woman, joiner, laptop)'; Split = 3; Seq = [char]::ConvertFromUtf32(0x1F469) + [char]0x200D + [char]::ConvertFromUtf32(0x1F4BB) }
+    @{ Name = 'a flag (two regional indicators)'; Split = 2; Seq = [char]::ConvertFromUtf32(0x1F1FA) + [char]::ConvertFromUtf32(0x1F1F8) }
+    @{ Name = 'a joiner before a pictograph below U+0300 (woman, joiner, copyright sign)'; Split = 3; Seq = [char]::ConvertFromUtf32(0x1F469) + [char]0x200D + [char]0xA9 }
+    @{ Name = 'a prepended sign before a digit (U+0600, 1)'; Split = 1; Seq = [string][char]0x600 + '1' }
+    @{ Name = 'CR LF'; Split = 1; Seq = "`r`n" }
+    @{ Name = 'a supplementary mark after its letter'; Split = 1; Seq = 'e' + [char]::ConvertFromUtf32(0x1D167) }
   ) {
-    $s = ('a' * 118) + $Seq + ' tail'                   # the cut at 120 falls inside $Seq
+    $head = 120 - $Split; $s = ('a' * $head) + $Seq + ' tail'   # the cut at 120 falls $Split into $Seq
     $cut = Limit-Chars $s 120
     $s.StartsWith($cut) | Should -BeTrue
-    # a text element's end, as the table's cells count them (Get-CellWidth, Limit-Cells): on PowerShell 7 the
-    # whole sequence is one; Windows PowerShell 5.1's older rules split it, and its cells split it the same way
     @([Globalization.StringInfo]::ParseCombiningCharacters($s)) + $s.Length | Should -Contain $cut.Length
-    if ($PSVersionTable.PSEdition -eq 'Core') { $cut | Should -BeExactly ('a' * 118) }
-    # and Last-Chars from the end: the tail starts where one does
-    $t = 'head ' + $Seq + ('a' * 118)
+    if ($PSVersionTable.PSEdition -eq 'Core') { $cut | Should -BeExactly ('a' * $head) }
+    # and Last-Chars from the end: the tail starts where an element does
+    $rest = 120 - ($Seq.Length - $Split); $t = 'head ' + $Seq + ('a' * $rest)
     $tail = Last-Chars $t 120
     $t.EndsWith($tail) | Should -BeTrue
     @([Globalization.StringInfo]::ParseCombiningCharacters($t)) | Should -Contain ($t.Length - $tail.Length)
-    if ($PSVersionTable.PSEdition -eq 'Core') { $tail | Should -BeExactly ('a' * 118) }
+    if ($PSVersionTable.PSEdition -eq 'Core') { $tail | Should -BeExactly ('a' * $rest) }
   }
   It 'Limit-Chars / Last-Chars keep a supplementary combining mark with its letter' {
     $mark = [char]::ConvertFromUtf32(0x1D167)          # MUSICAL SYMBOL COMBINING TREMOLO-1: a surrogate pair, category Mn

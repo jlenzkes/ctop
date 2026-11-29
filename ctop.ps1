@@ -368,42 +368,35 @@ function Last-Cells([string]$s, [int]$n) {
   for ($i = $els.Count - 1; $i -ge 0; $i--) { $c = Get-ElementCells $els[$i]; if ($w + $c -gt $n) { break }; $w += $c; $start = $i }
   return (-join $els.GetRange($start, $els.Count - $start))
 }
-# Budgets in UTF-16 units (LAST ACTION's 120, say), cut between characters: never inside a surrogate pair,
-# never between a character and its combining marks.
-function Test-Joined([string]$s, [int]$i) {
-  if ($i -le 0 -or $i -ge $s.Length) { return $false }
-  if ([char]::IsLowSurrogate($s[$i])) { return $true }
-  $cat = [Globalization.CharUnicodeInfo]::GetUnicodeCategory($s, $i)   # (string, index): a supplementary mark is a surrogate pair
-  return ($cat -eq 'NonSpacingMark' -or $cat -eq 'SpacingCombiningMark' -or $cat -eq 'EnclosingMark')
+# Budgets in UTF-16 units (LAST ACTION's 120, say), cut where the table's cells see a character end: a text
+# element, as Get-CellWidth counts them, so a surrogate pair, a letter and its marks, an emoji sequence or a
+# flag stays whole, by each runtime's rules (Windows PowerShell 5.1's are older: it splits an emoji sequence,
+# as its cells do). Two characters below U+0300 other than CR LF always have a boundary between them, so text
+# elements are counted only when a cut is next to anything else.
+function Test-PlainCut([string]$s, [int]$i) {
+  [int]$s[$i - 1] -lt 0x300 -and [int]$s[$i] -lt 0x300 -and -not ($s[$i - 1] -eq "`r" -and $s[$i] -eq "`n")
 }
-# Limit-Chars cuts where the table's cells see a character end (a text element, as Get-CellWidth counts
-# them), so an emoji sequence or a flag is not split on PowerShell 7. Text elements are counted only when
-# the character after the cut could join the one before it (one at U+0300 or above, or CR LF).
 function Limit-Chars([string]$s, [int]$n) {
   if (-not $s -or $s.Length -le $n) { return $s }
   if ($n -le 0) { return '' }
-  if ([int]$s[$n] -lt 0x300 -and -not ($s[$n] -eq "`n" -and $s[$n - 1] -eq "`r")) { return $s.Substring(0, $n) }
+  if (Test-PlainCut $s $n) { return $s.Substring(0, $n) }
   $end = 0; $en = [Globalization.StringInfo]::GetTextElementEnumerator($s)
   while ($en.MoveNext()) { $e = $en.ElementIndex + ([string]$en.Current).Length; if ($e -gt $n) { break }; $end = $e }
-  while ($end -gt 0 -and (Test-Joined $s $end)) { $end-- }   # never inside a surrogate pair or before a mark
   return $s.Substring(0, $end)
 }
-# LAST ACTION's cell from an agent's whole last action (kept apart, as LastFull, for peek and hover): cut to
-# 120, as Claude Code's reader cuts text:, so a long reply is not held in every row-cache key.
-function Get-LastPreview([string]$text) { Limit-Chars ((Clean $text).Trim()) 120 }
 # The same rule from the end: the tail starts where a text element starts.
 function Last-Chars([string]$s, [int]$n) {
   if (-not $s -or $s.Length -le $n) { return $s }
   if ($n -le 0) { return '' }
   $start = $s.Length - $n
-  if ([int]$s[$start] -ge 0x300 -or ($s[$start] -eq "`n" -and $s[$start - 1] -eq "`r")) {
-    $at = $s.Length; $en = [Globalization.StringInfo]::GetTextElementEnumerator($s)
-    while ($en.MoveNext()) { if ($en.ElementIndex -ge $start) { $at = $en.ElementIndex; break } }
-    $start = $at
-  }
-  while ($start -lt $s.Length -and (Test-Joined $s $start)) { $start++ }   # never inside a surrogate pair or at a mark
-  return $s.Substring($start)
+  if (Test-PlainCut $s $start) { return $s.Substring($start) }
+  $at = $s.Length; $en = [Globalization.StringInfo]::GetTextElementEnumerator($s)
+  while ($en.MoveNext()) { if ($en.ElementIndex -ge $start) { $at = $en.ElementIndex; break } }
+  return $s.Substring($at)
 }
+# LAST ACTION's cell from an agent's whole last action (kept apart, as LastFull, for peek and hover): cleaned,
+# then cut to 120, so a long reply is not held in every row-cache key. Every agent's reply text takes it.
+function Get-LastPreview([string]$text) { Limit-Chars ((Clean $text).Trim()) 120 }
 
 $script:AnsiRx = [regex]'\x1b\[[0-9;]*m'
 function Strip-Ansi([string]$t) { [regex]::Replace($t, '\x1b\[[0-9;]*m', '') }

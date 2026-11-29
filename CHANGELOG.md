@@ -10,10 +10,11 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
   the rule Claude Code's `text:` already used (after its `text:` prefix); peek and hover still show the whole text.
   Each formatted row was cached under a key that held the whole last reply (a median of 4,089 characters on one
   machine's Copilot CLI sessions). A cell with room for more (a wide LAST ACTION wrapped over its two lines) now
-  shows at most those 120 characters, fewer where its lines break between words.
-- **LAST ACTION is not cut inside a character** the table draws as one, such as an emoji sequence or a flag, for
-  every agent, on PowerShell 7. Windows PowerShell 5.1 counts such characters by older rules, and cuts where its
-  cells already split them.
+  shows at most those 120 characters, fewer where its lines break between words. Claude Code's `text:` now drops
+  control characters before the cut, as the other agents' do, so they no longer use up part of the 120.
+- **LAST ACTION is cut only where a character the table draws ends**, for every agent: an emoji sequence or a
+  flag stays whole, as it does in the table's cells. Windows PowerShell 5.1 knows such characters by older
+  rules, and its cells and cuts split them the same way.
 
 ## 2026.11.23.24 — fixes from two code audits
 
