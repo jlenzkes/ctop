@@ -391,9 +391,17 @@ function Limit-Chars([string]$s, [int]$n) {
 # LAST ACTION's cell from an agent's whole last action (kept apart, as LastFull, for peek and hover): cut to
 # 120, as Claude Code's reader cuts text:, so a long reply is not held in every row-cache key.
 function Get-LastPreview([string]$text) { Limit-Chars ((Clean $text).Trim()) 120 }
+# The same rule from the end: the tail starts where a text element starts.
 function Last-Chars([string]$s, [int]$n) {
   if (-not $s -or $s.Length -le $n) { return $s }
-  $start = $s.Length - [math]::Max(0, $n); while ($start -lt $s.Length -and (Test-Joined $s $start)) { $start++ }
+  if ($n -le 0) { return '' }
+  $start = $s.Length - $n
+  if ([int]$s[$start] -ge 0x300 -or ($s[$start] -eq "`n" -and $s[$start - 1] -eq "`r")) {
+    $at = $s.Length; $en = [Globalization.StringInfo]::GetTextElementEnumerator($s)
+    while ($en.MoveNext()) { if ($en.ElementIndex -ge $start) { $at = $en.ElementIndex; break } }
+    $start = $at
+  }
+  while ($start -lt $s.Length -and (Test-Joined $s $start)) { $start++ }   # never inside a surrogate pair or at a mark
   return $s.Substring($start)
 }
 

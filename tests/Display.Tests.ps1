@@ -325,7 +325,7 @@ Describe 'terminal cell widths' {
     # .NET Framework (Windows PowerShell 5.1) splits the pair into two text elements: there it measures 4
     Get-CellWidth ([char]::ConvertFromUtf32(0x1F1FA) + [char]::ConvertFromUtf32(0x1F1F8)) | Should -Be 2
   }
-  It 'Limit-Chars cuts only where the cells see a character end: <Name>' -ForEach @(
+  It 'Limit-Chars and Last-Chars cut only where the cells see a character end: <Name>' -ForEach @(
     @{ Name = 'an emoji sequence (woman, joiner, laptop)'; Seq = [char]::ConvertFromUtf32(0x1F469) + [char]0x200D + [char]::ConvertFromUtf32(0x1F4BB) }
     @{ Name = 'a flag (two regional indicators)'; Seq = [char]::ConvertFromUtf32(0x1F1FA) + [char]::ConvertFromUtf32(0x1F1F8) }
   ) {
@@ -336,6 +336,12 @@ Describe 'terminal cell widths' {
     # whole sequence is one; Windows PowerShell 5.1's older rules split it, and its cells split it the same way
     @([Globalization.StringInfo]::ParseCombiningCharacters($s)) + $s.Length | Should -Contain $cut.Length
     if ($PSVersionTable.PSEdition -eq 'Core') { $cut | Should -BeExactly ('a' * 118) }
+    # and Last-Chars from the end: the tail starts where one does
+    $t = 'head ' + $Seq + ('a' * 118)
+    $tail = Last-Chars $t 120
+    $t.EndsWith($tail) | Should -BeTrue
+    @([Globalization.StringInfo]::ParseCombiningCharacters($t)) | Should -Contain ($t.Length - $tail.Length)
+    if ($PSVersionTable.PSEdition -eq 'Core') { $tail | Should -BeExactly ('a' * 118) }
   }
   It 'Limit-Chars / Last-Chars keep a supplementary combining mark with its letter' {
     $mark = [char]::ConvertFromUtf32(0x1D167)          # MUSICAL SYMBOL COMBINING TREMOLO-1: a surrogate pair, category Mn
