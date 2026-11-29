@@ -255,6 +255,21 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 - When the `claude` command will not start and no session is found, the empty table still names
   `claude agents --json` as the source.
 
+### D31. Design refactor steps not taken
+
+- **Where:** Astra's design review at `a785237` proposed twelve steps; five are in `docs/refactor-plan.md`.
+- **What happens:** each of these leaves a duplicated decision in place, with no wrong output a real input reaches:
+  - footer clicks are rebuilt from the footer's text by regex (`Resolve-Mouse`), so `↑↓ select` is not clickable (D30);
+  - the status strip reads the hidden-column count a frame behind, which `-Snapshot` works around by drawing twice;
+  - a bad `-Keep` or `-PricingFile` starts a worker before it is rejected (D30);
+  - `Get-LastAction` finds turn boundaries by substring (D16);
+  - the main checkout's path comes from a `.git/worktrees/` path pattern, not from `commondir`;
+  - help and the closed-sessions list each drain and block on console input, outside the input queue.
+- **Why kept:** the owner chose five steps first (29 Nov 2026).
+- **Possible fix:** in that order: return action spans with the footer; return one layout result per frame;
+  validate options before starting the worker; classify turn boundaries by parsed fields; read the main path
+  from `commondir`; one queue-driven pager.
+
 ## Not yet checked (not bugs)
 
 - **Cline's `cost`:** that it is in dollars is inference. Whether it equals the manifest's `metadata.totalCost` is unverified. A run that prints both would settle it.
