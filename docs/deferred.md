@@ -215,13 +215,6 @@ Flaky tests are listed in `CLAUDE.md`.
 - **Why kept:** no writer produces such a value; the fix is the design change below. Related: D7.
 - **Possible fix:** read each session inside its own `try`, so one bad file costs its row, not ctop.
 
-### D28. LAST ACTION is not cut short for Cline, Copilot chats and the Copilot CLI
-
-- **Where:** `Read-ClineMessages`, the Copilot chat reader, `Get-CopilotCliSummary`; Claude Code's reader cuts it to about 120 characters and keeps the whole text for peek and hover.
-- **What happens:** what shows is the same (cells are cut to the column), but each row key holds the whole text. Copilot CLI's last reply is a median 4,089 characters and at most 28,373 (137 real sessions); measured, 1,000 keys of one row grew the heap by 8.2 MB at the median and 54.5 MB at the longest, so up to about 218 MB before the row cache is cleared at 4,000 keys (arithmetic from that measurement).
-- **Why kept:** memory only, no wrong output.
-- **Possible fix:** cut `Last` as Claude Code's reader does, keeping `LastFull` whole.
-
 ### D29. Long runs: caches grow, and settings files are re-checked for every folder ever seen
 
 - **Where:** script caches keyed by session or file (`TailCache`, `MetaCache`, `SpawnerCache`, `SidecarCache`, `AllAgents`, `History`, `CompactSeen`, `ScanVerified`, `ClineMsgCache`, the in-memory `ScanCache`, `CeilingCache`), and `Sync-SettingsFiles`.
@@ -236,7 +229,7 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 - A Claude Code transcript first seen empty keeps no head, so a longer file replacing it reads as an append, and the scan cache drops it at the next start (no real transcript is empty).
 - A row nested four deep or more (a launched session holding a depth-3 subagent) is wider than NAME in a narrow window (real subagents nest at most 3 deep).
 - COST cuts a session's own cost of $1,000 or more to `$1,234…`, and `Σ` cuts $99.995 to $99.999 (the highest real session cost was $552).
-- The row cache keys rows without letter case, so a rename that changes only case shows the old case until another cell changes; path caches would collide on a case-sensitive file system for two folders differing only in case.
+- Path caches would collide on a case-sensitive file system for two folders differing only in case.
 - A sidechain line in a main transcript sets the session's model (no real transcript has one; pricing is not affected).
 - A copy key queued behind another waits up to one frame tick, 250 ms by default.
 - `-Keep` above about 1.0e9 minutes stops ctop at start.

@@ -325,6 +325,28 @@ Describe 'terminal cell widths' {
     # .NET Framework (Windows PowerShell 5.1) splits the pair into two text elements: there it measures 4
     Get-CellWidth ([char]::ConvertFromUtf32(0x1F1FA) + [char]::ConvertFromUtf32(0x1F1F8)) | Should -Be 2
   }
+  It 'Limit-Chars and Last-Chars cut only where the cells see a character end: <Name>' -ForEach @(
+    # $Split: where in $Seq the cut falls. On PowerShell 7 each $Seq is one text element (one character to the
+    # cells); Windows PowerShell 5.1's older rules split some, and its cells split them the same way.
+    @{ Name = 'an emoji sequence (woman, joiner, laptop)'; Split = 3; Seq = [char]::ConvertFromUtf32(0x1F469) + [char]0x200D + [char]::ConvertFromUtf32(0x1F4BB) }
+    @{ Name = 'a flag (two regional indicators)'; Split = 2; Seq = [char]::ConvertFromUtf32(0x1F1FA) + [char]::ConvertFromUtf32(0x1F1F8) }
+    @{ Name = 'a joiner before a pictograph below U+0300 (woman, joiner, copyright sign)'; Split = 3; Seq = [char]::ConvertFromUtf32(0x1F469) + [char]0x200D + [char]0xA9 }
+    @{ Name = 'a prepended sign before a digit (U+0600, 1)'; Split = 1; Seq = [string][char]0x600 + '1' }
+    @{ Name = 'CR LF'; Split = 1; Seq = "`r`n" }
+    @{ Name = 'a supplementary mark after its letter'; Split = 1; Seq = 'e' + [char]::ConvertFromUtf32(0x1D167) }
+  ) {
+    $head = 120 - $Split; $s = ('a' * $head) + $Seq + ' tail'   # the cut at 120 falls $Split into $Seq
+    $cut = Limit-Chars $s 120
+    $s.StartsWith($cut) | Should -BeTrue
+    @([Globalization.StringInfo]::ParseCombiningCharacters($s)) + $s.Length | Should -Contain $cut.Length
+    if ($PSVersionTable.PSEdition -eq 'Core') { $cut | Should -BeExactly ('a' * $head) }
+    # and Last-Chars from the end: the tail starts where an element does
+    $rest = 120 - ($Seq.Length - $Split); $t = 'head ' + $Seq + ('a' * $rest)
+    $tail = Last-Chars $t 120
+    $t.EndsWith($tail) | Should -BeTrue
+    @([Globalization.StringInfo]::ParseCombiningCharacters($t)) | Should -Contain ($t.Length - $tail.Length)
+    if ($PSVersionTable.PSEdition -eq 'Core') { $tail | Should -BeExactly ('a' * $rest) }
+  }
   It 'Limit-Chars / Last-Chars keep a supplementary combining mark with its letter' {
     $mark = [char]::ConvertFromUtf32(0x1D167)          # MUSICAL SYMBOL COMBINING TREMOLO-1: a surrogate pair, category Mn
     $s = "a$($mark)x"                                   # 'a' and its mark are one text element

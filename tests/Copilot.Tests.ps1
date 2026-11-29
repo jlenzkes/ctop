@@ -316,6 +316,18 @@ Describe 'Read-CopilotChat (replaying the mutation log)' {
     Write-Chat $p @(@{ kind = 0; v = (New-Session 'c9c' @((New-Request 'a' 'q' 1 @{ response = $resp }))) })
     (Read-Chat $p).Last | Should -Be 'Final answer.'
   }
+  It 'cuts LAST ACTION to 120 characters, between characters, and keeps the whole reply for peek and hover' {
+    # a smiley straddles the cut: the cell stops before it, not inside it
+    $long = ('a' * 119) + [char]::ConvertFromUtf32(0x1F600) + ' ' + ((1..800 | ForEach-Object { "word$_" }) -join ' ')
+    $p = Join-Path $dir 'c9d.jsonl'
+    Write-Chat $p @(@{ kind = 0; v = (New-Session 'c9d' @((New-Request 'a' 'q' 1 @{ response = @(@{ value = $long }) }))) })
+    $a = Read-Chat $p
+    $a.Last | Should -BeExactly ('a' * 119)
+    $a.LastFull | Should -BeExactly $long
+    $r = [pscustomobject]@{ NAME = 'copilot-long'; 'LAST ACTION' = $a.Last; _Jobs = @(); _Gone = $null; _Act = $a }
+    (Row-Key @(@{ Name = 'NAME' }, @{ Name = 'LAST ACTION' }) $r 'sig').Length | Should -BeLessThan 400   # the reply is 6,000+
+    (Get-HoverParts $r 'LAST ACTION').Value | Should -BeExactly $long
+  }
   It 'shows a tool call as the last action, and counts tools' {
     $p = Join-Path $dir 'c9.jsonl'
     Write-Chat $p @(@{ kind = 0; v = (New-Session 'c9' @((New-Request 'a' 'q' 1 @{ response = @(@{ value = 'let me look' }, @{ kind = 'toolInvocationSerialized'; toolId = 'copilot_readFile' }) }))) })

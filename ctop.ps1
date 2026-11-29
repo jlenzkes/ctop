@@ -100,7 +100,7 @@
   sees. Width: -MaxWidth, else the window's, else 200 columns.
 
 .NOTES
-  VERSION 2026.11.23.24 — calendar versioning: YYYY.MM.DD of the build, then that day's build
+  VERSION 2026.11.29.1 — calendar versioning: YYYY.MM.DD of the build, then that day's build
   number. Shown as "build …" at the end of the instrument strip (line 2), on the help screen and
   on any crash message; -Version prints it.
   Release notes: CHANGELOG.md, beside this script.
@@ -137,7 +137,7 @@ param(
   [switch]$Version,
   [Parameter(DontShow)][switch]$Worker
 )
-$script:CtopVersion = '2026.11.23.24'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
+$script:CtopVersion = '2026.11.29.1'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
 if ($Version) { "ctop $script:CtopVersion"; return }
 # CTOP_TRACE=<file>: each process appends when it reaches a startup phase (Unix ms, ms since its own start,
 # role, phase), to see where startup time goes. Off unless set; failures to write are ignored.
@@ -368,24 +368,35 @@ function Last-Cells([string]$s, [int]$n) {
   for ($i = $els.Count - 1; $i -ge 0; $i--) { $c = Get-ElementCells $els[$i]; if ($w + $c -gt $n) { break }; $w += $c; $start = $i }
   return (-join $els.GetRange($start, $els.Count - $start))
 }
-# Budgets in UTF-16 units (LAST ACTION's 120, say), cut between characters: never inside a surrogate pair,
-# never between a character and its combining marks.
-function Test-Joined([string]$s, [int]$i) {
-  if ($i -le 0 -or $i -ge $s.Length) { return $false }
-  if ([char]::IsLowSurrogate($s[$i])) { return $true }
-  $cat = [Globalization.CharUnicodeInfo]::GetUnicodeCategory($s, $i)   # (string, index): a supplementary mark is a surrogate pair
-  return ($cat -eq 'NonSpacingMark' -or $cat -eq 'SpacingCombiningMark' -or $cat -eq 'EnclosingMark')
+# Budgets in UTF-16 units (LAST ACTION's 120, say), cut where the table's cells see a character end: a text
+# element, as Get-CellWidth counts them, so a surrogate pair, a letter and its marks, an emoji sequence or a
+# flag stays whole, by each runtime's rules (Windows PowerShell 5.1's are older: it splits an emoji sequence,
+# as its cells do). Two characters below U+0300 other than CR LF always have a boundary between them, so text
+# elements are counted only when a cut is next to anything else.
+function Test-PlainCut([string]$s, [int]$i) {
+  [int]$s[$i - 1] -lt 0x300 -and [int]$s[$i] -lt 0x300 -and -not ($s[$i - 1] -eq "`r" -and $s[$i] -eq "`n")
 }
 function Limit-Chars([string]$s, [int]$n) {
   if (-not $s -or $s.Length -le $n) { return $s }
-  $end = [math]::Max(0, $n); while ($end -gt 0 -and (Test-Joined $s $end)) { $end-- }
+  if ($n -le 0) { return '' }
+  if (Test-PlainCut $s $n) { return $s.Substring(0, $n) }
+  $end = 0; $en = [Globalization.StringInfo]::GetTextElementEnumerator($s)
+  while ($en.MoveNext()) { $e = $en.ElementIndex + ([string]$en.Current).Length; if ($e -gt $n) { break }; $end = $e }
   return $s.Substring(0, $end)
 }
+# The same rule from the end: the tail starts where a text element starts.
 function Last-Chars([string]$s, [int]$n) {
   if (-not $s -or $s.Length -le $n) { return $s }
-  $start = $s.Length - [math]::Max(0, $n); while ($start -lt $s.Length -and (Test-Joined $s $start)) { $start++ }
-  return $s.Substring($start)
+  if ($n -le 0) { return '' }
+  $start = $s.Length - $n
+  if (Test-PlainCut $s $start) { return $s.Substring($start) }
+  $at = $s.Length; $en = [Globalization.StringInfo]::GetTextElementEnumerator($s)
+  while ($en.MoveNext()) { if ($en.ElementIndex -ge $start) { $at = $en.ElementIndex; break } }
+  return $s.Substring($at)
 }
+# LAST ACTION's cell from an agent's whole last action (kept apart, as LastFull, for peek and hover): cleaned,
+# then cut to 120, so a long reply is not held in every row-cache key. Every agent's reply text takes it.
+function Get-LastPreview([string]$text) { Limit-Chars ((Clean $text).Trim()) 120 }
 
 $script:AnsiRx = [regex]'\x1b\[[0-9;]*m'
 function Strip-Ansi([string]$t) { [regex]::Replace($t, '\x1b\[[0-9;]*m', '') }
@@ -1944,7 +1955,7 @@ function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
     $content = $msg.content
     if (-not $content) { continue }
     # content may be a string or an array of blocks
-    if ($content -is [string]) { $t = ($content -replace '\s+', ' ').Trim(); $out.LastFull = 'text: ' + $t; $out.Last = 'text: ' + (Limit-Chars $t 120); break }
+    if ($content -is [string]) { $t = ($content -replace '\s+', ' ').Trim(); $out.LastFull = 'text: ' + $t; $out.Last = 'text: ' + (Get-LastPreview $t); break }
     $tool = $content | Where-Object { $_.type -eq 'tool_use' } | Select-Object -Last 1
     # A question for you is waiting until a newer entry answers its call: its tool result (the API ties
     # every result to its call's id), or a prompt that is not a tool result.
@@ -2016,7 +2027,7 @@ function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
       break
     }
     $text = ($content | Where-Object { $_.type -eq 'text' } | Select-Object -Last 1).text
-    if ($text) { $t = ($text -replace '\s+', ' ').Trim(); $out.LastFull = 'text: ' + $t; $out.Last = 'text: ' + (Limit-Chars $t 120); break }
+    if ($text) { $t = ($text -replace '\s+', ' ').Trim(); $out.LastFull = 'text: ' + $t; $out.Last = 'text: ' + (Get-LastPreview $t); break }
   }
   # the newest model entry handed back its report: the agent has stopped, whatever was logged after it
   # ...unless its spawner has since sent it a new message (SendMessage to a stopped agent resumes
@@ -2751,7 +2762,7 @@ function Read-ClineMessages([string]$path, [switch]$CachedOnly) {
       $out.State = if ($last.role -eq 'user') { 'thinking' } else { 'idle' }
       $text = $(if ($last.role -eq 'user') { 'prompt: ' } else { '' }) + [string]$b.text
     }
-    if ($text) { $out.LastFull = $text; $out.Last = (Clean $text).Trim() }
+    if ($text) { $out.LastFull = $text; $out.Last = Get-LastPreview $text }
   }
   $script:ClineMsgCache[$f.FullName] = @{ Length = $f.Length; Write = $f.LastWriteTimeUtc; Result = $out }
   return $out
@@ -3095,7 +3106,7 @@ function Get-ChatSummary($session) {
       }
       if ($out.ChatState -eq 2) { $text = 'cancelled' + $(if ($text) { ' · ' + $text }) }
     }
-    if ($text) { $out.LastFull = $text; $out.Last = (Clean $text).Trim() }
+    if ($text) { $out.LastFull = $text; $out.Last = Get-LastPreview $text }
   } else { $out.ChatState = $null }
   return $out
 }
@@ -3653,7 +3664,7 @@ function Get-CopilotCliSummary($st) {
   if (-not $st) { return $out }
   # waiting: a permission asked, or the CLI's ask_user tool running (it runs until you answer)
   $out.State = if ($st.OpenPerms.Count -or @($st.OpenTools.Values) -ccontains 'ask_user') { 'waiting' } elseif ($st.OpenTools.Count) { 'working' } elseif ($st.OpenTurns.Count -or $st.AfterPrompt) { 'thinking' } else { 'idle' }
-  if ($st.Last) { $out.LastFull = $st.Last; $out.Last = (Clean $st.Last).Trim() }
+  if ($st.Last) { $out.LastFull = $st.Last; $out.Last = Get-LastPreview $st.Last }
   $out.Cwd = $st.Cwd; $out.GitBranch = $st.Branch
   $out.ToolMix = ($st.ToolCounts.GetEnumerator() | Sort-Object Value -Descending | ForEach-Object { "$($_.Key) $($_.Value)" }) -join ' · '
   $out.Compacts = $st.Compacts; $out.LastCompactAt = $st.LastCompactAt; $out.LastCompactPreTokens = $st.LastCompactPreTokens
@@ -5072,7 +5083,9 @@ function Format-Row([object[]]$cols, $r, [string]$sep, [int]$maxLines) {
 # don't change between ticks (a stopped subagent's cells, even its all-dots sparkline, stay put).
 # So each row's formatted lines are reused while everything they depend on is unchanged: the
 # visible values, the column layout, and the hidden facts that steer colors.
-$script:RowCache = @{}
+# Keys compare exactly (ordinal): a key is the row's text, and a rename that changes only letter case must redraw.
+function New-RowCache { [hashtable]::new([StringComparer]::Ordinal) }
+$script:RowCache = New-RowCache
 function Row-Key([object[]]$cols, $r, [string]$sig) {
   $sb = [Text.StringBuilder]::new($sig)
   $ctx = $false

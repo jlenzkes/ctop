@@ -739,6 +739,14 @@ Describe 'the CACHE column' {
     $r.IDLE = '2m'
     Row-Key $cols $r 'sig' | Should -Not -Be $k1
   }
+  It 'redraws a row renamed only in letter case (the cache compares its keys exactly)' {
+    $script:RowCache = New-RowCache; $script:Color = $false
+    $cols = @([pscustomobject]@{ Name = 'NAME'; Width = 8; Align = 'L'; Fixed = 8 })
+    $r = [pscustomobject]@{ NAME = 'build'; _Jobs = @(); _Gone = $null; _Act = @{} }
+    (Get-RowLines $cols $r '  ' 1 'sig')[0].Trim() | Should -BeExactly 'build'
+    $r.NAME = 'Build'
+    (Get-RowLines $cols $r '  ' 1 'sig')[0].Trim() | Should -BeExactly 'Build'
+  }
   It 'colours <Name>' -ForEach @(
     @{ Name = '4 min left of 1h yellow';  State = @{ Kind = 'warm'; Ttl = '1h'; MsLeft = 240000.0 }; Want = 'yellow' }
     @{ Name = '6 min left of 1h plain';   State = @{ Kind = 'warm'; Ttl = '1h'; MsLeft = 360000.0 }; Want = '' }

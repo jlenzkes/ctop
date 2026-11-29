@@ -285,7 +285,7 @@ Describe 'a lone row of one line' {
     Mock Build-Rows { $script:FixtureRows }
     $script:FixedSize = @{ W = 100; H = 30 }; $script:ReadOnly = $true
     $script:ClineAt = Get-Date; $script:CopilotAt = Get-Date; $script:CopilotCliAt = Get-Date
-    $script:Departed = @{}; $script:RefreshIds = [Collections.Generic.HashSet[string]]::new(); $script:RowCache = @{}; $script:AutoWidth = @{}
+    $script:Departed = @{}; $script:RefreshIds = [Collections.Generic.HashSet[string]]::new(); $script:RowCache = New-RowCache; $script:AutoWidth = @{}
     $script:Columns = @(@{ Name = 'COST'; Fixed = 10; Align = 'R'; Priority = 100 })
     $script:SortModes = @('activity', 'roster', 'start', 'cost', 'ctx', 'cache'); $script:Layouts = @('wrap', 'truncate')
     $script:FixtureRows = @([pscustomobject]@{ NAME = 'demo'; COST = '$0.42'; _SessionId = 'demo'; _Dirty = $true; _LinesSig = ''; _Lines = $null })

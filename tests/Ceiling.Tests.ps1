@@ -249,7 +249,7 @@ Describe 'Format-Ceiling' {
 
 Describe 'CTX''s second line' {
   BeforeEach {
-    $script:CeilingCache = @{}; $script:RowCache = @{}
+    $script:CeilingCache = @{}; $script:RowCache = New-RowCache
     $script:ClaudeHome = Join-Path $TestDrive ([guid]::NewGuid().ToString('n'))
     $script:ManagedSettingsPath = Join-Path $TestDrive ('managed-' + [guid]::NewGuid().ToString('n') + '.json')
     $script:Color = $false
@@ -269,7 +269,7 @@ Describe 'CTX''s second line' {
   }
   # the formatted row's cache key holds the ceiling, or a row would keep /600K after a change to 450K
   It 'formats the row again when the ceiling changes, under the same cache signature' {
-    $script:RowCache = @{}
+    $script:RowCache = New-RowCache
     Set-Content -LiteralPath $script:ManagedSettingsPath -Value '{ "autoCompactWindow": 600000 }' -Encoding UTF8
     $cols = @([pscustomobject]@{ Name = 'CTX'; Width = 5; Align = 'R'; Fixed = 5 })
     $r = [pscustomobject]@{ CTX = '120K'; VIA = 'cli'; _Act = @{ Model = 'fable-5-2'; Ctx = 120; Cwd = '' } }
