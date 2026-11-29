@@ -79,6 +79,18 @@ Describe 'Update-CopilotCliScan: what a session log says' {
     $a.State | Should -Be 'idle'; $a.Last | Should -Be 'VERDICT: APPROVE'
     $a.Model | Should -Be 'opus-5-5'; $a.Effort | Should -Be 'medium'; $a.Cwd | Should -Be 'C:\work'
   }
+  It 'cuts LAST ACTION to 120 characters, between characters, and keeps the whole reply for peek and hover' {
+    # a smiley straddles the cut: the cell stops before it, not inside it
+    $long = ('a' * 119) + [char]::ConvertFromUtf32(0x1F600) + ' ' + ((1..800 | ForEach-Object { "word$_" }) -join ' ')
+    [IO.File]::WriteAllText($p, ((Start-Ev), (Ev 'user.message' @{ content = 'go' }), (Ev 'assistant.turn_start' @{ turnId = '0' }),
+      (Ev 'assistant.message' @{ content = $long }), (Ev 'assistant.turn_end' @{ turnId = '0' }) -join "`n") + "`n")
+    $a = Scan $p
+    $a.Last | Should -BeExactly ('a' * 119)
+    $a.LastFull | Should -BeExactly $long
+    $r = [pscustomobject]@{ NAME = 'cpcli-long'; 'LAST ACTION' = $a.Last; _Jobs = @(); _Gone = $null; _Act = $a }
+    (Row-Key @(@{ Name = 'NAME' }, @{ Name = 'LAST ACTION' }) $r 'sig').Length | Should -BeLessThan 400   # the reply is 6,000+
+    (Get-HoverParts $r 'LAST ACTION').Value | Should -BeExactly $long
+  }
   It 'is waiting while a permission is asked, thinking right after a prompt' {
     [IO.File]::WriteAllText($p, ((Start-Ev), (Ev 'user.message' @{ content = 'go' }) -join "`n") + "`n")
     (Scan $p).State | Should -Be 'thinking'
