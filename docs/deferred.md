@@ -258,8 +258,10 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 ### D31. Design refactor steps not taken
 
 - **Where:** Astra's design review at `a785237` proposed twelve steps (`docs/design-review.md`); six of them are in `docs/refactor-plan.md`, as five steps.
-- **What happens:** each leaves a duplicated decision in place. One shows on ordinary use: after a resize that changes
-  which columns fit, the strip's `hidden N cols` is one frame stale. The others no real input is known to reach:
+- **What happens:** each leaves a duplicated decision in place. Three are reached by ordinary use: after a resize
+  that changes which columns fit, the strip's `hidden N cols` is one frame stale; a click on `↑↓ select` or
+  `PgUp/PgDn` in the footer does nothing; a bad `-Keep` or `-PricingFile` starts a worker before it is rejected (D30).
+  The other three (turn boundaries, the main path, the pagers' input) no real input is known to reach:
   - footer clicks are rebuilt from the footer's text by regex (`Resolve-Mouse`), so `↑↓ select` is not clickable (D30);
   - the status strip reads the hidden-column count a frame behind, which `-Snapshot` works around by drawing twice;
   - a bad `-Keep` or `-PricingFile` starts a worker before it is rejected (D30);
