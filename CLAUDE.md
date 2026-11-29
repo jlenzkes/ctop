@@ -62,6 +62,7 @@ Each has failed once or a few times and passed on rerun, with no code change. Wh
 - **`Process.Tests.ps1`, 'ends a hung parent and its child together' (Windows PowerShell 5.1):** the parent was still alive after the test's 500 ms wait. Cause not known.
 - **`Cline.Tests.ps1`, 'counts a changed ended conversation as still to read when there is no time for it, and reads it on a later call' (PowerShell 7):** expected 2, got 1. Inference: the test's time budget is tight on a loaded machine.
 - **`Copilot.Tests.ps1`, 'lists the chats VS Code has open lately as live, with their state' (Windows PowerShell 5.1):** COST `-` instead of `$1.50`. Cause not known.
+- **`Integration.Tests.ps1`, 'shows the question in LAST ACTION and its choices in peek' (debian:12, PowerShell 7.6.10, Expect):** it expected the question's second choice (`2. Postgres: Matches production`) and the screen showed the question and its first choice only, on `main`'s CI run 45330088556 at `a785237`, the merge of PR #2 (24 Nov 2026); the failed job passed on rerun at the same commit (29 Nov 2026). Cause not known.
 
 ## CI cost
 
