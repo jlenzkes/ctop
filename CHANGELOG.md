@@ -2,6 +2,15 @@
 
 Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build number. Newest first.
 
+## 2026.11.29.1 — row-cache keys: exact text, bounded size
+
+- **A session renamed only in letter case shows its new name** (`build` to `Build`). The row cache compared its
+  keys without case, so it kept drawing the old spelling until another cell changed.
+- **LAST ACTION holds at most 120 characters for Cline, Copilot chats and the Copilot CLI**, as it does for
+  Claude Code; peek and hover still show the whole text. Each formatted row was cached under a key that held the
+  whole last reply (a median of 4,089 characters on one machine's Copilot CLI sessions). A cell with room for more
+  (a wide LAST ACTION wrapped over its two lines) now shows 120 characters there.
+
 ## 2026.11.23.24 — fixes from two code audits
 
 - **`-Snapshot` lists every Copilot CLI session** in the keep window. It listed as many as it could read in 120 ms

@@ -109,6 +109,17 @@ Describe 'Read-ClineMessages (tokens, cost, state and last action from the conve
     $a.Last | Should -Be 'execute_command: npm test'
     $a.Cost | Should -Be 0
   }
+  It 'cuts LAST ACTION to 120 characters, between characters, and keeps the whole reply for peek and hover' {
+    # a smiley straddles the cut: the cell stops before it, not inside it
+    $long = ('a' * 119) + [char]::ConvertFromUtf32(0x1F600) + ' ' + ((1..800 | ForEach-Object { "word$_" }) -join ' ')
+    $dir = New-ClineSession (Join-Path $TestDrive 's-long') 'a_long' @{} @((Prompt 'go'), (Reply @(@{ type = 'text'; text = $long }) $null))
+    $a = Read-ClineMessages (Join-Path $dir 'a_long.messages.json')
+    $a.Last | Should -BeExactly ('a' * 119)
+    $a.LastFull | Should -BeExactly $long
+    $r = [pscustomobject]@{ NAME = 'cline-long'; 'LAST ACTION' = $a.Last; _Jobs = @(); _Gone = $null; _Act = $a }
+    (Row-Key @(@{ Name = 'NAME' }, @{ Name = 'LAST ACTION' }) $r 'sig').Length | Should -BeLessThan 400   # the reply is 7,000+
+    (Get-HoverParts $r 'LAST ACTION').Value | Should -BeExactly $long
+  }
   It 'is thinking after a prompt' {
     $dir = New-ClineSession (Join-Path $TestDrive 's3') 'a_three' @{} @((Prompt 'go'))
     (Read-ClineMessages (Join-Path $dir 'a_three.messages.json')).State | Should -Be 'thinking'
