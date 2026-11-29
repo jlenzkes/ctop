@@ -643,55 +643,27 @@ Describe 'Test-NewerChatFile (which copy of a chat stands)' {
 }
 
 # Chats are read newest first when the budget allows only one, whatever order discovery hands them over in
-# (Get-CopilotChatFiles deduplicates through a hashtable, so its order is not the files' names), and across
-# VS Code and VS Code Insiders, which share the budget.
+# (Get-CopilotChatFiles deduplicates through a hashtable, so its order is not the files' names). Within one VS Code
+# product: VS Code and VS Code Insiders are still read one after the other (D32).
 Describe 'Update-CopilotRoster: newest first' {
   BeforeAll {
     $root = Join-Path $TestDrive 'order'
-    function Put([string]$product, [string]$id, [int]$ago) {
-      $p = Join-Path $root "$product/User/globalStorage/emptyWindowChatSessions/$id.jsonl"
+    function Put([string]$id, [int]$ago) {
+      $p = Join-Path $root "Code/User/globalStorage/emptyWindowChatSessions/$id.jsonl"
       Write-Chat $p @(@{ kind = 0; v = (New-Session $id @((New-Request 'a' $id 1 @{ response = @(@{ value = 'done' }) }))) })
       [IO.File]::SetLastWriteTime($p, (Get-Date).AddMinutes(-$ago)); $p
     }
-    $oldest = Put 'Code' 'aaaaaaaa-oldest' 3; $middle = Put 'Code' 'mmmmmmmm-middle' 2; $newest = Put 'Code' 'zzzzzzzz-newest' 1
-    $insiders = Put 'Code - Insiders' 'iiiiiiii-newest' 0
+    $oldest = Put 'aaaaaaaa-oldest' 3; $middle = Put 'mmmmmmmm-middle' 2; $newest = Put 'zzzzzzzz-newest' 1
     $down = { param($p) $false }
     function Ids { @($script:CopilotRows | ForEach-Object { $_.Act.SessionId } | Where-Object { $_ }) }
   }
   BeforeEach { Reset-Copilot; $env:VSCODE_APPDATA = $root; $savedPortable = $env:VSCODE_PORTABLE; $env:VSCODE_PORTABLE = $null }
   AfterEach { $env:VSCODE_APPDATA = $null; $env:VSCODE_PORTABLE = $savedPortable }
   It 'reads the newest chat first, then the next, when each call has time for one, from candidates handed over oldest first' {
-    Mock Get-CopilotChatFiles { if ($userDir -like '*Insiders*') { @() } else { @($oldest, $middle, $newest | ForEach-Object { @{ File = [IO.FileInfo]::new($_); Ws = '' } }) } }
+    Mock Get-CopilotChatFiles { @($oldest, $middle, $newest | ForEach-Object { @{ File = [IO.FileInfo]::new($_); Ws = '' } }) }
     Update-CopilotRoster $down 0
     Ids | Should -Be @('zzzzzzzz-newest')
     Update-CopilotRoster $down 0
     Ids | Should -Be @('zzzzzzzz-newest', 'mmmmmmmm-middle')
-  }
-  It 'reads the newest of VS Code and VS Code Insiders first: they share the budget' {
-    Update-CopilotRoster $down 0
-    Ids | Should -Be @('iiiiiiii-newest')
-  }
-  It 'reads as many in a frame as before when finding the files is slow: the budget counts reading only' {
-    # Insiders' folders take longer to list than the whole budget, and hold no chat
-    Mock Get-CopilotChatFiles { if ($userDir -like '*Insiders*') { Start-Sleep -Milliseconds 200; @() } else { @($middle, $oldest | ForEach-Object { @{ File = [IO.FileInfo]::new($_); Ws = '' } }) } }
-    Update-CopilotRoster $down 120
-    Ids | Should -Be @('mmmmmmmm-middle', 'aaaaaaaa-oldest')
-    $script:CopilotPending | Should -Be 0
-  }
-  It 'shows the newer copy of a chat live in both VS Code and Insiders, whichever comes first: <Mode>, <Order>' -ForEach @(
-    @{ Mode = 0; Order = 'Stable first' }, @{ Mode = 0; Order = 'Insiders first' }, @{ Mode = 1; Order = 'Stable first' }, @{ Mode = 1; Order = 'Insiders first' }
-  ) {
-    $script:SortModes = @('activity', 'roster', 'start', 'cost', 'ctx', 'cache'); $script:SortMode = $Mode
-    function New-ChatCopy([string]$product, [int]$ago) {
-      [pscustomobject]@{ _SessionId = 'dup'; _Gone = $null; _StartedAt = [datetime]'2026-11-29T10:00:00'; STATE = 'idle'
-                         NAME = 'copilot-dup'; PID = '-'; _Parent = $null; _LaunchedBy = $null; _Spawner = ''; _Order = 2000000; _Depth = 0
-                         _Act = @{ Cost = 0.0; Ctx = '-' }; _AgentCost = 0.0; _Cache = $null; _Agent = 'copilot'
-                         _Copilot = @{ Product = $product; Written = (Get-Date).AddMinutes(-$ago) } }
-    }
-    $stable = New-ChatCopy 'Code' 5; $insiders = New-ChatCopy 'Code - Insiders' 1
-    $in = if ($Order -eq 'Stable first') { @($stable, $insiders) } else { @($insiders, $stable) }
-    $out = @(Sort-Rows $in)
-    $out.Count | Should -Be 1
-    $out[0]._Copilot.Product | Should -Be 'Code - Insiders'
   }
 }

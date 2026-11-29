@@ -3298,59 +3298,55 @@ function Update-CopilotRoster([scriptblock]$running = ${function:Test-VSCodeRunn
   $sw = [Diagnostics.Stopwatch]::StartNew(); $readOne = $false; $pending = 0; $pendingBytes = 0L; $readBytes = 0L
   $list = [Collections.Generic.List[object]]::new()
   $seen = @{}
-  # VS Code and VS Code Insiders share the budget, so their chats are put in one order: the newest of either first
-  $cands = [Collections.Generic.List[object]]::new()
   foreach ($ud in @(Get-VSCodeUserDirs)) {
     if (-not [IO.Directory]::Exists($ud.Dir)) { continue }
     $up = [bool](& $running $ud.Product)
-    foreach ($c in @(Get-CopilotChatFiles $ud.Dir)) { $c.Ud = $ud; $c.Up = $up; $cands.Add($c) }
-  }
-  $arr = $cands.ToArray(); $keys = [long[]]::new($arr.Count)
-  for ($i = 0; $i -lt $arr.Count; $i++) { $keys[$i] = -$arr[$i].File.LastWriteTimeUtc.Ticks }
-  [Array]::Sort([Array]$keys, [Array]$arr)   # newest first, in place (the casts: see Get-KeptDeparted)
-  $sw.Restart()   # the budget is for reading: finding the files (every product's, first) is not counted
-  foreach ($x in $arr) {
-    $ud = $x.Ud; $up = $x.Up
-    $f = $x.File; $seen[$f.FullName] = $true
-    $written = $f.LastWriteTime
-    $recent = $written -ge $activeCut
-    $inKeep = $keepMin -lt 0 -or ($keepCut -and $written -ge $keepCut)
-    # what is listed: live candidates (VS Code up, written in the last hour) and gone rows inside the keep
-    # window. While VS Code runs, an older chat is live too if it is unfinished, and only reading it tells:
-    # each is read once (within the budget, so a first start catches up over a few calls), and one that is
-    # finished is not read again until it changes. Only its summary is kept.
-    $cached = $script:CopilotFiles[$f.FullName]
-    $fresh = Test-ClineFresh $cached $f
-    $old = -not ($up -and $recent) -and -not $inKeep
-    if ($old) {
-      if (-not $up -or $written -lt $scanCut) { continue }   # older than the 7 days looked through
-      if ($fresh -and -not ($cached.Result -and $cached.Result.ChatState -in 0, 4)) { continue }
+    $chats = @(Get-CopilotChatFiles $ud.Dir)
+    $arr = [object[]]$chats; $keys = [long[]]::new($arr.Count)
+    for ($i = 0; $i -lt $arr.Count; $i++) { $keys[$i] = -$arr[$i].File.LastWriteTimeUtc.Ticks }
+    [Array]::Sort([Array]$keys, [Array]$arr)   # newest first, in place (the casts: see Get-KeptDeparted)
+    foreach ($x in $arr) {
+      $f = $x.File; $seen[$f.FullName] = $true
+      $written = $f.LastWriteTime
+      $recent = $written -ge $activeCut
+      $inKeep = $keepMin -lt 0 -or ($keepCut -and $written -ge $keepCut)
+      # what is listed: live candidates (VS Code up, written in the last hour) and gone rows inside the keep
+      # window. While VS Code runs, an older chat is live too if it is unfinished, and only reading it tells:
+      # each is read once (within the budget, so a first start catches up over a few calls), and one that is
+      # finished is not read again until it changes. Only its summary is kept.
+      $cached = $script:CopilotFiles[$f.FullName]
+      $fresh = Test-ClineFresh $cached $f
+      $old = -not ($up -and $recent) -and -not $inKeep
+      if ($old) {
+        if (-not $up -or $written -lt $scanCut) { continue }   # older than the 7 days looked through
+        if ($fresh -and -not ($cached.Result -and $cached.Result.ChatState -in 0, 4)) { continue }
+      }
+      if ($fresh -or -not $readOne -or $sw.ElapsedMilliseconds -lt $budgetMs) {
+        $act = Read-CopilotChat $f
+        if (-not $fresh) { $readOne = $true; $readBytes += $f.Length }
+      } else {
+        $pending++; $pendingBytes += $f.Length
+        $act = if ($cached) { $cached.Result } else { $null }   # what Read-CopilotChat -CachedOnly gives, without a call per file
+      }
+      if ($null -eq $act) {
+        if ($old) { continue }   # not read yet: nothing to show (an empty summary for each cost ~0.3 ms)
+        $act = Get-ChatSummary $null
+      }
+      $unfinished = $act.ChatState -in 0, 4
+      if ($old -and -not $unfinished) {
+        $c = $script:CopilotFiles[$f.FullName]
+        if ($c -and $c.Session) { $c.Session = $null; $c.Offset = 0; $c.Prefix = '' }   # a change is read from the start
+        continue
+      }
+      if ($null -eq $act.ChatState -and -not $act.Turns) { continue }   # an empty chat: nothing asked yet
+      # an unanswered chat stays live for 7 days; an older one is gone, shown only once the keep window reaches
+      # it (else, with -Keep inf, chats unanswered for weeks would be listed as live)
+      $live = $up -and ($recent -or ($unfinished -and $written -ge $scanCut))
+      $goneAt = if ($live) { $null } else { $written }
+      if ($goneAt -and -not $inKeep) { continue }
+      if (-not (Test-KindListed 'interactive' ([bool]$All))) { continue }
+      $list.Add(@{ File = $f; Product = $ud.Product; Act = $act; GoneAt = $goneAt; Written = $written; Cwd = (Get-CopilotFolder $x.Ws); Running = $up })
     }
-    if ($fresh -or -not $readOne -or $sw.ElapsedMilliseconds -lt $budgetMs) {
-      $act = Read-CopilotChat $f
-      if (-not $fresh) { $readOne = $true; $readBytes += $f.Length }
-    } else {
-      $pending++; $pendingBytes += $f.Length
-      $act = if ($cached) { $cached.Result } else { $null }   # what Read-CopilotChat -CachedOnly gives, without a call per file
-    }
-    if ($null -eq $act) {
-      if ($old) { continue }   # not read yet: nothing to show (an empty summary for each cost ~0.3 ms)
-      $act = Get-ChatSummary $null
-    }
-    $unfinished = $act.ChatState -in 0, 4
-    if ($old -and -not $unfinished) {
-      $c = $script:CopilotFiles[$f.FullName]
-      if ($c -and $c.Session) { $c.Session = $null; $c.Offset = 0; $c.Prefix = '' }   # a change is read from the start
-      continue
-    }
-    if ($null -eq $act.ChatState -and -not $act.Turns) { continue }   # an empty chat: nothing asked yet
-    # an unanswered chat stays live for 7 days; an older one is gone, shown only once the keep window reaches
-    # it (else, with -Keep inf, chats unanswered for weeks would be listed as live)
-    $live = $up -and ($recent -or ($unfinished -and $written -ge $scanCut))
-    $goneAt = if ($live) { $null } else { $written }
-    if ($goneAt -and -not $inKeep) { continue }
-    if (-not (Test-KindListed 'interactive' ([bool]$All))) { continue }
-    $list.Add(@{ File = $f; Product = $ud.Product; Act = $act; GoneAt = $goneAt; Written = $written; Cwd = (Get-CopilotFolder $x.Ws); Running = $up })
   }
   foreach ($k in @($script:CopilotFiles.Keys)) { if (-not $seen.ContainsKey($k)) { $script:CopilotFiles.Remove($k) } }
   $script:CopilotRows = $list.ToArray()
@@ -4696,9 +4692,7 @@ function Sort-Rows([object[]]$rows) {
   }
   $parents = @($liveP | Sort-Object @{ e = { & $key $_ } },
                                     @{ e = { if ($_._StartedAt) { $_._StartedAt.Ticks } else { [long]::MaxValue } } },
-                                    @{ e = { $_._SessionId } },
-                                    # one chat live in both VS Code and Insiders: the newer copy first, the one Emit-Group keeps
-                                    @{ e = { if ($_._Copilot) { $_._Copilot.Written.Ticks } else { 0L } }; Descending = $true })
+                                    @{ e = { $_._SessionId } })
   if ($goneP.Count) {
     $gone = $goneP.ToArray(); $gk = [string[]]::new($gone.Count)
     $max = [datetime]::MaxValue.Ticks
