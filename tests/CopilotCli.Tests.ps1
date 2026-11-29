@@ -701,3 +701,25 @@ Describe 'Get-GitInfo: a submodule is not a linked worktree' {
     (Get-GitInfo (Join-Path $super 'worktrees/lib')).Worktree | Should -BeFalse
   }
 }
+
+# Ended sessions are read newest first when the budget allows only one: the folder's own order (alphabetical on
+# Windows, the file system's on Linux) must not decide. The newest is named to come last in either.
+Describe 'Update-CopilotCliRoster: newest first' {
+  BeforeEach {
+    Reset-CopilotCli; $script:KeepMin = -1
+    $root = Join-Path $TestDrive ([guid]::NewGuid()); $env:COPILOT_HOME = $root
+    $st = Join-Path $root 'session-state'
+    foreach ($s in @(@{ Id = 'aaaaaaaa-oldest'; Ago = 3 }, @{ Id = 'mmmmmmmm-middle'; Ago = 2 }, @{ Id = 'zzzzzzzz-newest'; Ago = 1 })) {
+      $d = New-CliSession $st $s.Id @((Start-Ev), (Ev 'user.message' @{ content = $s.Id }), (Ev 'session.shutdown' @{}))
+      [IO.File]::SetLastWriteTimeUtc((Join-Path $d 'events.jsonl'), [datetime]::UtcNow.AddMinutes(-$s.Ago))
+    }
+  }
+  AfterAll { $env:COPILOT_HOME = $null }
+  It 'reads the newest ended log first, then the next, when each call has time for one' {
+    Update-CopilotCliRoster $none 0
+    @($script:CopilotCliRows | ForEach-Object { $_.Id }) | Should -Be @('zzzzzzzz-newest')
+    $script:CopilotCliPending | Should -Be 2
+    Update-CopilotCliRoster $none 0
+    @($script:CopilotCliRows | ForEach-Object { $_.Id }) | Should -Be @('zzzzzzzz-newest', 'mmmmmmmm-middle')
+  }
+}

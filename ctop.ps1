@@ -2658,7 +2658,7 @@ function Read-ClineManifests([string]$dir, [int]$budgetMs = [int]::MaxValue) {
   foreach ($d in $dirs) { $f = [IO.FileInfo]::new([IO.Path]::Combine($d.FullName, $d.Name + '.json')); if ($f.Exists) { $files.Add($f) } }
   $arr = $files.ToArray(); $keys = [long[]]::new($arr.Count)
   for ($i = 0; $i -lt $arr.Count; $i++) { $keys[$i] = -$arr[$i].LastWriteTimeUtc.Ticks }
-  [Array]::Sort($keys, $arr)   # newest first
+  [Array]::Sort([Array]$keys, [Array]$arr)   # newest first, in place (the casts: see Get-KeptDeparted)
   $seen = @{}; $parsed = 0
   $sw = [Diagnostics.Stopwatch]::StartNew()
   foreach ($f in $arr) {
@@ -3293,7 +3293,7 @@ function Update-CopilotRoster([scriptblock]$running = ${function:Test-VSCodeRunn
     $chats = @(Get-CopilotChatFiles $ud.Dir)
     $arr = [object[]]$chats; $keys = [long[]]::new($arr.Count)
     for ($i = 0; $i -lt $arr.Count; $i++) { $keys[$i] = -$arr[$i].File.LastWriteTimeUtc.Ticks }
-    [Array]::Sort($keys, $arr)   # newest first
+    [Array]::Sort([Array]$keys, [Array]$arr)   # newest first, in place (the casts: see Get-KeptDeparted)
     foreach ($x in $arr) {
       $f = $x.File; $seen[$f.FullName] = $true
       $written = $f.LastWriteTime
@@ -3717,7 +3717,7 @@ function Update-CopilotCliRoster([scriptblock]$getStart = ${function:Get-Process
   if ($script:CopilotCliDirs.Count -gt $dirSeen.Count) { foreach ($k in @($script:CopilotCliDirs.Keys)) { if (-not $dirSeen.ContainsKey($k)) { $script:CopilotCliDirs.Remove($k) } } }
   $arr = $cands.ToArray(); $keys = [long[]]::new($arr.Count)
   for ($i = 0; $i -lt $arr.Count; $i++) { $keys[$i] = -$arr[$i].Ev.LastWriteTimeUtc.Ticks }
-  [Array]::Sort($keys, $arr)   # newest first
+  [Array]::Sort([Array]$keys, [Array]$arr)   # newest first, in place (the casts: see Get-KeptDeparted)
   $seen = @{}
   foreach ($x in $arr) {
     $ev = $x.Ev; $dir = $x.Dir.FullName

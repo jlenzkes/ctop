@@ -629,3 +629,26 @@ Describe 'Test-NewerChatFile (which copy of a chat stands)' {
     Test-NewerChatFile (F 5 5 '') (F 5 5 'ws') | Should -BeFalse
   }
 }
+
+# Chats are read newest first when the budget allows only one: the folder's own order (alphabetical on Windows,
+# the file system's on Linux) must not decide. The newest is named to come last in either.
+Describe 'Update-CopilotRoster: newest first' {
+  BeforeAll {
+    $root = Join-Path $TestDrive 'order'
+    $user = Join-Path $root 'Code/User'
+    foreach ($c in @(@{ Id = 'aaaaaaaa-oldest'; Ago = 3 }, @{ Id = 'mmmmmmmm-middle'; Ago = 2 }, @{ Id = 'zzzzzzzz-newest'; Ago = 1 })) {
+      $p = Join-Path $user "globalStorage/emptyWindowChatSessions/$($c.Id).jsonl"
+      Write-Chat $p @(@{ kind = 0; v = (New-Session $c.Id @((New-Request 'a' $c.Id 1 @{ response = @(@{ value = 'done' }) }))) })
+      [IO.File]::SetLastWriteTime($p, (Get-Date).AddMinutes(-$c.Ago))
+    }
+    $down = { param($p) $false }
+  }
+  BeforeEach { Reset-Copilot; $env:VSCODE_APPDATA = $root; $savedPortable = $env:VSCODE_PORTABLE; $env:VSCODE_PORTABLE = $null }
+  AfterEach { $env:VSCODE_APPDATA = $null; $env:VSCODE_PORTABLE = $savedPortable }
+  It 'reads the newest chat first, then the next, when each call has time for one' {
+    Update-CopilotRoster $down 0
+    @($script:CopilotRows | ForEach-Object { $_.Act.SessionId } | Where-Object { $_ }) | Should -Be @('zzzzzzzz-newest')
+    Update-CopilotRoster $down 0
+    @($script:CopilotRows | ForEach-Object { $_.Act.SessionId } | Where-Object { $_ }) | Should -Be @('zzzzzzzz-newest', 'mmmmmmmm-middle')
+  }
+}
