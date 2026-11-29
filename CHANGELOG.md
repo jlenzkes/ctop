@@ -11,6 +11,9 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
   sorted a copy and left the list as it was. Cline's sessions were read newest first already. With both VS Code
   and VS Code Insiders, each one's chats are read newest first, VS Code's before Insiders' (D32).
 
+- **A Copilot chat live in both VS Code and VS Code Insiders shows its most recently written copy in every sort
+  mode.** Peek, hover and `t` (copy transcript path) use that same copy.
+
 ## 2026.11.29.1 — row-cache keys: exact text, bounded size
 
 - **A session renamed only in letter case shows its new name** (`build` to `Build`). The row cache compared its
