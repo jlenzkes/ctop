@@ -703,7 +703,7 @@ Describe 'Get-GitInfo: a submodule is not a linked worktree' {
 }
 
 # Ended sessions are read newest first when the budget allows only one: the folder's own order (alphabetical on
-# Windows, the file system's on Linux) must not decide. The newest is named to come last in either.
+# Windows, the file system's on Linux) must not decide. The newest is named to sort last by name, so on Windows the old sort reads it last every time; on Linux the file system's order varies, and there this test catches that only on some runs.
 Describe 'Update-CopilotCliRoster: newest first' {
   BeforeEach {
     Reset-CopilotCli; $script:KeepMin = -1

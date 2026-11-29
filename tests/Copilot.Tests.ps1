@@ -631,7 +631,7 @@ Describe 'Test-NewerChatFile (which copy of a chat stands)' {
 }
 
 # Chats are read newest first when the budget allows only one: the folder's own order (alphabetical on Windows,
-# the file system's on Linux) must not decide. The newest is named to come last in either.
+# the file system's on Linux) must not decide. The newest is named to sort last by name, so on Windows the old sort reads it last every time; on Linux the file system's order varies, and there this test catches that only on some runs.
 Describe 'Update-CopilotRoster: newest first' {
   BeforeAll {
     $root = Join-Path $TestDrive 'order'
