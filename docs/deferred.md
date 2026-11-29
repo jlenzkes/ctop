@@ -149,7 +149,7 @@ Flaky tests are listed in `CLAUDE.md`.
 - **Where:** the Copilot chat reader, where it calls `Get-Price` with `(($model -split '/')[-1]) -replace '^claude-', ''`; and `Update-CopilotCliScan`, which prices a `session.usage_record` by `Get-CopilotCliModel`, the same cut.
 - **What happens:** `-PricingFile`'s `Match` is documented as a regex on the model id. Claude Code rows, CACHE included, are priced by the transcript's id (`claude-opus-5-5`); Copilot chat and Copilot CLI rows by the id cut down (`opus-5-5`). A rule anchored on `^claude-` prices the first, leaves Copilot chats at $0 with no word (read, not run), and leaves Copilot CLI calls unpriced, which its peek does say (run on PowerShell 7.6.10, 2026-11-23: cost 0, 1 call on a model with no price).
 - **Why kept:** decided 29 Nov 2026 (the owner): rules see the id with the vendor prefix dropped and `claude-` kept; the change is step 5 of `docs/refactor-plan.md`.
-- **Possible fix:** match the rule against the id without the vendor prefix but with `claude-`, or try both forms; say in `-PricingFile`'s help which one Copilot rows use.
+- **Possible fix:** match the rule against the id without the vendor prefix but with `claude-` (the owner's choice); say in `-PricingFile`'s help which id Copilot rows use.
 
 ### D20. With `-InProcess`, every pointer move builds a frame at once
 
@@ -257,8 +257,9 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 
 ### D31. Design refactor steps not taken
 
-- **Where:** Astra's design review at `a785237` proposed twelve steps; five are in `docs/refactor-plan.md`.
-- **What happens:** each of these leaves a duplicated decision in place, with no wrong output a real input reaches:
+- **Where:** Astra's design review at `a785237` proposed twelve steps (`docs/design-review.md`); six of them are in `docs/refactor-plan.md`, as five steps.
+- **What happens:** each leaves a duplicated decision in place. One shows on ordinary use: after a resize that changes
+  which columns fit, the strip's `hidden N cols` is one frame stale. The others no real input is known to reach:
   - footer clicks are rebuilt from the footer's text by regex (`Resolve-Mouse`), so `↑↓ select` is not clickable (D30);
   - the status strip reads the hidden-column count a frame behind, which `-Snapshot` works around by drawing twice;
   - a bad `-Keep` or `-PricingFile` starts a worker before it is rejected (D30);
@@ -266,7 +267,8 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
   - the main checkout's path comes from a `.git/worktrees/` path pattern, not from `commondir`;
   - help and the closed-sessions list each drain and block on console input, outside the input queue.
 - **Why kept:** the owner chose five steps first (29 Nov 2026).
-- **Possible fix:** in that order: return action spans with the footer; return one layout result per frame;
+- **Possible fix:** the review's steps 9, 7, 6, 5, 10 and 12, in that order, each with the conditions the review gives
+  it (`docs/design-review.md`), not only this summary: return action spans with the footer; return one layout result per frame;
   validate options before starting the worker; classify turn boundaries by parsed fields; read the main path
   from `commondir`; one queue-driven pager.
 

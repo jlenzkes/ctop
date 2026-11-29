@@ -45,7 +45,7 @@ Every PR is audited before it merges.
 - **One Gemini review at a time, and it answers one narrow question, never a whole PR.** Two whole-PR reviews run together used up the Gemini quota before either finished.
 - **A review round that is owed is written here, with where its report will land, until the report is back,** so a session that ends mid-review leaves the next one a handle.
   - **Owed now** (the owner's decision, 29 Nov 2026):
-    1. PR #3's audit: Sol (Codex), one pass over its docs, from the brief `C:\Users\jlenzkes\ctop-astra\pr3-audit-brief.md`, launched after the Codex quota resets at noon. Report: the `final.md` of the job folder `C:\Users\jlenzkes\ctop-astra\pr3-audit\job\`.
+    1. PR #3's audit: Sol (Codex), one pass over its docs, from the brief `C:\Users\jlenzkes\ctop-astra\pr3-audit-brief.md`, launched 29 Nov 2026. Report: the `final.md` of the job folder `C:\Users\jlenzkes\ctop-astra\pr3-audit\job\`.
 - **Finding weights** (the paragraph each brief carries): "Weigh every finding by the decision it changes, regardless of edit size. Weigh it HOLDS when you can name who would decide what differently because of it as it stands: a wrong verdict, behavior or outcome for a user or maintainer, a false instruction, closure condition or claim a session would follow, or a promise that fails. A true finding is a NOTE when you can name no such decision, as with wording, placement, style or a citation that still lands on the passage it means. One word that reverses a claim is HOLDS. A finding you cannot weigh is HOLDS. Only a HOLDS finding is an objection, and a pass whose findings are all NOTEs approves. Each reader alone can re-weigh its own finding; the author may argue a finding's weight once."
 
 ## Refactor in progress
