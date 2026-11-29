@@ -642,25 +642,33 @@ Describe 'Test-NewerChatFile (which copy of a chat stands)' {
   }
 }
 
-# Chats are read newest first when the budget allows only one: the folder's own order (alphabetical on Windows,
-# the file system's on Linux) must not decide. The newest is named to sort last by name, so on Windows the old sort reads it last every time; on Linux the file system's order varies, and there this test catches that only on some runs.
+# Chats are read newest first when the budget allows only one, whatever order discovery hands them over in
+# (Get-CopilotChatFiles deduplicates through a hashtable, so its order is not the files' names), and across
+# VS Code and VS Code Insiders, which share the budget.
 Describe 'Update-CopilotRoster: newest first' {
   BeforeAll {
     $root = Join-Path $TestDrive 'order'
-    $user = Join-Path $root 'Code/User'
-    foreach ($c in @(@{ Id = 'aaaaaaaa-oldest'; Ago = 3 }, @{ Id = 'mmmmmmmm-middle'; Ago = 2 }, @{ Id = 'zzzzzzzz-newest'; Ago = 1 })) {
-      $p = Join-Path $user "globalStorage/emptyWindowChatSessions/$($c.Id).jsonl"
-      Write-Chat $p @(@{ kind = 0; v = (New-Session $c.Id @((New-Request 'a' $c.Id 1 @{ response = @(@{ value = 'done' }) }))) })
-      [IO.File]::SetLastWriteTime($p, (Get-Date).AddMinutes(-$c.Ago))
+    function Put([string]$product, [string]$id, [int]$ago) {
+      $p = Join-Path $root "$product/User/globalStorage/emptyWindowChatSessions/$id.jsonl"
+      Write-Chat $p @(@{ kind = 0; v = (New-Session $id @((New-Request 'a' $id 1 @{ response = @(@{ value = 'done' }) }))) })
+      [IO.File]::SetLastWriteTime($p, (Get-Date).AddMinutes(-$ago)); $p
     }
+    $oldest = Put 'Code' 'aaaaaaaa-oldest' 3; $middle = Put 'Code' 'mmmmmmmm-middle' 2; $newest = Put 'Code' 'zzzzzzzz-newest' 1
+    $insiders = Put 'Code - Insiders' 'iiiiiiii-newest' 0
     $down = { param($p) $false }
+    function Ids { @($script:CopilotRows | ForEach-Object { $_.Act.SessionId } | Where-Object { $_ }) }
   }
   BeforeEach { Reset-Copilot; $env:VSCODE_APPDATA = $root; $savedPortable = $env:VSCODE_PORTABLE; $env:VSCODE_PORTABLE = $null }
   AfterEach { $env:VSCODE_APPDATA = $null; $env:VSCODE_PORTABLE = $savedPortable }
-  It 'reads the newest chat first, then the next, when each call has time for one' {
+  It 'reads the newest chat first, then the next, when each call has time for one, from candidates handed over oldest first' {
+    Mock Get-CopilotChatFiles { if ($userDir -like '*Insiders*') { @() } else { @($oldest, $middle, $newest | ForEach-Object { @{ File = [IO.FileInfo]::new($_); Ws = '' } }) } }
     Update-CopilotRoster $down 0
-    @($script:CopilotRows | ForEach-Object { $_.Act.SessionId } | Where-Object { $_ }) | Should -Be @('zzzzzzzz-newest')
+    Ids | Should -Be @('zzzzzzzz-newest')
     Update-CopilotRoster $down 0
-    @($script:CopilotRows | ForEach-Object { $_.Act.SessionId } | Where-Object { $_ }) | Should -Be @('zzzzzzzz-newest', 'mmmmmmmm-middle')
+    Ids | Should -Be @('zzzzzzzz-newest', 'mmmmmmmm-middle')
+  }
+  It 'reads the newest of VS Code and VS Code Insiders first: they share the budget' {
+    Update-CopilotRoster $down 0
+    Ids | Should -Be @('iiiiiiii-newest')
   }
 }

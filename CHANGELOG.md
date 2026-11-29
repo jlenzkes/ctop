@@ -5,9 +5,12 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
 ## 2026.11.29.2 — Copilot sessions read newest first
 
 - **Copilot chats and Copilot CLI sessions are read newest first**, as they were meant to be. When a frame has
-  time for only some of them (at start, or after many changed), ctop read them in the folder's own order instead:
-  by name on Windows, by the file system's order on Linux. The sort that was to order them sorted a copy and left
-  the list as it was. Cline's sessions were read newest first already.
+  time for only some of them (at start, or after many changed), ctop read them in the order it found them
+  instead. For Copilot CLI sessions that was the folder's order: by name on Windows, by the file system's order on
+  Linux. For chats it was the order their discovery left, which no name controls. The sort that was to order them
+  sorted a copy and left the list as it was. Cline's sessions were read newest first already.
+- **Chats in VS Code and VS Code Insiders are read in one order**, the newest of either first. They share one
+  frame's time, but all of VS Code's chats were taken before any of Insiders'.
 
 ## 2026.11.29.1 — row-cache keys: exact text, bounded size
 
