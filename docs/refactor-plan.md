@@ -45,4 +45,7 @@ removing a duplication or a failure class is out of scope.
   `copilot --resume`. Both Copilot readers price by the display name (`:3025`, `:3511`): D19.
 - **Done when:** Cline, Copilot chat and Copilot CLI are entries in one ordered list (agent tag, poll, pending
   state, row builder, peek builder, resume command) that the poll loop and snapshot enumerate; Claude Code keeps its
-  own path. Pricing uses one id form for every agent. **Blocked on the owner's D19 decision** (which id form).
+  own path. Pricing uses one id form for every agent: **the owner's D19 decision (29 Nov 2026)** is the model id
+  with the vendor prefix dropped and `claude-` kept (`copilot/claude-opus-5-5` -> `claude-opus-5-5`), the form
+  Claude Code rows already use. MODEL still shows the short name. `-PricingFile`'s help says which id rules see,
+  and the CHANGELOG entry says that a rule anchored on the short form (`^opus-5-5`) no longer matches Copilot rows.

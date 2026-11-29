@@ -148,7 +148,7 @@ Flaky tests are listed in `CLAUDE.md`.
 
 - **Where:** the Copilot chat reader, where it calls `Get-Price` with `(($model -split '/')[-1]) -replace '^claude-', ''`; and `Update-CopilotCliScan`, which prices a `session.usage_record` by `Get-CopilotCliModel`, the same cut.
 - **What happens:** `-PricingFile`'s `Match` is documented as a regex on the model id. Claude Code rows, CACHE included, are priced by the transcript's id (`claude-opus-5-5`); Copilot chat and Copilot CLI rows by the id cut down (`opus-5-5`). A rule anchored on `^claude-` prices the first, leaves Copilot chats at $0 with no word (read, not run), and leaves Copilot CLI calls unpriced, which its peek does say (run on PowerShell 7.6.10, 2026-11-23: cost 0, 1 call on a model with no price).
-- **Why kept:** which id a Copilot rule should see (VS Code's `copilot/...` id, or Anthropic's) is still to be decided.
+- **Why kept:** decided 29 Nov 2026 (the owner): rules see the id with the vendor prefix dropped and `claude-` kept; the change is step 5 of `docs/refactor-plan.md`.
 - **Possible fix:** match the rule against the id without the vendor prefix but with `claude-`, or try both forms; say in `-PricingFile`'s help which one Copilot rows use.
 
 ### D20. With `-InProcess`, every pointer move builds a frame at once
