@@ -7,10 +7,10 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
 - **Copilot chats and Copilot CLI sessions are read newest first**, as they were meant to be. When a frame has
   time for only some of them (at start, or after many changed), ctop read them in the order it found them
   instead. For Copilot CLI sessions that was the order the file system lists the folder in (by name on NTFS, not
-  by name on FAT or most Linux file systems). For chats it was the order their discovery left, not sorted by name. The sort that was to order them
-  sorted a copy and left the list as it was. Cline's sessions were read newest first already. With both VS Code
-  and VS Code Insiders, each one's chats are read newest first, VS Code's before Insiders' (D32).
-
+  by name on FAT or most Linux file systems). For chats it was the order their discovery left, not sorted by
+  name. The sort that was to order them sorted a copy and left the list as it was. Cline's sessions were read
+  newest first already. With both VS Code and VS Code Insiders, each one's chats are read newest first, VS Code's
+  before Insiders' (D32).
 - **A Copilot chat live in both VS Code and VS Code Insiders shows its most recently written copy in every sort
   mode.** Peek, hover and `t` (copy transcript path) use that same copy.
 
