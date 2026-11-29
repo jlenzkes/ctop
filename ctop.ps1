@@ -100,7 +100,7 @@
   sees. Width: -MaxWidth, else the window's, else 200 columns.
 
 .NOTES
-  VERSION 2026.11.29.1 — calendar versioning: YYYY.MM.DD of the build, then that day's build
+  VERSION 2026.11.29.2 — calendar versioning: YYYY.MM.DD of the build, then that day's build
   number. Shown as "build …" at the end of the instrument strip (line 2), on the help screen and
   on any crash message; -Version prints it.
   Release notes: CHANGELOG.md, beside this script.
@@ -137,7 +137,7 @@ param(
   [switch]$Version,
   [Parameter(DontShow)][switch]$Worker
 )
-$script:CtopVersion = '2026.11.29.1'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
+$script:CtopVersion = '2026.11.29.2'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
 if ($Version) { "ctop $script:CtopVersion"; return }
 # CTOP_TRACE=<file>: each process appends when it reaches a startup phase (Unix ms, ms since its own start,
 # role, phase), to see where startup time goes. Off unless set; failures to write are ignored.
@@ -2669,7 +2669,7 @@ function Read-ClineManifests([string]$dir, [int]$budgetMs = [int]::MaxValue) {
   foreach ($d in $dirs) { $f = [IO.FileInfo]::new([IO.Path]::Combine($d.FullName, $d.Name + '.json')); if ($f.Exists) { $files.Add($f) } }
   $arr = $files.ToArray(); $keys = [long[]]::new($arr.Count)
   for ($i = 0; $i -lt $arr.Count; $i++) { $keys[$i] = -$arr[$i].LastWriteTimeUtc.Ticks }
-  [Array]::Sort($keys, $arr)   # newest first
+  [Array]::Sort([Array]$keys, [Array]$arr)   # newest first, in place (the casts: see Get-KeptDeparted)
   $seen = @{}; $parsed = 0
   $sw = [Diagnostics.Stopwatch]::StartNew()
   foreach ($f in $arr) {
@@ -3304,7 +3304,7 @@ function Update-CopilotRoster([scriptblock]$running = ${function:Test-VSCodeRunn
     $chats = @(Get-CopilotChatFiles $ud.Dir)
     $arr = [object[]]$chats; $keys = [long[]]::new($arr.Count)
     for ($i = 0; $i -lt $arr.Count; $i++) { $keys[$i] = -$arr[$i].File.LastWriteTimeUtc.Ticks }
-    [Array]::Sort($keys, $arr)   # newest first
+    [Array]::Sort([Array]$keys, [Array]$arr)   # newest first, in place (the casts: see Get-KeptDeparted)
     foreach ($x in $arr) {
       $f = $x.File; $seen[$f.FullName] = $true
       $written = $f.LastWriteTime
@@ -3728,7 +3728,7 @@ function Update-CopilotCliRoster([scriptblock]$getStart = ${function:Get-Process
   if ($script:CopilotCliDirs.Count -gt $dirSeen.Count) { foreach ($k in @($script:CopilotCliDirs.Keys)) { if (-not $dirSeen.ContainsKey($k)) { $script:CopilotCliDirs.Remove($k) } } }
   $arr = $cands.ToArray(); $keys = [long[]]::new($arr.Count)
   for ($i = 0; $i -lt $arr.Count; $i++) { $keys[$i] = -$arr[$i].Ev.LastWriteTimeUtc.Ticks }
-  [Array]::Sort($keys, $arr)   # newest first
+  [Array]::Sort([Array]$keys, [Array]$arr)   # newest first, in place (the casts: see Get-KeptDeparted)
   $seen = @{}
   foreach ($x in $arr) {
     $ev = $x.Ev; $dir = $x.Dir.FullName
@@ -4686,9 +4686,21 @@ function Sort-Rows([object[]]$rows) {
   # rows get a .NET sort on a string key, the mode's key computed once per row: Sort-Object with script-block
   # keys is most of the sort time with a long history (in cache mode, 52 -> 88 ms a frame at 1,000 gone rows).
   $liveP = [System.Collections.Generic.List[object]]::new(); $goneP = [System.Collections.Generic.List[object]]::new()
+  # Keep the newest live copy of each Copilot chat before applying display keys.
+  $liveChatIndex = @{}
   foreach ($r in $rows) {
     if ($r._Parent -or $isLaunched.ContainsKey($r._SessionId)) { continue }
-    if ($r._Gone) { $goneP.Add($r) } else { $liveP.Add($r) }
+    if ($r._Gone) { $goneP.Add($r); continue }
+    if ($r._Copilot) {
+      $id = $r._SessionId
+      if ($liveChatIndex.ContainsKey($id)) {
+        $i = $liveChatIndex[$id]
+        if ($r._Copilot.File.LastWriteTimeUtc -gt $liveP[$i]._Copilot.File.LastWriteTimeUtc) { $liveP[$i] = $r }
+        continue
+      }
+      $liveChatIndex[$id] = $liveP.Count
+    }
+    $liveP.Add($r)
   }
   $parents = @($liveP | Sort-Object @{ e = { & $key $_ } },
                                     @{ e = { if ($_._StartedAt) { $_._StartedAt.Ticks } else { [long]::MaxValue } } },

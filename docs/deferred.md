@@ -267,6 +267,18 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
   validate options before starting the worker; classify turn boundaries by parsed fields; read the main path
   from `commondir`; one queue-driven pager.
 
+### D32. VS Code and VS Code Insiders: two chat orders under one budget
+
+- **Where:** `Update-CopilotRoster` sorts each product's chats on its own and reads VS Code's before Insiders',
+  under one frame's budget.
+- **What happens:** with both products installed and more chats to read than a frame has time for, an Insiders
+  chat newer than every VS Code one can wait an extra frame or more. This is the same on `main` (2026.11.29.1).
+- **Why kept:** the shared budget was found by Sol's round 1 on PR #7 (29 Nov 2026). Two fixes in a row
+  each opened new classes (read capacity, then frame latency with one product), so the part was taken out at
+  the three-round limit.
+- **Possible fix:** one candidate order across products without counting a later product's discovery against
+  an earlier product's reads, nor granting extra time when there is one product.
+
 ## Not yet checked (not bugs)
 
 - **Cline's `cost`:** that it is in dollars is inference. Whether it equals the manifest's `metadata.totalCost` is unverified. A run that prints both would settle it.
