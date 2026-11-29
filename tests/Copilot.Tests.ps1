@@ -671,4 +671,27 @@ Describe 'Update-CopilotRoster: newest first' {
     Update-CopilotRoster $down 0
     Ids | Should -Be @('iiiiiiii-newest')
   }
+  It 'reads as many in a frame as before when finding the files is slow: the budget counts reading only' {
+    # Insiders' folders take longer to list than the whole budget, and hold no chat
+    Mock Get-CopilotChatFiles { if ($userDir -like '*Insiders*') { Start-Sleep -Milliseconds 200; @() } else { @($middle, $oldest | ForEach-Object { @{ File = [IO.FileInfo]::new($_); Ws = '' } }) } }
+    Update-CopilotRoster $down 120
+    Ids | Should -Be @('mmmmmmmm-middle', 'aaaaaaaa-oldest')
+    $script:CopilotPending | Should -Be 0
+  }
+  It 'shows the newer copy of a chat live in both VS Code and Insiders, whichever comes first: <Mode>, <Order>' -ForEach @(
+    @{ Mode = 0; Order = 'Stable first' }, @{ Mode = 0; Order = 'Insiders first' }, @{ Mode = 1; Order = 'Stable first' }, @{ Mode = 1; Order = 'Insiders first' }
+  ) {
+    $script:SortModes = @('activity', 'roster', 'start', 'cost', 'ctx', 'cache'); $script:SortMode = $Mode
+    function New-ChatCopy([string]$product, [int]$ago) {
+      [pscustomobject]@{ _SessionId = 'dup'; _Gone = $null; _StartedAt = [datetime]'2026-11-29T10:00:00'; STATE = 'idle'
+                         NAME = 'copilot-dup'; PID = '-'; _Parent = $null; _LaunchedBy = $null; _Spawner = ''; _Order = 2000000; _Depth = 0
+                         _Act = @{ Cost = 0.0; Ctx = '-' }; _AgentCost = 0.0; _Cache = $null; _Agent = 'copilot'
+                         _Copilot = @{ Product = $product; Written = (Get-Date).AddMinutes(-$ago) } }
+    }
+    $stable = New-ChatCopy 'Code' 5; $insiders = New-ChatCopy 'Code - Insiders' 1
+    $in = if ($Order -eq 'Stable first') { @($stable, $insiders) } else { @($insiders, $stable) }
+    $out = @(Sort-Rows $in)
+    $out.Count | Should -Be 1
+    $out[0]._Copilot.Product | Should -Be 'Code - Insiders'
+  }
 }

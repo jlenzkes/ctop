@@ -3308,6 +3308,7 @@ function Update-CopilotRoster([scriptblock]$running = ${function:Test-VSCodeRunn
   $arr = $cands.ToArray(); $keys = [long[]]::new($arr.Count)
   for ($i = 0; $i -lt $arr.Count; $i++) { $keys[$i] = -$arr[$i].File.LastWriteTimeUtc.Ticks }
   [Array]::Sort([Array]$keys, [Array]$arr)   # newest first, in place (the casts: see Get-KeptDeparted)
+  $sw.Restart()   # the budget is for reading: finding the files (every product's, first) is not counted
   foreach ($x in $arr) {
     $ud = $x.Ud; $up = $x.Up
     $f = $x.File; $seen[$f.FullName] = $true
@@ -4695,7 +4696,9 @@ function Sort-Rows([object[]]$rows) {
   }
   $parents = @($liveP | Sort-Object @{ e = { & $key $_ } },
                                     @{ e = { if ($_._StartedAt) { $_._StartedAt.Ticks } else { [long]::MaxValue } } },
-                                    @{ e = { $_._SessionId } })
+                                    @{ e = { $_._SessionId } },
+                                    # one chat live in both VS Code and Insiders: the newer copy first, the one Emit-Group keeps
+                                    @{ e = { if ($_._Copilot) { $_._Copilot.Written.Ticks } else { 0L } }; Descending = $true })
   if ($goneP.Count) {
     $gone = $goneP.ToArray(); $gk = [string[]]::new($gone.Count)
     $max = [datetime]::MaxValue.Ticks
