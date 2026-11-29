@@ -376,9 +376,16 @@ function Test-Joined([string]$s, [int]$i) {
   $cat = [Globalization.CharUnicodeInfo]::GetUnicodeCategory($s, $i)   # (string, index): a supplementary mark is a surrogate pair
   return ($cat -eq 'NonSpacingMark' -or $cat -eq 'SpacingCombiningMark' -or $cat -eq 'EnclosingMark')
 }
+# Limit-Chars cuts where the table's cells see a character end (a text element, as Get-CellWidth counts
+# them), so an emoji sequence or a flag is not split on PowerShell 7. Text elements are counted only when
+# the character after the cut could join the one before it (one at U+0300 or above, or CR LF).
 function Limit-Chars([string]$s, [int]$n) {
   if (-not $s -or $s.Length -le $n) { return $s }
-  $end = [math]::Max(0, $n); while ($end -gt 0 -and (Test-Joined $s $end)) { $end-- }
+  if ($n -le 0) { return '' }
+  if ([int]$s[$n] -lt 0x300 -and -not ($s[$n] -eq "`n" -and $s[$n - 1] -eq "`r")) { return $s.Substring(0, $n) }
+  $end = 0; $en = [Globalization.StringInfo]::GetTextElementEnumerator($s)
+  while ($en.MoveNext()) { $e = $en.ElementIndex + ([string]$en.Current).Length; if ($e -gt $n) { break }; $end = $e }
+  while ($end -gt 0 -and (Test-Joined $s $end)) { $end-- }   # never inside a surrogate pair or before a mark
   return $s.Substring(0, $end)
 }
 # LAST ACTION's cell from an agent's whole last action (kept apart, as LastFull, for peek and hover): cut to
@@ -1947,7 +1954,7 @@ function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
     $content = $msg.content
     if (-not $content) { continue }
     # content may be a string or an array of blocks
-    if ($content -is [string]) { $t = ($content -replace '\s+', ' ').Trim(); $out.LastFull = 'text: ' + $t; $out.Last = 'text: ' + (Limit-Chars $t 120); break }
+    if ($content -is [string]) { $t = ($content -replace '\s+', ' ').Trim(); $out.LastFull = 'text: ' + $t; $out.Last = 'text: ' + (Get-LastPreview $t); break }
     $tool = $content | Where-Object { $_.type -eq 'tool_use' } | Select-Object -Last 1
     # A question for you is waiting until a newer entry answers its call: its tool result (the API ties
     # every result to its call's id), or a prompt that is not a tool result.
@@ -2019,7 +2026,7 @@ function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
       break
     }
     $text = ($content | Where-Object { $_.type -eq 'text' } | Select-Object -Last 1).text
-    if ($text) { $t = ($text -replace '\s+', ' ').Trim(); $out.LastFull = 'text: ' + $t; $out.Last = 'text: ' + (Limit-Chars $t 120); break }
+    if ($text) { $t = ($text -replace '\s+', ' ').Trim(); $out.LastFull = 'text: ' + $t; $out.Last = 'text: ' + (Get-LastPreview $t); break }
   }
   # the newest model entry handed back its report: the agent has stopped, whatever was logged after it
   # ...unless its spawner has since sent it a new message (SendMessage to a stopped agent resumes

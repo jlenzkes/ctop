@@ -325,6 +325,18 @@ Describe 'terminal cell widths' {
     # .NET Framework (Windows PowerShell 5.1) splits the pair into two text elements: there it measures 4
     Get-CellWidth ([char]::ConvertFromUtf32(0x1F1FA) + [char]::ConvertFromUtf32(0x1F1F8)) | Should -Be 2
   }
+  It 'Limit-Chars cuts only where the cells see a character end: <Name>' -ForEach @(
+    @{ Name = 'an emoji sequence (woman, joiner, laptop)'; Seq = [char]::ConvertFromUtf32(0x1F469) + [char]0x200D + [char]::ConvertFromUtf32(0x1F4BB) }
+    @{ Name = 'a flag (two regional indicators)'; Seq = [char]::ConvertFromUtf32(0x1F1FA) + [char]::ConvertFromUtf32(0x1F1F8) }
+  ) {
+    $s = ('a' * 118) + $Seq + ' tail'                   # the cut at 120 falls inside $Seq
+    $cut = Limit-Chars $s 120
+    $s.StartsWith($cut) | Should -BeTrue
+    # a text element's end, as the table's cells count them (Get-CellWidth, Limit-Cells): on PowerShell 7 the
+    # whole sequence is one; Windows PowerShell 5.1's older rules split it, and its cells split it the same way
+    @([Globalization.StringInfo]::ParseCombiningCharacters($s)) + $s.Length | Should -Contain $cut.Length
+    if ($PSVersionTable.PSEdition -eq 'Core') { $cut | Should -BeExactly ('a' * 118) }
+  }
   It 'Limit-Chars / Last-Chars keep a supplementary combining mark with its letter' {
     $mark = [char]::ConvertFromUtf32(0x1D167)          # MUSICAL SYMBOL COMBINING TREMOLO-1: a surrogate pair, category Mn
     $s = "a$($mark)x"                                   # 'a' and its mark are one text element

@@ -88,7 +88,7 @@ Describe 'Update-CopilotCliScan: what a session log says' {
     $a.Last | Should -BeExactly ('a' * 119)
     $a.LastFull | Should -BeExactly $long
     $r = [pscustomobject]@{ NAME = 'cpcli-long'; 'LAST ACTION' = $a.Last; _Jobs = @(); _Gone = $null; _Act = $a }
-    (Row-Key @(@{ Name = 'NAME' }, @{ Name = 'LAST ACTION' }) $r 'sig').Length | Should -BeLessThan 400   # the reply is 7,000+
+    (Row-Key @(@{ Name = 'NAME' }, @{ Name = 'LAST ACTION' }) $r 'sig').Length | Should -BeLessThan 400   # the reply is 6,000+
     (Get-HoverParts $r 'LAST ACTION').Value | Should -BeExactly $long
   }
   It 'is waiting while a permission is asked, thinking right after a prompt' {

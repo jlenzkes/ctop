@@ -6,10 +6,14 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
 
 - **A session renamed only in letter case shows its new name** (`build` to `Build`). The row cache compared its
   keys without case, so it kept drawing the old spelling until another cell changed.
-- **LAST ACTION holds at most 120 characters for Cline, Copilot chats and the Copilot CLI**, as it does for
-  Claude Code; peek and hover still show the whole text. Each formatted row was cached under a key that held the
-  whole last reply (a median of 4,089 characters on one machine's Copilot CLI sessions). A cell with room for more
-  (a wide LAST ACTION wrapped over its two lines) now shows 120 characters there.
+- **LAST ACTION holds at most 120 characters of the action for Cline, Copilot chats and the Copilot CLI**, by
+  the rule Claude Code's `text:` already used (after its `text:` prefix); peek and hover still show the whole text.
+  Each formatted row was cached under a key that held the whole last reply (a median of 4,089 characters on one
+  machine's Copilot CLI sessions). A cell with room for more (a wide LAST ACTION wrapped over its two lines) now
+  shows at most those 120 characters, fewer where its lines break between words.
+- **LAST ACTION is not cut inside a character** the table draws as one, such as an emoji sequence or a flag, for
+  every agent, on PowerShell 7. Windows PowerShell 5.1 counts such characters by older rules, and cuts where its
+  cells already split them.
 
 ## 2026.11.23.24 — fixes from two code audits
 
