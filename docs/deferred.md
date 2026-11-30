@@ -144,13 +144,6 @@ Flaky tests are listed in `CLAUDE.md`.
 - **Why kept:** both rest on the reader's two assumptions: the CLI only appends to `events.jsonl`, and only a process holding the session's lock writes to it (inference: every writer seen holds one). Whether the CLI ever breaks either is unverified. Statting every old unlocked log each call is the cost the roster avoids.
 - **Possible fix:** for the first, a hash of the bytes up to the offset, as the Copilot chat reader keeps, at the cost of reading the whole log on each change; for the second, stat old unlocked logs every few calls instead of never.
 
-### D19. Copilot chats and Copilot CLI sessions are priced by the model id without `claude-`
-
-- **Where:** the Copilot chat reader, where it calls `Get-Price` with `(($model -split '/')[-1]) -replace '^claude-', ''`; and `Update-CopilotCliScan`, which prices a `session.usage_record` by `Get-CopilotCliModel`, the same cut.
-- **What happens:** `-PricingFile`'s `Match` is documented as a regex on the model id. Claude Code rows, CACHE included, are priced by the transcript's id (`claude-opus-5-5`); Copilot chat and Copilot CLI rows by the id cut down (`opus-5-5`). A rule anchored on `^claude-` prices the first, leaves Copilot chats at $0 with no word (read, not run), and leaves Copilot CLI calls unpriced, which its peek does say (run on PowerShell 7.6.10, 2026-11-23: cost 0, 1 call on a model with no price).
-- **Why kept:** decided 29 Nov 2026 (the owner): rules see the id with the vendor prefix dropped and `claude-` kept; the change is step 5 of `docs/refactor-plan.md`.
-- **Possible fix:** match the rule against the id without the vendor prefix but with `claude-` (the owner's choice); say in `-PricingFile`'s help which id Copilot rows use.
-
 ### D20. With `-InProcess`, every pointer move builds a frame at once
 
 - **Where:** `Read-Keys` sets `$any` for every input record, a pointer move included, so `Invoke-InProcessLoop` leaves its tick and builds the next frame straight away.
