@@ -114,6 +114,46 @@ Describe 'Update-CopilotCliScan: what a session log says' {
     $a = Scan $p
     $a.Turns | Should -Be 2; $a.First | Should -Be 'one'
   }
+  It 'applies neither the counts nor the metadata of a usage event with bad <Field>' -ForEach @(
+    @{ Field = 'cachePolicyTtlSeconds' }
+    @{ Field = 'maxPromptTokens' }
+  ) {
+    $bad = @{ maxPromptTokens = 640000 }; $bad[$Field] = 'abc'
+    $good1 = Usage 'claude-opus-5-5' 10000 1000 2000 3000
+    $good2 = Usage 'claude-opus-5-5' 20000 2000 4000 6000 @{ parentToolCallId = 'sub' }
+    $lines = @($good1, (Usage 'claude-opus-5-5-other' 90000 9000 9000 9000 $bad), $good2,
+               (Ev 'assistant.message' @{ content = 'still reading' }))
+    [IO.File]::WriteAllText($p, ($lines -join "`n") + "`n")
+    $saved = $env:CTOP_TRACE
+    try {
+      $env:CTOP_TRACE = Join-Path $dir 'usage.trace'
+      $script:ErrSeen = @{}; $script:ErrMark = if ($Error.Count) { $Error[0] }
+      $a = Scan $p
+      $a.Calls | Should -Be 2; $a.InTok | Should -Be 30000; $a.OutTok | Should -Be 3000
+      $a.CacheR | Should -Be 6000; $a.CacheW | Should -Be 9000; [math]::Round($a.Cost, 6) | Should -Be 0.1662
+      $a.Ctx | Should -Be 10; $a.CtxLimit | Should -Be 128000; $a.Model | Should -Be 'opus-5-5'
+      $a.Last | Should -Be 'still reading'
+      $a.Offset | Should -Be ([IO.FileInfo]::new($p).Length)
+      [IO.File]::AppendAllText($p, $good1 + "`n")
+      $a = Scan $p
+      $a.Calls | Should -Be 3; $a.InTok | Should -Be 40000; [math]::Round($a.Cost, 6) | Should -Be 0.2216
+      (Scan $p).Calls | Should -Be 3
+      Write-SwallowedErrors
+      $trace = @(Get-Content -LiteralPath $env:CTOP_TRACE)
+      $trace.Count | Should -Be 1
+      $trace[0] | Should -Match 'swallowed error, line \d+: .*abc.*Int64'
+    } finally { $env:CTOP_TRACE = $saved }
+  }
+  It 'leaves the last good compaction in place when the next preCompactionTokens cannot convert' {
+    $lines = @((Ev 'session.compaction_complete' @{ preCompactionTokens = 12345 } ([datetime]'2026-11-29T12:00:00')),
+               (Ev 'session.compaction_complete' @{ preCompactionTokens = 'abc' } ([datetime]'2026-11-29T13:00:00')),
+               (Ev 'assistant.message' @{ content = 'after compact' }))
+    [IO.File]::WriteAllText($p, ($lines -join "`n") + "`n")
+    $a = Scan $p
+    $a.Compacts | Should -Be 1; $a.LastCompactPreTokens | Should -Be 12345
+    $a.LastCompactAt | Should -Be ([datetime]'2026-11-29T12:00:00')
+    $a.Last | Should -Be 'after compact'
+  }
   It 'prices each call from its tokens: inputTokens holds the cache reads and writes; the cache write at its TTL' {
     [IO.File]::WriteAllText($p, ((Start-Ev),
       (Usage 'claude-opus-5-5' 100000 1000 90000 9000),                                            # fresh 1,000

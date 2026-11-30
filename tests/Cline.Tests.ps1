@@ -102,6 +102,39 @@ Describe 'Read-ClineMessages (tokens, cost, state and last action from the conve
     $a.State | Should -Be 'idle'
     $a.Last | Should -Be 'fixed it'
   }
+  It 'keeps the two good replies and traces rejected metrics (<Case>)' -ForEach @(
+    @{ Case = 'text input'; Field = 'inputTokens'; Bad = 'abc' }
+    @{ Case = 'overflow input'; Field = 'inputTokens'; Bad = 1e30 }
+    @{ Case = 'bad output after good input'; Field = 'outputTokens'; Bad = 'abc' }
+  ) {
+    $good1 = Reply 'before' @{ inputTokens = 1000; outputTokens = 20; cacheReadTokens = 1250; cacheWriteTokens = 300; cost = 0.25 }
+    $good2 = Reply 'after' @{ inputTokens = 0; outputTokens = 30; cost = 0.75 }
+    $good2.Remove('modelInfo')
+    $badMetrics = @{ inputTokens = 9000; outputTokens = 900; cacheReadTokens = 900; cacheWriteTokens = 900; cost = 9 }
+    $badMetrics[$Field] = $Bad
+    $middle = Reply @(@{ type = 'tool_use'; name = 'read_file'; input = @{ path = 'a.ts' } }) $badMetrics
+    $middle.modelInfo.id = 'claude-middle-model'
+    $msgs = @((Prompt 'go'), $good1, $middle, $good2)
+    $badDir = New-ClineSession $TestDrive "bad-$Case" @{} $msgs
+    $middle.Remove('metrics')
+    $control = New-ClineSession $TestDrive "control-$Case" @{} $msgs
+    $expected = Read-ClineMessages (Join-Path $control "control-$Case.messages.json")
+    $path = Join-Path $badDir "bad-$Case.messages.json"
+    $saved = $env:CTOP_TRACE
+    try {
+      $env:CTOP_TRACE = Join-Path $TestDrive "cline-$Case.trace"
+      $script:ErrSeen = @{}; $script:ErrMark = if ($Error.Count) { $Error[0] }
+      $a = Read-ClineMessages $path
+      $a.InTok | Should -Be 1000; $a.OutTok | Should -Be 50; $a.CacheR | Should -Be 1250; $a.CacheW | Should -Be 300
+      $a.Cost | Should -Be 1.0
+      foreach ($key in 'Ctx', 'Turns', 'Tools', 'Model', 'State', 'Last') { $a[$key] | Should -Be $expected[$key] -Because $key }
+      [object]::ReferenceEquals($a, (Read-ClineMessages $path)) | Should -BeTrue
+      Write-SwallowedErrors
+      $trace = @(Get-Content -LiteralPath $env:CTOP_TRACE)
+      $trace.Count | Should -Be 1
+      $trace[0] | Should -Match 'swallowed error, line \d+: .*Int64'
+    } finally { $env:CTOP_TRACE = $saved }
+  }
   It 'is working while a tool call is the newest message, and names the tool and its first argument' {
     $dir = New-ClineSession (Join-Path $TestDrive 's2') 'a_two' @{} @((Prompt 'go'), (Reply @(@{ type = 'tool_use'; id = 't'; name = 'execute_command'; input = @{ command = 'npm test'; requires_approval = $false } }) $null))
     $a = Read-ClineMessages (Join-Path $dir 'a_two.messages.json')
@@ -247,6 +280,17 @@ Describe 'Update-ClineRoster: what changed is read again, and a bad file does no
     for ($n = 0; $n -lt 4 -and $script:ClinePending; $n++) { Update-ClineRoster $alive 0 }
     $script:ClinePending | Should -Be 0
     @($script:ClineRows | Where-Object { $_.Act.Cost -eq 2.0 }).Count | Should -Be 2
+  }
+  It 'lists a manifest with an unconvertible pid as gone and keeps the good session live' {
+    $env:CLINE_SESSION_DATA_DIR = Join-Path $TestDrive 'bad-pid'
+    New-ClineSession $env:CLINE_SESSION_DATA_DIR '1_good' @{ pid = 101 } | Out-Null
+    New-ClineSession $env:CLINE_SESSION_DATA_DIR '2_bad' @{ pid = 'abc' } | Out-Null
+    Update-ClineRoster $alive ([int]::MaxValue)
+    @($script:ClineRows).Count | Should -Be 2
+    ($script:ClineRows | Where-Object { $_.M.session_id -eq '1_good' }).GoneAt | Should -BeNullOrEmpty
+    $bad = $script:ClineRows | Where-Object { $_.M.session_id -eq '2_bad' }
+    $bad.GoneAt | Should -Not -BeNullOrEmpty
+    (New-ClineRow $bad $false).PID | Should -Be '-'
   }
   It 'does not parse an unchanged malformed manifest again, so older sessions still load' {
     $root = Join-Path $TestDrive ("bad-" + [guid]::NewGuid()); $env:CLINE_SESSION_DATA_DIR = $root

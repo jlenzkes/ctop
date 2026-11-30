@@ -270,6 +270,24 @@ Describe 'Read-ClosedHistory (seeding gone rows from the closed-sessions log)' {
     $h = Read-ClosedHistory -Path $log
     @($h.Keys) | Should -Be @('s4')
   }
+  It 'agrees with the closed-sessions list about <Shape>' -ForEach @(
+    @{ Shape = 'an unreadable date'; DateJson = '"abc"'; Expected = @('new', 'old') }
+    @{ Shape = 'a date in a singleton array'; DateJson = '["2026-11-29 12:00:00"]'; Expected = @('new', 'middle', 'old') }
+  ) {
+    [IO.File]::WriteAllLines($log, [string[]]@(
+      '{"sessionId":"old","closedAt":"2026-11-29T08:00:00"}'
+      ('{"sessionId":"middle","closedAt":' + $DateJson + '}')
+      '{"sessionId":"new","closedAt":"2026-11-29T16:00:00"}'
+    ))
+    $script:ClosedLogPath = $log
+    $recs = @(Read-ClosedLog)
+    @($recs | ForEach-Object { $_.sessionId }) | Should -Be $Expected
+    $lines = @(Get-ClosedLines $recs)
+    $lines[0].Text | Should -Match "\($($Expected.Count), newest first"
+    $ids = @(foreach ($line in $lines) { if ($line -is [string] -and $line -match 'claude --resume (\w+)') { $Matches[1] } })
+    $ids | Should -Be $Expected
+    @((Read-ClosedHistory $log).Keys | Sort-Object) | Should -Be @($Expected | Sort-Object)
+  }
   It 'reads a file that starts with a UTF-8 byte-order mark (as Windows PowerShell 5.1 writes it)' {
     $bom = [byte[]](0xEF, 0xBB, 0xBF)
     $body = [Text.Encoding]::UTF8.GetBytes('{"closedAt":"2026-10-30T10:00:00+00:00","why":"closed","sessionId":"s1"}' + "`n")

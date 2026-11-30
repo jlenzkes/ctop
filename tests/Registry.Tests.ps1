@@ -51,6 +51,16 @@ Describe 'Get-RegistryRoster (the real process table)' {
     [IO.File]::WriteAllText((Join-Path $dir 'old.json'), ('{"pid":' + $PID + ',"sessionId":"s-reused","kind":"interactive","startedAt":1577836800000}'))
     @(Get-RegistryRoster | ForEach-Object { $_.sessionId }) | Should -Be @('s-live')
   }
+  It 'treats an unconvertible registry pid as dead and keeps the surrounding live entries' {
+    $script:ConfigDir = Join-Path $TestDrive 'cfg-bad-pid'
+    $dir = Join-Path $script:ConfigDir 'sessions'; New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    [IO.File]::WriteAllText((Join-Path $dir '11.json'), '{"pid":11,"sessionId":"good-one"}')
+    [IO.File]::WriteAllText((Join-Path $dir '22.json'), '{"pid":"abc","sessionId":"bad"}')
+    [IO.File]::WriteAllText((Join-Path $dir '33.json'), '{"pid":33,"sessionId":"good-two"}')
+    Mock Get-Process { if ($Id[0] -in 11, 33) { [pscustomobject]@{ Id = $Id[0]; StartTime = $null } } }
+    Test-RegistryLive ([pscustomobject]@{ pid = 'abc' }) { throw 'An invalid pid must not be looked up' } | Should -BeFalse
+    @(Get-RegistryRoster | ForEach-Object { $_.sessionId } | Sort-Object) | Should -Be @('good-one', 'good-two')
+  }
 }
 
 Describe 'Get-EntrypointLabel (VIA)' {
