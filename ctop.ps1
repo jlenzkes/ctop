@@ -87,6 +87,8 @@
   per million tokens (W5 / W1h: 5-minute / 1-hour cache writes, Read: cache reads), with an optional
   "MaxPrompt" (the row applies only up to that many prompt tokens). Every rate is required. Editing
   the file recomputes cached costs.
+  Claude Code uses the transcript's id (claude-opus-5-5). Copilot chats and Copilot CLI drop the vendor
+  prefix and keep claude- (copilot/claude-opus-5-5 -> claude-opus-5-5). Cline uses its recorded cost.
 
 .PARAMETER InProcess
   Run as one process. By default ctop starts a second, hidden PowerShell process (a worker) that reads
@@ -100,7 +102,7 @@
   sees. Width: -MaxWidth, else the window's, else 200 columns.
 
 .NOTES
-  VERSION 2026.11.29.5 — calendar versioning: YYYY.MM.DD of the build, then that day's build
+  VERSION 2026.11.30.1 — calendar versioning: YYYY.MM.DD of the build, then that day's build
   number. Shown as "build …" at the end of the instrument strip (line 2), on the help screen and
   on any crash message; -Version prints it.
   Release notes: CHANGELOG.md, beside this script.
@@ -137,7 +139,7 @@ param(
   [switch]$Version,
   [Parameter(DontShow)][switch]$Worker
 )
-$script:CtopVersion = '2026.11.29.5'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
+$script:CtopVersion = '2026.11.30.1'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
 if ($Version) { "ctop $script:CtopVersion"; return }
 # CTOP_TRACE=<file>: each process appends when it reaches a startup phase (Unix ms, ms since its own start,
 # role, phase), to see where startup time goes. Off unless set; failures to write are ignored.
@@ -720,6 +722,8 @@ $script:Pricing = @(
 # in dollars per million tokens (W5 / W1h: 5-minute / 1-hour cache writes; Read: cache reads). Every rate
 # is required (a missing one would price at $0 without a word). Cached costs are versioned by the file's
 # content, so editing it recomputes them.
+# Claude Code uses the transcript's id (claude-opus-5-5). Copilot chats and Copilot CLI drop the vendor
+# prefix and keep claude- (copilot/claude-opus-5-5 -> claude-opus-5-5). Cline uses its recorded cost.
 function Import-PricingFile([string]$path) {
   if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "pricing file not found: $path" }
   $raw = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $path).ProviderPath)
@@ -749,6 +753,7 @@ function Import-PricingFile([string]$path) {
   $hash = -join ([Convert]::FromBase64String((Get-BytesHash $bytes $bytes.Length)) | ForEach-Object { $_.ToString('x2') })
   return @{ Table = $table; Ver = 'file-' + $hash.Substring(0, 16) }
 }
+function Get-CopilotPricingModel([string]$id) { ($id.Trim() -split '/')[-1] }
 function Get-Price([string]$model, [long]$prompt = 0) {
   foreach ($p in $script:Pricing) { if ($model -match $p.Match -and (-not $p.MaxPrompt -or $prompt -le $p.MaxPrompt)) { return $p } }
   return $null
@@ -2285,7 +2290,7 @@ function Format-Contact($r, [string]$machine = [Environment]::MachineName) {
     if ($r.CWD -and $r.CWD -ne '-') { & $row 'Directory' (& $c $r.CWD) }
     & $row 'Machine' (& $c $machine)
     & $row 'Events' (& $c $r._Transcript)
-    if ($r._Gone) { & $row 'Resume' "copilot --resume $(& $c $r._SessionId)" }
+    if ($r._Gone) { & $row 'Resume' (& $c (Get-ResumeCommand $r)) }
     $lines.Add('ctop knows no way to message a Copilot CLI session from outside it.')
     return ($lines -join "`n")
   }
@@ -2302,7 +2307,7 @@ function Format-Contact($r, [string]$machine = [Environment]::MachineName) {
   & $row 'Machine' (& $c $machine)
   if ($r._Transcript -and $r._Transcript -ne '-') { & $row 'Transcript' (& $c $r._Transcript) }
   if ($r._Gone) {
-    & $row 'Resume' "claude --resume $(& $c $r._SessionId)"
+    & $row 'Resume' (& $c (Get-ResumeCommand $r))
     $lines.Add('It is not running: messages need it running. Resume it first.')
   } else {
     if ($src -and $src.kind -eq 'background' -and $src.id) { & $row 'Attach' "claude attach $(& $c $src.id)" }
@@ -2511,7 +2516,7 @@ function Get-ClosedLines([object[]]$recs) {
     $t = $at.ToString('MM-dd HH:mm')
     $nm = Get-PlainSessionText $rec.name; $nm += ' ' * [math]::Max(0, 14 - (Get-CellWidth $nm))   # cells, not characters
     $lines += "  $t  $(if ((Get-PlainSessionText $rec.why) -eq 'cleared') { 'clr' } else { '   ' })  $nm  $(Get-PlainSessionText $rec.title)"
-    $lines += "                              claude --resume $(Get-PlainSessionText $rec.sessionId)     $(Get-PlainSessionText $rec.cwd)"
+    $lines += "                              $(Get-PlainSessionText (Get-ResumeCommand @{ _SessionId = $rec.sessionId }))     $(Get-PlainSessionText $rec.cwd)"
   }
   return $lines   # one line each, unrolled: Show-Closed pages them
 }
@@ -3037,12 +3042,12 @@ function Get-ChatSummary($session) {
         $in = [double]$mt.inputTokens; $ca = [double]$mt.cachedTokens; $ou = [double]$mt.outputTokens
         if ($in + $ca + $ou -le 0) { continue }
         $turnUsage = $true
-        $pr = Get-Price ((([string]$mt.model -split '/')[-1]) -replace '^claude-', '') ([long]($in + $ca))
+        $pr = Get-Price (Get-CopilotPricingModel $mt.model) ([long]($in + $ca))
         if ($pr) { $turnPriced = $true; $tokCost += ($in * $pr.In + $ca * $pr.Read + $ou * $pr.Out) / 1e6 } else { $turnUnpriced = $true }
       }
     } elseif ($r.promptTokens -or $r.completionTokens) {
       $turnUsage = $true
-      $rm = (([string]$r.modelId -split '/')[-1]) -replace '^claude-', ''
+      $rm = Get-CopilotPricingModel $r.modelId
       $pr = if ($rm) { Get-Price $rm ([long]$r.promptTokens) }
       if ($pr) { $turnPriced = $true; $out.TurnsLastCall++; $tokCost += ([double]$r.promptTokens * $pr.In + [double]$r.completionTokens * $pr.Out) / 1e6 } else { $turnUnpriced = $true }
     }
@@ -3644,7 +3649,7 @@ function Update-CopilotCliScan([IO.FileInfo]$f) {
           if ($own) { $limit = [long]$u.maxPromptTokens }
           $sourceModel = [string]$u.model
         } catch { break }
-        $model = Get-CopilotCliModel $sourceModel
+        $model = Get-CopilotPricingModel $sourceModel
         $billed = [bool]($u.isByok -eq $false)
         $p = if (-not $billed) { Get-Price $model $in }
         if ($p) { try { $ttl = [long]$u.cachePolicyTtlSeconds } catch { break } }
@@ -4370,6 +4375,23 @@ function Update-GoneRow($r) {
   $r.ACTIVITY = $script:History[$r._SessionId]
   $r._Dirty   = $true   # Render-Table re-formats it
 }
+# The feeds that build their own rows. State fields name the script variables updated by each poll.
+function Get-Feeds {
+  if ($null -eq $script:Feeds) {
+    $script:Feeds = [Collections.Generic.List[object]]::new([object[]]@(
+      @{ Agent = 'cline'; Poll = 'Update-ClineRoster'; Pending = 'ClinePending'; At = 'ClineAt'
+         Budget = 'ClineBuildMs'; PendingFiles = 'Cline file(s)'; Rows = 'ClineRows'
+         Row = 'New-ClineRow'; Peek = 'Build-ClinePeek'; Resume = $null }
+      @{ Agent = 'copilot'; Poll = 'Update-CopilotRoster'; Pending = 'CopilotPending'; At = 'CopilotAt'
+         Budget = 'CopilotBuildMs'; PendingFiles = 'Copilot chat file(s)'; Rows = 'CopilotRows'
+         Row = 'New-CopilotRow'; Peek = 'Build-CopilotPeek'; Resume = $null }
+      @{ Agent = 'copilot-cli'; Poll = 'Update-CopilotCliRoster'; Pending = 'CopilotCliPending'; At = 'CopilotCliAt'
+         Budget = 'CopilotCliBuildMs'; PendingFiles = 'Copilot CLI session log(s)'; Rows = 'CopilotCliRows'
+         Row = 'New-CopilotCliRow'; Peek = 'Build-CopilotCliPeek'; Resume = { param($r) "copilot --resume $($r._SessionId)" } }
+    ))
+  }
+  return ,$script:Feeds
+}
 function Build-Rows {
   if ($script:GoneRows.Count -gt $script:Departed.Count) {
     foreach ($id in @($script:GoneRows.Keys)) { if (-not $script:Departed.ContainsKey($id)) { $script:GoneRows.Remove($id) } }
@@ -4605,46 +4627,47 @@ function Build-Rows {
   # frame took ~750 ms. New ones are built within the same per-frame budget, the rest on later frames; a
   # reused row's clock cells are refreshed when it is on screen (Update-GoneRow).
   $seenAgent = @{}
-  $newRow = { param($ce, $agent) switch ($agent) { 'cline' { New-ClineRow $ce $sample } 'copilot-cli' { New-CopilotCliRow $ce $sample } default { New-CopilotRow $ce $sample } } }
   $cliKey = { param($ce, $g) "$($ce.LastWrite.Ticks)|$($ce.GoneAt.Ticks)|$($ce.Cwd)|$($ce.YSig)|$($g.Branch)|$($g.Worktree)|$($g.Main)" }
-  foreach ($ce in @($script:ClineRows) + @($script:CopilotRows) + @($script:CopilotCliRows)) {
-    if (-not $ce) { continue }
-    $agent = if ($ce.ContainsKey('M')) { 'cline' } elseif ($ce.Agent -eq 'copilot-cli') { 'copilot-cli' } else { 'copilot' }
-    $isCline = $agent -eq 'cline'
-    if ($ce.GoneAt -and -not $script:ShowGone) { continue }
-    if (-not $ce.GoneAt) { & $newRow $ce $agent; continue }
-    $id = if ($isCline) { [string]$ce.M.session_id } elseif ($agent -eq 'copilot-cli') { [string]$ce.Id } elseif ($ce.Act.SessionId) { [string]$ce.Act.SessionId } else { $ce.File.BaseName }
-    $seenAgent[$id] = $true
-    # the row is reused while its files and what was read from them are unchanged. The files alone are not
-    # enough: a read left for later, or one that failed, shows the last read under the files' new times,
-    # and the read that follows must still rebuild the row. A new read is a new summary
-    # object; one with the same content (Get-ActSignature) keeps the row.
-    # A Copilot CLI row also keys on what git said of its folder when the row was built: its BRANCH falls back to
-    # workspace.yaml's while HEAD can't be read, and must take git's once it can, with the log and YAML unchanged.
-    # Git is asked again only while that answer was '-' in a repository (HEAD held,
-    # empty, missing or not valid HEAD content), at most once a roster poll per folder (Get-GitInfo's cache); a row with a branch, or
-    # outside any repository, is not looked up again: 136 cold lookups of folders with no repository above them
-    # took 1.1-1.3 s on Windows (both runtimes), too much for every roster poll.
-    $hit = $script:AgentRows[$id]
-    $key = if ($isCline) { "$($ce.LastWrite.Ticks)|$($ce.GoneAt.Ticks)|$($ce.Status)" } elseif ($agent -eq 'copilot-cli') {
-      $g = if ($hit -and $hit.Row._Git -and -not ($hit.Row._Git.Branch -eq '-' -and $hit.Row._Git.Head)) { $hit.Row._Git } else { Get-GitInfo (Normalize-Path ([string]$ce.Cwd)) }
-      & $cliKey $ce $g
-    } else { "$($ce.Written.Ticks)|$($ce.GoneAt.Ticks)|$($ce.Running)|$($ce.File.FullName)|$($ce.Cwd)" }   # the file and folder: a chat VS Code moved keeps its content and write time
-    $same = $false
-    if ($hit -and $hit.Key -ceq $key) {
-      if ([object]::ReferenceEquals($hit.Act, $ce.Act)) { $same = $true }
-      elseif ((Get-ActSignature $ce.Act) -ceq $hit.Sig) { $hit.Act = $ce.Act; $same = $true }
+  foreach ($feed in (Get-Feeds)) {
+    $agent = $feed.Agent
+    foreach ($ce in (Get-Variable -Scope Script -ValueOnly -Name $feed.Rows -ErrorAction Ignore)) {
+      if (-not $ce) { continue }
+      $isCline = $agent -eq 'cline'
+      if ($ce.GoneAt -and -not $script:ShowGone) { continue }
+      if (-not $ce.GoneAt) { & $feed.Row $ce $sample; continue }
+      $id = if ($isCline) { [string]$ce.M.session_id } elseif ($agent -eq 'copilot-cli') { [string]$ce.Id } elseif ($ce.Act.SessionId) { [string]$ce.Act.SessionId } else { $ce.File.BaseName }
+      $seenAgent[$id] = $true
+      # the row is reused while its files and what was read from them are unchanged. The files alone are not
+      # enough: a read left for later, or one that failed, shows the last read under the files' new times,
+      # and the read that follows must still rebuild the row. A new read is a new summary
+      # object; one with the same content (Get-ActSignature) keeps the row.
+      # A Copilot CLI row also keys on what git said of its folder when the row was built: its BRANCH falls back to
+      # workspace.yaml's while HEAD can't be read, and must take git's once it can, with the log and YAML unchanged.
+      # Git is asked again only while that answer was '-' in a repository (HEAD held,
+      # empty, missing or not valid HEAD content), at most once a roster poll per folder (Get-GitInfo's cache); a row with a branch, or
+      # outside any repository, is not looked up again: 136 cold lookups of folders with no repository above them
+      # took 1.1-1.3 s on Windows (both runtimes), too much for every roster poll.
+      $hit = $script:AgentRows[$id]
+      $key = if ($isCline) { "$($ce.LastWrite.Ticks)|$($ce.GoneAt.Ticks)|$($ce.Status)" } elseif ($agent -eq 'copilot-cli') {
+        $g = if ($hit -and $hit.Row._Git -and -not ($hit.Row._Git.Branch -eq '-' -and $hit.Row._Git.Head)) { $hit.Row._Git } else { Get-GitInfo (Normalize-Path ([string]$ce.Cwd)) }
+        & $cliKey $ce $g
+      } else { "$($ce.Written.Ticks)|$($ce.GoneAt.Ticks)|$($ce.Running)|$($ce.File.FullName)|$($ce.Cwd)" }   # the file and folder: a chat VS Code moved keeps its content and write time
+      $same = $false
+      if ($hit -and $hit.Key -ceq $key) {
+        if ([object]::ReferenceEquals($hit.Act, $ce.Act)) { $same = $true }
+        elseif ((Get-ActSignature $ce.Act) -ceq $hit.Sig) { $hit.Act = $ce.Act; $same = $true }
+      }
+      if ($same) {
+        if ($script:RefreshIds.Contains($id)) { Update-GoneRow $hit.Row; [void]$script:FreshIds.Add($id) }
+        $hit.Row; continue
+      }
+      # no time to build it this frame: the old row, if there is one, until a later frame does
+      if ($budget.ElapsedMilliseconds -ge $script:GoneBuildMs) { if ($hit) { $hit.Row }; continue }   # (not counted in GonePending: the strip's gone x/y is Claude's history)
+      $row = & $feed.Row $ce $sample
+      if ($agent -eq 'copilot-cli') { $key = & $cliKey $ce $row._Git }   # keyed on the git answer the row shows
+      $script:AgentRows[$id] = @{ Key = $key; Row = $row; Act = $ce.Act; Sig = (Get-ActSignature $ce.Act) }
+      $row
     }
-    if ($same) {
-      if ($script:RefreshIds.Contains($id)) { Update-GoneRow $hit.Row; [void]$script:FreshIds.Add($id) }
-      $hit.Row; continue
-    }
-    # no time to build it this frame: the old row, if there is one, until a later frame does
-    if ($budget.ElapsedMilliseconds -ge $script:GoneBuildMs) { if ($hit) { $hit.Row }; continue }   # (not counted in GonePending: the strip's gone x/y is Claude's history)
-    $row = & $newRow $ce $agent
-    if ($agent -eq 'copilot-cli') { $key = & $cliKey $ce $row._Git }   # keyed on the git answer the row shows
-    $script:AgentRows[$id] = @{ Key = $key; Row = $row; Act = $ce.Act; Sig = (Get-ActSignature $ce.Act) }
-    $row
   }
   if ($script:AgentRows.Count -gt 2 * $seenAgent.Count + 50) { foreach ($k in @($script:AgentRows.Keys)) { if (-not $seenAgent.ContainsKey($k)) { $script:AgentRows.Remove($k) } } }
 }
@@ -5245,9 +5268,9 @@ function Get-QuestionLines([object[]]$qs, [int]$width) {
   return ,$out
 }
 function Build-Peek([object]$r) {
-  if ($r._Agent -eq 'cline') { return ,(Build-ClinePeek $r) }
-  if ($r._Agent -eq 'copilot') { return ,(Build-CopilotPeek $r) }
-  if ($r._Agent -eq 'copilot-cli') { return ,(Build-CopilotCliPeek $r) }
+  foreach ($feed in (Get-Feeds)) {
+    if ($feed.Agent -eq $r._Agent) { return ,(& $feed.Peek $r) }
+  }
   $pw = (Get-WindowWidth) - 2
   $name = (Get-PlainSessionText $r.NAME).Trim(); $cwd = Get-PlainSessionText $r.CWD; $launchCwd = Get-PlainSessionText $r._LaunchCwd
   $spawner = if ($r._Parent -and $r._Spawner) { (Split-Path (Get-PlainSessionText $r._Spawner) -Leaf) -replace '^agent-|\.jsonl$', '' }
@@ -5300,9 +5323,9 @@ function Build-Peek([object]$r) {
     $(if ($r._LaunchedNames) { Peek-Block 'LAUNCHED' $r._LaunchedNames $pw } else { $null }),
     "  TRANSCRIPT   $(Get-PlainSessionText $r._Transcript)",
     '',
-    $(if ($r._Parent) { "  (subagents run inside the parent session; resume the parent:  claude --resume $(Get-PlainSessionText $r._Parent))" }
+    $(if ($r._Parent) { "  (subagents run inside the parent session; resume the parent:  $(Get-PlainSessionText (Get-ResumeCommand $r)))" }
       elseif ($r._Gone -and -not ($r._Transcript -and $r._Transcript -ne '-')) { $null }
-      else { "  resume in a terminal:   claude --resume $(Get-PlainSessionText $r._SessionId)" })
+      else { "  resume in a terminal:   $(Get-PlainSessionText (Get-ResumeCommand $r))" })
   )
   $flat = @(); foreach ($l in $lines) { if ($null -eq $l) { continue }; if ($l -is [array]) { $flat += $l } else { $flat += $l } }
   return ,$flat
@@ -6188,9 +6211,11 @@ function Invoke-Frame($view) {
   # feed: harvest a finished poll, and (re)start one if it's time
   $fresh = Read-Roster
   Read-ProcPoll
-  if ($script:ClinePending -or ((Get-Date) - $script:ClineAt).TotalSeconds -ge $RosterInterval -or @($view.Actions) -contains 'poll') { Update-ClineRoster }
-  if ($script:CopilotPending -or ((Get-Date) - $script:CopilotAt).TotalSeconds -ge $RosterInterval -or @($view.Actions) -contains 'poll') { Update-CopilotRoster }
-  if ($script:CopilotCliPending -or ((Get-Date) - $script:CopilotCliAt).TotalSeconds -ge $RosterInterval -or @($view.Actions) -contains 'poll') { Update-CopilotCliRoster }
+  foreach ($feed in (Get-Feeds)) {
+    if ((Get-Variable -Scope Script -ValueOnly -Name $feed.Pending -ErrorAction Ignore) -or
+        ((Get-Date) - (Get-Variable -Scope Script -ValueOnly -Name $feed.At -ErrorAction Ignore)).TotalSeconds -ge $RosterInterval -or
+        @($view.Actions) -contains 'poll') { & $feed.Poll }
+  }
   if (-not $script:Poll -and $script:PollAt -and
       ((Get-Date) - $script:PollAt).TotalSeconds -ge $RosterInterval) { Start-RosterPoll }
 
@@ -6413,11 +6438,11 @@ function Complete-PendingCopies($packet, $view) {
 # The command that resumes a row's session in a terminal (what y copies), or '' when its agent has none: Cline
 # and Copilot chats. A subagent resumes with its parent session.
 function Get-ResumeCommand($r) {
-  switch ([string]$r._Agent) {
-    ''            { return "claude --resume $(if ($r._Parent) { $r._Parent } else { $r._SessionId })" }
-    'copilot-cli' { return "copilot --resume $($r._SessionId)" }
-    default       { return '' }
+  if (-not [string]$r._Agent) { return "claude --resume $(if ($r._Parent) { $r._Parent } else { $r._SessionId })" }
+  foreach ($feed in (Get-Feeds)) {
+    if ($feed.Agent -eq $r._Agent -and $feed.Resume) { return & $feed.Resume $r }
   }
+  return ''
 }
 function Copy-From([string]$what, $c) {
   switch ($what) {
@@ -6656,9 +6681,7 @@ if ($Snapshot) {
   $script:FixedSize = @{ W = $(if ($MaxWidth -gt 0) { $MaxWidth + 1 } elseif ($cw -gt 0) { $cw } else { 201 }); H = 100000 }
   $script:ReadOnly = $true                 # writes nothing: no scan cache, no closed-log entries
   $script:GoneBuildMs = [int]::MaxValue    # every row in the one frame
-  $script:ClineBuildMs = [int]::MaxValue   # every Cline session's files, too
-  $script:CopilotBuildMs = [int]::MaxValue # and every Copilot chat's
-  $script:CopilotCliBuildMs = [int]::MaxValue   # and every Copilot CLI session's log
+  foreach ($feed in (Get-Feeds)) { Set-Variable -Scope Script -Name $feed.Budget -Value ([int]::MaxValue) }
 }
 if ($script:Mode -ne 'Worker') { try { [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false) } catch {} }
 try {
@@ -6682,9 +6705,10 @@ try {
       [Console]::Out.WriteLine((Limit-Cells $t $sw).TrimEnd())
     }
     if ($procNote) { [Console]::Out.WriteLine($procNote) }
-    if ($script:ClinePending) { [Console]::Out.WriteLine("note: $($script:ClinePending) Cline file(s) not read yet: their rows show what was read before") }
-    if ($script:CopilotPending) { [Console]::Out.WriteLine("note: $($script:CopilotPending) Copilot chat file(s) not read yet: their rows show what was read before") }
-    if ($script:CopilotCliPending) { [Console]::Out.WriteLine("note: $($script:CopilotCliPending) Copilot CLI session log(s) not read yet: their rows show what was read before") }
+    foreach ($feed in (Get-Feeds)) {
+      $pending = Get-Variable -Scope Script -ValueOnly -Name $feed.Pending
+      if ($pending) { [Console]::Out.WriteLine("note: $pending $($feed.PendingFiles) not read yet: their rows show what was read before") }
+    }
   }
   else {
     [Console]::CursorVisible = $false

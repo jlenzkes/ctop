@@ -61,6 +61,23 @@ Describe 'Format-Contact' {
     $t | Should -Match "(?m)^Parent session: +$parent$"
     $t | Should -Match 'through its parent session'
   }
+  It 'uses the shared resume text for gone <Label> contacts' -Tag 'Step5Witness' -ForEach @(
+    @{ Label = 'Claude Code'; Agent = '' }
+    @{ Label = 'Copilot CLI'; Agent = 'copilot-cli' }
+  ) {
+    Mock Get-ResumeCommand { "resume$([char]27)[31m marker" }
+    $text = Format-Contact (Row @{ _Agent = $Agent; _Gone = (Get-Date) }) 'box'
+    $text | Should -Match '(?m)^Resume: +resume marker$'
+    $text | Should -Not -Match '(claude|copilot) --resume'
+  }
+  It 'keeps resume text out of <Label> contacts' -Tag 'Step5Witness' -ForEach @(
+    @{ Label = 'live Copilot CLI'; Agent = 'copilot-cli'; Gone = $null }
+    @{ Label = 'Cline'; Agent = 'cline'; Gone = [datetime]::Today }
+    @{ Label = 'Copilot chat'; Agent = 'copilot'; Gone = [datetime]::Today }
+  ) {
+    Mock Get-ResumeCommand { 'resume marker' }
+    Format-Contact (Row @{ _Agent = $Agent; _Gone = $Gone }) 'box' | Should -Not -Match 'resume marker|(claude|copilot) --resume'
+  }
   It 'removes control characters and escape sequences from session text' {
     $e = [char]27
     $t = Format-Contact (Row @{ NAME = "evil$e]52;c;cHduZWQ=$([char]7)"; CWD = "/tmp/a$e[2Jb" }) 'box1'

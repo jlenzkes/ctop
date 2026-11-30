@@ -39,6 +39,18 @@ Describe 'Import-PricingFile' {
   }
 }
 
+Describe 'Get-CopilotPricingModel' {
+  It 'returns <PriceId> from <SourceId>' -Tag 'Step5Witness' -ForEach @(
+    @{ SourceId = 'copilot/claude-opus-5-5'; PriceId = 'claude-opus-5-5' }
+    @{ SourceId = 'anthropic/Anthropic/claude-haiku-4-5-20251001'; PriceId = 'claude-haiku-4-5-20251001' }
+    @{ SourceId = 'customendpoint/example (local proxy)/gemini-4-argon'; PriceId = 'gemini-4-argon' }
+    @{ SourceId = 'claude-opus-5-5'; PriceId = 'claude-opus-5-5' }
+    @{ SourceId = '  copilot/claude-opus-5-5  '; PriceId = 'claude-opus-5-5' }
+  ) {
+    Get-CopilotPricingModel $SourceId | Should -BeExactly $PriceId
+  }
+}
+
 Describe 'Get-Price with a pricing file' {
   It 'prices from the file''s table, first match wins' {
     $script:Pricing = (Import-PricingFile (Join-Path $TestDrive 'p.json' | ForEach-Object { [IO.File]::WriteAllText($_, '[{"Match":"sonnet-5-5","In":7,"W5":1,"W1h":1,"Read":1,"Out":1},{"Match":"sonnet-","In":9,"W5":1,"W1h":1,"Read":1,"Out":1}]'); $_ })).Table

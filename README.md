@@ -283,6 +283,10 @@ writes; every one is required. `MaxPrompt`, optional, limits a row to requests o
 prompt tokens (for tiered prices). The file replaces the built-in table: replies from a model it doesn't
 match add nothing to COST (a session with only those shows `-`). Restart ctop after editing the file; it then recomputes the totals saved at the old rates.
 
+The table sees the transcript's model id for Claude Code (`claude-opus-5-5`). Copilot chats and
+Copilot CLI sessions drop the vendor prefix and keep `claude-` (`copilot/claude-opus-5-5` → `claude-opus-5-5`).
+Cline uses its own recorded cost without the table.
+
 ### What it reads for each agent
 
 - **Claude Code** (CLI or VS Code extension). With `claude` on `PATH`, ctop runs `claude agents --json`;

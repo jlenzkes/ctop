@@ -144,13 +144,6 @@ Flaky tests are listed in `CLAUDE.md`.
 - **Why kept:** both rest on the reader's two assumptions: the CLI only appends to `events.jsonl`, and only a process holding the session's lock writes to it (inference: every writer seen holds one). Whether the CLI ever breaks either is unverified. Statting every old unlocked log each call is the cost the roster avoids.
 - **Possible fix:** for the first, a hash of the bytes up to the offset, as the Copilot chat reader keeps, at the cost of reading the whole log on each change; for the second, stat old unlocked logs every few calls instead of never.
 
-### D19. Copilot chats and Copilot CLI sessions are priced by the model id without `claude-`
-
-- **Where:** the Copilot chat reader, where it calls `Get-Price` with `(($model -split '/')[-1]) -replace '^claude-', ''`; and `Update-CopilotCliScan`, which prices a `session.usage_record` by `Get-CopilotCliModel`, the same cut.
-- **What happens:** `-PricingFile`'s `Match` is documented as a regex on the model id. Claude Code rows, CACHE included, are priced by the transcript's id (`claude-opus-5-5`); Copilot chat and Copilot CLI rows by the id cut down (`opus-5-5`). A rule anchored on `^claude-` prices the first, leaves Copilot chats at $0 with no word (read, not run), and leaves Copilot CLI calls unpriced, which its peek does say (run on PowerShell 7.6.10, 2026-11-23: cost 0, 1 call on a model with no price).
-- **Why kept:** decided 29 Nov 2026 (the owner): rules see the id with the vendor prefix dropped and `claude-` kept; the change is step 5 of `docs/refactor-plan.md`.
-- **Possible fix:** match the rule against the id without the vendor prefix but with `claude-` (the owner's choice); say in `-PricingFile`'s help which id Copilot rows use.
-
 ### D20. With `-InProcess`, every pointer move builds a frame at once
 
 - **Where:** `Read-Keys` sets `$any` for every input record, a pointer move included, so `Invoke-InProcessLoop` leaves its tick and builds the next frame straight away.
@@ -316,6 +309,21 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
   user sees.
 - **Possible fix:** give `Clean` the early return itself, so the one rule decides; add a width test for
   `fix  the   bug` (11); add a timing test for a screenful of changed rows against `main`'s ratio.
+
+### D37. A feed's tag and state names are also spelled outside the feed list
+
+- **Where:** `Get-Feeds` (2026.11.30.1). Each row builder writes its own `_Agent` literal (`New-ClineRow`,
+  `New-CopilotRow`, `New-CopilotCliRow`); `Get-RowCeiling` decides "is this a feed row?" by listing the three VIA
+  tags; the list names each feed's state (`Pending`, `At`, `Rows`, `Budget`) by variable name, read with
+  `Get-Variable -ErrorAction Ignore`.
+- **What happens:** nothing a user sees today: the names and tags are correct (read in Claude's round-1 review of
+  refactor step 5, 30 Nov 2026). A later edit that drifts one would fail silently: a wrong `Pending` name stops
+  pending-driven polls and the snapshot's "not read yet" note with no test failing; a builder's tag that differs
+  from its entry gives its rows Claude's peek and no resume command; a new feed gets Claude's compact ceiling.
+- **Why kept:** none of these is among the consumers refactor step 5 names, and no user is worse off than before
+  it; the review weighed them NOTEs.
+- **Possible fix:** let `Build-Rows` stamp `_Agent` from the feed, make `Get-RowCeiling` test `[bool]$r._Agent`,
+  and add a test that every name in every feed entry is assigned at ctop's top level.
 
 ## Not yet checked (not bugs)
 

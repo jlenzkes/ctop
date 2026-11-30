@@ -2,6 +2,15 @@
 
 Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build number. Newest first.
 
+## 2026.11.30.1 — refactor step 5, one list of feeds, and one model id for pricing
+
+- `-PricingFile` now sees a Copilot chat's or Copilot CLI session's model id in the same form as Claude Code's.
+  ctop drops the vendor prefix and keeps `claude-` (`copilot/claude-opus-5-5` → `claude-opus-5-5`), so a rule
+  anchored on `^claude-` can price all three. A rule anchored on the short form (`^opus-5-5`) no longer
+  matches a Copilot row whose id carries `claude-`. The built-in price table is unchanged. MODEL still shows
+  the short name. The Copilot CLI peek's no-price note names the id rules see.
+- Cline, Copilot chats and Copilot CLI now use one feed list and keep their existing behavior.
+
 ## 2026.11.29.5 — refactor step 4, one rule for session text
 
 - Session text with terminal escape codes now reads the same in the table, hover box, peek, closed-sessions

@@ -505,6 +505,33 @@ Describe 'session text cannot paint the terminal' {
     @(Get-ClosedLines @($rec, $rec)) | ForEach-Object { $_ -is [string] -or $_ -is [hashtable] | Should -BeTrue -Because 'one line each, for paging' }
     @(Get-ClosedLines @($rec, $rec)).Count | Should -Be 6
   }
+  It 'uses the shared resume text in the <View> peek' -Tag 'Step5Witness' -ForEach @(
+    @{ View = 'Claude Code'; Agent = ''; Parent = ''; Expected = 'resume in a terminal: +resume marker$' }
+    @{ View = 'subagent'; Agent = ''; Parent = 'parent'; Expected = 'resume the parent: +resume marker\)$' }
+    @{ View = 'headless Copilot CLI'; Agent = 'copilot-cli'; Parent = ''; Expected = 'resume: +resume marker$' }
+  ) {
+    Mock Get-ResumeCommand { "resume$([char]27)[31m marker" }
+    $row = [pscustomobject]@{ NAME = 'session'; _Agent = $Agent; _SessionId = 's'; _Parent = $Parent
+                            _Transcript = '/w/s.jsonl'; _Act = @{ Headless = $true } }
+    $text = Text (Build-Peek $row)
+    $text | Should -Match "(?m)$Expected"
+    $text | Should -Not -Match '(claude|copilot) --resume'
+  }
+  It 'keeps resume text out of a <Agent> peek' -Tag 'Step5Witness' -ForEach @(
+    @{ Agent = 'cline' }
+    @{ Agent = 'copilot' }
+  ) {
+    Mock Get-ResumeCommand { 'resume marker' }
+    $row = [pscustomobject]@{ NAME = 'session'; _Agent = $Agent; _SessionId = 's'; _Act = @{} }
+    Text (Build-Peek $row) | Should -Not -Match 'resume marker|(claude|copilot) --resume'
+  }
+  It 'uses the shared resume text in the closed-sessions list' -Tag 'Step5Witness' {
+    Mock Get-ResumeCommand { "resume$([char]27)[31m marker" }
+    $rec = [pscustomobject]@{ closedAt = (Get-Date).ToString('o'); why = 'closed'; name = 'n'; title = 't'; sessionId = 's'; cwd = '/w' }
+    $text = Text (Get-ClosedLines @($rec))
+    $text | Should -Match '(?m)^ +resume marker +/w$'
+    $text | Should -Not -Match '(claude|copilot) --resume'
+  }
   Context 'one rule for session text' -Tag 'SessionTextWitness' {
     BeforeAll {
       $hostile = 'a{0}[31mred{0}[0m{0}]52;c;AAAA/QUJD{1}{2}31mc{3}0;t{4}d{5}e{6}{0}tail' -f

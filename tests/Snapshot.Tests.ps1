@@ -264,6 +264,31 @@ Describe 'a snapshot (-Snapshot)' {
     @($x.Text -split "`r?`n" | Where-Object { $_ -match '^cpcli-[0-9a-f]{8} ' }).Count | Should -Be 60
     $x.Text | Should -Not -Match 'not read yet'
   }
+  It 'reads every Copilot chat before it prints, however many there are' -Tag 'Step5Witness' {
+    $fx = New-Fixture (Join-Path $TestDrive 'snap-chat-many') @() -NoLive
+    $fx.NoClaude = $true
+    $fx.VSCode = Join-Path $fx.Cfg 'vscode-appdata'
+    $dir = Join-Path $fx.VSCode 'Code/User/globalStorage/emptyWindowChatSessions'
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    $ms = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    $reqs = @(for ($k = 0; $k -lt 40; $k++) {
+      @{ requestId = "r$k"; timestamp = $ms; message = @{ text = 'explain it' }; modelId = 'copilot/claude-opus-5-5'
+         modelState = @{ value = 1; completedAt = $ms }; promptTokens = 1000; completionTokens = 300
+         response = @(@{ value = ('x' * 2000) }) }
+    })
+    for ($n = 0; $n -lt 80; $n++) {
+      $id = '{0:x8}-0000-4000-8000-000000000000' -f $n
+      $session = @{ version = 3; sessionId = $id; creationDate = $ms; requests = $reqs }
+      $log = @{ kind = 0; v = $session } | ConvertTo-Json -Depth 10 -Compress
+      [IO.File]::WriteAllLines((Join-Path $dir "$id.jsonl"), [string[]]@($log))
+    }
+    $x = Invoke-Snapshot $fx @('-MaxWidth', '400', '-Keep', 'inf')
+    $x.Code | Should -Be 0 -Because $x.Err
+    $rows = @($x.Text -split "`r?`n" | Where-Object { $_ -match '^copilot-[0-9a-f]{8} ' })
+    $rows.Count | Should -Be 80
+    @($rows | Where-Object { $_ -match '\$0\.40\b' }).Count | Should -Be 80 -Because '40 turns at $0.01 per chat'
+    $x.Text | Should -Not -Match 'not read yet'
+  }
   It 'lists a Copilot chat from VS Code''s chat files, with no claude command' {
     $fx = New-Fixture (Join-Path $TestDrive 'snap-copilot') @() -NoLive
     $fx.NoClaude = $true

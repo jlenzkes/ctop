@@ -92,3 +92,64 @@ Describe 'Build-Rows: a gone row''s cache' {
     $kid.RECACHE | Should -Be '$1.00'
   }
 }
+
+Describe 'the feed list' {
+  It 'polls, builds rows and peeks, and supplies a resume command from one added entry' -Tag 'Step5Witness' {
+    $feeds = Get-Feeds -ErrorAction Stop
+    @($feeds | ForEach-Object { $_.Agent }) | Should -Be @('cline', 'copilot', 'copilot-cli')
+    Mock Start-RosterPoll { }; Mock Read-Roster { }; Mock Read-ProcPoll { }; Mock Write-SwallowedErrors { }; Mock Build-Footer { '' }
+    Mock Update-ClineRoster { }; Mock Update-CopilotRoster { }; Mock Update-CopilotCliRoster { }
+    $now = Get-Date; $RosterInterval = 30
+    $script:RosterAt = $script:Poll = $script:PollAt = $script:PollFail = $null
+    $script:ClinePending = $script:CopilotPending = $script:CopilotCliPending = 0
+    $script:ClineAt = $script:CopilotAt = $script:CopilotCliAt = $now
+    $script:ClineRows = $script:CopilotRows = $script:CopilotCliRows = @()
+    $script:Roster = @(); $script:Departed = @{}; $script:GoneRows = @{}; $script:AgentRows = @{}
+    $script:HistoryAt = $script:GoneCheckedAt = $now; $script:ReadOnly = $true
+    $script:FreshIds = [Collections.Generic.HashSet[string]]::new(); $script:RefreshIds = [Collections.Generic.HashSet[string]]::new()
+    Mock Sort-Rows { $rows }; Mock Render-Table { 'header', 'divider' }
+    $script:FixedSize = @{ W = 100; H = 30 }
+    $script:TestFeedRows = @(); $script:TestFeedAt = $now; $script:TestFeedPending = 0; $script:TestFeedCalls = @()
+    $entry = @{
+      Agent = 'fourth'; Rows = 'TestFeedRows'; At = 'TestFeedAt'; Pending = 'TestFeedPending'
+      Budget = 'TestFeedBuildMs'; PendingFiles = 'fourth feed file(s)'
+      Poll = {
+        $script:TestFeedCalls += $script:TestFeedPending
+        $script:TestFeedAt = Get-Date
+        $script:TestFeedPending = 0
+        $script:TestFeedRows = @(@{ Id = 'a'; M = 'not a Cline manifest' }, @{ Id = 'b' })
+      }
+      Row = { param($entry, $sample) [pscustomobject]@{ _Agent = 'fourth'; _SessionId = $entry.Id; NAME = "built $($entry.Id)"; STATE = 'idle' } }
+      Peek = { param($r) return ,@('fourth feed peek', "id $($r._SessionId)") }
+      Resume = { param($r) "fourth reconnect $($r._SessionId)" }
+    }
+    $feeds.Add($entry)
+    try {
+      $view = New-View
+      $null = Invoke-Frame $view
+      $script:TestFeedCalls.Count | Should -Be 0
+
+      $script:TestFeedPending = 2
+      $null = Invoke-Frame $view
+      $script:TestFeedCalls | Should -Be @(2)
+      $script:TestFeedPending | Should -Be 0
+
+      $script:TestFeedAt = $now.AddSeconds(-31)
+      $null = Invoke-Frame $view
+      $script:TestFeedCalls | Should -Be @(2, 0)
+
+      $view.Actions = @('poll')
+      $null = Invoke-Frame $view
+      $script:TestFeedCalls | Should -Be @(2, 0, 0)
+
+      $rows = @(Build-Rows)
+      $rows.NAME | Should -Be @('built a', 'built b')
+      $rows._Agent | Should -Be @('fourth', 'fourth')
+      (Build-Peek $rows[0]) | Should -Be @('fourth feed peek', 'id a')
+      Get-ResumeCommand $rows[0] | Should -Be 'fourth reconnect a'
+    } finally {
+      [void]$feeds.Remove($entry)
+      $script:FixedSize = $null
+    }
+  }
+}
