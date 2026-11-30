@@ -79,6 +79,18 @@ Describe 'Update-CopilotCliScan: what a session log says' {
     $a.State | Should -Be 'idle'; $a.Last | Should -Be 'VERDICT: APPROVE'
     $a.Model | Should -Be 'opus-5-5'; $a.Effort | Should -Be 'medium'; $a.Cwd | Should -Be 'C:\work'
   }
+  It 'gives the thinking level only for the model it was recorded with' {
+    # session.start records medium for opus-5-5; a model change that records none leaves no level
+    [IO.File]::WriteAllText($p, ((Start-Ev), (Ev 'session.model_change' @{ newModel = 'claude-sonnet-5-5' }) -join "`n") + "`n")
+    $a = Scan $p
+    $a.Model | Should -Be 'sonnet-5-5'; $a.Effort | Should -Be ''
+    # a model call records its own level, with its model
+    [IO.File]::AppendAllText($p, (Usage 'claude-sonnet-5-5' 100 10 0 0 @{ reasoningEffort = 'high' }) + "`n")
+    (Scan $p).Effort | Should -Be 'high'
+    # a level that is not text, or none (null), shows no level
+    [IO.File]::AppendAllText($p, (Usage 'claude-sonnet-5-5' 100 10 0 0 @{ reasoningEffort = 7 }) + "`n")
+    (Scan $p).Effort | Should -Be ''
+  }
   It 'cuts LAST ACTION to 120 characters, between characters, and keeps the whole reply for peek and hover' {
     # a smiley straddles the cut: the cell stops before it, not inside it
     $long = ('a' * 119) + [char]::ConvertFromUtf32(0x1F600) + ' ' + ((1..800 | ForEach-Object { "word$_" }) -join ' ')

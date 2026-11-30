@@ -326,6 +326,21 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 - **Possible fix:** let `Build-Rows` stamp `_Agent` from the feed, make `Get-RowCeiling` test `[bool]$r._Agent`,
   and add a test that every name in every feed entry is assigned at ctop's top level.
 
+### D38. In a terminal, F1 followed at once by three keys reads as a legacy mouse report
+
+- **Where:** `Find-MouseReport` (2026.11.30.2). .NET hands a legacy (X10) mouse report, `ESC [ M` and three
+  characters, over as the key F1 and the three (measured on PowerShell 7.6.9 under tmux, 2026-11-30), the same key
+  a real F1 gives, so the two cannot be told apart once .NET has read them.
+- **What happens:** on Linux or macOS with the mouse on, an F1 press followed by three more keys that reach ctop in
+  the same read (typed while a frame is being built) is taken as a mouse event: the three keys are lost, or act as
+  a click at the cell they spell. F1 is not a ctop key. Sol's preliminary read of PR #12 (30 Nov 2026) weighed it
+  HOLDS (a key `main` delivers is lost); the author argued it once as a NOTE: it needs F1, which does nothing in
+  ctop, plus three keys in one read.
+- **Why kept:** the alternative is to read no legacy reports at all, which lets a legacy-only terminal type `q`
+  (quit) with the pointer at column 81.
+- **Possible fix:** ask the terminal whether it knows mode 1006 (DECRQM, `CSI ? 1006 $ p`) and read the legacy
+  form only when it does not; or read standard input below .NET's key parser.
+
 ## Not yet checked (not bugs)
 
 - **Cline's `cost`:** that it is in dollars is inference. Whether it equals the manifest's `metadata.totalCost` is unverified. A run that prints both would settle it.

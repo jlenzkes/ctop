@@ -116,6 +116,40 @@ Describe 'Read-TermInput' {
     ConvertTo-SgrText ('#!!'.ToCharArray()) | Should -Be '[<0;1;1m'
     ConvertTo-SgrText ('`!!'.ToCharArray()) | Should -Be '[<64;1;1M'
   }
+  It 'keeps keys that only look like the start of a report (Escape [ < M) as keys' {
+    $out = Read-From @(Keys "$([char]27)[<M")
+    @($out | ForEach-Object { [int]$_.KeyChar }) | Should -Be @(27, [int][char]'[', [int][char]'<', [int][char]'M')
+  }
+  It 'keeps an Escape typed just before a report, and the report' {
+    $out = Read-From @(Keys "$([char]27)$([char]27)[<35;10;5M")
+    $out.Count | Should -Be 2
+    $out[0].Key | Should -Be ([ConsoleKey]::Escape)
+    $out[1].X | Should -Be 9
+  }
+  It 'reads the rest of a report whose Escape came on its own ([<b;x;y M) as the report' {
+    $out = Read-From @(Keys '[<35;10;5M')
+    $out.Count | Should -Be 1
+    $out[0].Flags | Should -Be 1
+  }
+  It 'keeps a [ typed on its own as a key' {
+    $out = Read-From @(Keys '[')
+    $out.Count | Should -Be 1
+    $out[0].KeyChar | Should -Be '['
+  }
+  It 'waits for a report cut after its Escape, and reads it whole when the rest comes' {
+    $script:InQ = [System.Collections.Generic.Queue[object]]::new(); $script:LastPress = $null
+    $q = [System.Collections.Generic.Queue[object]]::new()
+    foreach ($k in @(Keys "$([char]27)")) { $q.Enqueue(@{ At = 0; K = $k }) }
+    foreach ($k in @(Keys '[<35;10;5M')) { $q.Enqueue(@{ At = 20; K = $k }) }
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    Read-TermInput { $q.Count -gt 0 -and $sw.ElapsedMilliseconds -ge $q.Peek().At } { $q.Dequeue().K }
+    $script:InQ.Count | Should -Be 1
+    $script:InQ.Peek().X | Should -Be 9
+  }
+  It 'drops a legacy report it cannot read (past column 95) whole, so its line byte types no q' {
+    $out = Read-From @(Keys "$([char]27)[M $([char]0xFFFD)q")
+    $out.Count | Should -Be 0
+  }
   It 'gives up on a report cut short after 50 ms, and passes its keys through' {
     $sw = [Diagnostics.Stopwatch]::StartNew()
     $out = Read-From @(Keys "$([char]27)[<35;1")
@@ -136,5 +170,22 @@ Describe 'Enable-Mouse and Disable-Mouse in a terminal' {
     $script:TermMouse = $false; $script:ConModeOld = $null
     { Disable-Mouse } | Should -Not -Throw
     $script:TermMouse | Should -BeFalse
+  }
+}
+
+Describe 'Read-PageKey in a terminal' {
+  It 'takes one key, skips the mouse move before it, and leaves the key after it for the table' {
+    $script:TermMouse = $true
+    try {
+      $script:InQ = [System.Collections.Generic.Queue[object]]::new(); $script:LastPress = $null
+      # nothing waits when the page is drawn; 30 ms later a move, q and q arrive together
+      $q = [System.Collections.Generic.Queue[object]]::new()
+      foreach ($k in @(Keys "$([char]27)[<35;10;5Mqq")) { $q.Enqueue($k) }
+      $sw = [Diagnostics.Stopwatch]::StartNew()
+      $k = Read-PageKey { $q.Count -gt 0 -and $sw.ElapsedMilliseconds -ge 30 } { $q.Dequeue() }
+      $k.KeyChar | Should -Be 'q'
+      $script:InQ.Count | Should -Be 1
+      $script:InQ.Peek().KeyChar | Should -Be 'q'
+    } finally { $script:TermMouse = $false }
   }
 }

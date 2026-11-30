@@ -8,12 +8,16 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
   it again or double-click to peek, scroll with the wheel, click footer items, and rest the pointer on a
   cell for its hover box. ctop asks the terminal for xterm's SGR mouse reports (modes 1000, 1003 and
   1006) and turns them off on exit; hold Shift (Option in macOS Terminal and iTerm2) to select text.
-  `-NoMouse` leaves the mouse to the terminal there too. Moving the mouse no longer turns the page of
-  help or the closed-sessions list. Tested under tmux on Ubuntu 24.04; macOS is untested.
-- Peek's MODEL line and the MODEL hover box show the thinking level the session ran at (`THINKING high`),
-  where the agent records it: Claude Code (each reply's `effort`), Copilot chats (the model picker's
-  reasoning effort on each request) and Copilot CLI. Copilot CLI's peek showed it already, as
-  `(high effort)`. Cline records none.
+  `-NoMouse` leaves the mouse to the terminal there too. Moving the mouse does not turn the page of
+  help or the closed-sessions list. A terminal without the SGR form sends legacy reports, which ctop
+  reads up to column and line 95 and drops beyond, so they never type keys. Tested under tmux on
+  Ubuntu 24.04; macOS is untested.
+- Peek shows the thinking level the session ran at on a `THINKING` line under the MODEL line, and the
+  MODEL hover box adds it (`opus-5-5 · thinking high`), where the agent records it: Claude Code (the
+  `effort` of the reply whose model is shown), Copilot chats (the model picker's reasoning effort on the
+  last request) and Copilot CLI (the level recorded with the model shown; a model change that records
+  none shows none). Copilot CLI's peek showed a level already, as `(high effort)`, and could keep the
+  previous model's after a model change. Cline records none.
 - The built-in price table was checked against Anthropic's pricing page and is unchanged.
 
 ## 2026.11.30.1 — refactor step 5, one list of feeds, and one model id for pricing

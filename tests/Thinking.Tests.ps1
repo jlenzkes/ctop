@@ -32,6 +32,13 @@ Describe 'Get-LastAction: the thinking level of a Claude Code session' {
     $a.Model | Should -Be 'opus-5-5'
     $a.Effort | Should -Be 'high'
   }
+  It 'is the newest real reply''s even when more than the 256 KB tail lies between it and a synthetic entry' {
+    $big = '{"type":"user","timestamp":"2026-11-30T12:00:30.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t","content":"' + ('x' * 300000) + '"}]}}'
+    $syn = '{"type":"assistant","timestamp":"2026-11-30T12:01:00.000Z","message":{"id":"syn","model":"<synthetic>","content":[{"type":"text","text":"API Error: overloaded"}],"usage":{"input_tokens":0,"output_tokens":0}}}'
+    $a = Act @((Prompt), (Reply 'claude-opus-5-5' 'xhigh'), $big, $syn)
+    $a.Model | Should -Be 'opus-5-5'
+    $a.Effort | Should -Be 'xhigh'
+  }
   It 'ignores an effort that is not a string' {
     $line = (Reply 'claude-opus-5-5' 'x') -replace '"effort":"x"', '"effort":{"level":"high"}'
     (Act @((Prompt), $line)).Effort | Should -Be ''
@@ -51,15 +58,15 @@ Describe 'Get-ChatSummary: the thinking level of a Copilot chat' {
   }
 }
 
-Describe 'Format-PeekThinking and the MODEL hover box' {
-  It 'adds THINKING to peek''s MODEL line, and nothing when there is no level' {
-    Format-PeekThinking @{ Effort = 'xhigh' } | Should -Be '      THINKING xhigh'
-    Format-PeekThinking @{ Effort = '' } | Should -Be ''
-    Format-PeekThinking $null | Should -Be ''
+Describe 'the thinking level in peek and the MODEL hover box' {
+  It 'is a THINKING line of its own in peek, and no line when there is no level' {
+    Get-PeekThinkingLine @{ Effort = 'xhigh' } | Should -Be '  THINKING     xhigh'
+    Get-PeekThinkingLine @{ Effort = '' } | Should -BeNullOrEmpty
+    Get-PeekThinkingLine $null | Should -BeNullOrEmpty
   }
   It 'cleans a level of terminal codes and cuts a long one short' {
-    Format-PeekThinking @{ Effort = "hi$([char]27)[31mgh" } | Should -Be '      THINKING high'
-    (Format-PeekThinking @{ Effort = ('x' * 40) }).Length | Should -Be ('      THINKING '.Length + 24)
+    Get-ThinkingLevel @{ Effort = "hi$([char]27)[31mgh" } | Should -Be 'high'
+    (Get-ThinkingLevel @{ Effort = ('x' * 40) }).Length | Should -Be 24
   }
   It 'shows the level in the MODEL box' {
     $r = [pscustomobject]@{ NAME = 'a'; MODEL = 'opus-5-5'; _Act = @{ Effort = 'high' } }

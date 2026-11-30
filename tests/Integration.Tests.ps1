@@ -678,7 +678,7 @@ Describe 'the mouse in a terminal' -Tag Integration -Skip:$script:noTmux {
       $c = Find-Cell $s 'live-one' 'live-one'
       Send-Mouse $s 0 2 $c.Y; Send-Mouse $s 0 2 $c.Y 'm'        # the only row is selected: a click peeks
       Wait-Screen $s 'ctop — live-one' 5 | Should -Not -BeNullOrEmpty
-      Get-Screen $s | Should -Match 'MODEL sonnet-5-5      THINKING xhigh'
+      Get-Screen $s | Should -Match '(?m)^  THINKING +xhigh'
       Start-Sleep -Milliseconds 600                                # past a double-click
       Send-Mouse $s 0 2 5; Send-Mouse $s 0 2 5 'm'
       Wait-Screen $s '(?m)^live-one ' 5 | Should -Not -BeNullOrEmpty
