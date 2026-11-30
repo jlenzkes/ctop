@@ -279,6 +279,15 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 - **Possible fix:** one candidate order across products without counting a later product's discovery against
   an earlier product's reads, nor granting extra time when there is one product.
 
+### D33. Help's MOUSE paragraph sits inside its COLUMNS section
+
+- **Where:** `Show-Help`: the MOUSE paragraph comes between the COLUMNS heading (with its source letters) and
+  the column lines (`NAME`, `COST Σ`, ...).
+- **What happens:** the help screen reads COLUMNS and its key to the source letters, then the mouse paragraph,
+  then the columns the key describes. Read, not a user report; the same since the first commit (`0b8a0fd`).
+- **Why kept:** found while briefing refactor step 2 (29 Nov 2026), which promises help's text unchanged.
+- **Possible fix:** move the MOUSE paragraph and its blank line to before the COLUMNS heading.
+
 ## Not yet checked (not bugs)
 
 - **Cline's `cost`:** that it is in dollars is inference. Whether it equals the manifest's `metadata.totalCost` is unverified. A run that prints both would settle it.
