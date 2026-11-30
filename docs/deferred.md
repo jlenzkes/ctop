@@ -159,13 +159,39 @@ Flaky tests are listed in `CLAUDE.md`.
 - **Why kept:** no real transcript has been seen with another shape, and reading more of V8's grammar means matching its local-time rules, DST folds, normalisation and runtime differences exactly.
 - **Possible fix:** when a real transcript shows another shape, add exactly that shape, with its V8 value as the test.
 
-### D23. A fast mode call on a standard model id is priced at standard rates
+### D23. Price fast mode on a standard id, US-only inference and the Batch API (owner: do it)
 
-- **Where:** `Update-Scan` (a transcript's calls), `Update-CopilotCliScan` (`session.usage_record`), and the price table, which matches on the model id alone.
-- **What happens:** fast mode is asked for with `speed: "fast"` on the standard id (`claude-opus-5-5`, `claude-fable-5-2`) everywhere but Microsoft Foundry, which has its own `-fast` ids; the price table has fast rows only for those ids. A fast call on a standard id costs twice the standard rate (Fast Mode page, read 2026-11-23), and ctop counts it at the standard rate: half. Claude Code's transcripts do carry the speed: the API's `usage.speed` is in each call's `message.usage` (counted over one machine's `~/.claude/projects`, 2026-11-23: 492,604 `"speed":"standard"` and 37,266 `"speed":null`, no `"fast"`). Whether Copilot CLI's `usage_record` carries a speed is not checked. Older retired ids (`claude-opus-4-6-fast`, `claude-opus-4-7-fast`) still match their standard rows; the first now runs at standard speed and the second returns an error, and what either cost when it ran is not checked.
-- **Why kept:** reading `usage.speed` means a new field in CtopJson and in the regex reader, and a scan version; no `fast` call has been seen in real logs.
-- **The same holds for US-only inference** (`inference_geo: "us"`, 1.1x every token price on Claude 4.6 and later, pricing page read 2026-11-30): Claude Code's transcripts carry `usage.inference_geo`, and ctop prices every call at the global rate. Counted over one machine's 300 newest transcripts, 2026-11-30: 92,416 `"inference_geo":"global"`, none `"us"`; 92,418 `"speed":"standard"`, none `"fast"`. The same fix (a usage field read by both readers, then a multiplier) would cover it. **Batch API pricing** (half price, `usage.service_tier: "batch"`) has nothing to price: no supported agent sends batch requests. Counted over all 4,709 transcripts on one machine, 2026-11-30: 624,320 `"service_tier":"standard"`, 52,285 `null`, none `"batch"`; 162 Copilot CLI sessions' events carry no tier field at all. Inference from the API's design: a batch's results come back asynchronously (within 24 hours), which an interactive agent loop cannot wait on. If one ever appears, the same usage-field fix prices it.
-- **Possible fix:** read `message.usage.speed`; when it is `fast`, price the call by the model's fast row (a `-fast` match on `<id>-fast`), and raise ScanVer and PriceVer.
+- **Decision:** the owner, 30 Nov 2026: "Yes, I want to do all of these because they're basic use cases even
+  though I personally have not used fast mode. I have definitely used batch mode though before. You don't need to
+  look for it." So this is queued work, not a limitation to keep: price all three, though none has been seen in
+  this machine's logs.
+- **What happens now:** ctop prices every call by its model id alone, so three billing modes the API records per
+  call come out wrong:
+  - **fast mode** on a standard id (`speed: "fast"` on `claude-opus-5-5`, `claude-fable-5-2`; everywhere but
+    Microsoft Foundry, whose `-fast` ids the table already prices): billed at the model's fast rates ($8/$40 for
+    Opus 5.5, $16/$80 for Fable 5.2 and Mythos 5.2, $10/$50 for Opus 5 and 4.8), with the cache multipliers on
+    top; ctop counts it at standard rates. The API records it as `usage.speed`.
+  - **US-only inference** (`inference_geo: "us"`): 1.1x every token price on Claude 4.6 and later, fast mode
+    included; recorded as `usage.inference_geo`.
+  - **the Batch API**: half price; recorded as `usage.service_tier: "batch"`.
+  Pricing page and fast mode page read 2026-11-30 (`platform.claude.com/docs/en/about-claude/pricing.md`,
+  `.../build-with-claude/fast-mode.md`): re-read them for the rates and for how the batch discount stacks with
+  cache prices before building.
+- **What the logs hold:** Claude Code's transcripts carry all three fields in each call's `message.usage`
+  (counted 2026-11-30 over one machine's transcripts: `speed` standard or null, `inference_geo` global,
+  `service_tier` standard or null; none fast, us or batch). Copilot CLI's `session.usage_record` carries none of
+  them (162 sessions' events searched), so its calls stay at standard rates. Copilot chats and Cline record no such
+  field (Cline reports its own cost).
+- **Touches:** CtopJson's `UsageKeys` and the regex reader's `$usage` / `StrFields` (`Get-JsonRx`,
+  `Read-EntryRx`) for the three strings; `Update-Scan`'s cost line; `Get-Price` or a row lookup for a fast rate
+  by id (the table's `-fast` rows match `<id>-fast`); `$script:ScanVer` and `$script:PriceVer`; the price
+  comment and `PriceFrom`; `-PricingFile`'s format if a fast or batch rate must be settable there; CHANGELOG and a
+  build bump. The prompt-cache cell's RECACHE dollars (`Get-CacheColdDollars`) price by model too: decide whether
+  it follows the last call's speed and geography.
+- **Done looks like:** a call's dollars equal the pricing page's for each of: fast on a standard id, US-only,
+  batch, US-only and fast together, and a cache write and read under each; a test per case, red on `main`; a line
+  with none of the fields prices as today; both readers agree (D15); cached scans rescan once.
+- **Not in it:** Priority Tier (contract pricing, not on the list price page); Copilot CLI (no field to read).
 
 ### D24. A helper DLL published while a damaged one is moved aside can be left under a temporary name
 
