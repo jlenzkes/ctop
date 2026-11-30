@@ -4944,7 +4944,10 @@ function Auto-Width([string]$name, [int]$floor, [object[]]$rows) {
     $widths = $r._Widths; $l = $null
     if ($null -ne $widths) { $l = $widths[$name] }
     if ($null -eq $l) {
-      $l = (Clean $r.$name).Length
+      # Only controls or adjacent whitespace may change in Clean.
+      $text = [string]$r.$name
+      if ([regex]::IsMatch($text, '\p{Cc}|\s\s')) { $text = Clean $text }
+      $l = $text.Length
       if ($null -ne $widths) { $widths[$name] = $l }
     }
     if ($showBadge -and $r._LiveKids -gt 0) { $l += (" +$($r._LiveKids)").Length }   # rollup badge
@@ -4971,7 +4974,12 @@ function Layout-Columns([object[]]$candidates, [object[]]$rows, [int]$avail, [st
     $seen = $c.Min
     foreach ($r in $rows) {
       $l = $r._Widths[$c.Name]
-      if ($null -eq $l) { $l = Get-CellWidth (Clean $r.($c.Name)); $r._Widths[$c.Name] = $l }
+      if ($null -eq $l) {
+        $text = [string]$r.($c.Name)
+        if ([regex]::IsMatch($text, '\p{Cc}|\s\s')) { $text = Clean $text }
+        $l = Get-CellWidth $text
+        $r._Widths[$c.Name] = $l
+      }
       if ($l -gt $seen) { $seen = $l }
     }
     $hw = $script:HighWater[$c.Name]
