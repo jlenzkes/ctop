@@ -5928,6 +5928,7 @@ $script:TermMouseOff = "$([char]27)[?1006l$([char]27)[?1003l$([char]27)[?1000l"
 function Enable-TermMouse {
   try {
     if ([Console]::IsInputRedirected -or [Console]::IsOutputRedirected -or "$env:TERM" -in 'dumb', '') { return }
+    Open-Tty
     [Console]::Out.Write($script:TermMouseOn); [Console]::Out.Flush()
     $script:TermMouse = $true
   } catch { $script:TermMouse = $false }
@@ -5936,6 +5937,190 @@ function Disable-TermMouse {
   if (-not $script:TermMouse) { return }
   try { [Console]::Out.Write($script:TermMouseOff); [Console]::Out.Flush() } catch {}
   $script:TermMouse = $false
+  Close-Tty
+}
+
+# ---- PROTOTYPE: the terminal's own bytes (Linux and macOS) --------------------------------------
+# ctop reads /dev/tty itself, below .NET's key parser, with the terminal in non-canonical mode and echo off
+# (stty -icanon -echo min 0 time 0: a read returns what is there, or nothing, at once). It parses keys and mouse
+# reports from the bytes, so F1 (ESC O P) and a legacy report (ESC [ M) differ, a legacy report's bytes are
+# exact, a report split across reads is joined, and bracketed paste (mode 2004) marks a paste. An Escape on its
+# own is taken as Escape once 50 ms pass with nothing after it. The terminal's settings are restored on exit.
+$script:Tty = $null
+$script:TtyBuf = [System.Collections.Generic.List[byte]]::new()
+$script:TtyWait = $null      # since when the buffer has ended in an unfinished sequence
+$script:TtyPaste = $false    # inside a bracketed paste
+function Open-Tty {
+  if ($script:Tty -or $env:CTOP_NO_TTY) { return }
+  try {
+    $saved = (& /bin/sh -c 'stty -g < /dev/tty' 2>$null | Out-String).Trim()
+    if ($LASTEXITCODE -or -not $saved) { return }
+    & /bin/sh -c 'stty -icanon -echo min 0 time 0 < /dev/tty' 2>$null
+    if ($LASTEXITCODE) { return }
+    $fs = [IO.FileStream]::new('/dev/tty', [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite, 1, $false)
+    $script:Tty = @{ Stream = $fs; Saved = $saved; Buf = [byte[]]::new(4096) }
+    [Console]::Out.Write("$([char]27)[?2004h"); [Console]::Out.Flush()
+    Register-TtySignals $saved
+  } catch { $script:Tty = $null }
+}
+# PROTOTYPE: signals. Ctrl+Z (SIGTSTP) hands the terminal back as it was (settings, no mouse reports, no
+# bracketed paste) before the process stops; fg (SIGCONT) takes it again; SIGTERM and SIGHUP restore it before the
+# process ends. .NET's PosixSignalRegistration calls these on its own thread, so they are C#, not PowerShell.
+$script:TtySigSrc = @'
+using System; using System.Diagnostics; using System.Runtime.InteropServices;
+namespace CtopTty {
+  public static class Signals {
+    static string saved, on, off; static PosixSignalRegistration a, b, c, d;
+    static void Stty(string args) {
+      try { var p = Process.Start(new ProcessStartInfo("/bin/sh", new[] { "-c", "stty " + args + " < /dev/tty" }) { UseShellExecute = false }); p.WaitForExit(2000); } catch { }
+    }
+    static void Out(string s) { try { Console.Out.Write(s); Console.Out.Flush(); } catch { } }
+    [DllImport("libc", SetLastError = true)] static extern int kill(int pid, int sig);
+    public static void Release() { Out(off); Stty("'" + saved + "'"); }
+    public static void Take() { Stty("-icanon -echo min 0 time 0"); Out(on); }
+    public static void Register(string savedSettings, string onSeq, string offSeq) {
+      saved = savedSettings; on = onSeq; off = offSeq;
+      // (a handler for SIGTSTP keeps .NET from stopping the process: it is stopped here, after the release)
+      a = PosixSignalRegistration.Create(PosixSignal.SIGTSTP, ctx => { Release(); ctx.Cancel = true; kill(Environment.ProcessId, RuntimeInformation.IsOSPlatform(OSPlatform.OSX) ? 17 : 19); });
+      // after .NET's own handling of SIGCONT, which puts back the settings it keeps for the console
+      b = PosixSignalRegistration.Create(PosixSignal.SIGCONT, ctx => { System.Threading.Tasks.Task.Delay(150).ContinueWith(t => Take()); });
+      c = PosixSignalRegistration.Create(PosixSignal.SIGTERM, ctx => { Release(); });
+      d = PosixSignalRegistration.Create(PosixSignal.SIGHUP, ctx => { Release(); });
+    }
+    public static void Unregister() { foreach (var r in new[] { a, b, c, d }) { if (r != null) r.Dispose(); } a = b = c = d = null; }
+  }
+}
+'@
+function Register-TtySignals([string]$saved) {
+  try {
+    if (-not ('CtopTty.Signals' -as [type])) { Add-Type -TypeDefinition $script:TtySigSrc -ErrorAction Stop }
+    $esc = [char]27
+    [CtopTty.Signals]::Register($saved, ($script:TermMouseOn + "$esc[?2004h"), ("$esc[?2004l" + $script:TermMouseOff))
+  } catch { Write-Trace "tty signals: $($_.Exception.Message)" }
+}
+function Close-Tty {
+  if (-not $script:Tty) { return }
+  try { if ('CtopTty.Signals' -as [type]) { [CtopTty.Signals]::Unregister() } } catch {}
+  try { [Console]::Out.Write("$([char]27)[?2004l"); [Console]::Out.Flush() } catch {}
+  try { $script:Tty.Stream.Dispose() } catch {}
+  try { & /bin/sh -c "stty '$($script:Tty.Saved)' < /dev/tty" 2>$null } catch {}
+  $script:Tty = $null
+}
+function New-Key([char]$ch, [ConsoleKey]$key, [bool]$shift = $false, [bool]$alt = $false, [bool]$ctrl = $false) { [ConsoleKeyInfo]::new($ch, $key, $shift, $alt, $ctrl) }
+# A printable character as the key .NET would give for it.
+function ConvertTo-CharKey([char]$c, [bool]$alt = $false) {
+  $k = [Enum]::ToObject([ConsoleKey], 0); $shift = $false
+  if ($c -ge 'a' -and $c -le 'z') { $k = [ConsoleKey]([int][char]::ToUpperInvariant($c)) }
+  elseif ($c -ge 'A' -and $c -le 'Z') { $k = [ConsoleKey]([int]$c); $shift = $true }
+  elseif ($c -ge '0' -and $c -le '9') { $k = [ConsoleKey]([int]$c) }
+  elseif ($c -eq ' ') { $k = [ConsoleKey]::Spacebar }
+  New-Key $c $k $shift $alt $false
+}
+# The keys and mouse events in $buf from $i: @{ Len; Items } for a whole sequence, @{ Partial = $true } when the
+# buffer ends inside one, or the item for one plain byte. Items: ConsoleKeyInfo or a mouse event.
+function Read-TtySequence([System.Collections.Generic.List[byte]]$buf, [int]$i, [int]$top) {
+  $n = $buf.Count; $b = [int]$buf[$i]
+  if ($b -eq 0x1b) {
+    if ($i + 1 -ge $n) { return @{ Partial = $true } }
+    $c = [int]$buf[$i + 1]
+    if ($c -eq 0x5b) {   # CSI
+      if ($i + 2 -ge $n) { return @{ Partial = $true } }
+      if ([int]$buf[$i + 2] -eq 0x4d) {   # legacy mouse: ESC [ M b x y, raw bytes
+        if ($i + 5 -ge $n) { return @{ Partial = $true } }
+        $bb = [int]$buf[$i + 3] - 32; $x = [int]$buf[$i + 4] - 32; $y = [int]$buf[$i + 5] - 32
+        $end = 'M'; if (($bb -band 3) -eq 3 -and -not ($bb -band 96)) { $bb = $bb -band -4; $end = 'm' }
+        $ev = if ($bb -ge 0 -and $x -ge 1 -and $y -ge 1) { ConvertFrom-SgrMouse "[<$bb;$x;$y$end" ([datetime]::UtcNow) $top }
+        return @{ Len = 6; Items = @($ev | Where-Object { $_ }) }
+      }
+      # parameters 0x30-0x3f, intermediates 0x20-0x2f, then a final 0x40-0x7e
+      $j = $i + 2
+      while ($j -lt $n -and [int]$buf[$j] -ge 0x20 -and [int]$buf[$j] -le 0x3f) { $j++ }
+      if ($j -ge $n) { if ($j - $i -gt 40) { return @{ Len = $j - $i; Items = @() } }; return @{ Partial = $true } }
+      $fin = [char]$buf[$j]; $len = $j - $i + 1
+      $params = [Text.Encoding]::ASCII.GetString($buf.GetRange($i + 2, $j - $i - 2).ToArray())
+      if ($params.StartsWith('<')) {   # SGR mouse
+        $ev = if ($fin -ceq 'M' -or $fin -ceq 'm') { ConvertFrom-SgrMouse ('[' + $params + $fin) ([datetime]::UtcNow) $top }
+        return @{ Len = $len; Items = @($ev | Where-Object { $_ }) }
+      }
+      $p = @($params -split ';'); $mod = 0; if ($p.Count -ge 2) { $m = 0; if ([int]::TryParse($p[1], [ref]$m)) { $mod = $m - 1 } }
+      $sh = [bool]($mod -band 1); $al = [bool]($mod -band 2); $ct = [bool]($mod -band 4)
+      $key = switch -CaseSensitive ([string]$fin) {
+        'A' { 'UpArrow' } 'B' { 'DownArrow' } 'C' { 'RightArrow' } 'D' { 'LeftArrow' } 'H' { 'Home' } 'F' { 'End' } 'Z' { 'Tab' }
+        '~' { switch ($p[0]) { '1' { 'Home' } '7' { 'Home' } '4' { 'End' } '8' { 'End' } '5' { 'PageUp' } '6' { 'PageDown' }
+                               '2' { 'Insert' } '3' { 'Delete' } '200' { 'PasteStart' } '201' { 'PasteEnd' } default { $null } } }
+        default { $null }
+      }
+      if ($key -eq 'PasteStart') { $script:TtyPaste = $true; return @{ Len = $len; Items = @() } }
+      if ($key -eq 'PasteEnd') { $script:TtyPaste = $false; return @{ Len = $len; Items = @() } }
+      if (-not $key) { return @{ Len = $len; Items = @() } }   # a sequence ctop has no key for
+      if ($key -eq 'Tab') { return @{ Len = $len; Items = @(New-Key "`t" ([ConsoleKey]::Tab) $true $false $false) } }
+      return @{ Len = $len; Items = @(New-Key ([char]0) ([ConsoleKey]$key) $sh $al $ct) }
+    }
+    if ($c -eq 0x4f) {   # SS3: ESC O x
+      if ($i + 2 -ge $n) { return @{ Partial = $true } }
+      $key = switch -CaseSensitive ([string][char]$buf[$i + 2]) {
+        'A' { 'UpArrow' } 'B' { 'DownArrow' } 'C' { 'RightArrow' } 'D' { 'LeftArrow' } 'H' { 'Home' } 'F' { 'End' }
+        'P' { 'F1' } 'Q' { 'F2' } 'R' { 'F3' } 'S' { 'F4' } 'M' { 'Enter' } default { $null }
+      }
+      if (-not $key) { return @{ Len = 3; Items = @() } }
+      $ch = if ($key -eq 'Enter') { [char]13 } else { [char]0 }
+      return @{ Len = 3; Items = @(New-Key $ch ([ConsoleKey]$key)) }
+    }
+    if ($c -eq 0x1b) { return @{ Len = 1; Items = @(New-Key ([char]27) ([ConsoleKey]::Escape)) } }   # Escape, then another sequence
+    # Alt + a character
+    $u = Read-TtyChar $buf ($i + 1); if ($u.Partial) { return $u }
+    $k = if ($u.Char -lt ' ') { New-Key $u.Char ([Enum]::ToObject([ConsoleKey], 0)) $false $true $false } else { ConvertTo-CharKey $u.Char $true }
+    return @{ Len = 1 + $u.Len; Items = @($k) }
+  }
+  switch ($b) {
+    { $_ -eq 0x0d -or $_ -eq 0x0a } { return @{ Len = 1; Items = @(New-Key ([char]13) ([ConsoleKey]::Enter)) } }
+    0x09 { return @{ Len = 1; Items = @(New-Key "`t" ([ConsoleKey]::Tab)) } }
+    { $_ -eq 0x7f -or $_ -eq 0x08 } { return @{ Len = 1; Items = @(New-Key ([char]8) ([ConsoleKey]::Backspace)) } }
+    0x00 { return @{ Len = 1; Items = @() } }
+  }
+  if ($b -lt 0x20) { return @{ Len = 1; Items = @(New-Key ([char]$b) ([ConsoleKey](0x40 + $b)) $false $false $true) } }   # Ctrl+letter
+  $u = Read-TtyChar $buf $i; if ($u.Partial) { return $u }
+  return @{ Len = $u.Len; Items = @(ConvertTo-CharKey $u.Char) }
+}
+# One UTF-8 character from $buf at $i: @{ Char; Len }, or @{ Partial = $true }. A byte that starts none is U+FFFD.
+function Read-TtyChar([System.Collections.Generic.List[byte]]$buf, [int]$i) {
+  $b = [int]$buf[$i]
+  $len = if ($b -lt 0x80) { 1 } elseif (($b -band 0xE0) -eq 0xC0) { 2 } elseif (($b -band 0xF0) -eq 0xE0) { 3 } elseif (($b -band 0xF8) -eq 0xF0) { 4 } else { 0 }
+  if ($len -eq 0) { return @{ Char = [char]0xFFFD; Len = 1 } }
+  if ($i + $len -gt $buf.Count) { return @{ Partial = $true } }
+  $s = [Text.Encoding]::UTF8.GetString($buf.GetRange($i, $len).ToArray())
+  return @{ Char = $s[0]; Len = $len }
+}
+# What the terminal sent since the last call, into the input queue. A sequence cut at the end of what came waits
+# for its rest in the buffer (across calls); after 50 ms with nothing more, its first byte is taken alone (an
+# Escape key), and the rest parsed after it.
+function Read-TtyInput {
+  $t = $script:Tty; if (-not $t) { return }
+  $top = $(try { [Console]::WindowTop } catch { 0 })
+  try {
+    while ($true) { $n = $t.Stream.Read($t.Buf, 0, $t.Buf.Length); if ($n -le 0) { break }; for ($k = 0; $k -lt $n; $k++) { $script:TtyBuf.Add($t.Buf[$k]) } }
+  } catch { }
+  $buf = $script:TtyBuf; $i = 0
+  while ($i -lt $buf.Count) {
+    $r = Read-TtySequence $buf $i $top
+    if ($r.Partial) {
+      if ($null -eq $script:TtyWait) { $script:TtyWait = [Diagnostics.Stopwatch]::StartNew() }
+      # an Escape alone may be the key: 50 ms; once ESC [ has come it can only be a sequence (no key is typed as
+      # Escape then [ that fast), so its rest is waited for up to a second
+      $limit = if ($buf.Count - $i -ge 2 -and [int]$buf[$i] -eq 0x1b -and [int]$buf[$i + 1] -eq 0x5b) { 1000 } else { 50 }
+      if ($script:TtyWait.ElapsedMilliseconds -lt $limit) { break }
+      # nothing more came: the first byte on its own
+      $r = if ([int]$buf[$i] -eq 0x1b) { @{ Len = 1; Items = @(New-Key ([char]27) ([ConsoleKey]::Escape)) } } else { @{ Len = 1; Items = @() } }
+    }
+    $script:TtyWait = $null
+    foreach ($it in $r.Items) {
+      if ($script:TtyPaste -and $it -isnot [ConsoleKeyInfo]) { continue }
+      $script:InQ.Enqueue($it)
+    }
+    $i += $r.Len
+  }
+  if ($i -gt 0) { $buf.RemoveRange(0, $i) }
+  if ($i -ge $buf.Count -and $buf.Count -eq 0) { $script:TtyWait = $null }
 }
 # A pager (help, the closed-sessions list) takes no mouse: the terminal stops reporting it while one is shown,
 # so a pointer move or a report split by a slow link cannot turn its page, and starts again when it closes. The
@@ -6096,6 +6281,15 @@ function Read-PageKey([scriptblock]$avail = { [Console]::KeyAvailable }, [script
     while (& $avail) { $null = & $read }   # drain
     return (& $read)
   }
+  if ($script:Tty -and -not $PSBoundParameters.ContainsKey('avail')) {
+    # PROTOTYPE: an unfinished sequence stays in the byte buffer across the drain, so its rest joins it
+    $script:InQ.Clear(); Read-TtyInput; $script:InQ.Clear()
+    while ($true) {
+      while ($script:InQ.Count) { $i = $script:InQ.Dequeue(); if ($i -is [ConsoleKeyInfo]) { return $i } }
+      Start-Sleep -Milliseconds 15
+      Read-TtyInput
+    }
+  }
   $script:InQ.Clear(); Read-TermInput $avail $read -NoWait; $script:InQ.Clear()   # drain what came before the page was drawn, waiting for nothing
   while ($true) {
     while ($script:InQ.Count) { $i = $script:InQ.Dequeue(); if ($i -is [ConsoleKeyInfo]) { return $i } }
@@ -6127,7 +6321,7 @@ function Add-ConsoleInputEvents($events) {
 function Next-Input {
   if ($script:InQ.Count -eq 0) {
     if ($script:Mouse) { Add-ConsoleInputEvents ([CtopCon.Con]::Read()) }
-    elseif ($script:TermMouse) { Read-TermInput }
+    elseif ($script:TermMouse) { if ($script:Tty) { Read-TtyInput } else { Read-TermInput } }
     elseif ([Console]::KeyAvailable) { $script:InQ.Enqueue([Console]::ReadKey($true)) }
   }
   if ($script:InQ.Count) { return $script:InQ.Dequeue() }
