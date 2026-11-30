@@ -4,8 +4,10 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
 
 ## 2026.11.29.4 — refactor step 3, a bad value costs one record, not ctop
 
-- An unreadable value in a Cline, Copilot CLI, session registry, roster, or closed-sessions log record used to stop
-  ctop for every session. Now ctop leaves out the affected record and keeps showing the rest.
+- ctop keeps showing sessions when it encounters unreadable counts in a Cline reply, a bad PID in a Cline manifest
+  or the session registry, unreadable usage data in a Copilot CLI event, an unreadable closed-sessions log line,
+  or a bad start time when two roster entries share a PID. Cline replies with bad counts still contribute tool
+  calls and model information.
 
 ## 2026.11.29.3 — refactor step 2, column meanings as data
 

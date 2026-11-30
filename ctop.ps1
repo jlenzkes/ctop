@@ -2438,7 +2438,7 @@ function Read-ClosedHistory([string]$Path) {
   $h = @{}
   if (-not $Path -or -not (Test-Path -LiteralPath $Path)) { return $h }
   foreach ($l in [IO.File]::ReadAllLines($Path)) {   # ReadAllLines drops a UTF-8 BOM (Windows PowerShell writes one)
-    if (-not $l.Trim()) { continue }
+    if (-not $l.TrimStart().StartsWith('{')) { continue }
     try { $r = ConvertFrom-Json -InputObject $l -ErrorAction Stop } catch { continue }
     $id = [string]$r.sessionId
     if (-not $id) { continue }
@@ -2504,8 +2504,9 @@ function Read-ClosedLog([int]$max = 200) {
   if (-not (Test-Path -LiteralPath $script:ClosedLogPath)) { return @() }
   $recs = @()
   foreach ($l in (Get-Content -LiteralPath $script:ClosedLogPath -Tail $max -Encoding UTF8)) {
-    try { $parsed = ConvertFrom-Json -InputObject $l -ErrorAction Stop } catch { continue }
-    foreach ($r in $parsed) {
+    if (-not $l.TrimStart().StartsWith('{')) { continue }
+    try { $r = ConvertFrom-Json -InputObject $l -ErrorAction Stop } catch { continue }
+    if ([string]$r.sessionId) {
       $at = ConvertFrom-ClosedAt $r.closedAt
       if ($null -eq $at) { continue }
       $r.closedAt = $at

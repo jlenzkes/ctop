@@ -296,6 +296,19 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 - **Possible fix:** `@($column.Meaning)` in `Show-Help`, or a test that every `Meaning` is a `string[]`; find
   `$script:Columns` by its syntax tree in those two tests, as `tests/Display.Tests.ps1:399` does.
 
+### D35. A malformed value in the roster or a subagent's metadata still stops ctop
+
+- **Where:** the roster PID in `Update-JobMap` and the process, job and launch lookups in `Build-Rows`, a PID
+  that overflows in `Sort-Rows`, and subagent `spawnDepth` in `Get-Spawner` and `Build-Rows`.
+- **What happens:** on 29 Nov 2026, the builder reproduced conversion failures with synthetic roster PIDs in
+  `Update-JobMap` and the process lookup in `Build-Rows`, an overflowing PID in `Sort-Rows`, and bad
+  `spawnDepth` in both consumers. Claude's round-1 snapshots showed ctop stopping with malformed roster PIDs
+  and bad `spawnDepth`. Both ran on PowerShell 7 and Windows PowerShell 5.1. Claude Code writes these values
+  itself, and no real file is known to contain a malformed one.
+- **Why kept:** these conversions are outside refactor step 3, which closed the sites listed in D27.
+- **Possible fix:** convert each value once when its record enters ctop, in `Read-Roster` for the roster
+  and where ctop reads the subagent's metadata for `spawnDepth`.
+
 ## Not yet checked (not bugs)
 
 - **Cline's `cost`:** that it is in dollars is inference. Whether it equals the manifest's `metadata.totalCost` is unverified. A run that prints both would settle it.

@@ -271,12 +271,13 @@ Describe 'Read-ClosedHistory (seeding gone rows from the closed-sessions log)' {
     @($h.Keys) | Should -Be @('s4')
   }
   It 'agrees with the closed-sessions list about <Shape>' -ForEach @(
-    @{ Shape = 'an unreadable date'; DateJson = '"abc"'; Expected = @('new', 'old') }
-    @{ Shape = 'a date in a singleton array'; DateJson = '["2026-11-29 12:00:00"]'; Expected = @('new', 'middle', 'old') }
+    @{ Shape = 'an unreadable date'; LineJson = '{"sessionId":"middle","closedAt":"abc"}'; Expected = @('new', 'old') }
+    @{ Shape = 'a date in a singleton array'; LineJson = '{"sessionId":"middle","closedAt":["2026-11-29 12:00:00"]}'; Expected = @('new', 'middle', 'old') }
+    @{ Shape = 'a nested array line'; LineJson = '[[{"sessionId":"x","closedAt":"2026-11-29T12:00:00"}]]'; Expected = @('new', 'old') }
   ) {
     [IO.File]::WriteAllLines($log, [string[]]@(
       '{"sessionId":"old","closedAt":"2026-11-29T08:00:00"}'
-      ('{"sessionId":"middle","closedAt":' + $DateJson + '}')
+      $LineJson
       '{"sessionId":"new","closedAt":"2026-11-29T16:00:00"}'
     ))
     $script:ClosedLogPath = $log
