@@ -28,7 +28,7 @@ Describe 'Get-ColumnMeaning' {
     Get-ColumnMeaning 'LAST ACTION' | Should -Match '^newest tool call'
   }
   It 'ends COST''s words with where prices come from' {
-    $script:PriceFrom = 'the built-in table, read today'; $script:ColumnMeaning = $null
+    $script:PriceFrom = 'the built-in table, read today'
     Get-ColumnMeaning 'COST' | Should -Match 'Yellow >= \$100 Prices: the built-in table, read today$'
   }
   It 'is empty for a name that is no column' {
@@ -40,10 +40,42 @@ Describe 'Get-ColumnMeaning' {
     $text = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$script:Columns' }, $true).Right.Extent.Text
     $names = @((& ([scriptblock]::Create($text))) | ForEach-Object { $_.Name })
     $names.Count | Should -BeGreaterThan 20
-    $script:ColumnMeaning = $null
     @($names | Where-Object { -not (Get-ColumnMeaning $_) }) | Should -BeNullOrEmpty
     Get-ColumnMeaning 'MEM(MB)' | Should -Match 'memory'
     Get-ColumnMeaning 'CPU(s)' | Should -Match 'CPU'
+  }
+}
+
+Describe 'Column help and hover' {
+  BeforeEach {
+    $savedPriceFrom = $script:PriceFrom
+    Mock Write-Frame {
+      $script:HelpLines = $lines
+      throw 'help frame captured'
+    }
+    Mock Get-WindowHeight { 300 }
+  }
+  AfterEach { $script:PriceFrom = $savedPriceFrom }
+
+  It 'shows a changed column record in help and hover' {
+    $columns = @(Get-ColumnDescriptions)
+    $turn = $columns | Where-Object Name -eq 'TURN'
+    $turn.Meaning = @('new first line', 'new continuation')
+    Mock Get-ColumnDescriptions { $columns }
+
+    { Show-Help } | Should -Throw 'help frame captured'
+    $script:HelpLines | Should -Contain '  TURN        T  new first line'
+    $script:HelpLines | Should -Contain '                 new continuation'
+    Get-ColumnMeaning 'TURN' | Should -BeExactly 'new first line new continuation'
+  }
+  It 'uses the current price source in help and hover after the source changes' {
+    $script:PriceFrom = 'first price source'
+    Get-ColumnMeaning 'COST' | Should -Match 'Prices: first price source$'
+    $script:PriceFrom = 'second price source'
+
+    { Show-Help } | Should -Throw 'help frame captured'
+    $script:HelpLines | Should -Contain '                 Prices: second price source'
+    Get-ColumnMeaning 'COST' | Should -Match 'Prices: second price source$'
   }
 }
 
@@ -84,10 +116,10 @@ Describe 'Get-HoverParts' {
   # changes the line breaks at width 19), not only at output, where Write-Frame removes it
   Context 'with a control character in the pricing file''s name' {
     BeforeAll { $script:SavedPriceFrom = $script:PriceFrom }
-    AfterAll { $script:PriceFrom = $script:SavedPriceFrom; $script:ColumnMeaning = $null }
+    AfterAll { $script:PriceFrom = $script:SavedPriceFrom }
     It 'drops it from COST''s meaning, as from the value and the title, before the box wraps it' {
       $c = "$([char]0x9B)$([char]0x85)$([char]27)"
-      $script:PriceFrom = "-PricingFile C:\p\audit${c}-pricing.json"; $script:ColumnMeaning = $null
+      $script:PriceFrom = "-PricingFile C:\p\audit${c}-pricing.json"
       $p = Get-HoverParts (Row 'a') 'COST'
       $p.Meaning | Should -Not -Match '[\x00-\x1F\x7F-\x9F]'
       $p.Meaning | Should -Match 'audit -pricing\.json$'
@@ -96,9 +128,9 @@ Describe 'Get-HoverParts' {
       $script:ShownCols = @(@{ Name = 'COST'; Width = 10 }); $script:ShownSep = 2
       $script:BodyY0 = 4; $script:BodyMap = @(0, 0)
       $view = [pscustomobject]@{ Hover = [pscustomobject]@{ X = 3; Y = 4 }; PeekId = $null }
-      $script:PriceFrom = "-PricingFile C:\p\audit$([char]0x9B)-pricing.json"; $script:ColumnMeaning = $null
+      $script:PriceFrom = "-PricingFile C:\p\audit$([char]0x9B)-pricing.json"
       $late = @((Get-HoverBox $view @(Row 'a') $Width 30).Lines)
-      $script:PriceFrom = '-PricingFile C:\p\audit -pricing.json'; $script:ColumnMeaning = $null
+      $script:PriceFrom = '-PricingFile C:\p\audit -pricing.json'
       $early = @((Get-HoverBox $view @(Row 'a') $Width 30).Lines)
       ($late -join "`n") | Should -Not -Match '[\x80-\x9F]'
       ($late -join "`n") | Should -BeExactly ($early -join "`n")
