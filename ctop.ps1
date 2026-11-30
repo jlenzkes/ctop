@@ -100,7 +100,7 @@
   sees. Width: -MaxWidth, else the window's, else 200 columns.
 
 .NOTES
-  VERSION 2026.11.29.2 — calendar versioning: YYYY.MM.DD of the build, then that day's build
+  VERSION 2026.11.29.3 — calendar versioning: YYYY.MM.DD of the build, then that day's build
   number. Shown as "build …" at the end of the instrument strip (line 2), on the help screen and
   on any crash message; -Version prints it.
   Release notes: CHANGELOG.md, beside this script.
@@ -137,7 +137,7 @@ param(
   [switch]$Version,
   [Parameter(DontShow)][switch]$Worker
 )
-$script:CtopVersion = '2026.11.29.2'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
+$script:CtopVersion = '2026.11.29.3'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
 if ($Version) { "ctop $script:CtopVersion"; return }
 # CTOP_TRACE=<file>: each process appends when it reaches a startup phase (Unix ms, ms since its own start,
 # role, phase), to see where startup time goes. Off unless set; failures to write are ignored.
@@ -5301,6 +5301,59 @@ function Build-Footer {
 }
 
 # ---- help overlay -------------------------------------------------------------
+function Get-ColumnDescriptions {
+  @{ Source = 'J'; Name = 'NAME'; Meaning = @('session name (/rename or --name); for subagents see SUBAGENT NAMES above') }
+  @{ Source = 'T'; Name = 'COST Σ'; Meaning = @('second line of a session''s COST: the whole tree — the session, every subagent it',
+      'ran (also those no longer listed), and sessions it launched. Breakdown in peek') }
+  @{ Source = 'T'; Name = 'TITLE'; Meaning = @('the VS Code picker''s name: custom-title (rename) > ai-title (generated) > summary',
+      'record > summary of its FIRST SendMessage (peer sessions) > first human prompt.',
+      '(untitled) = the picker shows Untitled too. Subagents: their task description') }
+  @{ Source = 'T'; Name = 'STATE'; Meaning = @('what the session or agent is doing now: working, thinking, idle, awaiting, polling,',
+      'error, waiting, gone, cleared, stopped; from its transcript and the supervisor''s status',
+      '(J). Each is explained under STATE above') }
+  @{ Source = 'J'; Name = 'KIND'; Meaning = @('interactive (terminal / VS Code), background (agent view), subagent, subagent·bg') }
+  @{ Source = 'R'; Name = 'VIA'; Meaning = @('what the session runs in: cli, vscode (the Claude Code extension), sdk (the Claude',
+      'Agent SDK: VS Code''s own Claude agent, or another program built on it), remote,',
+      'cline (a Cline session), copilot (a GitHub Copilot chat in VS Code), copilot-cli',
+      '(a GitHub Copilot CLI session: the copilot command, or VS Code''s Copilot CLI agent)') }
+  @{ Source = 'T'; Name = 'CACHE'; Meaning = @('prompt cache: minutes left while warm (yellow near the end), cold once expired, - unknown;',
+      'the rule of the Claude Code extension for VS Code. In peek: the next turn warm and cold') }
+  @{ Source = 'T'; Name = 'RECACHE'; Meaning = @('what the next turn costs once the cache is cold: the whole context written back at the',
+      'cache-write price of its TTL (5m or 1h). After a compaction: the compacted conversation,',
+      'at the TTL used before it. Blank when unknown (no cache use, or a model with no price)') }
+  @{ Source = 'T'; Name = 'TURN'; Meaning = @('time since your last prompt — how long Claude has been on this turn (blank when idle).',
+      'Yellow >= 10 min, red >= 30 min') }
+  @{ Source = 'T'; Name = 'IDLE'; Meaning = @('(peek) time since the transcript was last written to') }
+  @{ Source = 'T'; Name = 'CTX'; Meaning = @('context size in K tokens (input + cache tokens on the newest assistant entry); under it,',
+      '/967K: where Claude Code compacts (its documented default, or the window you set)') }
+  @{ Source = 'T'; Name = 'CMP'; Meaning = @('compactions so far. Magenta = one in the last 10 min, yellow = older. Each replaces',
+      'the history with a summary; peek shows when / why / how big') }
+  @{ Source = 'T'; Name = 'LAST ACTION'; Meaning = @('newest tool call (name + main argument), the start of Claude''s last text (text:),',
+      'a subagent''s report (handback:), or a question for you (asks: while it waits for your',
+      'answer, asked: after). Peek lists each question with its choices; answer in that session') }
+  @{ Source = 'T'; Name = 'ACTIVITY'; Meaning = @('sparkline of STATE, one sample every 2 s (40 s window), newest on the right:',
+      '█ working   ▒ thinking   · idle   ░ (cyan) awaiting a background job   ▼ compaction',
+      '▁ (red) waiting on you: a permission',
+      'prompt or a question. No tokens are consumed while waiting') }
+  @{ Source = 'T'; Name = 'BRANCH'; Meaning = @('the gitBranch Claude Code stamps on entries (falls back to .git/HEAD).',
+      'wt: prefix = CWD is a linked git worktree. At most 14 wide: a longer name goes on',
+      'to the second line, and keeps its end when even that is too short') }
+  @{ Source = 'J'; Name = 'AGE'; Meaning = @('time since the session (or agent) started') }
+  @{ Source = 'T'; Name = 'CWD'; Meaning = @('where the session is NOW (newest cwd in its transcript). Cyan = it moved since launch') }
+  @{ Source = 'O'; Name = 'PID'; Meaning = @('the claude process''s id; a subagent runs inside its session''s process (no PID)') }
+  @{ Source = 'O'; Name = 'CPU(s)'; Meaning = @('CPU time the claude process has used so far, in seconds') }
+  @{ Source = 'O'; Name = 'MEM(MB)'; Meaning = @('the claude process''s memory (its working set), in MB') }
+  @{ Source = 'T'; Name = 'TURNS'; Meaning = @('your prompts so far (compaction summaries excluded)') }
+  @{ Source = 'T'; Name = 'TOOLS'; Meaning = @('tool calls so far; peek lists them by tool') }
+  @{ Source = 'T'; Name = 'MODEL'; Meaning = @('model on the newest assistant entry that came from the API (a <synthetic> entry, which',
+      'Claude Code writes itself for limits / errors, is skipped). Magenta when it matches -HighlightModel',
+      '(default fable|mythos): catches a session on a model you did not intend') }
+  @{ Source = 'T'; Name = 'COST'; Meaning = @('session spend at API LIST price from per-turn usage (same basis as /usage; not',
+      'your plan''s billing). Yellow >= $100',
+      "Prices: $script:PriceFrom") }
+  @{ Source = 'T'; Name = 'RATE'; Meaning = @('COST / session age, $ per hour') }
+}
+
 function Show-Help {
   $help = @(
     @{ Text = "  ctop $script:CtopVersion — help"; Inverse = $true },
@@ -5426,57 +5479,11 @@ function Show-Help {
     '  to peek, wheel to move, click a footer item for its key, click in peek to close it. To select',
     '  text in the terminal while ctop runs, hold Shift while dragging. Rest the pointer on a cell and a box',
     '  under it shows the cell whole, with what its column means; a key or moving off the cell closes it.',
-    '',
-    '  NAME        J  session name (/rename or --name); for subagents see SUBAGENT NAMES above',
-    '  COST Σ      T  second line of a session''s COST: the whole tree — the session, every subagent it',
-    '                 ran (also those no longer listed), and sessions it launched. Breakdown in peek',
-    '  TITLE       T  the VS Code picker''s name: custom-title (rename) > ai-title (generated) > summary',
-    '                 record > summary of its FIRST SendMessage (peer sessions) > first human prompt.',
-    '                 (untitled) = the picker shows Untitled too. Subagents: their task description',
-    '  STATE       T  what the session or agent is doing now: working, thinking, idle, awaiting, polling,',
-    '                 error, waiting, gone, cleared, stopped; from its transcript and the supervisor''s status',
-    '                 (J). Each is explained under STATE above',
-    '  KIND        J  interactive (terminal / VS Code), background (agent view), subagent, subagent·bg',
-    '  VIA         R  what the session runs in: cli, vscode (the Claude Code extension), sdk (the Claude',
-    '                 Agent SDK: VS Code''s own Claude agent, or another program built on it), remote,',
-    '                 cline (a Cline session), copilot (a GitHub Copilot chat in VS Code), copilot-cli',
-    '                 (a GitHub Copilot CLI session: the copilot command, or VS Code''s Copilot CLI agent)',
-    '  CACHE       T  prompt cache: minutes left while warm (yellow near the end), cold once expired, - unknown;',
-    '                 the rule of the Claude Code extension for VS Code. In peek: the next turn warm and cold',
-    '  RECACHE     T  what the next turn costs once the cache is cold: the whole context written back at the',
-    '                 cache-write price of its TTL (5m or 1h). After a compaction: the compacted conversation,',
-    '                 at the TTL used before it. Blank when unknown (no cache use, or a model with no price)',
-    '  TURN        T  time since your last prompt — how long Claude has been on this turn (blank when idle).',
-    '                 Yellow >= 10 min, red >= 30 min',
-    '  IDLE        T  (peek) time since the transcript was last written to',
-    '  CTX         T  context size in K tokens (input + cache tokens on the newest assistant entry); under it,',
-    '                 /967K: where Claude Code compacts (its documented default, or the window you set)',
-    '  CMP         T  compactions so far. Magenta = one in the last 10 min, yellow = older. Each replaces',
-    '                 the history with a summary; peek shows when / why / how big',
-    '  LAST ACTION T  newest tool call (name + main argument), the start of Claude''s last text (text:),',
-    '                 a subagent''s report (handback:), or a question for you (asks: while it waits for your',
-    '                 answer, asked: after). Peek lists each question with its choices; answer in that session',
-    '  ACTIVITY    T  sparkline of STATE, one sample every 2 s (40 s window), newest on the right:',
-    '                 █ working   ▒ thinking   · idle   ░ (cyan) awaiting a background job   ▼ compaction',
-    '                 ▁ (red) waiting on you: a permission',
-    '                 prompt or a question. No tokens are consumed while waiting',
-    '  BRANCH      T  the gitBranch Claude Code stamps on entries (falls back to .git/HEAD).',
-    '                 wt: prefix = CWD is a linked git worktree. At most 14 wide: a longer name goes on',
-    '                 to the second line, and keeps its end when even that is too short',
-    '  AGE         J  time since the session (or agent) started',
-    '  CWD         T  where the session is NOW (newest cwd in its transcript). Cyan = it moved since launch',
-    '  PID         O  the claude process''s id; a subagent runs inside its session''s process (no PID)',
-    '  CPU(s)      O  CPU time the claude process has used so far, in seconds',
-    '  MEM(MB)     O  the claude process''s memory (its working set), in MB',
-    '  TURNS       T  your prompts so far (compaction summaries excluded)',
-    '  TOOLS       T  tool calls so far; peek lists them by tool',
-    '  MODEL       T  model on the newest assistant entry that came from the API (a <synthetic> entry, which',
-    '                 Claude Code writes itself for limits / errors, is skipped). Magenta when it matches -HighlightModel',
-    '                 (default fable|mythos): catches a session on a model you did not intend',
-    '  COST        T  session spend at API LIST price from per-turn usage (same basis as /usage; not',
-    '                 your plan''s billing). Yellow >= $100',
-    ('                 Prices: ' + $script:PriceFrom),   # (in parentheses: a bare + would take in the rest of the list)
-    '  RATE        T  COST / session age, $ per hour',
+    ''
+    foreach ($column in (Get-ColumnDescriptions)) {
+      '  {0,-11} {1}  {2}' -f $column.Name, $column.Source, $column.Meaning[0]
+      foreach ($line in ($column.Meaning | Select-Object -Skip 1)) { '                 ' + $line }
+    }
     '',
     'READING IT',
     '  working + IDLE climbing (STATE turns red)   a permission prompt, or a very long command',
@@ -5844,26 +5851,13 @@ function Get-ColumnAt([int]$x) {
   }
   return $null
 }
-# A column's description from the help screen's COLUMNS section (read from Show-Help itself, so the two
-# can't drift): the line '  <NAME, 11 wide> <source>  <text>' and its continuation lines, joined.
 function Get-ColumnMeaning([string]$name) {
-  if (-not $script:ColumnMeaning) {
-    $m = @{}; $cur = $null
-    foreach ($n in ${function:Show-Help}.Ast.FindAll({ param($a) $a -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true)) {
-      $t = [string]$n.Value
-      $p = $n.Parent   # a line built as 'text' + $variable (COST's Prices line): the whole line, not its first half
-      if ($p -is [System.Management.Automation.Language.BinaryExpressionAst] -and $p.Operator -eq 'Plus' -and $p.Left -eq $n -and $p.Right -is [System.Management.Automation.Language.VariableExpressionAst]) {
-        $t = [string](& ([scriptblock]::Create($p.Extent.Text)))
-      }
-      if ($t.Length -gt 17 -and $t.StartsWith('  ') -and $t[2] -ne ' ' -and $t[14] -in 'T', 'J', 'R', 'O' -and $t.Substring(15, 2) -eq '  ' -and $t.Substring(2, 12).Trim() -cmatch '^[A-Z]') {
-        $cur = $t.Substring(2, 12).Trim(); $m[$cur] = $t.Substring(17).Trim()
-      }
-      elseif ($cur -and $t -match '^ {17}(\S.*)$') { $m[$cur] += ' ' + $Matches[1].Trim() }
-      else { $cur = $null }
+  foreach ($column in (Get-ColumnDescriptions)) {
+    if ([string]::Equals($column.Name, $name, [StringComparison]::OrdinalIgnoreCase)) {
+      return ($column.Meaning -join ' ').Trim()
     }
-    $script:ColumnMeaning = $m
   }
-  return $script:ColumnMeaning[$name]
+  return $null
 }
 # ---- the auto-compact ceiling (CTX's second line) -------------------------------------------------
 # The documented rule (code.claude.com/docs/en/model-config, "Extended context", "Turn off 1M context",

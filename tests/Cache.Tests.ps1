@@ -836,7 +836,6 @@ Describe 'RECACHE: what the next turn costs once the cache is cold' {
     $r.RECACHE | Should -Be '$2.20'
   }
   It 'is described in the help (the hover line reads it there), and CACHE does not speak of a second line' {
-    $script:ColumnMeaning = $null
     Get-ColumnMeaning 'RECACHE' | Should -Match 'next turn'
     Get-ColumnMeaning 'CACHE' | Should -Not -Match 'Second line'
   }

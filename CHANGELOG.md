@@ -2,6 +2,10 @@
 
 Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build number. Newest first.
 
+## 2026.11.29.3 — refactor step 2, column meanings as data
+
+- Help and hover now read the same column descriptions from one list. The wording and layout stay the same.
+
 ## 2026.11.29.2 — Copilot sessions read newest first
 
 - **Copilot chats and Copilot CLI sessions are read newest first**, as they were meant to be. When a frame has

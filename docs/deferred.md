@@ -279,6 +279,30 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 - **Possible fix:** one candidate order across products without counting a later product's discovery against
   an earlier product's reads, nor granting extra time when there is one product.
 
+### D33. Help's MOUSE paragraph sits inside its COLUMNS section
+
+- **Where:** `Show-Help`: the MOUSE paragraph comes between the COLUMNS heading (with its source letters) and
+  the column lines (`NAME`, `COST Σ`, ...).
+- **What happens:** the help screen reads COLUMNS and its key to the source letters, then the mouse paragraph,
+  then the columns the key describes. Read, not a user report; the same since the first commit (`0b8a0fd`).
+- **Why kept:** found while briefing refactor step 2 (29 Nov 2026), which promises help's text unchanged.
+- **Possible fix:** move the MOUSE paragraph and its blank line to before the COLUMNS heading.
+
+### D34. Nothing checks the shape of a column description
+
+- **Where:** `Get-ColumnDescriptions`, the one list help's COLUMNS lines and hover's meanings are read from
+  (2026.11.29.3), and the two tests in `tests/Cache.Tests.ps1` ('the CACHE column') that search ctop.ps1's
+  text for `@{ Name = '<column>';`.
+- **What happens:** nothing a user sees today. A record written `Meaning = 'text'` (a string, not an array) would
+  make help draw only its first character (`Show-Help` indexes `Meaning[0]`) while hover reads it whole. And the
+  list's records put `Source` before `Name` only so those text searches still find the table's own `Name`
+  declarations: written name-first, the IDLE test fails though the table is right. Found by Claude's round-1
+  review of refactor step 2 (29 Nov 2026), NOTEs N2 and N3; N2 read, N3 shown by that review in memory.
+- **Why kept:** every record is an array and source-first today; a repair round for a latent trap was not worth
+  its cost.
+- **Possible fix:** `@($column.Meaning)` in `Show-Help`, or a test that every `Meaning` is a `string[]`; find
+  `$script:Columns` by its syntax tree in those two tests, as `tests/Display.Tests.ps1:399` does.
+
 ## Not yet checked (not bugs)
 
 - **Cline's `cost`:** that it is in dollars is inference. Whether it equals the manifest's `metadata.totalCost` is unverified. A run that prints both would settle it.
