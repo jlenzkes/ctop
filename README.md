@@ -223,10 +223,13 @@ pressed. Over MODEL it also shows the thinking level the session ran at, where t
 
 On Windows, ctop turns on console mouse input and switches QuickEdit off, so hold **Shift** while
 dragging to select text. On Linux and macOS it asks the terminal for mouse reports (xterm's modes 1000,
-1003 and 1006, the SGR form most terminals and tmux support); hold **Shift** (Option in macOS Terminal
-and iTerm2) to select text. Both are undone on exit, a crash included; a ctop killed with `kill -9`
-leaves the terminal reporting the mouse until you run `reset`. Use `-NoMouse` to keep the terminal's
-own mouse behavior.
+1003 and 1006) and bracketed paste, and reads the terminal's keys and reports itself from `/dev/tty`, with
+the terminal in raw mode (`stty -icanon -echo -ixon -iexten`); hold **Shift** (Option in macOS Terminal
+and iTerm2) to select text. Help and the closed-sessions list take no mouse: reporting is off while one
+is shown. Everything is put back on exit (a crash included), on Ctrl+Z (taken again on `fg`), and on
+`kill` or a closed terminal; a ctop killed with `kill -9` leaves the terminal raw and reporting the mouse
+until you run `stty sane` (or `reset`). Without `/dev/tty` or `stty`, the mouse stays off. Use `-NoMouse`
+to keep the terminal's own mouse behavior.
 
 ### Copying
 
@@ -456,9 +459,10 @@ tmux.
   mouse is untested on 5.1.
 - **The terminal UI on Windows in CI.** GitHub's Windows runners have no console to drive it.
 - **VS Code sessions on Linux.**
-- **The mouse in a real Linux terminal.** The integration tests send tmux the reports a terminal sends
-  (PowerShell 7.6.9 and tmux 3.4 on Ubuntu 24.04, 2026-11-30); no terminal emulator has been driven by hand.
-  How a .NET older than 10 (PowerShell 7.4) hands those reports to ctop is not checked.
+- **The mouse and keys in a real Linux terminal.** The integration tests send tmux the bytes a terminal sends
+  (PowerShell 7.6.9 and tmux 3.4 on Ubuntu 24.04, 2026-11-30), including Ctrl+Z and `fg` and `kill`; no
+  terminal emulator has been driven by hand, and a closed terminal (SIGHUP) is handled in the code but not
+  run. PowerShell 7.4 is not checked.
 - **macOS.** The process-table code is written for Linux `ps` and `/proc`. The mouse is untested there.
 
 ### Development

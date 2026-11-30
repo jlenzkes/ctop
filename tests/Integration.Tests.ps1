@@ -696,6 +696,61 @@ Describe 'the mouse in a terminal' -Tag Integration -Skip:$script:noTmux {
       $screen | Should -Match '(?m)^live-one '
     } finally { Stop-Ctop $s }
   }
+  It 'reads a legacy report split inside its bytes as the report: its q does not quit' {
+    $s = Start-Ctop $mfx ''
+    try {
+      Wait-Screen $s '(?m)^live-one ' 30 | Should -Not -BeNullOrEmpty
+      & tmux send-keys -t $s -l "$([char]27)[MC"; Start-Sleep -Milliseconds 300; & tmux send-keys -t $s -l 'q!'
+      Start-Sleep -Seconds 2
+      Get-Screen $s | Should -Not -Match 'CTOP-EXITED'
+    } finally { Stop-Ctop $s }
+  }
+  It 'keeps help open when a report is split by a pause' {
+    $s = Start-Ctop $mfx ''
+    try {
+      Wait-Screen $s '(?m)^live-one ' 30 | Should -Not -BeNullOrEmpty
+      & tmux send-keys -t $s h
+      Wait-Screen $s 'page 1/' 5 | Should -Not -BeNullOrEmpty
+      & tmux send-keys -t $s -l "$([char]27)[<35;1"; Start-Sleep -Milliseconds 300; & tmux send-keys -t $s -l '0;5M'
+      Start-Sleep -Seconds 1.5
+      Get-Screen $s | Should -Match 'page 1/'
+    } finally { Stop-Ctop $s }
+  }
+  It 'gives the terminal back as it was on kill -TERM' {
+    $s = Start-Ctop $mfx ''
+    try {
+      Wait-Screen $s '(?m)^live-one ' 30 | Should -Not -BeNullOrEmpty
+      Start-Sleep -Seconds 3   # the signal handlers are registered after the first frame (compiled on a first run)
+      $tty = & tmux display -p -t $s '#{pane_tty}'
+      (& stty -a -F $tty) -join ' ' | Should -Match '-icanon' -Because 'ctop reads the terminal raw while it runs'
+      $shell = & tmux display -p -t $s '#{pane_pid}'
+      $ctopPid = @(& pgrep -P $shell -f 'ctop.ps1')[0]
+      & kill -TERM $ctopPid
+      Wait-Screen $s 'CTOP-EXITED' 10 | Should -Not -BeNullOrEmpty
+      (& stty -a -F $tty) -join ' ' | Should -Match '(^| )icanon .*(^| )echo '
+      & tmux display -p -t $s '#{mouse_any_flag} #{mouse_sgr_flag}' | Should -Be '0 0'
+    } finally { Stop-Ctop $s }
+  }
+  It 'gives the terminal back on Ctrl+Z, and takes it again on fg' {
+    $script:n++; $s = "ctop-it-$PID-$($script:n)-jobs"
+    & tmux new-session -d -s $s -x 200 -y 50 'bash --norc --noprofile -i'
+    try {
+      Start-Sleep -Milliseconds 500
+      & tmux send-keys -t $s "$($mfx.Env) '$($script:pwsh)' -NoProfile -File '$($script:ctop)' -ClosedLog '$($mfx.Log)' -NoColor" Enter
+      Wait-Screen $s '(?m)^live-one ' 30 | Should -Not -BeNullOrEmpty
+      & tmux display -p -t $s '#{mouse_any_flag}' | Should -Be '1'
+      Start-Sleep -Seconds 3   # the signal handlers are registered after the first frame (compiled on a first run)
+      & tmux send-keys -t $s C-z
+      Wait-Screen $s 'Stopped' 5 | Should -Not -BeNullOrEmpty
+      & tmux display -p -t $s '#{mouse_any_flag} #{mouse_sgr_flag}' | Should -Be '0 0' -Because 'a stopped ctop leaves the shell no mouse reports'
+      & tmux send-keys -t $s 'fg' Enter
+      Start-Sleep -Seconds 2
+      & tmux display -p -t $s '#{mouse_any_flag} #{mouse_sgr_flag}' | Should -Be '1 1'
+      & tmux send-keys -t $s q
+      Start-Sleep -Seconds 2
+      & tmux display -p -t $s '#{mouse_any_flag}' | Should -Be '0' -Because 'q, after fg, still quits'
+    } finally { & tmux kill-session -t $s 2>$null }
+  }
   It 'keeps the help page open while the pointer moves over it' {
     $s = Start-Ctop $mfx ''
     try {

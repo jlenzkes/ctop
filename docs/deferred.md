@@ -352,36 +352,24 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 - **Possible fix:** let `Build-Rows` stamp `_Agent` from the feed, make `Get-RowCeiling` test `[bool]$r._Agent`,
   and add a test that every name in every feed entry is assigned at ctop's top level.
 
-### D38. In a terminal, F1 read together with three keys after it counts as a legacy mouse report
+### D38. In a terminal, a key sequence split by a long pause is read as keys
 
-- **Where:** `Find-MouseReport` (2026.11.30.2). .NET hands a legacy (X10) mouse report, `ESC [ M` and three
-  characters, over as the key F1 and the three (measured on PowerShell 7.6.9 under tmux, 2026-11-30), the same key
-  a real F1 gives, so the two cannot be told apart once .NET has read them.
-- **What happens:** on Linux or macOS with the mouse on, an F1 press followed by three more keys that ctop reads
-  together with it (typed while a frame is being built, so they wait in the input buffer) is taken as a mouse
-  event: the three keys are lost, or act as a click or scroll at the cell they spell. F1 is not a ctop key. ctop
-  never waits for a report's rest after F1, so keys typed after an F1 stay keys; the other side of that: a legacy
-  report split by a slow link right after its F1 reaches ctop as keys (a `q` among them quits). Sol's preliminary read (30 Nov 2026) weighed it HOLDS (a key `main` delivers is lost), and round 1 kept it;
-  the author argued it once as a NOTE: it needs F1, which does nothing in ctop, plus three keys in one read. The
-  owner chose to keep reading the legacy form (30 Nov 2026, option (a) of the round-1 question).
-- **The same cause, H3 of round 1:** a legacy report's three bytes can reach ctop as fewer characters when .NET
-  decodes two of them as one UTF-8 character (a column byte 0xC2 to 0xDF followed by a line byte 0x80 to 0xBF:
-  columns past 161 on a legacy-only terminal). ctop counts those characters' bytes in the console's input
-  encoding, so such a report is dropped whole; a pair .NET leaves incomplete across reads can still take one
-  following key.
-- **Why kept:** reading no legacy reports at all would let a legacy-only terminal type `q` (quit) with the
-  pointer at column 81; asking the terminal first (below) gets no answer in tmux (in tmux on Ubuntu 24.04 no
-  reply to `CSI ? 1006 $ p` reached pwsh within 500 ms, 2026-11-30), so the mouse would be off there. The
-  argument rests on how rare the case is.
-- **Possible fix:** read the terminal's bytes below .NET's key parser. Measured 2026-11-30 (PowerShell 7.6.9, tmux 3.4,
-  Ubuntu 24.04 under WSL): after `stty -icanon -echo min 0 time 1 < /dev/tty`, a `FileStream` on `/dev/tty` read
-  every byte as sent, and kept doing so while child processes started and exited: an SGR report whole; F1 as
-  `ESC O P`, apart from a legacy report's `ESC [ M`; a legacy report's bytes exact (`C2 A1` as two bytes); a lone
-  Escape as `1b`; Up as `ESC O A`, PgDn as `ESC [ 6 ~`; a report split by a pause as two reads; and, with
-  bracketed paste on (mode 2004), a paste between `ESC [ 200 ~` and `ESC [ 201 ~`. The cost: ctop parses every key
-  itself on Linux and macOS, restores the terminal's settings on every exit (a `kill -9` leaves it raw until
-  `stty sane`), and never uses .NET's console input there. macOS is not measured. (Asking the terminal whether it
-  knows mode 1006, DECRQM, got no reply in tmux.)
+- **Where:** `Read-TtyInput` (2026.11.30.2), ctop's reader of the terminal's bytes on Linux and macOS.
+- **What happens:** bytes that end inside a sequence wait in a buffer for the rest: 50 ms after an Escape on its
+  own (the time a terminal gives a lone Escape key), a second once `ESC [` has come (no one types that fast).
+  A mouse report split right after its first byte by more than 50 ms, or anywhere by more than a second, is
+  then read as Escape and keys: in the table Escape closes peek, and the rest's characters act as keys (a
+  legacy report's column byte can be a `q`); in help or the closed-sessions list (where the terminal reports
+  no mouse, so only a report already on its way can be split) Escape closes the page. Every terminal program
+  that reads Escape has the same limit. Reads arrive whole in measured use (tmux, Ubuntu 24.04, 2026-11-30).
+- **Why kept:** a longer wait after a lone Escape would make the Escape key slow; none at all would make every
+  split report keys.
+- **The history:** PR #12 first read mouse reports after .NET's key reader had decoded them, where F1 and a
+  legacy report looked the same and a report's bytes could not be told from keys; four review rounds (Sol,
+  30 Nov 2026) each found narrower cases of that, and the owner chose a reader of the terminal's own bytes
+  instead (option (d) of the round-4 question). Measured then: after `stty -icanon -echo` a `FileStream` on
+  `/dev/tty` reads every byte as sent, also while child processes start and end.
+- **Possible fix:** none planned.
 
 ## Not yet checked (not bugs)
 
