@@ -158,13 +158,6 @@ Flaky tests are listed in `CLAUDE.md`.
 - **Why kept:** not measured as a cost.
 - **Possible fix:** set `$any` only for input that is not a plain pointer move, so the hover box waits for the tick, as the comment in `Read-Keys` already says it does.
 
-### D21. The table's cells let C1 control characters through
-
-- **Where:** `Clean`, used by `Fit` and every table cell.
-- **What happens:** a session's text holding U+0080-U+009F (U+009B is CSI, U+009D is OSC, in their 8-bit form) reaches the screen in a cell: U+009B and U+009D survive `Clean` on PowerShell 7 and 5.1 (checked at text level). What a physical terminal does with them, and whether it moves the grid, is not verified. The hover box removes C1 characters itself.
-- **Why kept:** changing `Clean` changes every cell and the width tests around it.
-- **Possible fix:** widen `Clean`'s class to `[\x00-\x1F\x7F-\x9F]` and drop the hover box's own C1 step.
-
 ### D22. CACHE reads one shape of time; the extension's Date.parse reads many more
 
 - **Where:** `ConvertFrom-CacheTime`.
