@@ -154,14 +154,14 @@ Describe 'Read-TermInput' {
   }
   It 'waits for nothing after an F1 read with one key, so keys typed after it stay keys' {
     $script:InQ = [System.Collections.Generic.Queue[object]]::new(); $script:LastPress = $null
-    $q = [System.Collections.Generic.Queue[object]]::new()
-    $q.Enqueue(@{ At = 0; K = [ConsoleKeyInfo]::new([char]0, [ConsoleKey]::F1, $false, $false, $false) })
-    $q.Enqueue(@{ At = 0; K = (Keys 'q')[0] })
-    foreach ($k in @(Keys 'rr')) { $q.Enqueue(@{ At = 20; K = $k }) }
-    $clock = [Diagnostics.Stopwatch]::StartNew()
-    Read-TermInput { $q.Count -gt 0 -and $clock.ElapsedMilliseconds -ge $q.Peek().At } { $q.Dequeue().K }
-    while ($clock.ElapsedMilliseconds -lt 30) { Start-Sleep -Milliseconds 5 }
-    Read-TermInput { $q.Count -gt 0 -and $clock.ElapsedMilliseconds -ge $q.Peek().At } { $q.Dequeue().K }
+    # no clock: rr arrive at the reader's third look at an empty input, which only a reader that waits after F1 makes
+    $q = [System.Collections.Generic.Queue[object]]::new(); $looks = @{ Empty = 0 }
+    $q.Enqueue([ConsoleKeyInfo]::new([char]0, [ConsoleKey]::F1, $false, $false, $false)); $q.Enqueue((Keys 'q')[0])
+    $avail = { if ($q.Count -eq 0) { $looks.Empty++; if ($looks.Empty -eq 3) { foreach ($k in @(Keys 'rr')) { $q.Enqueue($k) } } }; $q.Count -gt 0 }
+    Read-TermInput $avail { $q.Dequeue() }
+    Read-TermInput { $q.Count -gt 0 } { $q.Dequeue() }
+    foreach ($k in @(Keys 'rr')) { if ($looks.Empty -lt 3) { $q.Enqueue($k) } }   # the reader never looked again: rr come now
+    Read-TermInput { $q.Count -gt 0 } { $q.Dequeue() }
     @($script:InQ.ToArray() | ForEach-Object { if ($_ -is [ConsoleKeyInfo]) { if ($_.Key -eq [ConsoleKey]::F1) { 'F1' } else { [string]$_.KeyChar } } else { 'mouse' } }) | Should -Be @('F1', 'q', 'r', 'r')
   }
   It 'counts a legacy report''s bytes in the console''s encoding: under Latin-1 one character is one byte' {
