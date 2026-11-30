@@ -344,6 +344,43 @@ Describe 'Read-CopilotChat (replaying the mutation log)' {
   }
 }
 
+Describe 'Copilot chat price matching' {
+  BeforeEach {
+    Reset-Copilot
+    Mock Get-GitInfo { @{ Branch = '-'; Worktree = $false; Main = '' } }
+    Mock Get-WindowWidth { 140 }
+  }
+  It 'prices <Usage> against <Rule>, with the short MODEL label' -Tag 'Step5Witness' -ForEach @(
+    @{ Usage = 'modelTotals'; Rule = '^claude-opus-5-5$'; Dollars = 0.44 }
+    @{ Usage = 'promptTokens'; Rule = '^claude-opus-5-5$'; Dollars = 0.42 }
+    @{ Usage = 'modelTotals'; Rule = '^opus-5-5'; Dollars = 0 }
+    @{ Usage = 'promptTokens'; Rule = '^opus-5-5'; Dollars = 0 }
+  ) {
+    $script:Pricing = @(@{ Match = $Rule; In = 4; W5 = 5; W1h = 8; Read = 0.2; Out = 20 })
+    $model = 'copilot/claude-opus-5-5'
+    $usageData = @{ modelId = $model; promptTokens = 100000; completionTokens = 1000 }
+    if ($Usage -eq 'modelTotals') {
+      $usageData.modelTotals = @(@{ model = $model; inputTokens = 100000; cachedTokens = 100000; outputTokens = 1000 })
+    }
+    $p = Join-Path $TestDrive "pricing-$Usage.jsonl"
+    $requests = @((New-Request 'a' 'q' 1 $usageData))
+    Write-Chat $p @(@{ kind = 0; v = (New-Session 'pricing' $requests) })
+    $entry = @{ File = Get-Item $p; Act = Read-Chat $p; Written = Get-Date }
+    $r = New-CopilotRow $entry $false
+    $r.MODEL | Should -BeExactly 'opus-5-5'
+    $r.COST | Should -Be $(if ($Dollars) { '${0:N2}' -f $Dollars } else { '-' })
+    [math]::Round($entry.Act.TokenCost, 2) | Should -Be $Dollars
+    if (-not $Dollars) {
+      # A priced control turn lets peek say which fraction of the usage had no price.
+      $control = New-Request 'b' 'control' 1 @{ modelId = 'opus-5-5'; promptTokens = 5000 }
+      Write-Chat $p @(@{ kind = 2; k = @('requests'); v = @($control) }) -Append
+      $entry.Act = Read-Chat $p
+      $peek = (Build-Peek (New-CopilotRow $entry $false)) -join "`n"
+      $peek | Should -Match '(?m)^  COST .*1 of 2 turns had usage on a model with no price'
+    }
+  }
+}
+
 Describe 'Update-CopilotRoster and New-CopilotRow' {
   BeforeAll {
     Mock Get-GitInfo { @{ Branch = '-'; Worktree = $false; Main = '' } }

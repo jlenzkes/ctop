@@ -220,6 +220,36 @@ Describe 'Update-CopilotCliScan: what a session log says' {
   }
 }
 
+Describe 'Copilot CLI price matching' {
+  BeforeEach {
+    Reset-CopilotCli
+    Mock Get-GitInfo { @{ Branch = ''; Worktree = $false; Main = '' } }
+    Mock Get-WindowWidth { 140 }
+  }
+  It 'prices isByok=<Byok> against <Rule>, with the short MODEL label' -Tag 'Step5Witness' -ForEach @(
+    @{ Byok = $true; Rule = '^claude-opus-5-5$'; Dollars = 0.60 }
+    @{ Byok = $false; Rule = '^claude-opus-5-5$'; Dollars = 0 }
+    @{ Byok = $true; Rule = '^opus-5-5'; Dollars = 0 }
+  ) {
+    $script:Pricing = @(@{ Match = $Rule; In = 4; W5 = 5; W1h = 8; Read = 0.2; Out = 20 })
+    $model = 'Anthropic/claude-opus-5-5'
+    $events = @((Start-Ev $model), (Usage $model 220000 1000 100000 20000 @{ isByok = $Byok; cachePolicyTtlSeconds = 3600 }))
+    $dir = New-CliSession $TestDrive 'pricing' $events
+    $p = Join-Path $dir 'events.jsonl'
+    $a = Scan $p
+    $r = New-CopilotCliRow @{ Id = 'pricing'; Act = $a; Events = $p; LastWrite = Get-Date } $false
+    $r.MODEL | Should -BeExactly 'opus-5-5'
+    $r.COST | Should -Be $(if ($Dollars) { '${0:N2}' -f $Dollars } else { '-' })
+    [math]::Round($a.Cost, 2) | Should -Be $Dollars
+    $peek = (Build-Peek $r) -join "`n"
+    if (-not $Byok) {
+      $peek | Should -Match '(?m)^  COST .*1 of 1 billed by Copilot, not to a key'
+    } elseif (-not $Dollars) {
+      $peek | Should -Match '(?m)^  COST .*1 of 1 model calls on a model with no price \(claude-opus-5-5\)'
+    }
+  }
+}
+
 Describe 'Update-CopilotCliRoster' {
   BeforeAll {
     Mock Get-GitInfo { @{ Branch = ''; Worktree = $false; Main = '' } }
