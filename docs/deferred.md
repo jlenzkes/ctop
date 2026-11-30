@@ -373,8 +373,15 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
   pointer at column 81; asking the terminal first (below) gets no answer in tmux (in tmux on Ubuntu 24.04 no
   reply to `CSI ? 1006 $ p` reached pwsh within 500 ms, 2026-11-30), so the mouse would be off there. The
   argument rests on how rare the case is.
-- **Possible fix:** ask the terminal whether it knows mode 1006 (DECRQM, `CSI ? 1006 $ p`) and read the legacy
-  form only when it does not; or read standard input below .NET's key parser.
+- **Possible fix:** read the terminal's bytes below .NET's key parser. Measured 2026-11-30 (PowerShell 7.6.9, tmux 3.4,
+  Ubuntu 24.04 under WSL): after `stty -icanon -echo min 0 time 1 < /dev/tty`, a `FileStream` on `/dev/tty` read
+  every byte as sent, and kept doing so while child processes started and exited: an SGR report whole; F1 as
+  `ESC O P`, apart from a legacy report's `ESC [ M`; a legacy report's bytes exact (`C2 A1` as two bytes); a lone
+  Escape as `1b`; Up as `ESC O A`, PgDn as `ESC [ 6 ~`; a report split by a pause as two reads; and, with
+  bracketed paste on (mode 2004), a paste between `ESC [ 200 ~` and `ESC [ 201 ~`. The cost: ctop parses every key
+  itself on Linux and macOS, restores the terminal's settings on every exit (a `kill -9` leaves it raw until
+  `stty sane`), and never uses .NET's console input there. macOS is not measured. (Asking the terminal whether it
+  knows mode 1006, DECRQM, got no reply in tmux.)
 
 ## Not yet checked (not bugs)
 
