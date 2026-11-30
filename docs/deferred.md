@@ -310,6 +310,21 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 - **Possible fix:** give `Clean` the early return itself, so the one rule decides; add a width test for
   `fix  the   bug` (11); add a timing test for a screenful of changed rows against `main`'s ratio.
 
+### D37. A feed's tag and state names are also spelled outside the feed list
+
+- **Where:** `Get-Feeds` (2026.11.30.1). Each row builder writes its own `_Agent` literal (`New-ClineRow`,
+  `New-CopilotRow`, `New-CopilotCliRow`); `Get-RowCeiling` decides "is this a feed row?" by listing the three VIA
+  tags; the list names each feed's state (`Pending`, `At`, `Rows`, `Budget`) by variable name, read with
+  `Get-Variable -ErrorAction Ignore`.
+- **What happens:** nothing a user sees today: the names and tags are correct (read in Claude's round-1 review of
+  refactor step 5, 30 Nov 2026). A later edit that drifts one would fail silently: a wrong `Pending` name stops
+  pending-driven polls and the snapshot's "not read yet" note with no test failing; a builder's tag that differs
+  from its entry gives its rows Claude's peek and no resume command; a new feed gets Claude's compact ceiling.
+- **Why kept:** none of these is among the consumers refactor step 5 names, and no user is worse off than before
+  it; the review weighed them NOTEs.
+- **Possible fix:** let `Build-Rows` stamp `_Agent` from the feed, make `Get-RowCeiling` test `[bool]$r._Agent`,
+  and add a test that every name in every feed entry is assigned at ctop's top level.
+
 ## Not yet checked (not bugs)
 
 - **Cline's `cost`:** that it is in dollars is inference. Whether it equals the manifest's `metadata.totalCost` is unverified. A run that prints both would settle it.
