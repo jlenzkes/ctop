@@ -46,9 +46,9 @@ Every PR is audited before it merges.
 - **A review round that is owed is written here, with where its report will land, until the report is back,** so a session that ends mid-review leaves the next one a handle.
 - **Finding weights** (the paragraph each brief carries): "Weigh every finding by the decision it changes, regardless of edit size. Weigh it HOLDS when you can name who would decide what differently because of it as it stands: a wrong verdict, behavior or outcome for a user or maintainer, a false instruction, closure condition or claim a session would follow, or a promise that fails. A true finding is a NOTE when you can name no such decision, as with wording, placement, style or a citation that still lands on the passage it means. One word that reverses a claim is HOLDS. A finding you cannot weigh is HOLDS. Only a HOLDS finding is an objection, and a pass whose findings are all NOTEs approves. Each reader alone can re-weigh its own finding; the author may argue a finding's weight once."
 
-## Refactor in progress
+## Design refactor (done)
 
-The design refactor the owner chose is `docs/refactor-plan.md`: five steps, in order, one PR each.
+The design refactor the owner chose, `docs/refactor-plan.md`, landed as five PRs (#5, #8, #9, #10, #11). The review's steps the owner did not take are D31 in `docs/deferred.md`.
 
 ## Known problems
 
