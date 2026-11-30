@@ -2912,12 +2912,12 @@ function Build-ClinePeek([object]$r) {
     $(if ($r._Gone -and $e.Open) { "  NOTE         Cline still lists it as $(Get-PlainSessionText $e.Status), but its process (pid $(Get-PlainSessionText $m.pid)) has gone: its window or command was closed" } else { $null }),
     "  KIND         $(Get-PlainSessionText $r.KIND)",
     "  STATE        $(Paint (Get-PlainSessionText $r.STATE) (Cell-Color 'STATE' $r))      Cline says: $(Get-PlainSessionText $e.Status)",
-    "  PID          $($r.PID)      $(if ($source -eq 'vscode') { "the VS Code window's extension host: it lives as long as the window, and runs every other extension too" } else { '' })",
-    "  STARTED      $(if ($r._StartedAt) { $r._StartedAt.ToString('yyyy-MM-dd HH:mm:ss') } else { '-' })   (age $($r.AGE))",
-    "  IDLE         $($r.IDLE)      TURN $(Paint $(if ($r.TURN) { $r.TURN } else { '-' }) (Cell-Color 'TURN' $r))      TURNS $($r.TURNS)",
-    $(Peek-Block 'TOOLS' "$(Get-PlainSessionText $r.TOOLS) calls$(if ($r._Act.ToolMix) { ':  ' + (Get-PlainSessionText $r._Act.ToolMix) })" $pw),
+    "  PID          $(Get-PlainSessionText $r.PID)      $(if ($source -eq 'vscode') { "the VS Code window's extension host: it lives as long as the window, and runs every other extension too" } else { '' })",
+    "  STARTED      $(if ($r._StartedAt) { $r._StartedAt.ToString('yyyy-MM-dd HH:mm:ss') } else { '-' })   (age $(Get-PlainSessionText $r.AGE))",
+    "  IDLE         $(Get-PlainSessionText $r.IDLE)      TURN $(Paint $(if ($r.TURN) { Get-PlainSessionText $r.TURN } else { '-' }) (Cell-Color 'TURN' $r))      TURNS $(Get-PlainSessionText $r.TURNS)",
+    $(Peek-Block 'TOOLS' "$($r.TOOLS) calls$(if ($r._Act.ToolMix) { ':  ' + $r._Act.ToolMix })" $pw),
     "  CTX          $(Get-PlainSessionText $r.CTX) tokens in context      MODEL $(Paint (Get-PlainSessionText $r.MODEL) (Cell-Color 'MODEL' $r))$(if ($m.provider) { " ($(Get-PlainSessionText $m.provider))" })      BRANCH $(Get-PlainSessionText $r.BRANCH)",
-    "  COST         $($r.COST) as Cline reports it$(if ($r.RATE -and $r.RATE -ne '-') { "   ($($r.RATE)/h)" })     tokens: in $($r._Act.InTok)  out $($r._Act.OutTok)  cache read $($r._Act.CacheR)  cache write $($r._Act.CacheW)",
+    "  COST         $(Get-PlainSessionText $r.COST) as Cline reports it$(if ($r.RATE -and $r.RATE -ne '-') { "   ($(Get-PlainSessionText $r.RATE)/h)" })     tokens: in $(Get-PlainSessionText $r._Act.InTok)  out $(Get-PlainSessionText $r._Act.OutTok)  cache read $(Get-PlainSessionText $r._Act.CacheR)  cache write $(Get-PlainSessionText $r._Act.CacheW)",
     "  ACTIVITY     $(Paint-Spark (Get-PlainSessionText $r.ACTIVITY))   ($(Paint-Spark '█') working  $(Paint-Spark '▒') thinking  $(Paint-Spark '·') idle, 1 char = 2 s, newest right)",
     $(Peek-Block 'LAST ACTION' $(if ($r._Act.LastFull) { $r._Act.LastFull } else { $r.'LAST ACTION' }) $pw),
     "  CWD          $(Get-PlainSessionText $r.CWD)",
@@ -3226,15 +3226,15 @@ function Format-CopilotCost($act) {
   $inv = [Globalization.CultureInfo]::InvariantCulture
   # what the token price covers: each turn's recorded usage, or only part of it
   $notes = @()
-  if ($act.TurnsLastCall) { $notes += "partial: $($act.TurnsLastCall) turn(s) record only their last model call's input" }
-  if ($act.TurnsUnpriced) { $notes += "partial: $($act.TurnsUnpriced) of $($act.TurnsWithUsage) turns had usage on a model with no price" }
+  if ($act.TurnsLastCall) { $notes += "partial: $(Get-PlainSessionText $act.TurnsLastCall) turn(s) record only their last model call's input" }
+  if ($act.TurnsUnpriced) { $notes += "partial: $(Get-PlainSessionText $act.TurnsUnpriced) of $(Get-PlainSessionText $act.TurnsWithUsage) turns had usage on a model with no price" }
   $basis = if ($notes) { $notes -join '; ' } else { "from each turn's recorded usage" }
   if ($act.Credits -gt 0) {
-    $t = ('${0:N2}' -f $act.Cost) + [string]::Format($inv, ' ({0:0.##} Copilot credits at ${1:0.##} each)', $act.Credits, $rate)
-    if ($act.TokenCost -gt 0) { $t += '; its tokens at the API price: ' + ('${0:N2}' -f $act.TokenCost) + " ($basis)" }
+    $t = (Get-PlainSessionText ('${0:N2}' -f $act.Cost)) + (Get-PlainSessionText ([string]::Format($inv, ' ({0:0.##} Copilot credits at ${1:0.##} each)', $act.Credits, $rate)))
+    if ($act.TokenCost -gt 0) { $t += '; its tokens at the API price: ' + (Get-PlainSessionText ('${0:N2}' -f $act.TokenCost)) + " ($basis)" }
     return $t
   }
-  if ($act.TokenCost -gt 0) { return ('${0:N2}' -f $act.TokenCost) + " (tokens at the model's API price, $basis)" }
+  if ($act.TokenCost -gt 0) { return (Get-PlainSessionText ('${0:N2}' -f $act.TokenCost)) + " (tokens at the model's API price, $basis)" }
   return 'none recorded'
 }
 # The catch-up in progress, for the strip: bytes read so far and in all, and when it began; $null when idle
@@ -3447,11 +3447,11 @@ function Build-CopilotPeek([object]$r) {
     "  STATE        $(Paint (Get-PlainSessionText $r.STATE) (Cell-Color 'STATE' $r))      the chat file says: $said$(if ($r.STATE -eq 'stalled') { " (no write for over $($script:CopilotStallMin) min)" })",
     "  LAG          VS Code saves a chat about once a minute: a reply that has finished can still read Pending until then",
     "  PID          none: the chat runs inside VS Code",
-    "  STARTED      $(if ($r._StartedAt) { ([datetime]$r._StartedAt).ToString('yyyy-MM-dd HH:mm:ss') } else { '-' })   (age $($r.AGE))",
-    "  IDLE         $($r.IDLE)      TURN $(Paint $(if ($r.TURN) { $r.TURN } else { '-' }) (Cell-Color 'TURN' $r))      TURNS $($r.TURNS)",
-    $(Peek-Block 'TOOLS' "$(Get-PlainSessionText $r.TOOLS) calls$(if ($act.ToolMix) { ':  ' + (Get-PlainSessionText $act.ToolMix) })" $pw),
+    "  STARTED      $(if ($r._StartedAt) { ([datetime]$r._StartedAt).ToString('yyyy-MM-dd HH:mm:ss') } else { '-' })   (age $(Get-PlainSessionText $r.AGE))",
+    "  IDLE         $(Get-PlainSessionText $r.IDLE)      TURN $(Paint $(if ($r.TURN) { Get-PlainSessionText $r.TURN } else { '-' }) (Cell-Color 'TURN' $r))      TURNS $(Get-PlainSessionText $r.TURNS)",
+    $(Peek-Block 'TOOLS' "$($r.TOOLS) calls$(if ($act.ToolMix) { ':  ' + $act.ToolMix })" $pw),
     "  CTX          $(Get-PlainSessionText $r.CTX) tokens in context$(if ($act.CtxLimit) { " of $([math]::Round($act.CtxLimit / 1000))K" })      MODEL $(Paint (Get-PlainSessionText $r.MODEL) (Cell-Color 'MODEL' $r))$(if ($act.ModelId) { " ($(Get-PlainSessionText $act.ModelId))" })      BRANCH $(Get-PlainSessionText $r.BRANCH)",
-    "  COST         $(Format-CopilotCost $act)     tokens: prompt $($act.InTok)  completion $($act.OutTok)",
+    "  COST         $(Format-CopilotCost $act)     tokens: prompt $(Get-PlainSessionText $act.InTok)  completion $(Get-PlainSessionText $act.OutTok)",
     "  ACTIVITY     $(Paint-Spark (Get-PlainSessionText $r.ACTIVITY))   ($(Paint-Spark '█') working  $(Paint-Spark '·') idle  $(Paint-Spark '▁') waiting on you, 1 char = 2 s, newest right)",
     $(Peek-Block 'LAST ACTION' $(if ($act.LastFull) { $act.LastFull } else { $r.'LAST ACTION' }) $pw),
     "  CWD          $(Get-PlainSessionText $r.CWD)",
@@ -3875,9 +3875,9 @@ function New-CopilotCliRow($e, [bool]$sample) {
 # What COST covers, for peek: every model call's tokens at the model's API price, or only some of them.
 function Format-CopilotCliCost($act) {
   $notes = @()
-  if ($act.Unpriced) { $notes += "$($act.Unpriced) of $($act.Calls) model calls on a model with no price ($(Get-PlainSessionText $act.UnpricedModels))" }
-  if ($act.Billed) { $notes += "$($act.Billed) of $($act.Calls) billed by Copilot, not to a key (not priced)" }
-  $head = if ($act.Cost -gt 0) { ('${0:N2}' -f $act.Cost) + " (each model call's tokens at the model's API price)" } else { 'none priced' }
+  if ($act.Unpriced) { $notes += "$(Get-PlainSessionText $act.Unpriced) of $(Get-PlainSessionText $act.Calls) model calls on a model with no price ($(Get-PlainSessionText $act.UnpricedModels))" }
+  if ($act.Billed) { $notes += "$(Get-PlainSessionText $act.Billed) of $(Get-PlainSessionText $act.Calls) billed by Copilot, not to a key (not priced)" }
+  $head = if ($act.Cost -gt 0) { (Get-PlainSessionText ('${0:N2}' -f $act.Cost)) + " (each model call's tokens at the model's API price)" } else { 'none priced' }
   if ($notes) { $head += '; partial: ' + ($notes -join '; ') }
   return $head
 }
@@ -3897,15 +3897,15 @@ function Build-CopilotCliPeek([object]$r) {
     $ended,
     "  KIND         $(Get-PlainSessionText $r.KIND)$(if ($act.Headless) { '   (copilot -p: it runs one prompt, then exits)' })",
     "  STATE        $(Paint (Get-PlainSessionText $r.STATE) (Cell-Color 'STATE' $r))",
-    "  PID          $($r.PID)      $(if ($client -eq 'vscode-agent-host') { 'VS Code''s Copilot runtime: it holds every session of that window' } elseif ($null -ne $e.Pid) { 'the process holding the session (its inuse lock)' } else { '' })",
-    "  STARTED      $(if ($r._StartedAt) { ([datetime]$r._StartedAt).ToString('yyyy-MM-dd HH:mm:ss') } else { '-' })   (age $($r.AGE))",
-    "  IDLE         $($r.IDLE)      TURN $(Paint $(if ($r.TURN) { $r.TURN } else { '-' }) (Cell-Color 'TURN' $r))      TURNS $($r.TURNS)      MODEL CALLS $($act.Calls)",
-    $(Peek-Block 'TOOLS' "$(Get-PlainSessionText $r.TOOLS) calls$(if ($act.ToolMix) { ':  ' + (Get-PlainSessionText $act.ToolMix) })" $pw),
+    "  PID          $(Get-PlainSessionText $r.PID)      $(if ($client -eq 'vscode-agent-host') { 'VS Code''s Copilot runtime: it holds every session of that window' } elseif ($null -ne $e.Pid) { 'the process holding the session (its inuse lock)' } else { '' })",
+    "  STARTED      $(if ($r._StartedAt) { ([datetime]$r._StartedAt).ToString('yyyy-MM-dd HH:mm:ss') } else { '-' })   (age $(Get-PlainSessionText $r.AGE))",
+    "  IDLE         $(Get-PlainSessionText $r.IDLE)      TURN $(Paint $(if ($r.TURN) { Get-PlainSessionText $r.TURN } else { '-' }) (Cell-Color 'TURN' $r))      TURNS $(Get-PlainSessionText $r.TURNS)      MODEL CALLS $(Get-PlainSessionText $act.Calls)",
+    $(Peek-Block 'TOOLS' "$($r.TOOLS) calls$(if ($act.ToolMix) { ':  ' + $act.ToolMix })" $pw),
     "  CTX          $(Get-PlainSessionText $r.CTX) tokens in context$(if ($act.CtxLimit) { " of $([math]::Round($act.CtxLimit / 1000))K" })      MODEL $(Paint (Get-PlainSessionText $r.MODEL) (Cell-Color 'MODEL' $r))$(if ($act.Effort) { " ($(Get-PlainSessionText $act.Effort) effort)" })      BRANCH $(Get-PlainSessionText $r.BRANCH)",
-    $(if ($act.Compacts) { "  COMPACTIONS  $($act.Compacts), the last $(Get-Since $act.LastCompactAt) ago at $([math]::Round($act.LastCompactPreTokens / 1000))K tokens" } else { $null }),
-    "  COST         $(Format-CopilotCliCost $act)$(if ($r.RATE -and $r.RATE -ne '-') { "   ($($r.RATE)/h)" })",
-    "               tokens: prompt $($act.InTok) (cache read $($act.CacheR), cache write $($act.CacheW))  output $($act.OutTok)",
-    "  PRICES       $($script:PriceFrom)",
+    $(if ($act.Compacts) { "  COMPACTIONS  $(Get-PlainSessionText $act.Compacts), the last $(Get-Since $act.LastCompactAt) ago at $([math]::Round($act.LastCompactPreTokens / 1000))K tokens" } else { $null }),
+    "  COST         $(Format-CopilotCliCost $act)$(if ($r.RATE -and $r.RATE -ne '-') { "   ($(Get-PlainSessionText $r.RATE)/h)" })",
+    "               tokens: prompt $(Get-PlainSessionText $act.InTok) (cache read $(Get-PlainSessionText $act.CacheR), cache write $(Get-PlainSessionText $act.CacheW))  output $(Get-PlainSessionText $act.OutTok)",
+    "  PRICES       $(Get-PlainSessionText $script:PriceFrom)",
     $(if ($act.Error) { Peek-Block 'ERROR' $act.Error $pw } else { $null }),
     "  ACTIVITY     $(Paint-Spark (Get-PlainSessionText $r.ACTIVITY))   ($(Paint-Spark '█') working  $(Paint-Spark '▒') thinking  $(Paint-Spark '·') idle  $(Paint-Spark '▁') waiting on you, 1 char = 2 s, newest right)",
     $(Peek-Block 'LAST ACTION' $(if ($act.LastFull) { $act.LastFull } else { $r.'LAST ACTION' }) $pw),
@@ -5218,9 +5218,9 @@ function Get-QuestionLines([object[]]$qs, [int]$width) {
   for ($i = 0; $i -lt $qs.Count; $i++) {
     $q = $qs[$i]
     $label = if ($i -eq 0) { 'QUESTION' } else { '' }
-    $out += (Peek-Block $label $(if ($q.Header) { "[$(Get-PlainSessionText $q.Header)] $(Get-PlainSessionText $q.Text)" } else { $q.Text }) $width)   # (Peek-Block returns one array: add its lines, not the array)
+    $out += (Peek-Block $label $(if ($q.Header) { "[$($q.Header)] $($q.Text)" } else { $q.Text }) $width)   # (Peek-Block returns one array: add its lines, not the array)
     $n = 0
-    foreach ($op in @($q.Options)) { $n++; $out += (Peek-Block '' "  $n. $(Get-PlainSessionText $op)" $width) }
+    foreach ($op in @($q.Options)) { $n++; $out += (Peek-Block '' "  $n. $op" $width) }
     if ($q.Multi) { $out += (Peek-Block '' '  (choose any)' $width) }
   }
   $out += (Peek-Block '' 'waiting for your answer in that session (ctop only shows it)' $width)
@@ -5244,25 +5244,25 @@ function Build-Peek([object]$r) {
     "  STATE        $(Paint (Get-PlainSessionText $r.STATE) (Cell-Color 'STATE' $r))$(if ($r._SupStatus) { "      supervisor says: $(Get-PlainSessionText $r._SupStatus)" })",
     $(if ($r.STATE -eq 'polling') { "  POLLING      a wait loop: idle until something external changes (a file, a log marker, another process)" } else { $null }),
     $(if (@($r._Jobs | Where-Object { $_ }).Count) { @(@($r._Jobs | Where-Object { $_ }) | ForEach-Object {   # @($null).Count is 1: filter first (subagent rows have no job list)
-        $bits = @(); if ($_.Via) { $bits += "via $(Get-PlainSessionText $_.Via)" }; if ($_.Now) { $bits += "now in $(Get-PlainSessionText $_.Now)" }
+        $bits = @(); if ($_.Via) { $bits += "via $($_.Via)" }; if ($_.Now) { $bits += "now in $($_.Now)" }
         if ($null -ne $_.Cpu) { $bits += "cpu $([math]::Round($_.Cpu))%" }
         $bits += "pid $($_.Pid)"
         # status first, so it is never the part cut off; the command wraps below it
-        Peek-Block 'JOB' "running $(Get-Since $_.Since)   ($($bits -join ', '))   $(Get-PlainSessionText $_.Label)" $pw }) } else { $null }),
-    $(if (@($r._Hooks | Where-Object { $_ }).Count) { @(@($r._Hooks | Where-Object { $_ }) | ForEach-Object { Peek-Block 'HOOK' "running $(Get-Since $_.Since)   (pid $($_.Pid); a hook, not work the session is waiting on)   $(Get-PlainSessionText $_.Label)" $pw }) } else { $null }),
-    $(if ($r._KidJobs) { "  SUBAGENT JOBS $($r._KidJobs) more running under its subagents (peek them to see)" } else { $null }),
-    $(if ($r._Helpers) { "  HELPERS      $($r._Helpers) long-lived child process(es) not counted as jobs (MCP / language servers / console hosts)" } else { $null }),
+        Peek-Block 'JOB' "running $(Get-Since $_.Since)   ($($bits -join ', '))   $($_.Label)" $pw }) } else { $null }),
+    $(if (@($r._Hooks | Where-Object { $_ }).Count) { @(@($r._Hooks | Where-Object { $_ }) | ForEach-Object { Peek-Block 'HOOK' "running $(Get-Since $_.Since)   (pid $($_.Pid); a hook, not work the session is waiting on)   $($_.Label)" $pw }) } else { $null }),
+    $(if ($r._KidJobs) { "  SUBAGENT JOBS $(Get-PlainSessionText $r._KidJobs) more running under its subagents (peek them to see)" } else { $null }),
+    $(if ($r._Helpers) { "  HELPERS      $(Get-PlainSessionText $r._Helpers) long-lived child process(es) not counted as jobs (MCP / language servers / console hosts)" } else { $null }),
     $(if ($r._Act.Synthetic) { "  SYSTEM MSG   the newest message was written by Claude Code itself (model <synthetic>, no API call," } else { $null }),
     $(if ($r._Act.Synthetic) { "               no tokens): typically a usage limit or an API error. Its text is under LAST ACTION." } else { $null }),
-    $(if ($r._Parent) { "  PID          runs inside its session's claude process (pid $($r._SessPid))" } else { "  PID          $($r.PID)      CPU $($r.'CPU(s)')s      MEM $($r.'MEM(MB)') MB" }),
-    "  STARTED      $(if ($r._StartedAt) { $r._StartedAt.ToString('yyyy-MM-dd HH:mm:ss') } else { '-' })   (age $($r.AGE))",
-    "  IDLE         $($r.IDLE)      TURN $(Paint $(if ($r.TURN) { $r.TURN } else { '-' }) (Cell-Color 'TURN' $r))      TURNS $($r.TURNS)",
-    "  CACHE        $(Paint (Format-CachePeek $r._Cache (Get-PriceModel $r._Act)) (Cell-Color 'CACHE' $r))",
-    $(Peek-Block 'TOOLS' "$(Get-PlainSessionText $r.TOOLS) calls$(if ($r._Act.ToolMix) { ':  ' + (Get-PlainSessionText $r._Act.ToolMix) })" $pw),
+    $(if ($r._Parent) { "  PID          runs inside its session's claude process (pid $(Get-PlainSessionText $r._SessPid))" } else { "  PID          $(Get-PlainSessionText $r.PID)      CPU $(Get-PlainSessionText $r.'CPU(s)')s      MEM $(Get-PlainSessionText $r.'MEM(MB)') MB" }),
+    "  STARTED      $(if ($r._StartedAt) { $r._StartedAt.ToString('yyyy-MM-dd HH:mm:ss') } else { '-' })   (age $(Get-PlainSessionText $r.AGE))",
+    "  IDLE         $(Get-PlainSessionText $r.IDLE)      TURN $(Paint $(if ($r.TURN) { Get-PlainSessionText $r.TURN } else { '-' }) (Cell-Color 'TURN' $r))      TURNS $(Get-PlainSessionText $r.TURNS)",
+    "  CACHE        $(Paint (Get-PlainSessionText (Format-CachePeek $r._Cache (Get-PriceModel $r._Act))) (Cell-Color 'CACHE' $r))",
+    $(Peek-Block 'TOOLS' "$($r.TOOLS) calls$(if ($r._Act.ToolMix) { ':  ' + $r._Act.ToolMix })" $pw),
     "  CTX          $(Get-PlainSessionText $r.CTX) tokens in context      MODEL $(Paint (Get-PlainSessionText $r.MODEL) (Cell-Color 'MODEL' $r))      BRANCH $(Get-PlainSessionText $r.BRANCH)",
-    "  COMPACTIONS  $(if ($r._Act.Compacts) { "$($r._Act.Compacts)   last $(Get-Since $r._Act.LastCompactAt) ago ($(Get-PlainSessionText $r._Act.LastCompactTrigger), $([math]::Round($r._Act.LastCompactPreTokens / 1000))K tokens before it) — context now holds a summary, not the full history" } else { 'none' })",
-    "  COST         $($r.COST) at list price$(if ($r.RATE -and $r.RATE -ne '-') { "   ($($r.RATE)/h)" })     tokens: in $($r._Act.InTok)  out $($r._Act.OutTok)  cache read $($r._Act.CacheR)  cache write $($r._Act.CacheW)",
-    "  PRICES       $($script:PriceFrom)",
+    "  COMPACTIONS  $(if ($r._Act.Compacts) { "$(Get-PlainSessionText $r._Act.Compacts)   last $(Get-Since $r._Act.LastCompactAt) ago ($(Get-PlainSessionText $r._Act.LastCompactTrigger), $([math]::Round($r._Act.LastCompactPreTokens / 1000))K tokens before it) — context now holds a summary, not the full history" } else { 'none' })",
+    "  COST         $(Get-PlainSessionText $r.COST) at list price$(if ($r.RATE -and $r.RATE -ne '-') { "   ($(Get-PlainSessionText $r.RATE)/h)" })     tokens: in $(Get-PlainSessionText $r._Act.InTok)  out $(Get-PlainSessionText $r._Act.OutTok)  cache read $(Get-PlainSessionText $r._Act.CacheR)  cache write $(Get-PlainSessionText $r._Act.CacheW)",
+    "  PRICES       $(Get-PlainSessionText $script:PriceFrom)",
     "  ACTIVITY     $(Paint-Spark (Get-PlainSessionText $r.ACTIVITY))   ($(Paint-Spark '█') working  $(Paint-Spark '▒') thinking  $(Paint-Spark '·') idle  $(Paint-Spark '▁') waiting on you  $(Paint-Spark '▼') compaction, 1 char = 2 s, newest right)",
     $(if ($r._Desc) { "  TASK         $(Get-PlainSessionText $r._Desc)" } else { $null }),
     $(if ($r._Orphaned) { "  ORPHANED     it finished after its spawner had already stopped: its result reached no reader." } else { $null }),
@@ -5273,12 +5273,12 @@ function Build-Peek([object]$r) {
     "  CWD          $cwd",
     $(if ($r._Git.Worktree) { "  WORKTREE     yes — branch $(Get-PlainSessionText $r._Git.Branch); main repo $(Get-PlainSessionText $r._Git.Main)" } else { $null }),
     $(if ($launchCwd -and -not [string]::Equals($launchCwd, $cwd, [StringComparison]::OrdinalIgnoreCase)) { "  LAUNCHED IN  $launchCwd   (session has since moved)" } else { $null }),
-    $(if ($r._Parent) { "  PARENT       session $(Get-PlainSessionText $r._Parent)" + $(if ($r._Depth) { "   depth $($r._Depth)" }) + $(if ($r._Spawner) { "   spawned by agent " + $spawner.Substring(0, [math]::Min(8, $spawner.Length)) } else { '   spawned by the session' }) } else { "  SESSION ID   $(Get-PlainSessionText $r._SessionId)" }),
+    $(if ($r._Parent) { "  PARENT       session $(Get-PlainSessionText $r._Parent)" + $(if ($r._Depth) { "   depth $(Get-PlainSessionText $r._Depth)" }) + $(if ($r._Spawner) { "   spawned by agent " + $spawner.Substring(0, [math]::Min(8, $spawner.Length)) } else { '   spawned by the session' }) } else { "  SESSION ID   $(Get-PlainSessionText $r._SessionId)" }),
     $(if (-not $r._Parent -and [double]$r._TreeCost -ge [double]$r._Act.Cost + 0.005) {
         "  TREE COST    " + ('${0:N2}' -f [double]$r._TreeCost) + " at list price:  this session " + ('${0:N2}' -f [double]$r._Act.Cost) +
-        " · $($r._AgentN) subagent$(if ($r._AgentN -ne 1) { 's' }) " + ('${0:N2}' -f [double]$r._AgentCost) +
-        $(if ($r._LaunchN) { " · $($r._LaunchN) launched session$(if ($r._LaunchN -ne 1) { 's' }) " + ('${0:N2}' -f [double]$r._LaunchCost) + ' (with their agents)' } else { '' }) } else { $null }),
-    $(if ($r._Launcher) { Peek-Block 'LAUNCHED BY' "$(Get-PlainSessionText $r._Launcher), from its job (pid $($r._LaunchedBy.JobPid)): $(Get-PlainSessionText $r._LaunchedBy.Label)" $pw } else { $null }),
+        " · $(Get-PlainSessionText $r._AgentN) subagent$(if ($r._AgentN -ne 1) { 's' }) " + ('${0:N2}' -f [double]$r._AgentCost) +
+        $(if ($r._LaunchN) { " · $(Get-PlainSessionText $r._LaunchN) launched session$(if ($r._LaunchN -ne 1) { 's' }) " + ('${0:N2}' -f [double]$r._LaunchCost) + ' (with their agents)' } else { '' }) } else { $null }),
+    $(if ($r._Launcher) { Peek-Block 'LAUNCHED BY' "$($r._Launcher), from its job (pid $($r._LaunchedBy.JobPid)): $($r._LaunchedBy.Label)" $pw } else { $null }),
     $(if ($r._LaunchedNames) { Peek-Block 'LAUNCHED' $r._LaunchedNames $pw } else { $null }),
     "  TRANSCRIPT   $(Get-PlainSessionText $r._Transcript)",
     '',

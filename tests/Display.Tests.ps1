@@ -509,9 +509,11 @@ Describe 'session text cannot paint the terminal' {
       $row = [pscustomobject]@{
         NAME = 'session'; STATE = 'idle'; TITLE = $hostile; CWD = $hostile; _Act = $action; _SessionId = $hostile; _Transcript = $hostile
         _Git = @{ Worktree = $true; Branch = $hostile; Main = $hostile }; _Gone = $now; _Cleared = $true; _Successor = $hostile
-        _Jobs = @(@{ Since = $now; Pid = 123; Label = $hostile; Via = $hostile; Now = $hostile })
-        _Hooks = @(@{ Since = $now; Pid = 124; Label = $hostile }); _LaunchCwd = 'other'; _LaunchedNames = $hostile
-        _Launcher = $hostile; _LaunchedBy = @{ JobPid = 234; Label = $hostile }; _SupStatus = $hostile; _Shape = $hostile; _Desc = $hostile
+        _Jobs = @(@{ Since = $now; Pid = '123'; Label = $hostile; Via = $hostile; Now = $hostile })
+        _Hooks = @(@{ Since = $now; Pid = '124'; Label = $hostile }); _LaunchCwd = 'other'; _LaunchedNames = $hostile
+        _Launcher = $hostile; _LaunchedBy = @{ JobPid = '234'; Label = $hostile }; _SupStatus = $hostile; _Shape = $hostile; _Desc = $hostile
+        AGE = '1m'; IDLE = '30s'; TURN = '1m'; TURNS = '2'; TOOLS = '1'; COST = '$1.00'; RATE = '$2.00'; PID = '12'; 'CPU(s)' = '3'; 'MEM(MB)' = '10'
+        _KidJobs = '2'; _Helpers = '1'; _TreeCost = 2.0; _AgentN = '2'; _LaunchN = '1'; _Agent = ''
       }
       $rec = [pscustomobject]@{ closedAt = $now.ToString('o'); name = $hostile; title = $hostile; cwd = $hostile; sessionId = $hostile }
       Mock Get-GitInfo { @{ Branch = '-'; Worktree = $false; Main = '' } }
@@ -522,11 +524,15 @@ Describe 'session text cannot paint the terminal' {
         copilot = New-CopilotRow @{ Product = $hostile; Written = $now; Act = @{ SessionId = 'chat-test'; Created = $now; ModelId = $hostile; Cost = 0 } } $false
         'copilot-cli' = New-CopilotCliRow @{ Id = 'cli-test'; LastWrite = $now; Y = @{ client_name = $hostile }
           Act = @{ Cost = 0; ShutdownAt = $now; ShutdownType = $hostile; Error = $hostile; Effort = $hostile
-            Headless = $true; Unpriced = 1; Calls = 1; UnpricedModels = $hostile } } $false
+            Headless = $true; Unpriced = '1'; Calls = '1'; UnpricedModels = $hostile; Billed = '1'; Compacts = '1' } } $false
       }
       foreach ($r in $builders.Values) {
         foreach ($field in 'NAME','TITLE','STATE','CWD','BRANCH','KIND','MODEL','ACTIVITY','LAST ACTION','_SessionId','_Transcript') { $r.$field = $hostile }
         $r._Act['LastFull'] = $hostile; $r._Act['ToolMix'] = $hostile
+        $r.TURNS = '2'; $r.TOOLS = '1'; $r.RATE = '$2.00'
+      }
+      foreach ($r in @($row) + @($builders.Values)) {
+        foreach ($key in 'InTok', 'OutTok', 'CacheR', 'CacheW') { $r._Act[$key] = '100' }
       }
     }
     It 'fits and wraps the plain title within the column' {
@@ -569,21 +575,34 @@ Describe 'session text cannot paint the terminal' {
     It 'keeps the plain command when deriving a job label' {
       Get-JobLabel $hostile 'program' | Should -BeExactly $plain
     }
-    It 'cleans the nested values in Claude Code peek before truncating or wrapping them' {
-      $peek = Text (Build-Peek $row)
-      $peek | Should -Match 'session aredcd e…'
-      $peek | Should -Match ("(?m)^  WORKTREE +yes — branch $literal; main repo $literal$")
-      $peek | Should -Match "(?m)^  JOB +.*via $literal, now in $literal, pid 123\) $literal$"
-      (Strip-Ansi $peek) | Should -Not -Match '31m|0;t|QUJD|[\x1b\x80-\x9F]'
-    }
-    It 'cleans the nested values in <Agent> peek' -ForEach @(
-      @{ Agent = 'cline'; Expected = 'Cline session from {0}|Cline says: {0}|exit code {0}|\({0}\) +BRANCH' }
-      @{ Agent = 'copilot'; Expected = 'VS Code \({0}\)|\({0}\) +BRANCH' }
-      @{ Agent = 'copilot-cli'; Expected = 'session run by {0}|ENDED +.+\({0}\)|\({0} effort\)|ERROR +{0}|no price \({0}\)|resume: copilot --resume {0}' }
+    It 'cleans every string field in <Agent> peek' -ForEach @(
+      @{ Agent = 'Claude Code'; Build = 'Build-Peek'; Expected = 'session aredcd e…|WORKTREE +yes — branch {0}; main repo {0}$|JOB +.*via {0}, now in {0}, pid 123\) {0}$' }
+      @{ Agent = 'cline'; Build = 'Build-ClinePeek'; Expected = 'Cline session from {0}|Cline says: {0}|exit code {0}|\({0}\) +BRANCH' }
+      @{ Agent = 'copilot'; Build = 'Build-CopilotPeek'; Expected = 'VS Code \({0}\)|\({0}\) +BRANCH' }
+      @{ Agent = 'copilot-cli'; Build = 'Build-CopilotCliPeek'; Expected = 'session run by {0}|ENDED +.+\({0}\)|\({0} effort\)|ERROR +{0}|no price \({0}\)|resume: copilot --resume {0}' }
     ) {
-      $peek = Text (Build-Peek $builders[$Agent])
-      foreach ($part in ($Expected -split '\|')) { $peek | Should -Match ($part -f $literal) }
-      $peek | Should -Not -Match '31m|0;t|QUJD|[\x80-\x9F]|\x1b(?!\[[0-9;]*m)'
+      $source = if ($Agent -eq 'Claude Code') { $row } else { $builders[$Agent] }
+      # Keep the fixture for the other views and raw copy tests. Call each builder directly because _Agent is tainted too.
+      $r = [System.Management.Automation.PSSerializer]::Deserialize([System.Management.Automation.PSSerializer]::Serialize($source, 12))
+      $r.STATE = 'idle'; $r._Gone = $now
+      $nodes = @($r, $r._Act, $r._Cline, $r._Cline.M, $r._Copilot, $r._CopilotCli, $r._CopilotCli.Y, $r._Git, $r._LaunchedBy)
+      foreach ($node in ($nodes + @($r._Jobs) + @($r._Hooks))) {
+        if ($node -is [Collections.IDictionary]) {
+          foreach ($key in @($node.Keys)) { if ($node[$key] -is [string]) { $node[$key] += $hostile } }
+        } elseif ($null -ne $node) {
+          foreach ($p in @($node.PSObject.Properties)) { if ($p.Value -is [string]) { $p.Value += $hostile } }
+        }
+      }
+      $before = $r | ConvertTo-Json -Depth 12 -Compress
+      $peek = Text (& $Build $r)
+      $peek | Should -Not -Match '31m|0;t|52;c|QUJD|[\x80-\x9F]|\x1b(?!\[(?:0|90)m)'
+      $painted = Paint "idle$plain" 'dim'
+      $painted | Should -Match '^\x1b\[90m'
+      $peek | Should -Match ('(?m)^  STATE +' + [regex]::Escape($painted))
+      ($r | ConvertTo-Json -Depth 12 -Compress) | Should -BeExactly $before
+
+      $peek = Text (Build-Peek $source)
+      foreach ($part in ($Expected -split '\|')) { $peek | Should -Match ('(?m)' + ($part -f $literal)) }
     }
     It 'leaves the input rows, closed log fields and copy values raw after rendering' {
       foreach ($r in @($row) + @($builders.Values)) {

@@ -112,8 +112,7 @@ Describe 'Get-HoverParts' {
   It 'says what RECACHE prices' {
     (Get-HoverParts (Row 'a') 'RECACHE').Value | Should -Match '^\$2\.20 to write 220K tokens back into the cache \(1h\)'
   }
-  # COST's meaning ends with the pricing file's name: a U+009B in it must be gone before the word wrap (it
-  # changes the line breaks at width 19), not only at output, where Write-Frame removes it
+  # COST's meaning uses the same plain-text rule as the value and title before the box wraps it.
   Context 'with a control character in the pricing file''s name' {
     BeforeAll { $script:SavedPriceFrom = $script:PriceFrom }
     AfterAll { $script:PriceFrom = $script:SavedPriceFrom }
@@ -124,13 +123,13 @@ Describe 'Get-HoverParts' {
       $p.Meaning | Should -Not -Match '[\x00-\x1F\x7F-\x9F]'
       $p.Meaning | Should -Match 'audit -pricing\.json$'
     }
-    It 'wraps COST''s meaning as it would with a space in the character''s place (width <Width>)' -ForEach @(@{ Width = 19 }, @{ Width = 24 }, @{ Width = 40 }, @{ Width = 61 }) {
+    It 'wraps COST''s meaning as the plain form does (width <Width>)' -ForEach @(@{ Width = 19 }, @{ Width = 24 }, @{ Width = 40 }, @{ Width = 61 }) {
       $script:ShownCols = @(@{ Name = 'COST'; Width = 10 }); $script:ShownSep = 2
       $script:BodyY0 = 4; $script:BodyMap = @(0, 0)
       $view = [pscustomobject]@{ Hover = [pscustomobject]@{ X = 3; Y = 4 }; PeekId = $null }
       $script:PriceFrom = "-PricingFile C:\p\audit$([char]0x9B)-pricing.json"
       $late = @((Get-HoverBox $view @(Row 'a') $Width 30).Lines)
-      $script:PriceFrom = '-PricingFile C:\p\audit -pricing.json'
+      $script:PriceFrom = '-PricingFile C:\p\auditricing.json'
       $early = @((Get-HoverBox $view @(Row 'a') $Width 30).Lines)
       ($late -join "`n") | Should -Not -Match '[\x80-\x9F]'
       ($late -join "`n") | Should -BeExactly ($early -join "`n")
