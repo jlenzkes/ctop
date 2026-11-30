@@ -352,16 +352,22 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 - **Possible fix:** let `Build-Rows` stamp `_Agent` from the feed, make `Get-RowCeiling` test `[bool]$r._Agent`,
   and add a test that every name in every feed entry is assigned at ctop's top level.
 
-### D38. In a terminal, F1 followed at once by three keys reads as a legacy mouse report
+### D38. In a terminal, F1 read together with three keys after it counts as a legacy mouse report
 
 - **Where:** `Find-MouseReport` (2026.11.30.2). .NET hands a legacy (X10) mouse report, `ESC [ M` and three
   characters, over as the key F1 and the three (measured on PowerShell 7.6.9 under tmux, 2026-11-30), the same key
   a real F1 gives, so the two cannot be told apart once .NET has read them.
-- **What happens:** on Linux or macOS with the mouse on, an F1 press followed by three more keys that reach ctop in
-  the same read (typed while a frame is being built) is taken as a mouse event: the three keys are lost, or act as
-  a click at the cell they spell. F1 is not a ctop key. Sol's preliminary read of PR #12 (30 Nov 2026) weighed it
-  HOLDS (a key `main` delivers is lost); the author argued it once as a NOTE: it needs F1, which does nothing in
-  ctop, plus three keys in one read.
+- **What happens:** on Linux or macOS with the mouse on, an F1 press followed by three more keys that ctop reads
+  together with it (typed while a frame is being built, so they wait in the input buffer) is taken as a mouse
+  event: the three keys are lost, or act as a click or scroll at the cell they spell. F1 is not a ctop key. Since
+  round 1 of PR #12 ctop never waits for a report after F1, so keys typed after an F1 ctop has already read stay
+  keys. Sol's preliminary read (30 Nov 2026) weighed it HOLDS (a key `main` delivers is lost), and round 1 kept it;
+  the author argued it once as a NOTE: it needs F1, which does nothing in ctop, plus three keys in one read. The
+  owner chose to keep reading the legacy form (30 Nov 2026, option (a) of the round-1 question).
+- **The same cause, H3 of round 1:** a legacy report's three bytes can reach ctop as fewer characters when .NET
+  decodes two of them as one UTF-8 character (a column byte 0xC2 to 0xDF followed by a line byte 0x80 to 0xBF:
+  columns past 161 on a legacy-only terminal). ctop counts those characters' bytes, so such a report is dropped
+  whole; a pair .NET leaves incomplete across reads can still take one following key.
 - **Why kept:** reading no legacy reports at all would let a legacy-only terminal type `q` (quit) with the
   pointer at column 81; asking the terminal first (below) adds a reply to wait for at start, and whether tmux and
   the common terminals answer it is not checked. The argument rests on how rare the case is.

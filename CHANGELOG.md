@@ -13,7 +13,8 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
   reads up to column and line 95 and drops beyond, so they never type keys. Tested under tmux on
   Ubuntu 24.04; macOS is untested.
 - Peek shows the thinking level the session ran at on a `THINKING` line under the MODEL line, and the
-  MODEL hover box adds it (`opus-5-5 · thinking high`), where the agent records it: Claude Code (the
+  MODEL hover box adds it (`opus-5-5 · thinking high`); on a window too short for the extra line it goes at the
+  end of the MODEL line if it fits, so peek's last line stays on screen. It shows where the agent records it: Claude Code (the
   `effort` of the reply whose model is shown), Copilot chats (the model picker's reasoning effort on the
   last request) and Copilot CLI (the level recorded with the model shown; a model change that records
   none shows none). Copilot CLI's peek showed a level already, as `(high effort)`, and could keep the
