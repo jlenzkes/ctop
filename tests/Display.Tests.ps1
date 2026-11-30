@@ -488,4 +488,123 @@ Describe 'session text cannot paint the terminal' {
     @(Get-ClosedLines @($rec, $rec)) | ForEach-Object { $_ -is [string] -or $_ -is [hashtable] | Should -BeTrue -Because 'one line each, for paging' }
     @(Get-ClosedLines @($rec, $rec)).Count | Should -Be 6
   }
+  Context 'one rule for session text' -Tag 'SessionTextWitness' {
+    BeforeAll {
+      $hostile = 'a{0}[31mred{0}[0m{0}]52;c;AAAA/QUJD{1}{2}31mc{3}0;t{4}d{5}e{6}{0}tail' -f
+        [char]27, [char]7, [char]0x9B, [char]0x9D, [char]0x9C, [char]0x85, [char]9
+      $plain = 'aredcd e tail'
+      $literal = [regex]::Escape($plain)
+      $script:PriceVer = 2; $script:ScanVer = 2; $script:ScanCache = @{}; $script:ScanVerified = @{}; $script:TailCache = @{}
+      $script:Color = $true
+      $script:Palette = @{ dim = "$([char]27)[90m"; off = "$([char]27)[0m" }
+      $ask = @{ type = 'tool_use'; id = 'toolu_q1'; name = 'AskUserQuestion'; input = @{ questions = @(
+        @{ question = $hostile; header = 'Choose'; options = @(@{ label = $hostile }) }
+      ) } }
+      $entry = @{ type = 'assistant'; sessionId = 's'; timestamp = '2026-10-31T05:19:00Z'; message = @{ role = 'assistant'; model = 'm'; content = @($ask) } }
+      $path = Join-Path $TestDrive 'session-text.jsonl'
+      [IO.File]::WriteAllLines($path, [string[]]@(($entry | ConvertTo-Json -Compress -Depth 12)))
+      $action = Get-LastAction (Get-Item -LiteralPath $path) 'session-text'
+      $action.LastFull = $hostile
+      $now = Get-Date
+      $row = [pscustomobject]@{
+        NAME = 'session'; STATE = 'idle'; TITLE = $hostile; CWD = $hostile; _Act = $action; _SessionId = $hostile; _Transcript = $hostile
+        _Git = @{ Worktree = $true; Branch = $hostile; Main = $hostile }; _Gone = $now; _Cleared = $true; _Successor = $hostile
+        _Jobs = @(@{ Since = $now; Pid = 123; Label = $hostile; Via = $hostile; Now = $hostile })
+        _Hooks = @(@{ Since = $now; Pid = 124; Label = $hostile }); _LaunchCwd = 'other'; _LaunchedNames = $hostile
+        _Launcher = $hostile; _LaunchedBy = @{ JobPid = 234; Label = $hostile }; _SupStatus = $hostile; _Shape = $hostile; _Desc = $hostile
+      }
+      $rec = [pscustomobject]@{ closedAt = $now.ToString('o'); name = $hostile; title = $hostile; cwd = $hostile; sessionId = $hostile }
+      Mock Get-GitInfo { @{ Branch = '-'; Worktree = $false; Main = '' } }
+      $script:History = @{}
+      $builders = @{
+        cline = New-ClineRow @{ M = @{ session_id = 'cline-test'; source = $hostile; provider = $hostile; exit_code = $hostile }
+          Status = $hostile; Kind = $hostile; Began = $now; LastWrite = $now; Act = @{ Cost = 0 } } $false
+        copilot = New-CopilotRow @{ Product = $hostile; Written = $now; Act = @{ SessionId = 'chat-test'; Created = $now; ModelId = $hostile; Cost = 0 } } $false
+        'copilot-cli' = New-CopilotCliRow @{ Id = 'cli-test'; LastWrite = $now; Y = @{ client_name = $hostile }
+          Act = @{ Cost = 0; ShutdownAt = $now; ShutdownType = $hostile; Error = $hostile; Effort = $hostile
+            Headless = $true; Unpriced = 1; Calls = 1; UnpricedModels = $hostile } } $false
+      }
+      foreach ($r in $builders.Values) {
+        foreach ($field in 'NAME','TITLE','STATE','CWD','BRANCH','KIND','MODEL','ACTIVITY','LAST ACTION','_SessionId','_Transcript') { $r.$field = $hostile }
+        $r._Act['LastFull'] = $hostile; $r._Act['ToolMix'] = $hostile
+      }
+    }
+    It 'fits and wraps the plain title within the column' {
+      $fit = Fit $row.TITLE 15 L
+      $fit | Should -BeExactly 'aredcd e tail  '
+      $fit | Should -BeExactly (Fit $plain 15 L)
+      Get-CellWidth $fit | Should -Be 15
+      Fit $row.TITLE 9 L | Should -BeExactly 'aredcd e…'
+      (Wrap-Cell $row.TITLE 7 2 $false) -join '|' | Should -BeExactly 'aredcd|e tail'
+    }
+    It 'uses the plain last action in hover' {
+      (Get-HoverParts $row 'LAST ACTION').Value | Should -BeExactly $plain
+    }
+    It 'reads the plain question and choice from the transcript' {
+      $action.Questions[0].Text | Should -BeExactly $plain
+      $action.Questions[0].Options[0] | Should -BeExactly $plain
+    }
+    It 'peeks at the same plain fields without disturbing trusted color' {
+      $peek = Text (Build-Peek $row)
+      foreach ($label in 'TITLE','CWD','LAST ACTION') { $peek | Should -Match "(?m)^  $label +$literal$" }
+      $peek | Should -Match "(?m)^  QUESTION +\[Choose\] $literal$"
+      $peek | Should -Match "(?m)^ +1\. $literal$"
+      $painted = Paint $row.STATE (Cell-Color 'STATE' $row)
+      $painted | Should -Match '^\x1b\['
+      $peek | Should -Match ('(?m)^  STATE +' + [regex]::Escape($painted))
+      $peek | Should -Not -Match '31m|0;t|QUJD|[\x80-\x9F]|\x1b(?!\[(?:0|90)m)'
+    }
+    It 'shows the plain title and directory in the closed-sessions list' {
+      $closed = Get-ClosedLines @($rec)
+      $closed[2].EndsWith($plain) | Should -BeTrue
+      $closed[3].EndsWith($plain) | Should -BeTrue
+      (Text $closed) | Should -Not -Match '31m|0;t|QUJD|[\x1b\x80-\x9F]'
+    }
+    It 'copies the plain directory and the plain title where contact lists it' {
+      Format-Contact $row 'box' | Should -Match "(?m)^Directory: +$literal$"
+      $chat = Format-Contact $builders.copilot 'box'
+      $chat | Should -Match "(?m)^Title: +$literal$"
+      $chat | Should -Match "(?m)^Directory: +$literal$"
+    }
+    It 'keeps the plain command when deriving a job label' {
+      Get-JobLabel $hostile 'program' | Should -BeExactly $plain
+    }
+    It 'cleans the nested values in Claude Code peek before truncating or wrapping them' {
+      $peek = Text (Build-Peek $row)
+      $peek | Should -Match 'session aredcd e…'
+      $peek | Should -Match ("(?m)^  WORKTREE +yes — branch $literal; main repo $literal$")
+      $peek | Should -Match "(?m)^  JOB +.*via $literal, now in $literal, pid 123\) $literal$"
+      (Strip-Ansi $peek) | Should -Not -Match '31m|0;t|QUJD|[\x1b\x80-\x9F]'
+    }
+    It 'cleans the nested values in <Agent> peek' -ForEach @(
+      @{ Agent = 'cline'; Expected = 'Cline session from {0}|Cline says: {0}|exit code {0}|\({0}\) +BRANCH' }
+      @{ Agent = 'copilot'; Expected = 'VS Code \({0}\)|\({0}\) +BRANCH' }
+      @{ Agent = 'copilot-cli'; Expected = 'session run by {0}|ENDED +.+\({0}\)|\({0} effort\)|ERROR +{0}|no price \({0}\)|resume: copilot --resume {0}' }
+    ) {
+      $peek = Text (Build-Peek $builders[$Agent])
+      foreach ($part in ($Expected -split '\|')) { $peek | Should -Match ($part -f $literal) }
+      $peek | Should -Not -Match '31m|0;t|QUJD|[\x80-\x9F]|\x1b(?!\[[0-9;]*m)'
+    }
+    It 'leaves the input rows, closed log fields and copy values raw after rendering' {
+      foreach ($r in @($row) + @($builders.Values)) {
+        $before = $r | ConvertTo-Json -Depth 12 -Compress
+        $null = Fit $r.TITLE 15 L
+        $null = Wrap-Cell $r.TITLE 7 2 $false
+        $null = Get-HoverParts $r 'LAST ACTION'
+        $null = Build-Peek $r
+        $null = Format-Contact $r 'box'
+        ($r | ConvertTo-Json -Depth 12 -Compress) | Should -BeExactly $before
+        $r.TITLE | Should -BeExactly $hostile
+        $r._Act.LastFull | Should -BeExactly $hostile
+        (Get-CopyId $r).Text | Should -BeExactly $hostile
+      }
+      Get-ResumeCommand $row | Should -BeExactly "claude --resume $hostile"
+      Get-ResumeCommand $builders['copilot-cli'] | Should -BeExactly "copilot --resume $hostile"
+      $null = Get-ClosedLines @($rec)
+      $rec.title | Should -BeExactly $hostile
+      $rec.cwd | Should -BeExactly $hostile
+      (Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json).message.content[0].input.questions[0].question | Should -BeExactly $hostile
+    }
+  }
+
 }

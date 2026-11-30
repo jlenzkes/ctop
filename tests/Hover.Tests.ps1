@@ -99,15 +99,15 @@ Describe 'Get-HoverParts' {
     $p.Value | Should -Not -Match '[\x00-\x1F\x7F]'
     $p.Title | Should -Not -Match '[\x00-\x1F\x7F]'
   }
-  # U+009B (CSI) and U+009D (OSC) too, which the table's cells still let through (D21)
+  # U+009B (CSI) and U+009D (OSC) are removed with their parameters and payload.
   It 'drops C1 control characters (U+0080 to U+009F) from the value and the title' {
     $c1 = "$([char]0x80)$([char]0x9B)31m$([char]0x9D)0;t$([char]0x9C)$([char]0x9F)"
     $r = [pscustomobject]@{ NAME = "n${c1}x"; 'LAST ACTION' = 'x'; _Act = @{ LastFull = "a$([char]27)b$([char]0x7F)c${c1}d" } }
     $p = Get-HoverParts $r 'LAST ACTION'
     $p.Value | Should -Not -Match '[\x00-\x1F\x7F-\x9F]'
     $p.Title | Should -Not -Match '[\x00-\x1F\x7F-\x9F]'
-    $p.Value | Should -Be 'a b c 31m 0;t d'
-    $p.Title | Should -Be 'LAST ACTION · n 31m 0;t x'
+    $p.Value | Should -Be 'ab c d'
+    $p.Title | Should -Be 'LAST ACTION · n x'
   }
   It 'says what RECACHE prices' {
     (Get-HoverParts (Row 'a') 'RECACHE').Value | Should -Match '^\$2\.20 to write 220K tokens back into the cache \(1h\)'

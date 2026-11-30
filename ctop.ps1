@@ -429,25 +429,10 @@ function Protect-TerminalText([string]$text) {
   if (-not $text) { return $text }
   [regex]::Replace([regex]::Replace($text, '\x1b(?!\[[0-9;]*m)', ''), '[\x00-\x1A\x1C-\x1F\x7F-\x9F]', ' ')
 }
-# That keeps color codes, so session text must not bring its own: table cells pass through Clean, and peek
-# and the closed-sessions list, which put a row's fields into their lines as they are, take them from
-# Get-PlainView, a copy of the row (its strings, and those of the objects, maps and lists under it, $depth
-# levels down) with every escape sequence taken out.
-function Remove-EscapeSequences([string]$s) { [regex]::Replace($s, '\x1b(\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)?)?', '') }
-function Get-PlainView($o, [int]$depth = 3) {
-  if ($o -is [string]) { return (Remove-EscapeSequences $o) }
-  if ($null -eq $o -or $depth -lt 0) { return $o }
-  if ($o -is [System.Management.Automation.PSCustomObject]) {
-    $h = [ordered]@{}; foreach ($p in $o.PSObject.Properties) { $h[$p.Name] = Get-PlainView $p.Value ($depth - 1) }
-    return [pscustomobject]$h
-  }
-  if ($o -is [Collections.IDictionary]) {
-    $h = if ($o -is [Collections.Specialized.OrderedDictionary]) { [ordered]@{} } else { @{} }
-    foreach ($k in @($o.Keys)) { $h[$k] = Get-PlainView $o[$k] ($depth - 1) }
-    return $h
-  }
-  if ($o -is [object[]]) { return ,@(foreach ($x in $o) { Get-PlainView $x ($depth - 1) }) }
-  return $o
+# Make session values plain before layout or painting. An unterminated OSC stops at the next ESC or end.
+function Get-PlainSessionText([string]$text) {
+  $text = [regex]::Replace($text, '(?:\x1b\[|\x9b)[0-9;?]*[ -/]*[@-~]|(?:\x1b\]|\x9d)[^\x07\x1b\x9c]*(?:[\x07\x9c]|\x1b\\)?|\x1b', '')
+  [regex]::Replace($text, '[\x00-\x1F\x7F-\x9F]', ' ')
 }
 # Move the cursor, never past the console buffer's last row. The window can shrink between reading its
 # size and moving the cursor (a resize while a frame is drawn): SetCursorPosition would then throw ("must
@@ -1955,7 +1940,7 @@ function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
     $content = $msg.content
     if (-not $content) { continue }
     # content may be a string or an array of blocks
-    if ($content -is [string]) { $t = ($content -replace '\s+', ' ').Trim(); $out.LastFull = 'text: ' + $t; $out.Last = 'text: ' + (Get-LastPreview $t); break }
+    if ($content -is [string]) { $t = ((Get-PlainSessionText $content) -replace '\s+', ' ').Trim(); $out.LastFull = 'text: ' + $t; $out.Last = 'text: ' + (Get-LastPreview $t); break }
     $tool = $content | Where-Object { $_.type -eq 'tool_use' } | Select-Object -Last 1
     # A question for you is waiting until a newer entry answers its call: its tool result (the API ties
     # every result to its call's id), or a prompt that is not a tool result.
@@ -1994,7 +1979,7 @@ function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
       # The report is in input.message. It can hand back again later (e.g. when background work it
       # started finishes), so this means stopped-for-now, exactly like a text ending.
       $out.Handback = $true; $hbAt = $i
-      $t = (([string]$tool.input.message) -replace '[\x00-\x1F\x7F]+', ' ') -replace '\s{2,}', ' '
+      $t = (Get-PlainSessionText $tool.input.message) -replace '\s{2,}', ' '
       $out.LastFull = ('handback: ' + $t).Trim()
       $out.Last = if ($out.LastFull.Length -gt 130) { (Limit-Chars $out.LastFull 129) + '…' } else { $out.LastFull }
       break
@@ -2020,14 +2005,14 @@ function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
       foreach ($k in 'file_path','path','command','pattern','query','description','prompt') {
         if ($tool.input.$k) { $arg = [string]$tool.input.$k; $keepTail = ($k -in 'file_path','path'); break }
       }
-      $arg = ($arg -replace '[\x00-\x1F\x7F]+', ' ') -replace '\s{2,}', ' '
-      $out.LastFull = "$($tool.name) $arg".Trim()
+      $arg = (Get-PlainSessionText $arg) -replace '\s{2,}', ' '
+      $name = Get-PlainSessionText $tool.name; $out.LastFull = "$name $arg".Trim()
       if ($arg.Length -gt 120) { $arg = if ($keepTail) { '…' + (Last-Chars $arg 119) } else { (Limit-Chars $arg 119) + '…' } }
-      $out.Last = "$($tool.name) $arg".Trim()
+      $out.Last = "$name $arg".Trim()
       break
     }
     $text = ($content | Where-Object { $_.type -eq 'text' } | Select-Object -Last 1).text
-    if ($text) { $t = ($text -replace '\s+', ' ').Trim(); $out.LastFull = 'text: ' + $t; $out.Last = 'text: ' + (Get-LastPreview $t); break }
+    if ($text) { $t = ((Get-PlainSessionText $text) -replace '\s+', ' ').Trim(); $out.LastFull = 'text: ' + $t; $out.Last = 'text: ' + (Get-LastPreview $t); break }
   }
   # the newest model entry handed back its report: the agent has stopped, whatever was logged after it
   # ...unless its spawner has since sent it a new message (SendMessage to a stopped agent resumes
@@ -2250,9 +2235,7 @@ function Copy-Text([string]$text, [string]$what) {
 # n: a session's contact, as text to paste into another Claude session, which can then reach it with
 # Claude Code's own messaging (SendMessage, by name; same machine). ctop itself sends nothing.
 # Session text (names, paths) is cleaned of control characters and escape sequences first.
-# session text for the contact: escape sequences out whole (an OSC 52 payload too), then the rest of the
-# control characters (Clean)
-function Get-ContactText($v) { return (Clean ([regex]::Replace([string]$v, '\x1b(\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)?)?', ''))) }   # (not 'Clean' first: clean is a keyword in PowerShell 7.3+)
+function Get-ContactText($v) { return (Clean ([string]$v)) }
 function Format-Contact($r, [string]$machine = [Environment]::MachineName) {
   $c = ${function:Get-ContactText}
   $lines = [Collections.Generic.List[string]]::new()
@@ -2525,11 +2508,10 @@ function Get-ClosedLines([object[]]$recs) {
   foreach ($rec in $recs) {
     $at = ConvertFrom-ClosedAt $rec.closedAt
     if ($null -eq $at) { continue }
-    $r = Get-PlainView $rec 1
     $t = $at.ToString('MM-dd HH:mm')
-    $nm = [string]$r.name; $nm += ' ' * [math]::Max(0, 14 - (Get-CellWidth $nm))   # cells, not characters
-    $lines += "  $t  $(if ($r.why -eq 'cleared') { 'clr' } else { '   ' })  $nm  $($r.title)"
-    $lines += "                              claude --resume $($r.sessionId)     $($r.cwd)"
+    $nm = Get-PlainSessionText $rec.name; $nm += ' ' * [math]::Max(0, 14 - (Get-CellWidth $nm))   # cells, not characters
+    $lines += "  $t  $(if ((Get-PlainSessionText $rec.why) -eq 'cleared') { 'clr' } else { '   ' })  $nm  $(Get-PlainSessionText $rec.title)"
+    $lines += "                              claude --resume $(Get-PlainSessionText $rec.sessionId)     $(Get-PlainSessionText $rec.cwd)"
   }
   return $lines   # one line each, unrolled: Show-Closed pages them
 }
@@ -2917,30 +2899,30 @@ function New-ClineRow($e, [bool]$sample) {
 function Build-ClinePeek([object]$r) {
   $pw = (Get-WindowWidth) - 2
   $m = $r._Cline.M; $e = $r._Cline
-  $source = [string]$m.source
+  $name = (Get-PlainSessionText $r.NAME).Trim(); $source = Get-PlainSessionText $m.source
   $where = switch -Regex ($source) { '^vscode$' { 'in VS Code' } '^cli$' { 'in the cline command' } default { if ($source) { "from $source" } else { '' } } }
-  $ended = if ($e.Open) { $null } else { "  ENDED        Cline recorded it as $($e.Status)$(if ($null -ne $m.exit_code) { ", exit code $($m.exit_code)" })" + $(if ($e.Status -eq 'failed') { '   (also how a session ends when its VS Code window closes)' } else { '' }) }
+  $ended = if ($e.Open) { $null } else { "  ENDED        Cline recorded it as $(Get-PlainSessionText $e.Status)$(if ($null -ne $m.exit_code) { ", exit code $(Get-PlainSessionText $m.exit_code)" })" + $(if ($e.Status -eq 'failed') { '   (also how a session ends when its VS Code window closes)' } else { '' }) }
   $lines = @(
-    @{ Text = "  ctop — $($r.NAME.Trim())   (live)"; Inverse = $true },
+    @{ Text = "  ctop — $name   (live)"; Inverse = $true },
     '',
-    "  NAME         $($r.NAME.Trim())      a Cline session $where",
+    "  NAME         $name      a Cline session $where",
     $(if ($r.TITLE) { Peek-Block 'TITLE' $r.TITLE $pw } else { $null }),
     $(if ($r._Gone) { "  GONE         $(Get-Since $r._Gone) ago" } else { $null }),
     $ended,
-    $(if ($r._Gone -and $e.Open) { "  NOTE         Cline still lists it as $($e.Status), but its process (pid $($m.pid)) has gone: its window or command was closed" } else { $null }),
-    "  KIND         $($r.KIND)",
-    "  STATE        $(Paint $r.STATE (Cell-Color 'STATE' $r))      Cline says: $($e.Status)",
+    $(if ($r._Gone -and $e.Open) { "  NOTE         Cline still lists it as $(Get-PlainSessionText $e.Status), but its process (pid $(Get-PlainSessionText $m.pid)) has gone: its window or command was closed" } else { $null }),
+    "  KIND         $(Get-PlainSessionText $r.KIND)",
+    "  STATE        $(Paint (Get-PlainSessionText $r.STATE) (Cell-Color 'STATE' $r))      Cline says: $(Get-PlainSessionText $e.Status)",
     "  PID          $($r.PID)      $(if ($source -eq 'vscode') { "the VS Code window's extension host: it lives as long as the window, and runs every other extension too" } else { '' })",
     "  STARTED      $(if ($r._StartedAt) { $r._StartedAt.ToString('yyyy-MM-dd HH:mm:ss') } else { '-' })   (age $($r.AGE))",
     "  IDLE         $($r.IDLE)      TURN $(Paint $(if ($r.TURN) { $r.TURN } else { '-' }) (Cell-Color 'TURN' $r))      TURNS $($r.TURNS)",
-    $(Peek-Block 'TOOLS' "$($r.TOOLS) calls$(if ($r._Act.ToolMix) { ':  ' + $r._Act.ToolMix })" $pw),
-    "  CTX          $($r.CTX) tokens in context      MODEL $(Paint $r.MODEL (Cell-Color 'MODEL' $r))$(if ($m.provider) { " ($($m.provider))" })      BRANCH $($r.BRANCH)",
+    $(Peek-Block 'TOOLS' "$(Get-PlainSessionText $r.TOOLS) calls$(if ($r._Act.ToolMix) { ':  ' + (Get-PlainSessionText $r._Act.ToolMix) })" $pw),
+    "  CTX          $(Get-PlainSessionText $r.CTX) tokens in context      MODEL $(Paint (Get-PlainSessionText $r.MODEL) (Cell-Color 'MODEL' $r))$(if ($m.provider) { " ($(Get-PlainSessionText $m.provider))" })      BRANCH $(Get-PlainSessionText $r.BRANCH)",
     "  COST         $($r.COST) as Cline reports it$(if ($r.RATE -and $r.RATE -ne '-') { "   ($($r.RATE)/h)" })     tokens: in $($r._Act.InTok)  out $($r._Act.OutTok)  cache read $($r._Act.CacheR)  cache write $($r._Act.CacheW)",
-    "  ACTIVITY     $(Paint-Spark $r.ACTIVITY)   ($(Paint-Spark '█') working  $(Paint-Spark '▒') thinking  $(Paint-Spark '·') idle, 1 char = 2 s, newest right)",
+    "  ACTIVITY     $(Paint-Spark (Get-PlainSessionText $r.ACTIVITY))   ($(Paint-Spark '█') working  $(Paint-Spark '▒') thinking  $(Paint-Spark '·') idle, 1 char = 2 s, newest right)",
     $(Peek-Block 'LAST ACTION' $(if ($r._Act.LastFull) { $r._Act.LastFull } else { $r.'LAST ACTION' }) $pw),
-    "  CWD          $($r.CWD)",
-    "  SESSION ID   $($r._SessionId)",
-    "  MESSAGES     $($r._Transcript)"
+    "  CWD          $(Get-PlainSessionText $r.CWD)",
+    "  SESSION ID   $(Get-PlainSessionText $r._SessionId)",
+    "  MESSAGES     $(Get-PlainSessionText $r._Transcript)"
   )
   $flat = @(); foreach ($l in $lines) { if ($null -eq $l) { continue }; $flat += $l }
   return ,$flat
@@ -3111,7 +3093,7 @@ function Get-ChatSummary($session) {
           $ref = $p.inlineReference
           $nm = if ($p.name) { [string]$p.name } elseif ($ref.name) { [string]$ref.name } else {
                   $path = if ($ref.path) { [string]$ref.path } elseif ($ref.uri -and $ref.uri.path) { [string]$ref.uri.path } else { '' }
-                  ($path -split '/')[-1] }
+                  ((Get-PlainSessionText $path) -split '/')[-1] }
           [void]$sb.Append($nm)
         } elseif ($p.kind -eq 'progressMessage') {
           if ($p.content -and $p.content.value -is [string]) { $note = [string]$p.content.value }
@@ -3453,28 +3435,28 @@ function New-CopilotRow($e, [bool]$sample) {
 }
 function Build-CopilotPeek([object]$r) {
   $pw = (Get-WindowWidth) - 2
-  $e = $r._Copilot; $act = $r._Act
+  $e = $r._Copilot; $act = $r._Act; $name = (Get-PlainSessionText $r.NAME).Trim()
   $names = @('Pending', 'Complete', 'Cancelled', 'Failed', 'NeedsInput')
   $said = if ($null -ne $act.ChatState -and $act.ChatState -ge 0 -and $act.ChatState -lt $names.Count) { $names[$act.ChatState] } else { 'no request yet' }
   $lines = @(
-    @{ Text = "  ctop — $($r.NAME.Trim())   (live)"; Inverse = $true },
+    @{ Text = "  ctop — $name   (live)"; Inverse = $true },
     '',
-    "  NAME         $($r.NAME.Trim())      a GitHub Copilot chat in VS Code$(if ($e.Product -ne 'Code') { " ($($e.Product))" })",
+    "  NAME         $name      a GitHub Copilot chat in VS Code$(if ($e.Product -ne 'Code') { " ($(Get-PlainSessionText $e.Product))" })",
     $(if ($r.TITLE) { Peek-Block 'TITLE' $r.TITLE $pw } else { $null }),
     $(if ($r._Gone) { "  GONE         $(Get-Since $r._Gone) ago   ($(if ($e.Running) { "not written for over $($script:CopilotActiveMin) min" } else { 'VS Code is not running' }))" } else { $null }),
-    "  STATE        $(Paint $r.STATE (Cell-Color 'STATE' $r))      the chat file says: $said$(if ($r.STATE -eq 'stalled') { " (no write for over $($script:CopilotStallMin) min)" })",
+    "  STATE        $(Paint (Get-PlainSessionText $r.STATE) (Cell-Color 'STATE' $r))      the chat file says: $said$(if ($r.STATE -eq 'stalled') { " (no write for over $($script:CopilotStallMin) min)" })",
     "  LAG          VS Code saves a chat about once a minute: a reply that has finished can still read Pending until then",
     "  PID          none: the chat runs inside VS Code",
     "  STARTED      $(if ($r._StartedAt) { ([datetime]$r._StartedAt).ToString('yyyy-MM-dd HH:mm:ss') } else { '-' })   (age $($r.AGE))",
     "  IDLE         $($r.IDLE)      TURN $(Paint $(if ($r.TURN) { $r.TURN } else { '-' }) (Cell-Color 'TURN' $r))      TURNS $($r.TURNS)",
-    $(Peek-Block 'TOOLS' "$($r.TOOLS) calls$(if ($act.ToolMix) { ':  ' + $act.ToolMix })" $pw),
-    "  CTX          $($r.CTX) tokens in context$(if ($act.CtxLimit) { " of $([math]::Round($act.CtxLimit / 1000))K" })      MODEL $(Paint $r.MODEL (Cell-Color 'MODEL' $r))$(if ($act.ModelId) { " ($($act.ModelId))" })      BRANCH $($r.BRANCH)",
+    $(Peek-Block 'TOOLS' "$(Get-PlainSessionText $r.TOOLS) calls$(if ($act.ToolMix) { ':  ' + (Get-PlainSessionText $act.ToolMix) })" $pw),
+    "  CTX          $(Get-PlainSessionText $r.CTX) tokens in context$(if ($act.CtxLimit) { " of $([math]::Round($act.CtxLimit / 1000))K" })      MODEL $(Paint (Get-PlainSessionText $r.MODEL) (Cell-Color 'MODEL' $r))$(if ($act.ModelId) { " ($(Get-PlainSessionText $act.ModelId))" })      BRANCH $(Get-PlainSessionText $r.BRANCH)",
     "  COST         $(Format-CopilotCost $act)     tokens: prompt $($act.InTok)  completion $($act.OutTok)",
-    "  ACTIVITY     $(Paint-Spark $r.ACTIVITY)   ($(Paint-Spark '█') working  $(Paint-Spark '·') idle  $(Paint-Spark '▁') waiting on you, 1 char = 2 s, newest right)",
+    "  ACTIVITY     $(Paint-Spark (Get-PlainSessionText $r.ACTIVITY))   ($(Paint-Spark '█') working  $(Paint-Spark '·') idle  $(Paint-Spark '▁') waiting on you, 1 char = 2 s, newest right)",
     $(Peek-Block 'LAST ACTION' $(if ($act.LastFull) { $act.LastFull } else { $r.'LAST ACTION' }) $pw),
-    "  CWD          $($r.CWD)",
-    "  SESSION ID   $($r._SessionId)",
-    "  CHAT FILE    $($r._Transcript)"
+    "  CWD          $(Get-PlainSessionText $r.CWD)",
+    "  SESSION ID   $(Get-PlainSessionText $r._SessionId)",
+    "  CHAT FILE    $(Get-PlainSessionText $r._Transcript)"
   )
   $flat = @(); foreach ($l in $lines) { if ($null -eq $l) { continue }; $flat += $l }
   return ,$flat
@@ -3893,7 +3875,7 @@ function New-CopilotCliRow($e, [bool]$sample) {
 # What COST covers, for peek: every model call's tokens at the model's API price, or only some of them.
 function Format-CopilotCliCost($act) {
   $notes = @()
-  if ($act.Unpriced) { $notes += "$($act.Unpriced) of $($act.Calls) model calls on a model with no price ($($act.UnpricedModels))" }
+  if ($act.Unpriced) { $notes += "$($act.Unpriced) of $($act.Calls) model calls on a model with no price ($(Get-PlainSessionText $act.UnpricedModels))" }
   if ($act.Billed) { $notes += "$($act.Billed) of $($act.Calls) billed by Copilot, not to a key (not priced)" }
   $head = if ($act.Cost -gt 0) { ('${0:N2}' -f $act.Cost) + " (each model call's tokens at the model's API price)" } else { 'none priced' }
   if ($notes) { $head += '; partial: ' + ($notes -join '; ') }
@@ -3902,34 +3884,34 @@ function Format-CopilotCliCost($act) {
 function Build-CopilotCliPeek([object]$r) {
   $pw = (Get-WindowWidth) - 2
   $e = $r._CopilotCli; $act = $r._Act; $y = $e.Y
-  $client = [string]$y.client_name
+  $name = (Get-PlainSessionText $r.NAME).Trim(); $client = Get-PlainSessionText $y.client_name
   $where = switch -Regex ($client) { '^github/cli$' { 'run by the copilot command' } '^vscode-agent-host$' { 'run by VS Code''s Copilot CLI agent' } default { if ($client) { "run by $client" } else { '' } } }
-  $ended = if ($act.ShutdownAt) { "  ENDED        $(([datetime]$act.ShutdownAt).ToString('yyyy-MM-dd HH:mm:ss'))$(if ($act.ShutdownType) { "   ($($act.ShutdownType))" })" }
+  $ended = if ($act.ShutdownAt) { "  ENDED        $(([datetime]$act.ShutdownAt).ToString('yyyy-MM-dd HH:mm:ss'))$(if ($act.ShutdownType) { "   ($(Get-PlainSessionText $act.ShutdownType))" })" }
            elseif ($r._Gone) { '  ENDED        with no shutdown in its log: its process was stopped, or it crashed' } else { $null }
   $lines = @(
-    @{ Text = "  ctop — $($r.NAME.Trim())   (live)"; Inverse = $true },
+    @{ Text = "  ctop — $name   (live)"; Inverse = $true },
     '',
-    "  NAME         $($r.NAME.Trim())      a GitHub Copilot CLI session $where",
+    "  NAME         $name      a GitHub Copilot CLI session $where",
     $(if ($r.TITLE) { Peek-Block 'TITLE' $r.TITLE $pw } else { $null }),
     $(if ($r._Gone) { "  GONE         $(Get-Since $r._Gone) ago" } else { $null }),
     $ended,
-    "  KIND         $($r.KIND)$(if ($act.Headless) { '   (copilot -p: it runs one prompt, then exits)' })",
-    "  STATE        $(Paint $r.STATE (Cell-Color 'STATE' $r))",
+    "  KIND         $(Get-PlainSessionText $r.KIND)$(if ($act.Headless) { '   (copilot -p: it runs one prompt, then exits)' })",
+    "  STATE        $(Paint (Get-PlainSessionText $r.STATE) (Cell-Color 'STATE' $r))",
     "  PID          $($r.PID)      $(if ($client -eq 'vscode-agent-host') { 'VS Code''s Copilot runtime: it holds every session of that window' } elseif ($null -ne $e.Pid) { 'the process holding the session (its inuse lock)' } else { '' })",
     "  STARTED      $(if ($r._StartedAt) { ([datetime]$r._StartedAt).ToString('yyyy-MM-dd HH:mm:ss') } else { '-' })   (age $($r.AGE))",
     "  IDLE         $($r.IDLE)      TURN $(Paint $(if ($r.TURN) { $r.TURN } else { '-' }) (Cell-Color 'TURN' $r))      TURNS $($r.TURNS)      MODEL CALLS $($act.Calls)",
-    $(Peek-Block 'TOOLS' "$($r.TOOLS) calls$(if ($act.ToolMix) { ':  ' + $act.ToolMix })" $pw),
-    "  CTX          $($r.CTX) tokens in context$(if ($act.CtxLimit) { " of $([math]::Round($act.CtxLimit / 1000))K" })      MODEL $(Paint $r.MODEL (Cell-Color 'MODEL' $r))$(if ($act.Effort) { " ($($act.Effort) effort)" })      BRANCH $($r.BRANCH)",
+    $(Peek-Block 'TOOLS' "$(Get-PlainSessionText $r.TOOLS) calls$(if ($act.ToolMix) { ':  ' + (Get-PlainSessionText $act.ToolMix) })" $pw),
+    "  CTX          $(Get-PlainSessionText $r.CTX) tokens in context$(if ($act.CtxLimit) { " of $([math]::Round($act.CtxLimit / 1000))K" })      MODEL $(Paint (Get-PlainSessionText $r.MODEL) (Cell-Color 'MODEL' $r))$(if ($act.Effort) { " ($(Get-PlainSessionText $act.Effort) effort)" })      BRANCH $(Get-PlainSessionText $r.BRANCH)",
     $(if ($act.Compacts) { "  COMPACTIONS  $($act.Compacts), the last $(Get-Since $act.LastCompactAt) ago at $([math]::Round($act.LastCompactPreTokens / 1000))K tokens" } else { $null }),
     "  COST         $(Format-CopilotCliCost $act)$(if ($r.RATE -and $r.RATE -ne '-') { "   ($($r.RATE)/h)" })",
     "               tokens: prompt $($act.InTok) (cache read $($act.CacheR), cache write $($act.CacheW))  output $($act.OutTok)",
     "  PRICES       $($script:PriceFrom)",
     $(if ($act.Error) { Peek-Block 'ERROR' $act.Error $pw } else { $null }),
-    "  ACTIVITY     $(Paint-Spark $r.ACTIVITY)   ($(Paint-Spark '█') working  $(Paint-Spark '▒') thinking  $(Paint-Spark '·') idle  $(Paint-Spark '▁') waiting on you, 1 char = 2 s, newest right)",
+    "  ACTIVITY     $(Paint-Spark (Get-PlainSessionText $r.ACTIVITY))   ($(Paint-Spark '█') working  $(Paint-Spark '▒') thinking  $(Paint-Spark '·') idle  $(Paint-Spark '▁') waiting on you, 1 char = 2 s, newest right)",
     $(Peek-Block 'LAST ACTION' $(if ($act.LastFull) { $act.LastFull } else { $r.'LAST ACTION' }) $pw),
-    "  CWD          $($r.CWD)",
-    "  SESSION ID   $($r._SessionId)$(if ($act.Headless -or $r._Gone) { "      resume: $(Get-ResumeCommand $r)" })",
-    "  EVENTS       $($r._Transcript)"
+    "  CWD          $(Get-PlainSessionText $r.CWD)",
+    "  SESSION ID   $(Get-PlainSessionText $r._SessionId)$(if ($act.Headless -or $r._Gone) { "      resume: $(Get-PlainSessionText (Get-ResumeCommand $r))" })",
+    "  EVENTS       $(Get-PlainSessionText $r._Transcript)"
   )
   $flat = @(); foreach ($l in $lines) { if ($null -eq $l) { continue }; $flat += $l }
   return ,$flat
@@ -4084,6 +4066,7 @@ function Test-AwaitingAgent([string]$state, $act, [object[]]$kids, [string]$spaw
 # process is still the shell, pull the user command out of Claude Code's wrapper (eval '...').
 function Get-JobLabel([string]$cmd, [string]$name) {
   if (-not $cmd) { return $name }
+  $cmd = Get-PlainSessionText $cmd
   if ($name -match $script:ShellRx -and $cmd -match "eval '((?:[^']|'\\'')*)'") {
     $cmd = ($Matches[1] -replace "'\\''", "'") -replace '\\"', '"'
     $cmd = $cmd -replace '^\s*cd\s+("[^"]*"|\S+)\s*&&\s*', ''                    # leading cd <dir> &&
@@ -4925,11 +4908,9 @@ if ($All) { ($script:Columns | Where-Object Name -eq 'STATE').Floor = 12 }   # "
 $script:HighWater = @{}
 $script:HiddenCols = @()
 
-# Collapse newlines, tabs and other control characters: a cell must never break the grid.
+# Collapse interior whitespace in plain text, keeping leading indentation (subagent depth).
 function Clean([string]$text) {
-  if ($null -eq $text) { return '' }
-  # collapse runs of whitespace inside the text, but keep leading indentation (subagent depth)
-  ($text -replace '[\x00-\x1F\x7F]+', ' ') -replace '(?<=\S)\s{2,}', ' '
+  (Get-PlainSessionText $text) -replace '(?<=\S)\s{2,}', ' '
 }
 
 # Exactly $width cells: cut with … when longer, padded when shorter.
@@ -4959,7 +4940,7 @@ $script:ShrinkAfter = 20
 function Auto-Width([string]$name, [int]$floor, [object[]]$rows) {
   $need = $floor
   foreach ($r in $rows) {
-    $l = ([string]$r.$name).Length
+    $l = (Get-PlainSessionText $r.$name).Length
     if ($name -eq 'STATE' -and $r._LiveKids -gt 0) { $l += (" +$($r._LiveKids)").Length }   # rollup badge
     if ($l -gt $need) { $need = $l }
   }
@@ -4980,7 +4961,7 @@ function Layout-Columns([object[]]$candidates, [object[]]$rows, [int]$avail, [st
       # widths in cells, kept on the row while it is unchanged (off-screen rows are measured once)
       if ($r._Dirty -or $null -eq $r._Widths) { $r._Widths = @{} }
       $l = $r._Widths[$c.Name]
-      if ($null -eq $l) { $l = Get-CellWidth ([string]$r.($c.Name)); $r._Widths[$c.Name] = $l }
+      if ($null -eq $l) { $l = Get-CellWidth (Get-PlainSessionText $r.($c.Name)); $r._Widths[$c.Name] = $l }
       if ($l -gt $seen) { $seen = $l }
     }
     $hw = $script:HighWater[$c.Name]
@@ -5076,7 +5057,7 @@ function Format-Row([object[]]$cols, $r, [string]$sep, [int]$maxLines) {
   $cells = @{}; $height = 1
   foreach ($c in $cols) {
     $v = [string]$r.($c.Name)
-    if ($c.Name -eq 'NAME' -and $v -match '^(\s*)[└├] (.*)$') {
+    if ($c.Name -eq 'NAME' -and (Get-PlainSessionText $v) -match '^(\s*)[└├] (.*)$') {
       # a child: wrap the name inside its indent, and carry the tree rail down continuation lines
       $lead = $Matches[1]; $rest = $Matches[2]
       $glyph = if ($r._TreeLast) { '└ ' } else { '├ ' }
@@ -5119,7 +5100,7 @@ function Format-Row([object[]]$cols, $r, [string]$sep, [int]$maxLines) {
       $color = Cell-Color $_.Name $r
       if ($_.Name -eq 'STATE' -and $r._LiveKids -gt 0 -and $i -eq 0) {
         # rollup badge: the session's own state in its usual color, then +N live subagents in green
-        $own = [string]$r.STATE; $badge = " +$($r._LiveKids)"
+        $own = Get-PlainSessionText $r.STATE; $badge = " +$($r._LiveKids)"
         $used = (Get-CellWidth $own) + $badge.Length   # cells: a state can carry wide text
         if ($used -le $_.Width) {
           (Paint $own $color) + (Paint $badge 'green') + (' ' * ($_.Width - $used))
@@ -5237,37 +5218,38 @@ function Get-QuestionLines([object[]]$qs, [int]$width) {
   for ($i = 0; $i -lt $qs.Count; $i++) {
     $q = $qs[$i]
     $label = if ($i -eq 0) { 'QUESTION' } else { '' }
-    $out += (Peek-Block $label $(if ($q.Header) { "[$($q.Header)] $($q.Text)" } else { $q.Text }) $width)   # (Peek-Block returns one array: add its lines, not the array)
+    $out += (Peek-Block $label $(if ($q.Header) { "[$(Get-PlainSessionText $q.Header)] $(Get-PlainSessionText $q.Text)" } else { $q.Text }) $width)   # (Peek-Block returns one array: add its lines, not the array)
     $n = 0
-    foreach ($op in @($q.Options)) { $n++; $out += (Peek-Block '' "  $n. $op" $width) }
+    foreach ($op in @($q.Options)) { $n++; $out += (Peek-Block '' "  $n. $(Get-PlainSessionText $op)" $width) }
     if ($q.Multi) { $out += (Peek-Block '' '  (choose any)' $width) }
   }
   $out += (Peek-Block '' 'waiting for your answer in that session (ctop only shows it)' $width)
   return ,$out
 }
 function Build-Peek([object]$r) {
-  $r = Get-PlainView $r   # session text, as it is put into the lines below: no escape sequences of its own
   if ($r._Agent -eq 'cline') { return ,(Build-ClinePeek $r) }
   if ($r._Agent -eq 'copilot') { return ,(Build-CopilotPeek $r) }
   if ($r._Agent -eq 'copilot-cli') { return ,(Build-CopilotCliPeek $r) }
   $pw = (Get-WindowWidth) - 2
+  $name = (Get-PlainSessionText $r.NAME).Trim(); $cwd = Get-PlainSessionText $r.CWD; $launchCwd = Get-PlainSessionText $r._LaunchCwd
+  $spawner = if ($r._Parent -and $r._Spawner) { (Split-Path (Get-PlainSessionText $r._Spawner) -Leaf) -replace '^agent-|\.jsonl$', '' }
   $lines = @(
-    @{ Text = "  ctop — $($r.NAME.Trim())   (live)"; Inverse = $true },   # keeps the └: says "subagent" at a glance
+    @{ Text = "  ctop — $name   (live)"; Inverse = $true },   # keeps the └: says "subagent" at a glance
     '',
-    "  NAME         $($r.NAME.Trim())",
+    "  NAME         $name",
     $(if ($r.TITLE) { Peek-Block 'TITLE' $r.TITLE $pw } else { $null }),
-    $(if ($r._Gone) { Format-GoneNote -Ago (Get-Since $r._Gone) -Cleared ([bool]$r._Cleared) -Successor ([string]$r._Successor) -HasTranscript ($r._Transcript -and $r._Transcript -ne '-') } else { $null }),
-    "  KIND         $($r.KIND)",
-    $(if ($r.VIA -and $r.VIA -ne '-') { "  VIA          $($r.VIA)" } else { $null }),
-    "  STATE        $(Paint $r.STATE (Cell-Color 'STATE' $r))$(if ($r._SupStatus) { "      supervisor says: $($r._SupStatus)" })",
+    $(if ($r._Gone) { Format-GoneNote -Ago (Get-Since $r._Gone) -Cleared ([bool]$r._Cleared) -Successor (Get-PlainSessionText $r._Successor) -HasTranscript ($r._Transcript -and $r._Transcript -ne '-') } else { $null }),
+    "  KIND         $(Get-PlainSessionText $r.KIND)",
+    $(if ($r.VIA -and $r.VIA -ne '-') { "  VIA          $(Get-PlainSessionText $r.VIA)" } else { $null }),
+    "  STATE        $(Paint (Get-PlainSessionText $r.STATE) (Cell-Color 'STATE' $r))$(if ($r._SupStatus) { "      supervisor says: $(Get-PlainSessionText $r._SupStatus)" })",
     $(if ($r.STATE -eq 'polling') { "  POLLING      a wait loop: idle until something external changes (a file, a log marker, another process)" } else { $null }),
     $(if (@($r._Jobs | Where-Object { $_ }).Count) { @(@($r._Jobs | Where-Object { $_ }) | ForEach-Object {   # @($null).Count is 1: filter first (subagent rows have no job list)
-        $bits = @(); if ($_.Via) { $bits += "via $($_.Via)" }; if ($_.Now) { $bits += "now in $($_.Now)" }
+        $bits = @(); if ($_.Via) { $bits += "via $(Get-PlainSessionText $_.Via)" }; if ($_.Now) { $bits += "now in $(Get-PlainSessionText $_.Now)" }
         if ($null -ne $_.Cpu) { $bits += "cpu $([math]::Round($_.Cpu))%" }
         $bits += "pid $($_.Pid)"
         # status first, so it is never the part cut off; the command wraps below it
-        Peek-Block 'JOB' "running $(Get-Since $_.Since)   ($($bits -join ', '))   $($_.Label)" $pw }) } else { $null }),
-    $(if (@($r._Hooks | Where-Object { $_ }).Count) { @(@($r._Hooks | Where-Object { $_ }) | ForEach-Object { Peek-Block 'HOOK' "running $(Get-Since $_.Since)   (pid $($_.Pid); a hook, not work the session is waiting on)   $($_.Label)" $pw }) } else { $null }),
+        Peek-Block 'JOB' "running $(Get-Since $_.Since)   ($($bits -join ', '))   $(Get-PlainSessionText $_.Label)" $pw }) } else { $null }),
+    $(if (@($r._Hooks | Where-Object { $_ }).Count) { @(@($r._Hooks | Where-Object { $_ }) | ForEach-Object { Peek-Block 'HOOK' "running $(Get-Since $_.Since)   (pid $($_.Pid); a hook, not work the session is waiting on)   $(Get-PlainSessionText $_.Label)" $pw }) } else { $null }),
     $(if ($r._KidJobs) { "  SUBAGENT JOBS $($r._KidJobs) more running under its subagents (peek them to see)" } else { $null }),
     $(if ($r._Helpers) { "  HELPERS      $($r._Helpers) long-lived child process(es) not counted as jobs (MCP / language servers / console hosts)" } else { $null }),
     $(if ($r._Act.Synthetic) { "  SYSTEM MSG   the newest message was written by Claude Code itself (model <synthetic>, no API call," } else { $null }),
@@ -5276,33 +5258,33 @@ function Build-Peek([object]$r) {
     "  STARTED      $(if ($r._StartedAt) { $r._StartedAt.ToString('yyyy-MM-dd HH:mm:ss') } else { '-' })   (age $($r.AGE))",
     "  IDLE         $($r.IDLE)      TURN $(Paint $(if ($r.TURN) { $r.TURN } else { '-' }) (Cell-Color 'TURN' $r))      TURNS $($r.TURNS)",
     "  CACHE        $(Paint (Format-CachePeek $r._Cache (Get-PriceModel $r._Act)) (Cell-Color 'CACHE' $r))",
-    $(Peek-Block 'TOOLS' "$($r.TOOLS) calls$(if ($r._Act.ToolMix) { ':  ' + $r._Act.ToolMix })" $pw),
-    "  CTX          $($r.CTX) tokens in context      MODEL $(Paint $r.MODEL (Cell-Color 'MODEL' $r))      BRANCH $($r.BRANCH)",
-    "  COMPACTIONS  $(if ($r._Act.Compacts) { "$($r._Act.Compacts)   last $(Get-Since $r._Act.LastCompactAt) ago ($($r._Act.LastCompactTrigger), $([math]::Round($r._Act.LastCompactPreTokens / 1000))K tokens before it) — context now holds a summary, not the full history" } else { 'none' })",
+    $(Peek-Block 'TOOLS' "$(Get-PlainSessionText $r.TOOLS) calls$(if ($r._Act.ToolMix) { ':  ' + (Get-PlainSessionText $r._Act.ToolMix) })" $pw),
+    "  CTX          $(Get-PlainSessionText $r.CTX) tokens in context      MODEL $(Paint (Get-PlainSessionText $r.MODEL) (Cell-Color 'MODEL' $r))      BRANCH $(Get-PlainSessionText $r.BRANCH)",
+    "  COMPACTIONS  $(if ($r._Act.Compacts) { "$($r._Act.Compacts)   last $(Get-Since $r._Act.LastCompactAt) ago ($(Get-PlainSessionText $r._Act.LastCompactTrigger), $([math]::Round($r._Act.LastCompactPreTokens / 1000))K tokens before it) — context now holds a summary, not the full history" } else { 'none' })",
     "  COST         $($r.COST) at list price$(if ($r.RATE -and $r.RATE -ne '-') { "   ($($r.RATE)/h)" })     tokens: in $($r._Act.InTok)  out $($r._Act.OutTok)  cache read $($r._Act.CacheR)  cache write $($r._Act.CacheW)",
     "  PRICES       $($script:PriceFrom)",
-    "  ACTIVITY     $(Paint-Spark $r.ACTIVITY)   ($(Paint-Spark '█') working  $(Paint-Spark '▒') thinking  $(Paint-Spark '·') idle  $(Paint-Spark '▁') waiting on you  $(Paint-Spark '▼') compaction, 1 char = 2 s, newest right)",
-    $(if ($r._Desc) { "  TASK         $($r._Desc)" } else { $null }),
+    "  ACTIVITY     $(Paint-Spark (Get-PlainSessionText $r.ACTIVITY))   ($(Paint-Spark '█') working  $(Paint-Spark '▒') thinking  $(Paint-Spark '·') idle  $(Paint-Spark '▁') waiting on you  $(Paint-Spark '▼') compaction, 1 char = 2 s, newest right)",
+    $(if ($r._Desc) { "  TASK         $(Get-PlainSessionText $r._Desc)" } else { $null }),
     $(if ($r._Orphaned) { "  ORPHANED     it finished after its spawner had already stopped: its result reached no reader." } else { $null }),
     $(if ($r._Orphaned -and $r._Spawner) { "               to have it read, resume the spawner (peek it for the command) or the session" } else { $null }),
-    $(if ($r._Shape) { "  SHAPE        $($r._Shape)" + $(if ($r._Shape -eq 'background') { '   (its spawner keeps working while this runs)' } else { '   (its spawner is blocked until this returns)' }) } else { $null }),
+    $(if ($r._Shape) { "  SHAPE        $(Get-PlainSessionText $r._Shape)" + $(if ($r._Shape -eq 'background') { '   (its spawner keeps working while this runs)' } else { '   (its spawner is blocked until this returns)' }) } else { $null }),
     $(Peek-Block 'LAST ACTION' $(if ($r._Act.LastFull) { $r._Act.LastFull } else { $r.'LAST ACTION' }) $pw),
     $(Get-QuestionLines @($r._Act.Questions) $pw),
-    "  CWD          $($r.CWD)",
-    $(if ($r._Git.Worktree) { "  WORKTREE     yes — branch $($r._Git.Branch); main repo $($r._Git.Main)" } else { $null }),
-    $(if ($r._LaunchCwd -and -not [string]::Equals($r._LaunchCwd, $r.CWD, [StringComparison]::OrdinalIgnoreCase)) { "  LAUNCHED IN  $($r._LaunchCwd)   (session has since moved)" } else { $null }),
-    $(if ($r._Parent) { "  PARENT       session $($r._Parent)" + $(if ($r._Depth) { "   depth $($r._Depth)" }) + $(if ($r._Spawner) { "   spawned by agent " + ((Split-Path $r._Spawner -Leaf) -replace '^agent-|\.jsonl$', '').Substring(0, 8) } else { '   spawned by the session' }) } else { "  SESSION ID   $($r._SessionId)" }),
+    "  CWD          $cwd",
+    $(if ($r._Git.Worktree) { "  WORKTREE     yes — branch $(Get-PlainSessionText $r._Git.Branch); main repo $(Get-PlainSessionText $r._Git.Main)" } else { $null }),
+    $(if ($launchCwd -and -not [string]::Equals($launchCwd, $cwd, [StringComparison]::OrdinalIgnoreCase)) { "  LAUNCHED IN  $launchCwd   (session has since moved)" } else { $null }),
+    $(if ($r._Parent) { "  PARENT       session $(Get-PlainSessionText $r._Parent)" + $(if ($r._Depth) { "   depth $($r._Depth)" }) + $(if ($r._Spawner) { "   spawned by agent " + $spawner.Substring(0, [math]::Min(8, $spawner.Length)) } else { '   spawned by the session' }) } else { "  SESSION ID   $(Get-PlainSessionText $r._SessionId)" }),
     $(if (-not $r._Parent -and [double]$r._TreeCost -ge [double]$r._Act.Cost + 0.005) {
         "  TREE COST    " + ('${0:N2}' -f [double]$r._TreeCost) + " at list price:  this session " + ('${0:N2}' -f [double]$r._Act.Cost) +
         " · $($r._AgentN) subagent$(if ($r._AgentN -ne 1) { 's' }) " + ('${0:N2}' -f [double]$r._AgentCost) +
         $(if ($r._LaunchN) { " · $($r._LaunchN) launched session$(if ($r._LaunchN -ne 1) { 's' }) " + ('${0:N2}' -f [double]$r._LaunchCost) + ' (with their agents)' } else { '' }) } else { $null }),
-    $(if ($r._Launcher) { Peek-Block 'LAUNCHED BY' "$($r._Launcher), from its job (pid $($r._LaunchedBy.JobPid)): $($r._LaunchedBy.Label)" $pw } else { $null }),
+    $(if ($r._Launcher) { Peek-Block 'LAUNCHED BY' "$(Get-PlainSessionText $r._Launcher), from its job (pid $($r._LaunchedBy.JobPid)): $(Get-PlainSessionText $r._LaunchedBy.Label)" $pw } else { $null }),
     $(if ($r._LaunchedNames) { Peek-Block 'LAUNCHED' $r._LaunchedNames $pw } else { $null }),
-    "  TRANSCRIPT   $($r._Transcript)",
+    "  TRANSCRIPT   $(Get-PlainSessionText $r._Transcript)",
     '',
-    $(if ($r._Parent) { "  (subagents run inside the parent session; resume the parent:  claude --resume $($r._Parent))" }
+    $(if ($r._Parent) { "  (subagents run inside the parent session; resume the parent:  claude --resume $(Get-PlainSessionText $r._Parent))" }
       elseif ($r._Gone -and -not ($r._Transcript -and $r._Transcript -ne '-')) { $null }
-      else { "  resume in a terminal:   claude --resume $($r._SessionId)" })
+      else { "  resume in a terminal:   claude --resume $(Get-PlainSessionText $r._SessionId)" })
   )
   $flat = @(); foreach ($l in $lines) { if ($null -eq $l) { continue }; if ($l -is [array]) { $flat += $l } else { $flat += $l } }
   return ,$flat
@@ -6074,13 +6056,9 @@ function Get-HoverParts($r, [string]$name) {
                     $t }
     default       { [string]$r.$name }
   }
-  # Clean: control characters out, as in the table's cells; and C1 ones (U+0080-U+009F: CSI, OSC), which the
-  # table's cells still let through (D21)
-  $v = ((Clean ([string]$v)) -replace '[\x80-\x9F\s]+', ' ').Trim(); if (-not $v) { $v = '-' }
-  $who = ((Clean ([string]$r.NAME)) -replace '[\x80-\x9F]+', ' ' -replace '(?<=\S)\s{2,}', ' ' -replace '^\s*[│ ]*[└├] ', '').Trim()
-  # the meaning too, by the value's rule, before the box wraps it: COST's ends with the pricing file's name
-  # (a U+009B in it would move the line breaks: Write-Frame removes it only when drawing)
-  $mean = ((Clean ([string](Get-ColumnMeaning $name))) -replace '[\x80-\x9F\s]+', ' ').Trim()
+  $v = ((Clean ([string]$v)) -replace '\s+', ' ').Trim(); if (-not $v) { $v = '-' }
+  $who = ((Clean ([string]$r.NAME)) -replace '^\s*[│ ]*[└├] ', '').Trim()
+  $mean = ((Clean ([string](Get-ColumnMeaning $name))) -replace '\s+', ' ').Trim()
   return @{ Title = "$name · $who"; Value = $v; Meaning = $mean }
 }
 # Words of $text in lines of at most $w cells, at most $max lines (the last cut with …).
