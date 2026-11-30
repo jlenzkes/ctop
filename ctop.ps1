@@ -431,7 +431,7 @@ function Protect-TerminalText([string]$text) {
 }
 # Make session values plain before layout or painting. An unterminated OSC stops at the next ESC or end.
 function Get-PlainSessionText([string]$text) {
-  $text = [regex]::Replace($text, '(?:\x1b\[|\x9b)[0-9;?]*[ -/]*[@-~]|(?:\x1b\]|\x9d)[^\x07\x1b\x9c]*(?:[\x07\x9c]|\x1b\\)?|\x1b', '')
+  $text = [regex]::Replace($text, '(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|(?:\x1b\]|\x9d)[^\x07\x1b\x9c]*(?:[\x07\x9c]|\x1b\\)?|\x1b', '')
   [regex]::Replace($text, '[\x00-\x1F\x7F-\x9F]', ' ')
 }
 # Move the cursor, never past the console buffer's last row. The window can shrink between reading its
@@ -4939,9 +4939,15 @@ $script:AutoWidth = @{}
 $script:ShrinkAfter = 20
 function Auto-Width([string]$name, [int]$floor, [object[]]$rows) {
   $need = $floor
+  $showBadge = $name -eq 'STATE'
   foreach ($r in $rows) {
-    $l = (Get-PlainSessionText $r.$name).Length
-    if ($name -eq 'STATE' -and $r._LiveKids -gt 0) { $l += (" +$($r._LiveKids)").Length }   # rollup badge
+    $widths = $r._Widths; $l = $null
+    if ($null -ne $widths) { $l = $widths[$name] }
+    if ($null -eq $l) {
+      $l = (Clean $r.$name).Length
+      if ($null -ne $widths) { $widths[$name] = $l }
+    }
+    if ($showBadge -and $r._LiveKids -gt 0) { $l += (" +$($r._LiveKids)").Length }   # rollup badge
     if ($l -gt $need) { $need = $l }
   }
   $need = [math]::Max($need, $name.Length)
@@ -4953,15 +4959,19 @@ function Auto-Width([string]$name, [int]$floor, [object[]]$rows) {
 }
 
 function Layout-Columns([object[]]$candidates, [object[]]$rows, [int]$avail, [string]$sep) {
+  $widthsReady = $false
   foreach ($c in $candidates) {
+    if (-not $c.Auto -and $c.Fixed -gt 0) { $c.Natural = $c.Fixed; continue }
+    if (-not $widthsReady) {
+      # Invalidate once before measuring any column, retaining all widths between unchanged frames.
+      foreach ($r in $rows) { if ($r._Dirty -or $null -eq $r._Widths) { $r._Widths = @{} } }
+      $widthsReady = $true
+    }
     if ($c.Auto) { $c.Fixed = Auto-Width $c.Name $c.Floor $rows; if ($c.Max) { $c.Fixed = [math]::Min($c.Fixed, $c.Max) }; $c.Natural = $c.Fixed; continue }
-    if ($c.Fixed -gt 0) { $c.Natural = $c.Fixed; continue }
     $seen = $c.Min
     foreach ($r in $rows) {
-      # widths in cells, kept on the row while it is unchanged (off-screen rows are measured once)
-      if ($r._Dirty -or $null -eq $r._Widths) { $r._Widths = @{} }
       $l = $r._Widths[$c.Name]
-      if ($null -eq $l) { $l = Get-CellWidth (Get-PlainSessionText $r.($c.Name)); $r._Widths[$c.Name] = $l }
+      if ($null -eq $l) { $l = Get-CellWidth (Clean $r.($c.Name)); $r._Widths[$c.Name] = $l }
       if ($l -gt $seen) { $seen = $l }
     }
     $hw = $script:HighWater[$c.Name]

@@ -419,6 +419,23 @@ Describe 'BRANCH: at most 14 wide, a longer name on the row''s second line; LAST
     $rows = @($Names | ForEach-Object { [pscustomobject]@{ NAME = 'n'; BRANCH = $_ } })
     (Lay $rows 400)['BRANCH'] | Should -Be $Want
   }
+  It 'keeps plain auto and flex widths until the row is dirty' {
+    $csi = "$([char]27)[35m"
+    Auto-Width 'MODEL' 1 @([pscustomobject]@{ MODEL = "feature/${csi}demo" }) | Should -Be 12
+    $r = [pscustomobject]@{ BRANCH = "feat/${csi}demo"; TITLE = "title${csi}  text"; _Dirty = $true; _Widths = $null }
+    $names = @('BRANCH', 'TITLE')
+    (Lay @($r) 400 $names)['BRANCH'] | Should -Be 9
+    $r._Widths['BRANCH'] | Should -Be 9
+    $r._Widths['TITLE'] | Should -Be 10
+
+    $r._Dirty = $false; $widths = $r._Widths
+    $null = Lay @($r) 400 $names
+    [object]::ReferenceEquals($r._Widths, $widths) | Should -BeTrue
+
+    $r.BRANCH += '/x'; $r.TITLE += ' again'; $r._Dirty = $true
+    (Lay @($r) 400 $names)['BRANCH'] | Should -Be 11
+    $r._Widths['TITLE'] | Should -Be 16
+  }
   It 'continues a longer name on the second line' {
     $lines = Format-Row $one ([pscustomobject]@{ BRANCH = 'claude/display-columns' }) '  ' 2
     @($lines | ForEach-Object { (Strip-Ansi $_).TrimEnd() }) | Should -Be @('claude/display', '-columns')
@@ -492,6 +509,11 @@ Describe 'session text cannot paint the terminal' {
     BeforeAll {
       $hostile = 'a{0}[31mred{0}[0m{0}]52;c;AAAA/QUJD{1}{2}31mc{3}0;t{4}d{5}e{6}{0}tail' -f
         [char]27, [char]7, [char]0x9B, [char]0x9D, [char]0x9C, [char]0x85, [char]9
+      $csi = foreach ($start in "$([char]27)[", [char]0x9B) {
+        foreach ($ending in '38:2:255:0:0m', '4:3m', '>4;2m', '<35;1;2M', '=1m') { "$start$ending" }
+      }
+      $hostile += -join $csi
+      $newCsiPayload = '38:2:255:0:0m|4:3m|>4;2m|<35;1;2M|=1m'
       $plain = 'aredcd e tail'
       $literal = [regex]::Escape($plain)
       $script:PriceVer = 2; $script:ScanVer = 2; $script:ScanCache = @{}; $script:ScanVerified = @{}; $script:TailCache = @{}
@@ -535,6 +557,14 @@ Describe 'session text cannot paint the terminal' {
         foreach ($key in 'InTok', 'OutTok', 'CacheR', 'CacheW') { $r._Act[$key] = '100' }
       }
     }
+    It 'removes the whole CSI <Intro> with suffix <Ending>' -ForEach @(
+      foreach ($intro in 'ESC [', 'U+009B') {
+        foreach ($ending in '38:2:255:0:0m', '4:3m', '>4;2m', '<35;1;2M', '=1m') { @{ Intro = $intro; Ending = $ending } }
+      }
+    ) {
+      $csi = if ($Intro -eq 'ESC [') { "$([char]27)[" } else { [string][char]0x9B }
+      Clean "a$csi${Ending}z" | Should -BeExactly 'az'
+    }
     It 'fits and wraps the plain title within the column' {
       $fit = Fit $row.TITLE 15 L
       $fit | Should -BeExactly 'aredcd e tail  '
@@ -558,13 +588,13 @@ Describe 'session text cannot paint the terminal' {
       $painted = Paint $row.STATE (Cell-Color 'STATE' $row)
       $painted | Should -Match '^\x1b\['
       $peek | Should -Match ('(?m)^  STATE +' + [regex]::Escape($painted))
-      $peek | Should -Not -Match '31m|0;t|QUJD|[\x80-\x9F]|\x1b(?!\[(?:0|90)m)'
+      $peek | Should -Not -Match ('31m|0;t|QUJD|[\x80-\x9F]|\x1b(?!\[(?:0|90)m)' + '|' + $newCsiPayload)
     }
     It 'shows the plain title and directory in the closed-sessions list' {
       $closed = Get-ClosedLines @($rec)
       $closed[2].EndsWith($plain) | Should -BeTrue
       $closed[3].EndsWith($plain) | Should -BeTrue
-      (Text $closed) | Should -Not -Match '31m|0;t|QUJD|[\x1b\x80-\x9F]'
+      (Text $closed) | Should -Not -Match ('31m|0;t|QUJD|[\x1b\x80-\x9F]' + '|' + $newCsiPayload)
     }
     It 'copies the plain directory and the plain title where contact lists it' {
       Format-Contact $row 'box' | Should -Match "(?m)^Directory: +$literal$"
@@ -595,7 +625,7 @@ Describe 'session text cannot paint the terminal' {
       }
       $before = $r | ConvertTo-Json -Depth 12 -Compress
       $peek = Text (& $Build $r)
-      $peek | Should -Not -Match '31m|0;t|52;c|QUJD|[\x80-\x9F]|\x1b(?!\[(?:0|90)m)'
+      $peek | Should -Not -Match ('31m|0;t|52;c|QUJD|[\x80-\x9F]|\x1b(?!\[(?:0|90)m)' + '|' + $newCsiPayload)
       $painted = Paint "idle$plain" 'dim'
       $painted | Should -Match '^\x1b\[90m'
       $peek | Should -Match ('(?m)^  STATE +' + [regex]::Escape($painted))
