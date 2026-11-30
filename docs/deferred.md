@@ -359,9 +359,9 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
   a real F1 gives, so the two cannot be told apart once .NET has read them.
 - **What happens:** on Linux or macOS with the mouse on, an F1 press followed by three more keys that ctop reads
   together with it (typed while a frame is being built, so they wait in the input buffer) is taken as a mouse
-  event: the three keys are lost, or act as a click or scroll at the cell they spell. F1 is not a ctop key. Since
-  PR #12's review rounds, ctop waits after F1 only when a byte of the report came with it, so keys typed after an
-  F1 ctop has already read on its own stay keys. Sol's preliminary read (30 Nov 2026) weighed it HOLDS (a key `main` delivers is lost), and round 1 kept it;
+  event: the three keys are lost, or act as a click or scroll at the cell they spell. F1 is not a ctop key. ctop
+  never waits for a report's rest after F1, so keys typed after an F1 stay keys; the other side of that: a legacy
+  report split by a slow link right after its F1 reaches ctop as keys (a `q` among them quits). Sol's preliminary read (30 Nov 2026) weighed it HOLDS (a key `main` delivers is lost), and round 1 kept it;
   the author argued it once as a NOTE: it needs F1, which does nothing in ctop, plus three keys in one read. The
   owner chose to keep reading the legacy form (30 Nov 2026, option (a) of the round-1 question).
 - **The same cause, H3 of round 1:** a legacy report's three bytes can reach ctop as fewer characters when .NET

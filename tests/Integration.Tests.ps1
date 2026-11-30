@@ -702,11 +702,13 @@ Describe 'the mouse in a terminal' -Tag Integration -Skip:$script:noTmux {
       Wait-Screen $s '(?m)^live-one ' 30 | Should -Not -BeNullOrEmpty
       & tmux send-keys -t $s h
       Wait-Screen $s 'page 1/' 5 | Should -Not -BeNullOrEmpty
+      & tmux display -p -t $s '#{mouse_any_flag}' | Should -Be '0' -Because 'a pager takes no mouse: the terminal stops reporting it'
       foreach ($i in 1..5) { Send-Mouse $s 35 (10 + $i) 3 }
       Start-Sleep -Milliseconds 800
       Get-Screen $s | Should -Match 'page 1/' -Because 'a pointer move is no key'
       & tmux send-keys -t $s q
       Wait-Screen $s '(?m)^live-one ' 5 | Should -Not -BeNullOrEmpty
+      & tmux display -p -t $s '#{mouse_all_flag} #{mouse_sgr_flag}' | Should -Be '1 1' -Because 'the table takes the mouse again'
     } finally { Stop-Ctop $s }
   }
 }

@@ -152,16 +152,17 @@ Describe 'Read-TermInput' {
     $script:InQ.Count | Should -Be 1
     $script:InQ.Peek().Key | Should -Be ([ConsoleKey]::Escape)
   }
-  It 'waits for a legacy report split after its first byte (F1 and C, then q and !), so its q is no key' {
+  It 'waits for nothing after an F1 read with one key, so keys typed after it stay keys' {
     $script:InQ = [System.Collections.Generic.Queue[object]]::new(); $script:LastPress = $null
     $q = [System.Collections.Generic.Queue[object]]::new()
     $q.Enqueue(@{ At = 0; K = [ConsoleKeyInfo]::new([char]0, [ConsoleKey]::F1, $false, $false, $false) })
-    $q.Enqueue(@{ At = 0; K = (Keys 'C')[0] })
-    foreach ($k in @(Keys 'q!')) { $q.Enqueue(@{ At = 20; K = $k }) }
+    $q.Enqueue(@{ At = 0; K = (Keys 'q')[0] })
+    foreach ($k in @(Keys 'rr')) { $q.Enqueue(@{ At = 20; K = $k }) }
     $clock = [Diagnostics.Stopwatch]::StartNew()
     Read-TermInput { $q.Count -gt 0 -and $clock.ElapsedMilliseconds -ge $q.Peek().At } { $q.Dequeue().K }
-    $script:InQ.Count | Should -Be 1
-    $script:InQ.Peek() | Should -Not -BeOfType [ConsoleKeyInfo]
+    while ($clock.ElapsedMilliseconds -lt 30) { Start-Sleep -Milliseconds 5 }
+    Read-TermInput { $q.Count -gt 0 -and $clock.ElapsedMilliseconds -ge $q.Peek().At } { $q.Dequeue().K }
+    @($script:InQ.ToArray() | ForEach-Object { if ($_ -is [ConsoleKeyInfo]) { if ($_.Key -eq [ConsoleKey]::F1) { 'F1' } else { [string]$_.KeyChar } } else { 'mouse' } }) | Should -Be @('F1', 'q', 'r', 'r')
   }
   It 'counts a legacy report''s bytes in the console''s encoding: under Latin-1 one character is one byte' {
     $latin1 = [Text.Encoding]::GetEncoding(28591)
@@ -278,5 +279,14 @@ Describe 'Read-PageKey in a terminal' {
       $script:InQ.Count | Should -Be 1
       $script:InQ.Peek().KeyChar | Should -Be 'q'
     } finally { $script:TermMouse = $false }
+  }
+}
+
+Describe 'a pager in a terminal' {
+  It 'forgets a press seen in a pager, so the table''s next click is no double-click' {
+    $script:TermMouse = $false
+    $null = ConvertFrom-SgrMouse '[<0;3;4M' ([datetime]::UtcNow)
+    Resume-TermMouse
+    (ConvertFrom-SgrMouse '[<0;3;4M' ([datetime]::UtcNow)).Flags | Should -Be 0
   }
 }

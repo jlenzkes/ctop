@@ -2566,6 +2566,10 @@ function Get-ClosedLines([object[]]$recs) {
   return $lines   # one line each, unrolled: Show-Closed pages them
 }
 function Show-Closed {
+  Suspend-TermMouse
+  try { Show-ClosedPages } finally { Resume-TermMouse }
+}
+function Show-ClosedPages {
   $lines = @(Get-ClosedLines @(Read-ClosedLog))
   $per = [math]::Max(4, (Get-WindowHeight) - 3)
   $pages = [math]::Max(1, [math]::Ceiling($lines.Count / $per))
@@ -3977,8 +3981,7 @@ function Build-CopilotCliPeek([object]$r) {
     "  STARTED      $(if ($r._StartedAt) { ([datetime]$r._StartedAt).ToString('yyyy-MM-dd HH:mm:ss') } else { '-' })   (age $(Get-PlainSessionText $r.AGE))",
     "  IDLE         $(Get-PlainSessionText $r.IDLE)      TURN $(Paint $(if ($r.TURN) { Get-PlainSessionText $r.TURN } else { '-' }) (Cell-Color 'TURN' $r))      TURNS $(Get-PlainSessionText $r.TURNS)      MODEL CALLS $(Get-PlainSessionText $act.Calls)",
     $(Peek-Block 'TOOLS' "$($r.TOOLS) calls$(if ($act.ToolMix) { ':  ' + $act.ToolMix })" $pw),
-    "  CTX          $(Get-PlainSessionText $r.CTX) tokens in context$(if ($act.CtxLimit) { " of $([math]::Round($act.CtxLimit / 1000))K" })      MODEL $(Paint (Get-PlainSessionText $r.MODEL) (Cell-Color 'MODEL' $r))      BRANCH $(Get-PlainSessionText $r.BRANCH)",
-    $(Get-PeekThinkingLine $act),
+    "  CTX          $(Get-PlainSessionText $r.CTX) tokens in context$(if ($act.CtxLimit) { " of $([math]::Round($act.CtxLimit / 1000))K" })      MODEL $(Paint (Get-PlainSessionText $r.MODEL) (Cell-Color 'MODEL' $r))$(if (Get-ThinkingLevel $act) { " ($(Get-ThinkingLevel $act) effort)" })      BRANCH $(Get-PlainSessionText $r.BRANCH)",
     $(if ($act.Compacts) { "  COMPACTIONS  $(Get-PlainSessionText $act.Compacts), the last $(Get-Since $act.LastCompactAt) ago at $([math]::Round($act.LastCompactPreTokens / 1000))K tokens" } else { $null }),
     "  COST         $(Format-CopilotCliCost $act)$(if ($r.RATE -and $r.RATE -ne '-') { "   ($(Get-PlainSessionText $r.RATE)/h)" })",
     "               tokens: prompt $(Get-PlainSessionText $act.InTok) (cache read $(Get-PlainSessionText $act.CacheR), cache write $(Get-PlainSessionText $act.CacheW))  output $(Get-PlainSessionText $act.OutTok)",
@@ -5493,6 +5496,10 @@ function Get-ColumnDescriptions {
 }
 
 function Show-Help {
+  Suspend-TermMouse
+  try { Show-HelpPages } finally { Resume-TermMouse }
+}
+function Show-HelpPages {
   $help = @(
     @{ Text = "  ctop $script:CtopVersion — help"; Inverse = $true },
     '',
@@ -5930,6 +5937,19 @@ function Disable-TermMouse {
   try { [Console]::Out.Write($script:TermMouseOff); [Console]::Out.Flush() } catch {}
   $script:TermMouse = $false
 }
+# A pager (help, the closed-sessions list) takes no mouse: the terminal stops reporting it while one is shown,
+# so a pointer move or a report split by a slow link cannot turn its page, and starts again when it closes. The
+# reader stays mouse-aware meanwhile, for a report already on its way. A press seen in a pager is forgotten, so
+# the table's next click is never its double-click.
+function Suspend-TermMouse {
+  if (-not $script:TermMouse) { return }
+  try { [Console]::Out.Write($script:TermMouseOff); [Console]::Out.Flush() } catch {}
+}
+function Resume-TermMouse {
+  $script:LastPress = $null
+  if (-not $script:TermMouse) { return }
+  try { [Console]::Out.Write($script:TermMouseOn); [Console]::Out.Flush() } catch {}
+}
 # One SGR mouse report, the text after its ESC ("[<0;12;6M"), as the event the Windows console would give:
 # X and Y in cells from 0 (Y in buffer lines, as Windows reports it: plus WindowTop), Buttons (1 left,
 # 2 right, 4 middle; a wheel's signed delta in the high word), Flags (1 moved, 2 double-click, 4 wheel).
@@ -5998,8 +6018,9 @@ function Get-LegacyPayload([System.Collections.Generic.List[object]]$keys, [int]
 #   SGR     Escape, then the characters of [<b;x;y M or m (matched exactly: keys that only look like the start
 #           of one stay keys, and so does text like [<65;5;5M with no Escape before it)
 #   legacy  Escape, then [ M and three bytes; or F1 and the three bytes (.NET reads ESC [ M as F1, the key a
-#           real F1 also gives). After F1 the rest is waited for only when a byte of it came with F1 (a report
-#           split by a slow link): an F1 read on its own, and the keys typed after it, stay keys (D38).
+#           real F1 also gives). F1 is a report only with all three of its bytes read together with it; the rest
+#           of one is never waited for, so keys typed after an F1 stay keys (D38: a legacy report split by a slow
+#           link after its F1 then reaches ctop as keys).
 function Find-MouseReport([System.Collections.Generic.List[object]]$keys, [int]$i, [Text.Encoding]$enc = [Text.Encoding]::UTF8) {
   $whole = '^\[<\d{1,4};\d{1,5};\d{1,5}[Mm]$'; $start = '^\[(<(\d{1,4}(;(\d{1,5}(;\d{0,5})?)?)?)?)?$'
   $k = $keys[$i]
@@ -6007,7 +6028,7 @@ function Find-MouseReport([System.Collections.Generic.List[object]]$keys, [int]$
   if ($plain -and $k.Key -eq [ConsoleKey]::F1 -and [int]$k.KeyChar -eq 0) {
     $p = Get-LegacyPayload $keys ($i + 1) $enc
     if (-not $p) { return $null }
-    if ($p.Partial) { if ($i + 1 -lt $keys.Count) { return @{ Partial = $true } } else { return $null } }   # waited for only once a byte of it came with F1
+    if ($p.Partial) { return $null }   # never waited for: the keys after an F1 that came without its bytes are keys (D38)
     return @{ Len = 1 + $p.Count; Sgr = $p.Sgr }
   }
   if (-not ($plain -and $k.Key -eq [ConsoleKey]::Escape -and [int]$k.KeyChar -eq 27)) { return $null }

@@ -636,7 +636,7 @@ Describe 'session text cannot paint the terminal' {
       @{ Agent = 'Claude Code'; Build = 'Build-Peek'; Expected = 'session aredcd e…|WORKTREE +yes — branch {0}; main repo {0}$|JOB +.*via {0}, now in {0}, pid 123\) {0}$' }
       @{ Agent = 'cline'; Build = 'Build-ClinePeek'; Expected = 'Cline session from {0}|Cline says: {0}|exit code {0}|\({0}\) +BRANCH' }
       @{ Agent = 'copilot'; Build = 'Build-CopilotPeek'; Expected = 'VS Code \({0}\)|\({0}\) +BRANCH' }
-      @{ Agent = 'copilot-cli'; Build = 'Build-CopilotCliPeek'; Expected = 'session run by {0}|ENDED +.+\({0}\)|THINKING +{0}|ERROR +{0}|no price \({0}\)|resume: copilot --resume {0}' }
+      @{ Agent = 'copilot-cli'; Build = 'Build-CopilotCliPeek'; Expected = 'session run by {0}|ENDED +.+\({0}\)|\({0} effort\)|ERROR +{0}|no price \({0}\)|resume: copilot --resume {0}' }
     ) {
       $source = if ($Agent -eq 'Claude Code') { $row } else { $builders[$Agent] }
       # Keep the fixture for the other views and raw copy tests. Call each builder directly because _Agent is tainted too.
