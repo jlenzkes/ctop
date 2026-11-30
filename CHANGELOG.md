@@ -2,6 +2,13 @@
 
 Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build number. Newest first.
 
+## 2026.11.29.5 — refactor step 4, one rule for session text
+
+- Session text with terminal escape codes now reads the same in the table, hover box, peek, closed-sessions
+  list and copied contacts. ctop removes 7-bit and 8-bit CSI and OSC codes whole. A table cell could show
+  `[31m` or an OSC 52 payload, and peek, the closed-sessions list and copied contacts could show an 8-bit
+  code's `31m`. Table cells now replace remaining C1 control characters with spaces.
+
 ## 2026.11.29.4 — refactor step 3, a bad value costs one record, not ctop
 
 - ctop keeps showing sessions when it encounters unreadable counts in a Cline reply, a bad PID in a Cline manifest

@@ -419,6 +419,23 @@ Describe 'BRANCH: at most 14 wide, a longer name on the row''s second line; LAST
     $rows = @($Names | ForEach-Object { [pscustomobject]@{ NAME = 'n'; BRANCH = $_ } })
     (Lay $rows 400)['BRANCH'] | Should -Be $Want
   }
+  It 'keeps plain auto and flex widths until the row is dirty' {
+    $csi = "$([char]27)[35m"
+    Auto-Width 'MODEL' 1 @([pscustomobject]@{ MODEL = "feature/${csi}demo" }) | Should -Be 12
+    $r = [pscustomobject]@{ BRANCH = "feat/${csi}demo"; TITLE = "title${csi}  text"; _Dirty = $true; _Widths = $null }
+    $names = @('BRANCH', 'TITLE')
+    (Lay @($r) 400 $names)['BRANCH'] | Should -Be 9
+    $r._Widths['BRANCH'] | Should -Be 9
+    $r._Widths['TITLE'] | Should -Be 10
+
+    $r._Dirty = $false; $widths = $r._Widths
+    $null = Lay @($r) 400 $names
+    [object]::ReferenceEquals($r._Widths, $widths) | Should -BeTrue
+
+    $r.BRANCH += '/x'; $r.TITLE += ' again'; $r._Dirty = $true
+    (Lay @($r) 400 $names)['BRANCH'] | Should -Be 11
+    $r._Widths['TITLE'] | Should -Be 16
+  }
   It 'continues a longer name on the second line' {
     $lines = Format-Row $one ([pscustomobject]@{ BRANCH = 'claude/display-columns' }) '  ' 2
     @($lines | ForEach-Object { (Strip-Ansi $_).TrimEnd() }) | Should -Be @('claude/display', '-columns')
@@ -488,4 +505,155 @@ Describe 'session text cannot paint the terminal' {
     @(Get-ClosedLines @($rec, $rec)) | ForEach-Object { $_ -is [string] -or $_ -is [hashtable] | Should -BeTrue -Because 'one line each, for paging' }
     @(Get-ClosedLines @($rec, $rec)).Count | Should -Be 6
   }
+  Context 'one rule for session text' -Tag 'SessionTextWitness' {
+    BeforeAll {
+      $hostile = 'a{0}[31mred{0}[0m{0}]52;c;AAAA/QUJD{1}{2}31mc{3}0;t{4}d{5}e{6}{0}tail' -f
+        [char]27, [char]7, [char]0x9B, [char]0x9D, [char]0x9C, [char]0x85, [char]9
+      $csi = foreach ($start in "$([char]27)[", [char]0x9B) {
+        foreach ($ending in '38:2:255:0:0m', '4:3m', '>4;2m', '<35;1;2M', '=1m') { "$start$ending" }
+      }
+      $hostile += -join $csi
+      $newCsiPayload = '38:2:255:0:0m|4:3m|>4;2m|<35;1;2M|=1m'
+      $plain = 'aredcd e tail'
+      $literal = [regex]::Escape($plain)
+      $script:PriceVer = 2; $script:ScanVer = 2; $script:ScanCache = @{}; $script:ScanVerified = @{}; $script:TailCache = @{}
+      $script:Color = $true
+      $script:Palette = @{ dim = "$([char]27)[90m"; off = "$([char]27)[0m" }
+      $ask = @{ type = 'tool_use'; id = 'toolu_q1'; name = 'AskUserQuestion'; input = @{ questions = @(
+        @{ question = $hostile; header = 'Choose'; options = @(@{ label = $hostile }) }
+      ) } }
+      $entry = @{ type = 'assistant'; sessionId = 's'; timestamp = '2026-10-31T05:19:00Z'; message = @{ role = 'assistant'; model = 'm'; content = @($ask) } }
+      $path = Join-Path $TestDrive 'session-text.jsonl'
+      [IO.File]::WriteAllLines($path, [string[]]@(($entry | ConvertTo-Json -Compress -Depth 12)))
+      $action = Get-LastAction (Get-Item -LiteralPath $path) 'session-text'
+      $action.LastFull = $hostile
+      $now = Get-Date
+      $row = [pscustomobject]@{
+        NAME = 'session'; STATE = 'idle'; TITLE = $hostile; CWD = $hostile; _Act = $action; _SessionId = $hostile; _Transcript = $hostile
+        _Git = @{ Worktree = $true; Branch = $hostile; Main = $hostile }; _Gone = $now; _Cleared = $true; _Successor = $hostile
+        _Jobs = @(@{ Since = $now; Pid = '123'; Label = $hostile; Via = $hostile; Now = $hostile })
+        _Hooks = @(@{ Since = $now; Pid = '124'; Label = $hostile }); _LaunchCwd = 'other'; _LaunchedNames = $hostile
+        _Launcher = $hostile; _LaunchedBy = @{ JobPid = '234'; Label = $hostile }; _SupStatus = $hostile; _Shape = $hostile; _Desc = $hostile
+        AGE = '1m'; IDLE = '30s'; TURN = '1m'; TURNS = '2'; TOOLS = '1'; COST = '$1.00'; RATE = '$2.00'; PID = '12'; 'CPU(s)' = '3'; 'MEM(MB)' = '10'
+        _KidJobs = '2'; _Helpers = '1'; _TreeCost = 2.0; _AgentN = '2'; _LaunchN = '1'; _Agent = ''
+      }
+      $rec = [pscustomobject]@{ closedAt = $now.ToString('o'); name = $hostile; title = $hostile; cwd = $hostile; sessionId = $hostile }
+      Mock Get-GitInfo { @{ Branch = '-'; Worktree = $false; Main = '' } }
+      $script:History = @{}
+      $builders = @{
+        cline = New-ClineRow @{ M = @{ session_id = 'cline-test'; source = $hostile; provider = $hostile; exit_code = $hostile }
+          Status = $hostile; Kind = $hostile; Began = $now; LastWrite = $now; Act = @{ Cost = 0 } } $false
+        copilot = New-CopilotRow @{ Product = $hostile; Written = $now; Act = @{ SessionId = 'chat-test'; Created = $now; ModelId = $hostile; Cost = 0 } } $false
+        'copilot-cli' = New-CopilotCliRow @{ Id = 'cli-test'; LastWrite = $now; Y = @{ client_name = $hostile }
+          Act = @{ Cost = 0; ShutdownAt = $now; ShutdownType = $hostile; Error = $hostile; Effort = $hostile
+            Headless = $true; Unpriced = '1'; Calls = '1'; UnpricedModels = $hostile; Billed = '1'; Compacts = '1' } } $false
+      }
+      foreach ($r in $builders.Values) {
+        foreach ($field in 'NAME','TITLE','STATE','CWD','BRANCH','KIND','MODEL','ACTIVITY','LAST ACTION','_SessionId','_Transcript') { $r.$field = $hostile }
+        $r._Act['LastFull'] = $hostile; $r._Act['ToolMix'] = $hostile
+        $r.TURNS = '2'; $r.TOOLS = '1'; $r.RATE = '$2.00'
+      }
+      foreach ($r in @($row) + @($builders.Values)) {
+        foreach ($key in 'InTok', 'OutTok', 'CacheR', 'CacheW') { $r._Act[$key] = '100' }
+      }
+    }
+    It 'removes the whole CSI <Intro> with suffix <Ending>' -ForEach @(
+      foreach ($intro in 'ESC [', 'U+009B') {
+        foreach ($ending in '38:2:255:0:0m', '4:3m', '>4;2m', '<35;1;2M', '=1m') { @{ Intro = $intro; Ending = $ending } }
+      }
+    ) {
+      $csi = if ($Intro -eq 'ESC [') { "$([char]27)[" } else { [string][char]0x9B }
+      Clean "a$csi${Ending}z" | Should -BeExactly 'az'
+    }
+    It 'fits and wraps the plain title within the column' {
+      $fit = Fit $row.TITLE 15 L
+      $fit | Should -BeExactly 'aredcd e tail  '
+      $fit | Should -BeExactly (Fit $plain 15 L)
+      Get-CellWidth $fit | Should -Be 15
+      Fit $row.TITLE 9 L | Should -BeExactly 'aredcd e…'
+      (Wrap-Cell $row.TITLE 7 2 $false) -join '|' | Should -BeExactly 'aredcd|e tail'
+    }
+    It 'uses the plain last action in hover' {
+      (Get-HoverParts $row 'LAST ACTION').Value | Should -BeExactly $plain
+    }
+    It 'reads the plain question and choice from the transcript' {
+      $action.Questions[0].Text | Should -BeExactly $plain
+      $action.Questions[0].Options[0] | Should -BeExactly $plain
+    }
+    It 'peeks at the same plain fields without disturbing trusted color' {
+      $peek = Text (Build-Peek $row)
+      foreach ($label in 'TITLE','CWD','LAST ACTION') { $peek | Should -Match "(?m)^  $label +$literal$" }
+      $peek | Should -Match "(?m)^  QUESTION +\[Choose\] $literal$"
+      $peek | Should -Match "(?m)^ +1\. $literal$"
+      $painted = Paint $row.STATE (Cell-Color 'STATE' $row)
+      $painted | Should -Match '^\x1b\['
+      $peek | Should -Match ('(?m)^  STATE +' + [regex]::Escape($painted))
+      $peek | Should -Not -Match ('31m|0;t|QUJD|[\x80-\x9F]|\x1b(?!\[(?:0|90)m)' + '|' + $newCsiPayload)
+    }
+    It 'shows the plain title and directory in the closed-sessions list' {
+      $closed = Get-ClosedLines @($rec)
+      $closed[2].EndsWith($plain) | Should -BeTrue
+      $closed[3].EndsWith($plain) | Should -BeTrue
+      (Text $closed) | Should -Not -Match ('31m|0;t|QUJD|[\x1b\x80-\x9F]' + '|' + $newCsiPayload)
+    }
+    It 'copies the plain directory and the plain title where contact lists it' {
+      Format-Contact $row 'box' | Should -Match "(?m)^Directory: +$literal$"
+      $chat = Format-Contact $builders.copilot 'box'
+      $chat | Should -Match "(?m)^Title: +$literal$"
+      $chat | Should -Match "(?m)^Directory: +$literal$"
+    }
+    It 'keeps the plain command when deriving a job label' {
+      Get-JobLabel $hostile 'program' | Should -BeExactly $plain
+    }
+    It 'cleans every string field in <Agent> peek' -ForEach @(
+      @{ Agent = 'Claude Code'; Build = 'Build-Peek'; Expected = 'session aredcd e…|WORKTREE +yes — branch {0}; main repo {0}$|JOB +.*via {0}, now in {0}, pid 123\) {0}$' }
+      @{ Agent = 'cline'; Build = 'Build-ClinePeek'; Expected = 'Cline session from {0}|Cline says: {0}|exit code {0}|\({0}\) +BRANCH' }
+      @{ Agent = 'copilot'; Build = 'Build-CopilotPeek'; Expected = 'VS Code \({0}\)|\({0}\) +BRANCH' }
+      @{ Agent = 'copilot-cli'; Build = 'Build-CopilotCliPeek'; Expected = 'session run by {0}|ENDED +.+\({0}\)|\({0} effort\)|ERROR +{0}|no price \({0}\)|resume: copilot --resume {0}' }
+    ) {
+      $source = if ($Agent -eq 'Claude Code') { $row } else { $builders[$Agent] }
+      # Keep the fixture for the other views and raw copy tests. Call each builder directly because _Agent is tainted too.
+      $r = [System.Management.Automation.PSSerializer]::Deserialize([System.Management.Automation.PSSerializer]::Serialize($source, 12))
+      $r.STATE = 'idle'; $r._Gone = $now
+      $nodes = @($r, $r._Act, $r._Cline, $r._Cline.M, $r._Copilot, $r._CopilotCli, $r._CopilotCli.Y, $r._Git, $r._LaunchedBy)
+      foreach ($node in ($nodes + @($r._Jobs) + @($r._Hooks))) {
+        if ($node -is [Collections.IDictionary]) {
+          foreach ($key in @($node.Keys)) { if ($node[$key] -is [string]) { $node[$key] += $hostile } }
+        } elseif ($null -ne $node) {
+          foreach ($p in @($node.PSObject.Properties)) { if ($p.Value -is [string]) { $p.Value += $hostile } }
+        }
+      }
+      $before = $r | ConvertTo-Json -Depth 12 -Compress
+      $peek = Text (& $Build $r)
+      $peek | Should -Not -Match ('31m|0;t|52;c|QUJD|[\x80-\x9F]|\x1b(?!\[(?:0|90)m)' + '|' + $newCsiPayload)
+      $painted = Paint "idle$plain" 'dim'
+      $painted | Should -Match '^\x1b\[90m'
+      $peek | Should -Match ('(?m)^  STATE +' + [regex]::Escape($painted))
+      ($r | ConvertTo-Json -Depth 12 -Compress) | Should -BeExactly $before
+
+      $peek = Text (Build-Peek $source)
+      foreach ($part in ($Expected -split '\|')) { $peek | Should -Match ('(?m)' + ($part -f $literal)) }
+    }
+    It 'leaves the input rows, closed log fields and copy values raw after rendering' {
+      foreach ($r in @($row) + @($builders.Values)) {
+        $before = $r | ConvertTo-Json -Depth 12 -Compress
+        $null = Fit $r.TITLE 15 L
+        $null = Wrap-Cell $r.TITLE 7 2 $false
+        $null = Get-HoverParts $r 'LAST ACTION'
+        $null = Build-Peek $r
+        $null = Format-Contact $r 'box'
+        ($r | ConvertTo-Json -Depth 12 -Compress) | Should -BeExactly $before
+        $r.TITLE | Should -BeExactly $hostile
+        $r._Act.LastFull | Should -BeExactly $hostile
+        (Get-CopyId $r).Text | Should -BeExactly $hostile
+      }
+      Get-ResumeCommand $row | Should -BeExactly "claude --resume $hostile"
+      Get-ResumeCommand $builders['copilot-cli'] | Should -BeExactly "copilot --resume $hostile"
+      $null = Get-ClosedLines @($rec)
+      $rec.title | Should -BeExactly $hostile
+      $rec.cwd | Should -BeExactly $hostile
+      (Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json).message.content[0].input.questions[0].question | Should -BeExactly $hostile
+    }
+  }
+
 }

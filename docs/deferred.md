@@ -158,13 +158,6 @@ Flaky tests are listed in `CLAUDE.md`.
 - **Why kept:** not measured as a cost.
 - **Possible fix:** set `$any` only for input that is not a plain pointer move, so the hover box waits for the tick, as the comment in `Read-Keys` already says it does.
 
-### D21. The table's cells let C1 control characters through
-
-- **Where:** `Clean`, used by `Fit` and every table cell.
-- **What happens:** a session's text holding U+0080-U+009F (U+009B is CSI, U+009D is OSC, in their 8-bit form) reaches the screen in a cell: U+009B and U+009D survive `Clean` on PowerShell 7 and 5.1 (checked at text level). What a physical terminal does with them, and whether it moves the grid, is not verified. The hover box removes C1 characters itself.
-- **Why kept:** changing `Clean` changes every cell and the width tests around it.
-- **Possible fix:** widen `Clean`'s class to `[\x00-\x1F\x7F-\x9F]` and drop the hover box's own C1 step.
-
 ### D22. CACHE reads one shape of time; the extension's Date.parse reads many more
 
 - **Where:** `ConvertFrom-CacheTime`.
@@ -308,6 +301,21 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 - **Why kept:** these conversions are outside refactor step 3, which closed the sites listed in D27.
 - **Possible fix:** convert each value once when its record enters ctop, in `Read-Roster` for the roster
   and where ctop reads the subagent's metadata for `spawnDepth`.
+
+### D36. Column measuring repeats `Clean`'s test for what it may change
+
+- **Where:** `Auto-Width` and `Layout-Columns` (2026.11.29.5): each measures a value raw unless it matches
+  `\p{Cc}|\s\s`, and only then passes it through `Clean`.
+- **What happens:** nothing a user sees today. The guard is exact for `Clean` as written (Claude's round-3 review
+  of refactor step 4, 30 Nov 2026, checked 430,180 strings on both runtimes with no difference), but it restates
+  what `Clean` may change, and nothing checks that the two stay in step: a later change to `Clean` would leave
+  layout measuring raw text. No test covers the `\s\s` half (a copy without it passed the unit suite on
+  PowerShell 7), and no timing test covers a frame of changed rows, the case the guard exists for (refactor step
+  4's round 2 measured 1.6x `main` without it).
+- **Why kept:** the step had used its three review rounds; the guard closed the slowdown and changes nothing a
+  user sees.
+- **Possible fix:** give `Clean` the early return itself, so the one rule decides; add a width test for
+  `fix  the   bug` (11); add a timing test for a screenful of changed rows against `main`'s ratio.
 
 ## Not yet checked (not bugs)
 
