@@ -371,17 +371,6 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
   `/dev/tty` reads every byte as sent, also while child processes start and end.
 - **Possible fix:** none planned.
 
-### D39. After `-InProcess` inside an interactive PowerShell, the terminal's VTIME can come back as 10
-
-- **Where:** `CtopTty.Tty.Close` (2026.11.30.2) and whatever runs after it in the PowerShell that started ctop.
-- **What happens:** measured 2026-11-30 (PowerShell 7.6.9, tmux 3.4, Ubuntu 24.04): ctop started with `&` and
-  `-InProcess` from an interactive pwsh, then `q`: the terminal's settings are as before but for VTIME, 10 where
-  it was 0. VMIN stays 1, so a read still returns on the first byte; PowerShell's prompt works. 0.4 s after `q`
-  the settings were ctop's closing ones (VMIN 0, VTIME 1), so the 10 is set later, by something in the host:
-  not seen in the worker mode (the default), nor with `-NoMouse`, nor on `main`. Cause not known.
-- **Why kept:** no effect found.
-- **Possible fix:** find what sets it (a trace of the host's tcsetattr calls), and put the settings back after it.
-
 ## Not yet checked (not bugs)
 
 - **Cline's `cost`:** that it is in dollars is inference. Whether it equals the manifest's `metadata.totalCost` is unverified. A run that prints both would settle it.

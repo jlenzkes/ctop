@@ -6036,6 +6036,8 @@ namespace CtopTty {
     static PosixSignalRegistration a, b, c, d;
     public static volatile bool Paused;   // a pager has turned mouse reports off
     [DllImport("libc", SetLastError = true)] static extern int kill(int pid, int sig);
+    [StructLayout(LayoutKind.Sequential)] struct PollFd { public int fd; public short events; public short revents; }
+    [DllImport("libc", SetLastError = true)] static extern int poll([In, Out] PollFd[] fds, UIntPtr nfds, int timeout);
     public static string Stty(string args) {
       try {
         var psi = new ProcessStartInfo("/bin/sh") { UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
@@ -6070,12 +6072,19 @@ namespace CtopTty {
         return true;
       }
     }
+    // Waits for input 100 ms at a time (poll) and reads only what has come, so it never sits in a read: whatever
+    // VMIN .NET has put back, it sees Close within 0.1 s and takes no byte after it (one typed at the prompt after
+    // ctop quits belongs to the PowerShell that ran it)
     static void Read() {
-      var buf = new byte[4096]; var me = fs;
+      var buf = new byte[4096]; var me = fs; int fd = (int)me.SafeFileHandle.DangerousGetHandle();
+      var pfd = new PollFd[] { new PollFd { fd = fd, events = 1 } };   // POLLIN
       while (active) {
+        pfd[0].revents = 0;
+        int r = poll(pfd, (UIntPtr)1, 100);
+        if (!active) break;
+        if (r <= 0 || (pfd[0].revents & 1) == 0) { if (r < 0) Thread.Sleep(10); continue; }
         int n; try { n = me.Read(buf, 0, buf.Length); } catch { break; }
-        if (n > 0) { if (!active) break; var x = new byte[n]; Array.Copy(buf, x, n); q.Enqueue(x); }
-        else Thread.Sleep(10);   // (VMIN 0: nothing yet)
+        if (n > 0) { var x = new byte[n]; Array.Copy(buf, x, n); q.Enqueue(x); }
       }
     }
     // the bytes read since the last call
@@ -6096,10 +6105,9 @@ namespace CtopTty {
         foreach (var r in new[] { a, b, c, d }) { if (r != null) r.Dispose(); }
         a = b = c = d = null;
         Out(off);
-        Stty("min 0 time 1");   // a read waiting under VMIN 1 returns within 0.1 s, so the reader ends
         t = reader; reader = null;
       }
-      if (t != null) t.Join(1000);
+      if (t != null) t.Join(1000);   // (within 0.1 s: its poll)
       lock (gate) { try { fs.Dispose(); } catch { } fs = null; Stty("'" + saved + "'"); }
     }
   }

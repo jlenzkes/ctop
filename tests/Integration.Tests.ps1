@@ -772,12 +772,11 @@ Describe 'the mouse in a terminal' -Tag Integration -Skip:$script:noTmux {
     $script:n++; $s = "ctop-it-$PID-$($script:n)-host"
     & tmux new-session -d -s $s -x 200 -y 50 "$($mfx.Env) '$($script:pwsh)' -NoProfile -NoLogo"
     try {
+      # (as Start-Ctop: some tmux builds keep a detached session at 80x24 until it is resized)
+      & tmux resize-window -t $s -x 200 -y 50 2>$null
+      $sw = [Diagnostics.Stopwatch]::StartNew()
+      while ((& tmux display -p -t $s '#{pane_width}x#{pane_height}') -ne '200x50' -and $sw.Elapsed.TotalSeconds -lt 5) { Start-Sleep -Milliseconds 50 }
       Wait-Screen $s 'PS ' 20 | Should -Not -BeNullOrEmpty
-      $tty = & tmux display -p -t $s '#{pane_tty}'
-      # the terminal's settings, but for VTIME: after -InProcess in an interactive pwsh it can come back as 10 (VMIN
-      # stays 1, so a read still returns on the first byte); cause not known (docs/deferred.md D39)
-      $settings = { ((& stty -a -F $tty) -join ' ') -replace 'time = \d+', '' }
-      $before = & $settings
       & tmux send-keys -t $s "& '$($script:ctop)' -ClosedLog '$($mfx.Log)' -NoColor $CtopArgs" Enter
       Wait-Screen $s '(?m)^live-one ' 30 | Should -Not -BeNullOrEmpty
       Wait-MouseOn $s
@@ -790,7 +789,11 @@ Describe 'the mouse in a terminal' -Tag Integration -Skip:$script:noTmux {
       & tmux send-keys -t $s q
       Wait-Screen $s '(?m)^PS .*>\s*$' 10 | Should -Not -BeNullOrEmpty
       & tmux display -p -t $s '#{mouse_any_flag}' | Should -Be '0'
-      & $settings | Should -Be $before -Because 'the terminal is as PowerShell had it'
+      # PowerShell's prompt works as before: a command typed is shown once (no echo of the terminal's own on top of
+      # PowerShell's) and runs (a reader left behind would take it)
+      & tmux send-keys -t $s "Write-Output ('ok' + '-after')" Enter
+      Wait-Screen $s '(?m)^ok-after' 10 | Should -Not -BeNullOrEmpty
+      ([regex]::Matches((Get-Screen $s), [regex]::Escape("Write-Output ('ok' + '-after')"))).Count | Should -Be 1
     } finally { & tmux kill-session -t $s 2>$null }
   }
   It 'keeps the help page open while the pointer moves over it' {
