@@ -2,6 +2,11 @@
 
 Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build number. Newest first.
 
+## 2026.11.29.4 — refactor step 3, a bad value costs one record, not ctop
+
+- An unreadable value in a Cline, Copilot CLI, session registry, roster, or closed-sessions log record used to stop
+  ctop for every session. Now ctop leaves out the affected record and keeps showing the rest.
+
 ## 2026.11.29.3 — refactor step 2, column meanings as data
 
 - Help and hover now read the same column descriptions from one list. The wording and layout stay the same.
