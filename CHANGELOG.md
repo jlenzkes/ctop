@@ -7,12 +7,16 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
 - The mouse now works in Linux and macOS terminals as it does on Windows: click a row to select it, click
   it again or double-click to peek, scroll with the wheel, click footer items, and rest the pointer on a
   cell for its hover box. ctop asks the terminal for xterm's mouse reports (modes 1000, 1003, 1006) and
-  bracketed paste, and reads the terminal's keys and reports itself from `/dev/tty` in raw mode, so a
-  report is never mistaken for keys (F1, a legacy report, a report split by a slow link, a paste). The
-  terminal is put back on exit, on Ctrl+Z (taken again on `fg`) and on `kill`; mouse reports are off
-  while help or the closed-sessions list is shown. Hold Shift (Option in macOS Terminal and iTerm2) to
-  select text; `-NoMouse` leaves the mouse and keys to the terminal and .NET as before. After `kill -9`,
-  run `stty sane`. Tested under tmux on Ubuntu 24.04; macOS is untested.
+  bracketed paste, and reads the terminal's keys and reports itself from `/dev/tty` in raw mode, so F1, a
+  legacy report and a paste are told apart from mouse reports, and a report split across reads is joined
+  (unless the split is more than 50 ms right after its first byte, or more than a second: D38). The mouse
+  comes on once ctop's terminal helper is loaded (on a first run, a few seconds after the first frame,
+  while it compiles); without `/dev/tty`, `stty` or a compiler it stays off. The terminal is put back on
+  exit, on Ctrl+Z (taken again on `fg`) and on `kill`; mouse reports are off while help or the
+  closed-sessions list is shown. Hold Shift (Option in macOS Terminal and iTerm2) to select text;
+  `-NoMouse` leaves the mouse and keys to the terminal and .NET as before. After `kill -9`, run `reset`.
+  Tested under tmux on Ubuntu 24.04, started both as `pwsh -File` and from an interactive pwsh; macOS is
+  untested.
 - Peek shows the thinking level the session ran at, and the MODEL hover box adds it
   (`opus-5-5 · thinking high`), where the agent records it: Claude Code (the `effort` of the reply whose
   model is shown) and Copilot chats (the model picker's reasoning effort on the last request), on a

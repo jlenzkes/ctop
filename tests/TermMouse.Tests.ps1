@@ -99,6 +99,11 @@ Describe 'Read-TtyInput: mouse reports' {
     Start-Sleep -Milliseconds 120
     Show (Feed ([byte[]](0x71, 0x21))) | Should -Be @('mouse')
   }
+  It 'leaves no click history from a press inside a paste, so the next click is no double-click' {
+    $null = Feed (B '`e[200~`e[<0;3;4M`e[201~')
+    $script:LastPress | Should -BeNullOrEmpty
+    (Feed (B '`e[<0;3;4M'))[0].Flags | Should -Be 0
+  }
   It 'drops a mouse report inside a paste, and gives the pasted text as keys' {
     Show (Feed (B '`e[200~[<65;5;5M`e[<0;1;1M`e[201~')) | Should -Be @('[', '<', '6', '5', ';', '5', ';', '5', 'M')
     $script:TtyPaste | Should -BeFalse
@@ -113,9 +118,10 @@ Describe 'Read-TtyInput: keys' {
     @{ Name = 'ESC [ 5 ~'; Bytes = '`e[5~'; Key = 'PageUp' }, @{ Name = 'ESC [ 6 ~'; Bytes = '`e[6~'; Key = 'PageDown' }
     @{ Name = 'ESC [ H'; Bytes = '`e[H'; Key = 'Home' }, @{ Name = 'ESC [ 1 ~'; Bytes = '`e[1~'; Key = 'Home' }, @{ Name = 'ESC O H'; Bytes = '`eOH'; Key = 'Home' }
     @{ Name = 'ESC [ F'; Bytes = '`e[F'; Key = 'End' }, @{ Name = 'ESC [ 4 ~'; Bytes = '`e[4~'; Key = 'End' }
-    @{ Name = 'CR'; Bytes = "`r"; Key = 'Enter' }, @{ Name = 'LF (the terminal''s CR)'; Bytes = "`n"; Key = 'Enter' }
+    @{ Name = 'CR'; Bytes = "`r"; Key = 'Enter' }, @{ Name = 'LF (Ctrl+J, as .NET reads it)'; Bytes = "`n"; Key = 'J' }
     @{ Name = 'DEL'; Bytes = [string][char]0x7f; Key = 'Backspace' }, @{ Name = 'TAB'; Bytes = "`t"; Key = 'Tab' }
-    @{ Name = 'ESC O P (F1)'; Bytes = '`eOP'; Key = 'F1' }
+    @{ Name = 'ESC O P (F1)'; Bytes = '`eOP'; Key = 'F1' }, @{ Name = 'ESC [ 15 ~ (F5)'; Bytes = '`e[15~'; Key = 'F5' }
+    @{ Name = 'ESC [ 24 ~ (F12)'; Bytes = '`e[24~'; Key = 'F12' }, @{ Name = 'ESC [ a (rxvt Shift+Up)'; Bytes = '`e[a'; Key = 'UpArrow' }
   ) {
     $out = Feed (B $Bytes)
     $out.Count | Should -Be 1
@@ -151,7 +157,22 @@ Describe 'Read-TtyInput: keys' {
     Show (Feed (B '`e`e[A')) | Should -Be @('Escape', 'UpArrow')
   }
   It 'drops a sequence ctop has no key for, and keeps what follows' {
-    Show (Feed (B '`e[15~q')) | Should -Be @('q')
+    Show (Feed (B '`e[99~q')) | Should -Be @('q')
+  }
+  It 'reads the application keypad''s + and - (ESC O k, ESC O m) as + and -' {
+    Show (Feed (B '`eOk`eOm`eOp')) | Should -Be @('+', '-', '0')
+  }
+  It 'keeps a report after an unfinished ESC [ (Alt+[ typed just before it)' {
+    Show (Feed (B '`e[`e[<35;10;5M')) | Should -Be @('mouse')
+  }
+  It 'reads a broken UTF-8 lead byte as U+FFFD and keeps the byte after it (C3 71 is U+FFFD and q)' {
+    $out = Feed ([byte[]](0xc3, 0x71))
+    $out.Count | Should -Be 2
+    [int]$out[0].KeyChar | Should -Be 0xFFFD
+    $out[1].KeyChar | Should -Be 'q'
+  }
+  It 'gives a character past U+FFFF as its two halves' {
+    (Feed ([Text.Encoding]::UTF8.GetBytes([char]::ConvertFromUtf32(0x1F600)))).Count | Should -Be 2
   }
 }
 
@@ -166,6 +187,11 @@ Describe 'Read-PageKey in a terminal' {
   It 'drops an Escape the drain found, as it drops what came before the page' {
     $k = Read-PageKey (Batches @((B '`e'), (B ''), (B ''), (B ''), (B ''), (B ''), (B ''), (B 'q')))
     $k.KeyChar | Should -Be 'q'
+  }
+  It 'takes a q right after a drained Escape as the page key, not as Alt+q' {
+    $k = Read-PageKey (Batches @((B '`e'), (B 'q')))
+    $k.KeyChar | Should -Be 'q'
+    $k.Modifiers | Should -Be ([ConsoleModifiers]0)
   }
   It 'reads a report whose start the drain found and whose rest came after as the report, not as page keys' {
     $k = Read-PageKey (Batches @((B '`e[<35;1'), (B '0;5M'), (B 'q')))

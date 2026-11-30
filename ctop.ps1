@@ -79,7 +79,7 @@
   Windows ctop turns on console mouse input and turns QuickEdit off while it runs; on Linux and macOS
   it asks the terminal for xterm mouse reports (modes 1000, 1003, 1006) and reads the terminal's keys
   and reports itself from /dev/tty, in raw mode (stty). Either is undone on exit, and on Linux and macOS
-  also on Ctrl+Z (taken again on fg) and on kill; after kill -9, run `stty sane`.
+  also on Ctrl+Z (taken again on fg) and on kill; after kill -9, run `reset`.
 
 .PARAMETER Version
   Print ctop's version and exit.
@@ -5919,111 +5919,75 @@ function Disable-Mouse {
 # presses, 1003 every move, for the hover box; 1006 the SGR form, ESC [ < b ; x ; y M or m), and the reports
 # arrive on the terminal's input among the keys. .NET's key reader does not know them, and once it has decoded
 # them a report and real keys can look the same (F1 and a legacy report's ESC [ M; a report split across reads).
-# So with the mouse on ctop reads the terminal's bytes itself: /dev/tty, in non-canonical mode with echo off
-# (stty -icanon -echo min 0 time 0: a read returns what has come, or nothing, at once), and parses keys and
-# reports from them (Read-TtySequence). Measured 2026-11-30 on PowerShell 7.6.9 under tmux 3.4 on Ubuntu 24.04:
+# So with the mouse on ctop reads the terminal's bytes itself: /dev/tty, in raw mode ($script:TtyRaw), on a thread
+# of CtopTty's, and parses keys and reports from them (Read-TtySequence). Measured 2026-11-30 on PowerShell 7.6.9
+# under tmux 3.4 on Ubuntu 24.04:
 # the bytes come as sent, also while child processes start and end; F1 is ESC O P, a legacy report ESC [ M and its
 # three bytes exactly; a report split by a pause is joined; bracketed paste (mode 2004, turned on with the mouse)
 # marks a paste, whose text reaches ctop as keys, as on main, and never as mouse reports. Mouse events are handed
-# on in the Windows console's terms, so Resolve-Mouse and the hover box serve both. Without /dev/tty or stty, the
-# mouse stays off and keys come through .NET as before.
+# on in the Windows console's terms, so Resolve-Mouse and the hover box serve both. Without /dev/tty, stty or a
+# compiler for CtopTty, the mouse stays off and keys come through .NET as before.
 # The terminal's settings and modes are put back on exit (a crash included), on Ctrl+Z (taken again on fg), and on
 # SIGTERM and SIGHUP (CtopTty, below). A ctop killed with kill -9 leaves the terminal raw and reporting the mouse
-# until `stty sane` (or `reset`).
+# until `reset` (which clears both; `stty sane` puts back only the settings).
 $script:TermMouse = $false
 $script:TermMouseOn  = "$([char]27)[?1000h$([char]27)[?1003h$([char]27)[?1006h"
 $script:TermMouseOff = "$([char]27)[?1006l$([char]27)[?1003l$([char]27)[?1000l"
-$script:Tty = $null                                              # @{ Stream; Saved; Buf } while ctop reads /dev/tty
+$script:Tty = $false                                             # ctop reads /dev/tty (CtopTty.Tty has it)
+$script:TtyPending = $false                                      # eligible, waiting for CtopTty to be compiled
+$script:TtyCompile = $null                                       # @{ PS; Handle } of that compile, $false if it could not start
 $script:TtyBuf = [System.Collections.Generic.List[byte]]::new()  # bytes read and not yet parsed
 $script:TtyWait = $null                                          # since when the bytes have ended inside a sequence
 $script:TtyPaste = $false                                        # inside a bracketed paste
 $script:TtyDrained = 0                                           # bytes at the buffer's start that a pager drained
-$script:TtyRaw = '-icanon -echo -ixon -iexten min 0 time 0'       # (flow control off too: Ctrl+S must not freeze the screen)
+# raw: no line editing, no echo, no flow control (Ctrl+S must not freeze the screen), CR kept apart from LF, as
+# .NET's own reader has them; a read returns what has come, or nothing, at once
+$script:TtyRaw = '-icanon -echo -ixon -iexten -icrnl min 0 time 0'
+# Turns the mouse on in a terminal, when it can be done safely: only once CtopTty (below) is loaded, so the
+# terminal is never raw without the handlers that give it back. Its DLL, when compiled before, loads at once;
+# else it is compiled in the background once the first frame is on screen, keys come through .NET meanwhile,
+# and Next-Input turns the mouse on when the compile is done. Without /dev/tty, stty or a compiler, the mouse
+# stays off and keys come through .NET as on main.
 function Enable-TermMouse {
   try {
     if ([Console]::IsInputRedirected -or [Console]::IsOutputRedirected -or "$env:TERM" -in 'dumb', '') { return }
-    if (-not (Open-Tty)) { return }
-    [Console]::Out.Write($script:TermMouseOn + "$([char]27)[?2004h"); [Console]::Out.Flush()
-    $script:TermMouse = $true
-  } catch { $script:TermMouse = $false; Close-Tty }
+    if (-not [IO.File]::Exists('/dev/tty')) { return }
+    $dll = Get-TtyDllPath
+    if (('CtopTty.Tty' -as [type]) -or ($dll -and [IO.File]::Exists($dll))) { Start-Tty } else { $script:TtyPending = $true }
+  } catch { $script:TermMouse = $false }
 }
 function Disable-TermMouse {
-  if (-not $script:TermMouse) { return }
-  try { [Console]::Out.Write("$([char]27)[?2004l" + $script:TermMouseOff); [Console]::Out.Flush() } catch {}
-  $script:TermMouse = $false
-  Close-Tty
-}
-# /dev/tty in non-canonical mode, echo off, open for reading; $true when it is. The settings it had are kept to put
-# back. Every step is checked: a terminal ctop cannot set up this way gets no mouse, and its keys come through .NET.
-function Open-Tty {
-  if ($script:Tty) { return $true }
-  try {
-    $saved = (& /bin/sh -c 'stty -g < /dev/tty' 2>$null | Out-String).Trim()
-    if ($LASTEXITCODE -or -not $saved) { return $false }
-    & /bin/sh -c "stty $($script:TtyRaw) < /dev/tty" 2>$null
-    if ($LASTEXITCODE) { return $false }
-    $fs = [IO.FileStream]::new('/dev/tty', [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite, 1, $false)
-    $script:Tty = @{ Stream = $fs; Saved = $saved; Buf = [byte[]]::new(4096) }
-    $script:TtyBuf.Clear(); $script:TtyWait = $null; $script:TtyPaste = $false
-    # the handlers' DLL, when already compiled, loads at once; compiling it (a second or more, once per version)
-    # starts in the background once the first frame is on screen, so it neither delays that frame nor holds the
-    # keys and clicks of a first run, and the handlers are registered when it is done (Next-Input)
-    $dll = Get-TtySigDllPath
-    if (('CtopTty.Signals' -as [type]) -or ($dll -and [IO.File]::Exists($dll))) { Register-TtySignals $saved }
-    else { $script:TtySigPending = $saved }
-    return $true
-  } catch {
-    if ($saved) { try { & /bin/sh -c "stty '$saved' < /dev/tty" 2>$null } catch {} }
-    $script:Tty = $null; return $false
-  }
-}
-function Close-Tty {
+  $script:TtyPending = $false
   if (-not $script:Tty) { return }
-  try { if ('CtopTty.Signals' -as [type]) { [CtopTty.Signals]::Unregister() } } catch {}
-  try { $script:Tty.Stream.Dispose() } catch {}
-  try { & /bin/sh -c "stty '$($script:Tty.Saved)' < /dev/tty" 2>$null } catch {}
-  $script:Tty = $null
+  try { [CtopTty.Tty]::Close() } catch {}
+  $script:Tty = $false; $script:TermMouse = $false
 }
-# Signals, while ctop has the terminal: Ctrl+Z (SIGTSTP) puts the terminal back as it was (its settings, no mouse
-# reports, no bracketed paste) before the process stops, fg (SIGCONT) takes it again, and SIGTERM and SIGHUP put it
-# back before the process ends. .NET calls these handlers on a thread of its own, where PowerShell cannot run, so
-# they are C#. A handler for SIGTSTP keeps .NET from stopping the process, so it stops itself (SIGSTOP: 19 on
-# Linux, 17 on macOS); its SIGCONT handler waits 150 ms, until .NET has put back the settings it keeps for the
-# console. Measured 2026-11-30 under tmux on Ubuntu 24.04: Ctrl+Z stopped ctop with the terminal as it was, fg
-# took it again, kill -TERM left it as it was.
-$script:TtySigSrc = @'
-using System; using System.Diagnostics; using System.Runtime.InteropServices;
-namespace CtopTty {
-  public static class Signals {
-    static string saved, on, off, paste, raw; static PosixSignalRegistration a, b, c, d;
-    [DllImport("libc", SetLastError = true)] static extern int kill(int pid, int sig);
-    static void Stty(string args) {
-      try { var p = Process.Start(new ProcessStartInfo("/bin/sh", new[] { "-c", "stty " + args + " < /dev/tty" }) { UseShellExecute = false }); p.WaitForExit(2000); } catch { }
+# Loads CtopTty (compiling it in memory where there is no folder to keep its DLL in), and hands the terminal to it.
+# Keys .NET has already read are queued first, so none is lost in the change of reader.
+function Start-Tty {
+  $script:TtyPending = $false
+  try {
+    if (-not ('CtopTty.Tty' -as [type])) {
+      $dll = Get-TtyDllPath
+      if (-not ($dll -and (Import-HelperDll $script:TtySrc $dll 'ctop-tty' 'CtopTty.Tty' -noWrite:([bool]$script:ReadOnly)))) {
+        Add-Type -TypeDefinition $script:TtySrc -ErrorAction Stop
+      }
     }
-    static void Out(string s) { try { Console.Out.Write(s); Console.Out.Flush(); } catch { } }
-    public static void Release() { Out(off); Stty("'" + saved + "'"); }
-    public static bool Paused;   // a pager has turned mouse reports off
-    public static void Take() { Stty(raw); Out(Paused ? paste : on); }
-    public static void Register(string savedSettings, string rawSettings, string onSeq, string pasteOnSeq, string offSeq) {
-      Unregister();
-      saved = savedSettings; raw = rawSettings; on = onSeq; paste = pasteOnSeq; off = offSeq; Paused = false;
-      a = PosixSignalRegistration.Create(PosixSignal.SIGTSTP, ctx => { Release(); ctx.Cancel = true; kill(Environment.ProcessId, RuntimeInformation.IsOSPlatform(OSPlatform.OSX) ? 17 : 19); });
-      b = PosixSignalRegistration.Create(PosixSignal.SIGCONT, ctx => { System.Threading.Tasks.Task.Delay(150).ContinueWith(t => Take()); });
-      c = PosixSignalRegistration.Create(PosixSignal.SIGTERM, ctx => { Release(); });
-      d = PosixSignalRegistration.Create(PosixSignal.SIGHUP, ctx => { Release(); });
-    }
-    public static void Unregister() { foreach (var r in new[] { a, b, c, d }) { if (r != null) r.Dispose(); } a = b = c = d = null; }
-  }
+    while ([Console]::KeyAvailable) { $script:InQ.Enqueue([Console]::ReadKey($true)) }
+    $esc = [char]27
+    if (-not [CtopTty.Tty]::Open($script:TtyRaw, ($script:TermMouseOn + "$esc[?2004h"), "$esc[?2004h", ("$esc[?2004l" + $script:TermMouseOff))) { return }
+    $script:TtyBuf.Clear(); $script:TtyWait = $null; $script:TtyPaste = $false; $script:TtyDrained = 0
+    $script:Tty = $true; $script:TermMouse = $true
+  } catch { Write-Trace "terminal mouse: off ($($_.Exception.Message))" }
 }
-'@
-# Loads CtopTty (compiled once to a DLL beside the caches, as CtopCon is on Windows; in memory where there is no
-# such folder) and registers its handlers. Without it ctop still runs: those signals then leave the terminal as
-# ctop set it.
-$script:TtySigPending = $null   # the saved settings, while registering the handlers waits for their DLL
-$script:TtySigCompile = $null   # @{ PS; Handle }: the background compile of that DLL
+function Get-TtyDllPath {
+  try { if ($ConfigDir -and (Test-Path -LiteralPath $ConfigDir -PathType Container)) { return (Join-Path $ConfigDir "ctop-tty-$(Get-SourceTag $script:TtySrc)-$(Get-DllRuntime).dll") } } catch { }
+  return $null
+}
 # Compiles CtopTty to $dll in a runspace of its own, under a name of its own, then renames it into place (as
-# Import-HelperDll does); Import-HelperDll then loads it.
-function Start-TtySigCompile([string]$dll) {
+# Import-HelperDll does). In the background, after the first frame: a compile takes a second or more, and on this
+# thread it would delay the first frame and hold the keys and clicks of a first run.
+function Start-TtyCompile([string]$dll) {
   try {
     $dir = Split-Path -Parent $dll
     $name = 'ctop-tty-tmp-' + $PID + '-' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.dll'
@@ -6033,41 +5997,114 @@ function Start-TtySigCompile([string]$dll) {
       Set-Location -LiteralPath $dir
       try { Add-Type -TypeDefinition $src -OutputAssembly $name -OutputType Library -ErrorAction Stop; [IO.File]::Move((Join-Path $dir $name), $dll) }
       catch { } finally { if ([IO.File]::Exists((Join-Path $dir $name))) { try { [IO.File]::Delete((Join-Path $dir $name)) } catch { } } }
-    }).AddArgument($script:TtySigSrc).AddArgument($dir).AddArgument($name).AddArgument($dll)
-    $script:TtySigCompile = @{ PS = $ps; Handle = $ps.BeginInvoke() }
-  } catch { $script:TtySigCompile = $null }
+    }).AddArgument($script:TtySrc).AddArgument($dir).AddArgument($name).AddArgument($dll)
+    $script:TtyCompile = @{ PS = $ps; Handle = $ps.BeginInvoke() }
+  } catch { $script:TtyCompile = $false }
 }
-# Is it time to register the handlers? Not before the first frame is on screen; then their compile is started in
-# the background (where there is a folder to keep the DLL in), and it is time once it has finished. Where there is
-# no such folder, it is time at once, for the in-memory compile.
-function Test-TtySigReady {
-  if ($null -eq $script:TtySigPending -or -not $script:FrameShown) { return $false }
-  $c = $script:TtySigCompile
-  if ($c) { if (-not $c.Handle.IsCompleted) { return $false }; try { $c.PS.Dispose() } catch { }; $script:TtySigCompile = $null; return $true }
-  if ($c -eq $false) { return $true }   # (started, and could not run: compile in memory)
-  $dll = Get-TtySigDllPath
+# Is it time to hand the terminal to CtopTty? Not before the first frame is on screen; then its compile is started,
+# and it is time once that has finished (or at once, for an in-memory compile, where there is no folder for a DLL).
+function Test-TtyReady {
+  if (-not $script:TtyPending -or -not $script:FrameShown) { return $false }
+  $c = $script:TtyCompile
+  if ($c) { if (-not $c.Handle.IsCompleted) { return $false }; try { $c.PS.Dispose() } catch { }; $script:TtyCompile = $null; return $true }
+  if ($c -eq $false) { return $true }
+  $dll = Get-TtyDllPath
   if (-not $dll) { return $true }
-  Start-TtySigCompile $dll
-  if (-not $script:TtySigCompile) { $script:TtySigCompile = $false }
+  Start-TtyCompile $dll
   return $false
 }
-function Get-TtySigDllPath {
-  try { if ($ConfigDir -and (Test-Path -LiteralPath $ConfigDir -PathType Container)) { return (Join-Path $ConfigDir "ctop-tty-$(Get-SourceTag $script:TtySigSrc)-$(Get-DllRuntime).dll") } } catch { }
-  return $null
-}
-function Register-TtySignals([string]$saved) {
-  $script:TtySigPending = $null; $script:TtySigCompile = $null
-  try {
-    if (-not ('CtopTty.Signals' -as [type])) {
-      $dll = Get-TtySigDllPath
-      if (-not ($dll -and (Import-HelperDll $script:TtySigSrc $dll 'ctop-tty' 'CtopTty.Signals' -noWrite:([bool]$script:ReadOnly)))) {
-        Add-Type -TypeDefinition $script:TtySigSrc -ErrorAction Stop
+# CtopTty.Tty: the terminal while ctop has it. Open saves the terminal's settings, sets raw mode, opens /dev/tty,
+# starts a thread that reads it, registers the signal handlers and turns the mouse reports on; Close undoes all of
+# it. A thread, not reads on ctop's own thread: in an interactive PowerShell that has read keys before, .NET puts
+# back its own terminal settings (VMIN 1: a read waits for a byte) after every child process that shares the
+# terminal, and a read there would hold ctop until a key (measured 2026-11-30: ctop started with & from an
+# interactive pwsh froze). stty runs with its standard streams redirected, so .NET leaves the terminal alone
+# around it. Ctrl+Z (SIGTSTP) puts the terminal back as it was (settings, no mouse reports, no bracketed paste)
+# before the process stops; fg (SIGCONT) takes it again, 150 ms on, after .NET's own handling of SIGCONT, unless
+# ctop has let go of the terminal since; SIGTERM and SIGHUP put it back before the process ends. .NET calls these
+# handlers on a thread of its own, where PowerShell cannot run, so they are C#. A handler for SIGTSTP keeps .NET
+# from stopping the process, so it stops itself (SIGSTOP: 19 on Linux, 17 on macOS).
+$script:TtySrc = @'
+using System; using System.Collections.Concurrent; using System.Diagnostics; using System.IO;
+using System.Runtime.InteropServices; using System.Threading;
+namespace CtopTty {
+  public static class Tty {
+    static readonly object gate = new object();
+    static string saved, raw, on, paste, off;
+    static FileStream fs; static Thread reader; static volatile bool active; static int gen;
+    static readonly ConcurrentQueue<byte[]> q = new ConcurrentQueue<byte[]>();
+    static PosixSignalRegistration a, b, c, d;
+    public static volatile bool Paused;   // a pager has turned mouse reports off
+    [DllImport("libc", SetLastError = true)] static extern int kill(int pid, int sig);
+    public static string Stty(string args) {
+      try {
+        var psi = new ProcessStartInfo("/bin/sh") { UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
+        psi.ArgumentList.Add("-c"); psi.ArgumentList.Add("stty " + args + " < /dev/tty");
+        using (var p = Process.Start(psi)) {
+          p.StandardInput.Close();
+          string o = p.StandardOutput.ReadToEnd(); p.StandardError.ReadToEnd();
+          if (!p.WaitForExit(3000)) return null;
+          return p.ExitCode == 0 ? o.Trim() : null;
+        }
+      } catch { return null; }
+    }
+    static void Out(string s) { try { Console.Out.Write(s); Console.Out.Flush(); } catch { } }
+    public static bool Open(string rawSettings, string onSeq, string pasteSeq, string offSeq) {
+      lock (gate) {
+        if (active) return true;
+        saved = Stty("-g"); if (string.IsNullOrEmpty(saved)) return false;
+        raw = rawSettings; on = onSeq; paste = pasteSeq; off = offSeq; Paused = false;
+        if (Stty(raw) == null) { Stty("'" + saved + "'"); return false; }
+        try { fs = new FileStream("/dev/tty", FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1, false); }
+        catch { Stty("'" + saved + "'"); return false; }
+        byte[] stale; while (q.TryDequeue(out stale)) { }
+        active = true; gen++;
+        reader = new Thread(Read) { IsBackground = true, Name = "ctop-tty" }; reader.Start();
+        try {
+          a = PosixSignalRegistration.Create(PosixSignal.SIGTSTP, ctx => { Release(); ctx.Cancel = true; kill(Environment.ProcessId, RuntimeInformation.IsOSPlatform(OSPlatform.OSX) ? 17 : 19); });
+          b = PosixSignalRegistration.Create(PosixSignal.SIGCONT, ctx => { int g = gen; ThreadPool.QueueUserWorkItem(_ => { Thread.Sleep(150); Retake(g); }); });
+          c = PosixSignalRegistration.Create(PosixSignal.SIGTERM, ctx => { Release(); });
+          d = PosixSignalRegistration.Create(PosixSignal.SIGHUP, ctx => { Release(); });
+        } catch { }
+        Out(on);
+        return true;
       }
     }
-    $esc = [char]27
-    [CtopTty.Signals]::Register($saved, $script:TtyRaw, ($script:TermMouseOn + "$esc[?2004h"), "$esc[?2004h", ("$esc[?2004l" + $script:TermMouseOff))
-  } catch { Write-Trace "terminal signals: not handled ($($_.Exception.Message))" }
+    static void Read() {
+      var buf = new byte[4096]; var me = fs;
+      while (active) {
+        int n; try { n = me.Read(buf, 0, buf.Length); } catch { break; }
+        if (n > 0) { if (!active) break; var x = new byte[n]; Array.Copy(buf, x, n); q.Enqueue(x); }
+        else Thread.Sleep(10);   // (VMIN 0: nothing yet)
+      }
+    }
+    // the bytes read since the last call
+    public static byte[] Bytes() {
+      byte[] x; if (!q.TryDequeue(out x)) return new byte[0];
+      var ms = new MemoryStream(); ms.Write(x, 0, x.Length);
+      while (q.TryDequeue(out x)) ms.Write(x, 0, x.Length);
+      return ms.ToArray();
+    }
+    public static void Release() { lock (gate) { if (!active) return; Out(off); Stty("'" + saved + "'"); } }
+    static void Retake(int g) { lock (gate) { if (!active || g != gen) return; Stty(raw); Out(Paused ? paste : on); } }
+    public static void Pause(bool paused, string seq) { lock (gate) { Paused = paused; if (active) Out(seq); } }
+    public static void Close() {
+      Thread t;
+      lock (gate) {
+        if (!active) return;
+        active = false; gen++;
+        foreach (var r in new[] { a, b, c, d }) { if (r != null) r.Dispose(); }
+        a = b = c = d = null;
+        Out(off);
+        Stty("min 0 time 1");   // a read waiting under VMIN 1 returns within 0.1 s, so the reader ends
+        t = reader; reader = null;
+      }
+      if (t != null) t.Join(1000);
+      lock (gate) { try { fs.Dispose(); } catch { } fs = null; Stty("'" + saved + "'"); }
+    }
+  }
 }
+'@
 function New-Key([char]$ch, [ConsoleKey]$key, [bool]$shift = $false, [bool]$alt = $false, [bool]$ctrl = $false) { [ConsoleKeyInfo]::new($ch, $key, $shift, $alt, $ctrl) }
 # A typed character as the key .NET gives for it: letters, digits and space by name, anything else by its character.
 function ConvertTo-CharKey([char]$c, [bool]$alt = $false) {
@@ -6084,9 +6121,14 @@ function Read-TtyChar([System.Collections.Generic.List[byte]]$buf, [int]$i) {
   $b = [int]$buf[$i]
   $len = if ($b -lt 0x80) { 1 } elseif (($b -band 0xE0) -eq 0xC0) { 2 } elseif (($b -band 0xF0) -eq 0xE0) { 3 } elseif (($b -band 0xF8) -eq 0xF0) { 4 } else { 0 }
   if ($len -eq 0) { return @{ Char = [char]0xFFFD; Len = 1 } }
-  if ($i + $len -gt $buf.Count) { return @{ Partial = $true } }
+  # each byte after the first must continue the character; at the first that does not, the lead byte alone is
+  # U+FFFD and that byte is read on its own (C3 71 is U+FFFD and q)
+  for ($k = 1; $k -lt $len; $k++) {
+    if ($i + $k -ge $buf.Count) { return @{ Partial = $true } }
+    if (([int]$buf[$i + $k] -band 0xC0) -ne 0x80) { return @{ Char = [char]0xFFFD; Len = 1 } }
+  }
   $s = [Text.Encoding]::UTF8.GetString($buf.GetRange($i, $len).ToArray())
-  return @{ Char = $s[0]; Len = $len }
+  return @{ Char = $s[0]; Low = $(if ($s.Length -gt 1) { $s[1] } else { $null }); Len = $len }
 }
 # What the bytes in $buf at $i are: @{ Len; Items } (Items: ConsoleKeyInfo for a key, an event for a mouse report,
 # none for a sequence ctop has no use for), or @{ Partial = $true } when they end inside a sequence.
@@ -6111,25 +6153,31 @@ function Read-TtySequence([System.Collections.Generic.List[byte]]$buf, [int]$i, 
         if ($i + 5 -ge $n) { return @{ Partial = $true } }
         $bb = [int]$buf[$i + 3] - 32; $x = [int]$buf[$i + 4] - 32; $y = [int]$buf[$i + 5] - 32
         $end = 'M'; if (($bb -band 3) -eq 3 -and -not ($bb -band 96)) { $bb = $bb -band -4; $end = 'm' }   # a release
-        $ev = if ($bb -ge 0 -and $x -ge 1 -and $y -ge 1) { ConvertFrom-SgrMouse "[<$bb;$x;$y$end" ([datetime]::UtcNow) $top }
+        $ev = if (-not $script:TtyPaste -and $bb -ge 0 -and $x -ge 1 -and $y -ge 1) { ConvertFrom-SgrMouse "[<$bb;$x;$y$end" ([datetime]::UtcNow) $top }   # (none in a paste: not even its click history)
         return @{ Len = 6; Items = @($ev | Where-Object { $_ }) }
       }
       # parameter bytes 0x30-0x3F and intermediate bytes 0x20-0x2F, then a final byte
       $j = $i + 2
       while ($j -lt $n -and [int]$buf[$j] -ge 0x20 -and [int]$buf[$j] -le 0x3f) { $j++ }
       if ($j -ge $n) { if ($j - $i -gt 40) { return @{ Len = $j - $i; Items = @() } }; return @{ Partial = $true } }   # (a runaway sequence is dropped)
+      if ([int]$buf[$j] -lt 0x40 -or [int]$buf[$j] -gt 0x7e) { return @{ Len = $j - $i; Items = @() } }   # no final byte: the prefix is dropped, the rest read on its own
       $fin = [char]$buf[$j]; $len = $j - $i + 1
       $params = [Text.Encoding]::ASCII.GetString($buf.GetRange($i + 2, $j - $i - 2).ToArray())
       if ($params.StartsWith('<')) {   # SGR mouse report
-        $ev = if ($fin -ceq 'M' -or $fin -ceq 'm') { ConvertFrom-SgrMouse ('[' + $params + $fin) ([datetime]::UtcNow) $top }
+        $ev = if (-not $script:TtyPaste -and ($fin -ceq 'M' -or $fin -ceq 'm')) { ConvertFrom-SgrMouse ('[' + $params + $fin) ([datetime]::UtcNow) $top }
         return @{ Len = $len; Items = @($ev | Where-Object { $_ }) }
       }
       $p = @($params -split ';'); $mod = 0; if ($p.Count -ge 2) { $m = 0; if ([int]::TryParse($p[1], [ref]$m)) { $mod = $m - 1 } }
       $sh = [bool]($mod -band 1); $al = [bool]($mod -band 2); $ct = [bool]($mod -band 4)
+      if ($fin -cin 'a', 'b', 'c', 'd' -and -not $params) { $sh = $true }   # rxvt's Shift+arrows
       $key = switch -CaseSensitive ([string]$fin) {
         'A' { 'UpArrow' } 'B' { 'DownArrow' } 'C' { 'RightArrow' } 'D' { 'LeftArrow' } 'H' { 'Home' } 'F' { 'End' } 'Z' { 'Tab' }
+        'a' { 'UpArrow' } 'b' { 'DownArrow' } 'c' { 'RightArrow' } 'd' { 'LeftArrow' }
+        'P' { 'F1' } 'Q' { 'F2' } 'R' { 'F3' } 'S' { 'F4' }
         '~' { switch ($p[0]) { '1' { 'Home' } '7' { 'Home' } '4' { 'End' } '8' { 'End' } '5' { 'PageUp' } '6' { 'PageDown' }
-                               '2' { 'Insert' } '3' { 'Delete' } '200' { 'PasteStart' } '201' { 'PasteEnd' } default { $null } } }
+                               '2' { 'Insert' } '3' { 'Delete' } '11' { 'F1' } '12' { 'F2' } '13' { 'F3' } '14' { 'F4' } '15' { 'F5' }
+                               '17' { 'F6' } '18' { 'F7' } '19' { 'F8' } '20' { 'F9' } '21' { 'F10' } '23' { 'F11' } '24' { 'F12' }
+                               '200' { 'PasteStart' } '201' { 'PasteEnd' } default { $null } } }
         default { $null }
       }
       if ($key -eq 'PasteStart') { $script:TtyPaste = $true; return @{ Len = $len; Items = @() } }
@@ -6140,11 +6188,18 @@ function Read-TtySequence([System.Collections.Generic.List[byte]]$buf, [int]$i, 
     }
     if ($c -eq 0x4f) {   # SS3
       if ($i + 2 -ge $n) { return @{ Partial = $true } }
-      $key = switch -CaseSensitive ([string][char]$buf[$i + 2]) {
+      $f = [char]$buf[$i + 2]
+      $kp = switch -CaseSensitive ([string]$f) { 'j' { '*' } 'k' { '+' } 'l' { ',' } 'm' { '-' } 'n' { '.' } 'o' { '/' } 'X' { '=' } default { $null } }
+      if (-not $kp -and $f -ge 'p' -and $f -le 'y') { $kp = [string][char]([int][char]'0' + [int]$f - [int][char]'p') }
+      if ($kp) { return @{ Len = 3; Items = @(ConvertTo-CharKey ([char]$kp)) } }   # the application keypad's keys
+      $ctl = $f -cin 'a', 'b', 'c', 'd'   # rxvt's Ctrl+arrows
+      $key = switch -CaseSensitive ([string]$f) {
         'A' { 'UpArrow' } 'B' { 'DownArrow' } 'C' { 'RightArrow' } 'D' { 'LeftArrow' } 'H' { 'Home' } 'F' { 'End' }
+        'a' { 'UpArrow' } 'b' { 'DownArrow' } 'c' { 'RightArrow' } 'd' { 'LeftArrow' }
         'P' { 'F1' } 'Q' { 'F2' } 'R' { 'F3' } 'S' { 'F4' } 'M' { 'Enter' } default { $null }
       }
       if (-not $key) { return @{ Len = 3; Items = @() } }
+      if ($ctl) { return @{ Len = 3; Items = @(New-Key ([char]0) ([ConsoleKey]$key) $false $false $true) } }
       $ch = if ($key -eq 'Enter') { [char]13 } else { [char]0 }
       return @{ Len = 3; Items = @(New-Key $ch ([ConsoleKey]$key)) }
     }
@@ -6154,14 +6209,16 @@ function Read-TtySequence([System.Collections.Generic.List[byte]]$buf, [int]$i, 
     return @{ Len = 1 + $u.Len; Items = @($k) }
   }
   switch ($b) {
-    { $_ -eq 0x0d -or $_ -eq 0x0a } { return @{ Len = 1; Items = @(New-Key ([char]13) ([ConsoleKey]::Enter)) } }
+    0x0d { return @{ Len = 1; Items = @(New-Key ([char]13) ([ConsoleKey]::Enter)) } }
+    0x0a { return @{ Len = 1; Items = @(New-Key ([char]10) ([ConsoleKey]::J) $false $false $true) } }   # Ctrl+J, as .NET reads LF
     0x09 { return @{ Len = 1; Items = @(New-Key "`t" ([ConsoleKey]::Tab)) } }
     { $_ -eq 0x7f -or $_ -eq 0x08 } { return @{ Len = 1; Items = @(New-Key ([char]8) ([ConsoleKey]::Backspace)) } }
     0x00 { return @{ Len = 1; Items = @() } }
   }
   if ($b -lt 0x20) { return @{ Len = 1; Items = @(New-Key ([char]$b) ([Enum]::ToObject([ConsoleKey], 0x40 + $b)) $false $false $true) } }   # Ctrl+letter
   $u = Read-TtyChar $buf $i; if ($u.Partial) { return $u }
-  return @{ Len = $u.Len; Items = @(ConvertTo-CharKey $u.Char) }
+  $items = @(ConvertTo-CharKey $u.Char); if ($null -ne $u.Low) { $items += ConvertTo-CharKey $u.Low }   # (a character past U+FFFF: its two halves, as .NET gives them)
+  return @{ Len = $u.Len; Items = $items }
 }
 # What the terminal sent since the last call, into the input queue, in order. Bytes that end inside a sequence stay
 # in $script:TtyBuf for the next call, so a sequence split across reads is read whole. One that is never finished
@@ -6173,13 +6230,15 @@ function Read-TtySequence([System.Collections.Generic.List[byte]]$buf, [int]$i, 
 function Read-TtyInput([scriptblock]$read = $null) {
   $top = $(try { [Console]::WindowTop } catch { 0 })
   if ($read) { foreach ($x in @(& $read)) { foreach ($y in @($x)) { $script:TtyBuf.Add([byte]$y) } } }
-  elseif ($script:Tty) {
-    $t = $script:Tty
-    try { while ($true) { $n = $t.Stream.Read($t.Buf, 0, $t.Buf.Length); if ($n -le 0) { break }; for ($k = 0; $k -lt $n; $k++) { $script:TtyBuf.Add($t.Buf[$k]) } } } catch { }
-  }
+  elseif ($script:Tty) { try { $script:TtyBuf.AddRange([byte[]][CtopTty.Tty]::Bytes()) } catch { } }
   $buf = $script:TtyBuf; $i = 0
   while ($i -lt $buf.Count) {
     $r = Read-TtySequence $buf $i $top
+    # drained bytes join later ones only to finish a mouse report: a key they would make with them (a drained
+    # Escape and a fresh q, read as Alt+q) is dropped up to the drain's end, and what follows is read on its own
+    if (-not $r.Partial -and $i -lt $script:TtyDrained -and $i + $r.Len -gt $script:TtyDrained -and -not @($r.Items | Where-Object { $_ -isnot [ConsoleKeyInfo] }).Count) {
+      $r = @{ Len = $script:TtyDrained - $i; Items = @() }
+    }
     if ($r.Partial) {
       if ($null -eq $script:TtyWait) { $script:TtyWait = [Diagnostics.Stopwatch]::StartNew() }
       $limit = if ($buf.Count - $i -ge 2 -and [int]$buf[$i] -eq 0x1b -and [int]$buf[$i + 1] -eq 0x5b) { 1000 } else { 50 }
@@ -6201,15 +6260,13 @@ function Read-TtyInput([scriptblock]$read = $null) {
 # starts again when it closes. A press seen in a pager is forgotten, so the table's next click is never its
 # double-click.
 function Suspend-TermMouse {
-  if (-not $script:TermMouse) { return }
-  try { if ('CtopTty.Signals' -as [type]) { [CtopTty.Signals]::Paused = $true } } catch {}   # (fg in a pager: no reports)
-  try { [Console]::Out.Write($script:TermMouseOff); [Console]::Out.Flush() } catch {}
+  if (-not $script:Tty) { return }
+  try { [CtopTty.Tty]::Pause($true, $script:TermMouseOff) } catch {}   # (and fg there: no reports)
 }
 function Resume-TermMouse {
   $script:LastPress = $null
-  if (-not $script:TermMouse) { return }
-  try { if ('CtopTty.Signals' -as [type]) { [CtopTty.Signals]::Paused = $false } } catch {}
-  try { [Console]::Out.Write($script:TermMouseOn); [Console]::Out.Flush() } catch {}
+  if (-not $script:Tty) { return }
+  try { [CtopTty.Tty]::Pause($false, $script:TermMouseOn) } catch {}
 }
 # One SGR mouse report, the text after its ESC ("[<0;12;6M"), as the event the Windows console would give:
 # X and Y in cells from 0 (Y in buffer lines, as Windows reports it: plus WindowTop), Buttons (1 left,
@@ -6282,8 +6339,12 @@ function Add-ConsoleInputEvents($events) {
 function Next-Input {
   if ($script:InQ.Count -eq 0) {
     if ($script:Mouse) { Add-ConsoleInputEvents ([CtopCon.Con]::Read()) }
-    elseif ($script:Tty) { if (Test-TtySigReady) { Register-TtySignals $script:TtySigPending }; Read-TtyInput }
-    elseif ([Console]::KeyAvailable) { $script:InQ.Enqueue([Console]::ReadKey($true)) }
+    elseif ($script:Tty) { Read-TtyInput }
+    else {
+      if ($script:TtyPending -and (Test-TtyReady)) { Start-Tty }
+      if ($script:Tty) { Read-TtyInput }
+      elseif ([Console]::KeyAvailable) { $script:InQ.Enqueue([Console]::ReadKey($true)) }
+    }
   }
   if ($script:InQ.Count) { return $script:InQ.Dequeue() }
   return $null

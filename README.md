@@ -226,10 +226,12 @@ dragging to select text. On Linux and macOS it asks the terminal for mouse repor
 1003 and 1006) and bracketed paste, and reads the terminal's keys and reports itself from `/dev/tty`, with
 the terminal in raw mode (`stty -icanon -echo -ixon -iexten`); hold **Shift** (Option in macOS Terminal
 and iTerm2) to select text. Help and the closed-sessions list take no mouse: reporting is off while one
-is shown. Everything is put back on exit (a crash included), on Ctrl+Z (taken again on `fg`), and on
-`kill` or a closed terminal; a ctop killed with `kill -9` leaves the terminal raw and reporting the mouse
-until you run `stty sane` (or `reset`). Without `/dev/tty` or `stty`, the mouse stays off. Use `-NoMouse`
-to keep the terminal's own mouse behavior.
+is shown. Everything is put back when ctop quits or stops with an error, on Ctrl+Z (taken again on `fg`),
+and on `kill` or a closed terminal; a ctop killed with `kill -9` leaves the terminal raw and reporting the
+mouse until you run `reset` (`stty sane` puts back only the settings, not the mouse reporting). On a first
+run the mouse comes on a few seconds after the first frame, once ctop's terminal helper has compiled;
+without `/dev/tty`, `stty` or a compiler it stays off. Use `-NoMouse` to keep the terminal's own mouse
+behavior.
 
 ### Copying
 
