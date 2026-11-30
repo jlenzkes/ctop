@@ -1895,7 +1895,8 @@ function Get-ThinkingLevel($act) {
 function Get-PeekThinkingLine($act) { $e = Get-ThinkingLevel $act; if ($e) { "  THINKING     $e" } else { $null } }
 # Peek's lines for a window of $rows lines (the footer's below them) and $width cells. A THINKING line that would
 # push peek's last line off the window is taken out, so what fit on a window of that size before the level was
-# shown still fits; the level then goes at the end of the CTX / MODEL line above it if it fits there, else not at all.
+# shown still fits; the level then goes on the CTX / MODEL line above it, after the model, if that line still fits
+# the width, else not at all.
 function Fit-PeekThinking([object[]]$lines, [int]$rows, [int]$width) {
   if ($lines.Count -le $rows) { return ,$lines }
   $t = -1
@@ -1903,8 +1904,13 @@ function Fit-PeekThinking([object[]]$lines, [int]$rows, [int]$width) {
   if ($t -lt 0) { return ,$lines }
   $out = [System.Collections.Generic.List[object]]::new()
   for ($k = 0; $k -lt $lines.Count; $k++) { if ($k -ne $t) { $out.Add($lines[$k]) } }
-  $add = '      ' + ($lines[$t].Trim() -replace '^THINKING\s+', 'THINKING ')
-  if ($t -gt 0 -and $out[$t - 1] -is [string] -and (Get-CellWidth (Strip-Ansi $out[$t - 1])) + (Get-CellWidth $add) -le $width - 1) { $out[$t - 1] += $add }
+  # (as Copilot CLI's peek showed it before: "(high effort)" after the model, before BRANCH)
+  $add = ' (' + ($lines[$t].Trim() -replace '^THINKING\s+', '') + ' effort)'
+  if ($t -gt 0 -and $out[$t - 1] -is [string]) {
+    $m = $out[$t - 1]; $at = $m.IndexOf('      BRANCH ')
+    $folded = if ($at -ge 0) { $m.Substring(0, $at) + $add + $m.Substring($at) } else { $m + $add }
+    if ((Get-CellWidth (Strip-Ansi $folded)) -le $width - 1) { $out[$t - 1] = $folded }
+  }
   return ,$out.ToArray()
 }
 function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
@@ -3582,9 +3588,10 @@ function Get-CopilotCliModel([string]$id) { ((("$id".Trim()) -split '/')[-1]) -r
 $script:CopilotCliScans = @{}   # events.jsonl path -> scan state
 # The thinking level an event records, with the model it goes with: session.start and session.model_change
 # carry reasoningEffort (null when the model has none), and so does each model call's usage record (seen
-# 2026-11-30 in 3,519 usage records on one machine). -ModelSet: the event chose the model (start, resume, a
-# model change); one that records no level then leaves none, so a later change back to an earlier model does
-# not bring back that model's old level. A usage record without the field changes nothing.
+# 2026-11-30 in 3,519 usage records on one machine). -ModelSet: the event changed the model shown (start,
+# resume, a model change, a call on another model); one that records no level then leaves none, so a later
+# change back to an earlier model does not bring back that model's old level. Otherwise an event without the
+# field changes nothing.
 function Set-CopilotCliEffort($st, $d, [string]$model, [switch]$ModelSet) {
   $has = $null -ne $d -and $d.PSObject.Properties['reasoningEffort']
   if (-not $has) { if ($ModelSet) { $st.Effort = ''; $st.EffortModel = '' }; return }
@@ -3712,7 +3719,11 @@ function Update-CopilotCliScan([IO.FileInfo]$f) {
         if ($own) {   # the session's own context, not a subagent's
           if ($in -gt 0) { $st.Ctx = $in }
           if ($limit -gt 0) { $st.CtxLimit = $limit }
-          if ($u.model) { $st.Model = $sourceModel; Set-CopilotCliEffort $st $u $sourceModel }
+          if ($u.model) {
+            # a call on another model than the one shown changes the model shown: its level goes with it, or none
+            $changed = (Get-CopilotPricingModel $sourceModel) -cne (Get-CopilotPricingModel ([string]$st.Model))
+            $st.Model = $sourceModel; Set-CopilotCliEffort $st $u $sourceModel -ModelSet:$changed
+          }
         }
         if ($billed) { $st.Billed++; break }   # billed by Copilot, not to a key: no price here
         if (-not $p) { $st.Unpriced++; if ($model) { $st.UnpricedModels[$model] = $true }; break }
@@ -5961,19 +5972,21 @@ function ConvertTo-SgrText([object[]]$c) {
   if (($b -band 3) -eq 3 -and -not ($b -band 96)) { $b = $b -band -4; $end = 'm' }   # a release
   return "[<$b;$x;$y$end"
 }
-# A legacy report's three bytes, as .NET hands them over from $keys[$j]: an ASCII character is one byte, a
-# character .NET joined from two bytes (C2 A1 as one character, past column 161) is two, and the replacement
-# character .NET gives for bytes that are not UTF-8 is one (measured on PowerShell 7.6.9 under tmux, 2026-11-30:
-# E0 21, A1 21 and a lone C2 each gave U+FFFD for the bad byte). @{ Count = <keys>; Sgr = <SGR text, or $null to
-# drop a report past column or line 95> }, @{ Partial = $true } when the keys run out first, or $null when a key
-# is no report character (Escape, F1, Enter...).
-function Get-LegacyPayload([System.Collections.Generic.List[object]]$keys, [int]$j) {
+# A legacy report's three bytes, as .NET hands them over from $keys[$j], each character counted as the bytes it
+# came from in the console's input encoding ($enc, [Console]::InputEncoding): in UTF-8 an ASCII character is one
+# byte and a character .NET joined from two bytes (C2 A1 as one character, past column 161) two; in a one-byte
+# encoding (Latin-1, under a non-UTF-8 locale) every character is one. The replacement character .NET gives for
+# bytes that are not UTF-8 is one (measured on PowerShell 7.6.9 under tmux, 2026-11-30: E0 21, A1 21 and a lone
+# C2 each gave U+FFFD for the bad byte). @{ Count = <keys>; Sgr = <SGR text, or $null to drop a report past
+# column or line 95> }, @{ Partial = $true } when the keys run out first, or $null when a key is no report
+# character (Escape, F1, Enter...).
+function Get-LegacyPayload([System.Collections.Generic.List[object]]$keys, [int]$j, [Text.Encoding]$enc = [Text.Encoding]::UTF8) {
   $bytes = 0; $n = 0; $chars = [System.Collections.Generic.List[char]]::new()
   while ($bytes -lt 3) {
     if ($j + $n -ge $keys.Count) { return @{ Partial = $true } }
     $c = [int]$keys[$j + $n].KeyChar
     if ($c -lt 32) { return $null }
-    $bytes += if ($c -lt 0x80 -or $c -eq 0xFFFD) { 1 } elseif ($c -lt 0x800) { 2 } else { 3 }
+    $bytes += if ($c -eq 0xFFFD) { 1 } else { [math]::Max(1, $enc.GetByteCount([char[]]@([char]$c))) }
     $chars.Add([char]$c); $n++
   }
   $sgr = if ($chars.Count -eq 3) { ConvertTo-SgrText $chars.ToArray() } else { $null }
@@ -5985,15 +5998,16 @@ function Get-LegacyPayload([System.Collections.Generic.List[object]]$keys, [int]
 #   SGR     Escape, then the characters of [<b;x;y M or m (matched exactly: keys that only look like the start
 #           of one stay keys, and so does text like [<65;5;5M with no Escape before it)
 #   legacy  Escape, then [ M and three bytes; or F1 and the three bytes (.NET reads ESC [ M as F1, the key a
-#           real F1 also gives). F1 counts as a report only when its three bytes were read with it, never
-#           waited for: an F1 typed on its own, and the keys after it, stay keys (D38).
-function Find-MouseReport([System.Collections.Generic.List[object]]$keys, [int]$i) {
+#           real F1 also gives). After F1 the rest is waited for only when a byte of it came with F1 (a report
+#           split by a slow link): an F1 read on its own, and the keys typed after it, stay keys (D38).
+function Find-MouseReport([System.Collections.Generic.List[object]]$keys, [int]$i, [Text.Encoding]$enc = [Text.Encoding]::UTF8) {
   $whole = '^\[<\d{1,4};\d{1,5};\d{1,5}[Mm]$'; $start = '^\[(<(\d{1,4}(;(\d{1,5}(;\d{0,5})?)?)?)?)?$'
   $k = $keys[$i]
   $plain = -not [int]$k.Modifiers
   if ($plain -and $k.Key -eq [ConsoleKey]::F1 -and [int]$k.KeyChar -eq 0) {
-    $p = Get-LegacyPayload $keys ($i + 1)
-    if (-not $p -or $p.Partial) { return $null }
+    $p = Get-LegacyPayload $keys ($i + 1) $enc
+    if (-not $p) { return $null }
+    if ($p.Partial) { if ($i + 1 -lt $keys.Count) { return @{ Partial = $true } } else { return $null } }   # waited for only once a byte of it came with F1
     return @{ Len = 1 + $p.Count; Sgr = $p.Sgr }
   }
   if (-not ($plain -and $k.Key -eq [ConsoleKey]::Escape -and [int]$k.KeyChar -eq 27)) { return $null }
@@ -6001,7 +6015,7 @@ function Find-MouseReport([System.Collections.Generic.List[object]]$keys, [int]$
   while ($true) {
     if ($text -cmatch $whole) { return @{ Len = $j - $i; Sgr = $text } }
     if ($text -ceq '[M') {
-      $p = Get-LegacyPayload $keys $j
+      $p = Get-LegacyPayload $keys $j $enc
       if (-not $p) { return $null }
       if ($p.Partial) { return @{ Partial = $true } }
       return @{ Len = $j - $i + $p.Count; Sgr = $p.Sgr }
@@ -6016,30 +6030,38 @@ function Find-MouseReport([System.Collections.Generic.List[object]]$keys, [int]$
 # The keys waiting on standard input into the input queue, each mouse report among them as one event and
 # every other key as itself, in order. A report's characters come in one write, so they are normally all
 # there together. When the keys end inside a report's start (an Escape on its own included), the rest is
-# waited for: one 50 ms deadline per report, however many reads its rest comes in; then the keys are taken
-# as keys. -NoWait: nothing is waited for (a pager's drain, which must not take keys that come after it).
-# $avail / $read: the console's KeyAvailable and ReadKey (tests pass others).
-function Read-TermInput([scriptblock]$avail = { [Console]::KeyAvailable }, [scriptblock]$read = { [Console]::ReadKey($true) }, [switch]$NoWait) {
+# waited for: one 50 ms deadline per report, however many reads its rest comes in, and nothing that comes
+# after the deadline is taken into it; then the keys are taken as keys.
+# -NoWait (a pager's drain, which must not take keys that come after it): nothing is waited for, and a report's
+# start at the end of what has come is kept for the next call, so its rest is still read as the report; if it
+# turns out to be no report, those drained keys are dropped, as the rest of the drain was.
+# $avail / $read: the console's KeyAvailable and ReadKey; $enc: its input encoding (tests pass others).
+$script:TermCarry = $null
+function Read-TermInput([scriptblock]$avail = { [Console]::KeyAvailable }, [scriptblock]$read = { [Console]::ReadKey($true) }, [switch]$NoWait, [Text.Encoding]$enc = $null) {
   $top = $(try { [Console]::WindowTop } catch { 0 })
-  $keys = [System.Collections.Generic.List[object]]::new()
+  if (-not $enc) { $enc = $(try { [Console]::InputEncoding } catch { $null }); if (-not $enc) { $enc = [Text.Encoding]::UTF8 } }
+  $keys = [System.Collections.Generic.List[object]]::new(); $carried = 0
+  if ($script:TermCarry) { foreach ($k in $script:TermCarry) { $keys.Add($k) }; $carried = $keys.Count; $script:TermCarry = $null }
   while (& $avail) { $keys.Add((& $read)) }
   $i = 0; $pending = -1; $expired = -1; $sw = $null
   while ($i -lt $keys.Count) {
-    $r = Find-MouseReport $keys $i
+    $r = Find-MouseReport $keys $i $enc
     if ($r -and $r.Partial) {
       $r = $null
-      if (-not $NoWait -and $expired -ne $i) {
+      if ($NoWait) { $script:TermCarry = @($keys.GetRange($i, $keys.Count - $i)); return }
+      if ($expired -ne $i) {
         if ($pending -ne $i) { $pending = $i; $sw = [Diagnostics.Stopwatch]::StartNew() }
         while (-not (& $avail) -and $sw.ElapsedMilliseconds -lt 50) { Start-Sleep -Milliseconds 2 }
-        if (& $avail) { while (& $avail) { $keys.Add((& $read)) }; continue }   # look again, with the rest
-        $expired = $i   # the deadline passed: what is there is keys
+        if ($sw.ElapsedMilliseconds -lt 50 -and (& $avail)) { while (& $avail) { $keys.Add((& $read)) }; continue }   # look again, with the rest
+        $expired = $i   # the deadline passed: what is there is keys (what comes later is the next call's)
       }
     }
     if ($r) {
       if ($null -ne $r.Sgr) { $ev = ConvertFrom-SgrMouse $r.Sgr ([datetime]::UtcNow) $top; if ($ev) { $script:InQ.Enqueue($ev) } }
       $i += $r.Len; continue
     }
-    $script:InQ.Enqueue($keys[$i]); $i++
+    if ($i -ge $carried) { $script:InQ.Enqueue($keys[$i]) }   # a drained key that turned out to be no report stays drained
+    $i++
   }
 }
 # A key for a paged screen (help, closed sessions), waiting for one. Mouse reports are not keys there: on

@@ -16,7 +16,7 @@ BeforeAll {
   function Read-From([object[]]$keys) {
     $script:InQ = [System.Collections.Generic.Queue[object]]::new(); $script:LastPress = $null
     $q = [System.Collections.Generic.Queue[object]]::new(); foreach ($k in $keys) { $q.Enqueue($k) }
-    Read-TermInput { $q.Count -gt 0 } { $q.Dequeue() }
+    Read-TermInput { $q.Count -gt 0 } { $q.Dequeue() } -enc ([Text.Encoding]::UTF8)   # as on Linux, whatever this host's console uses
     $out = @(); while ($script:InQ.Count) { $out += $script:InQ.Dequeue() }; , $out
   }
 }
@@ -142,6 +142,36 @@ Describe 'Read-TermInput' {
     Read-TermInput { $q.Count -gt 0 -and $clock.ElapsedMilliseconds -ge $q.Peek().At } { $q.Dequeue().K }
     @($script:InQ.ToArray() | ForEach-Object { if ($_ -is [ConsoleKeyInfo]) { if ($_.Key -eq [ConsoleKey]::F1) { 'F1' } else { [string]$_.KeyChar } } else { 'mouse' } }) | Should -Be @('F1', 'q', 'r', 'r')
   }
+  It 'takes nothing into a report that comes after its deadline' {
+    $script:InQ = [System.Collections.Generic.Queue[object]]::new(); $script:LastPress = $null
+    $q = [System.Collections.Generic.Queue[object]]::new()
+    $q.Enqueue(@{ At = 0; K = (Keys "$([char]27)")[0] })
+    foreach ($k in @(Keys '[<35;10;5M')) { $q.Enqueue(@{ At = 70; K = $k }) }
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    Read-TermInput { $q.Count -gt 0 -and $clock.ElapsedMilliseconds -ge $q.Peek().At } { $q.Dequeue().K }
+    $script:InQ.Count | Should -Be 1
+    $script:InQ.Peek().Key | Should -Be ([ConsoleKey]::Escape)
+  }
+  It 'waits for a legacy report split after its first byte (F1 and C, then q and !), so its q is no key' {
+    $script:InQ = [System.Collections.Generic.Queue[object]]::new(); $script:LastPress = $null
+    $q = [System.Collections.Generic.Queue[object]]::new()
+    $q.Enqueue(@{ At = 0; K = [ConsoleKeyInfo]::new([char]0, [ConsoleKey]::F1, $false, $false, $false) })
+    $q.Enqueue(@{ At = 0; K = (Keys 'C')[0] })
+    foreach ($k in @(Keys 'q!')) { $q.Enqueue(@{ At = 20; K = $k }) }
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    Read-TermInput { $q.Count -gt 0 -and $clock.ElapsedMilliseconds -ge $q.Peek().At } { $q.Dequeue().K }
+    $script:InQ.Count | Should -Be 1
+    $script:InQ.Peek() | Should -Not -BeOfType [ConsoleKeyInfo]
+  }
+  It 'counts a legacy report''s bytes in the console''s encoding: under Latin-1 one character is one byte' {
+    $latin1 = [Text.Encoding]::GetEncoding(28591)
+    $keys = [System.Collections.Generic.List[object]]::new()
+    $keys.Add([ConsoleKeyInfo]::new([char]0, [ConsoleKey]::F1, $false, $false, $false))
+    foreach ($k in @(Keys "C$([char]0x80)q")) { $keys.Add($k) }
+    $r = Find-MouseReport $keys 0 $latin1
+    $r.Len | Should -Be 4       # the report's q (its line, 81) is the report's, not a key
+    $r.Sgr | Should -BeNullOrEmpty   # column 96: past what the legacy form is read for, dropped whole
+  }
   It 'keeps one 50 ms deadline for a report however many reads its rest comes in' {
     $script:InQ = [System.Collections.Generic.Queue[object]]::new(); $script:LastPress = $null
     $q = [System.Collections.Generic.Queue[object]]::new(); $at = 0
@@ -210,6 +240,30 @@ Describe 'Read-PageKey in a terminal' {
       $k = Read-PageKey { $q.Count -gt 0 -and $clock.ElapsedMilliseconds -ge $q.Peek().At } { $q.Dequeue().K }
       $k.KeyChar | Should -Be 'q'
     } finally { $script:TermMouse = $false }
+  }
+  It 'reads a report whose Escape the drain took and whose rest came after as the report, not as page keys' {
+    $script:TermMouse = $true
+    try {
+      $script:InQ = [System.Collections.Generic.Queue[object]]::new(); $script:LastPress = $null; $script:TermCarry = $null
+      $q = [System.Collections.Generic.Queue[object]]::new()
+      $q.Enqueue(@{ At = 0; K = (Keys "$([char]27)")[0] })
+      foreach ($k in @(Keys '[<35;10;5M')) { $q.Enqueue(@{ At = 20; K = $k }) }
+      $q.Enqueue(@{ At = 60; K = (Keys 'q')[0] })
+      $clock = [Diagnostics.Stopwatch]::StartNew()
+      $k = Read-PageKey { $q.Count -gt 0 -and $clock.ElapsedMilliseconds -ge $q.Peek().At } { $q.Dequeue().K }
+      $k.KeyChar | Should -Be 'q'
+    } finally { $script:TermMouse = $false; $script:TermCarry = $null }
+  }
+  It 'drops a lone Escape the drain took, as the drain drops what came before the page' {
+    $script:TermMouse = $true
+    try {
+      $script:InQ = [System.Collections.Generic.Queue[object]]::new(); $script:LastPress = $null; $script:TermCarry = $null
+      $q = [System.Collections.Generic.Queue[object]]::new()
+      $q.Enqueue(@{ At = 0; K = (Keys "$([char]27)")[0] }); $q.Enqueue(@{ At = 120; K = (Keys 'q')[0] })
+      $clock = [Diagnostics.Stopwatch]::StartNew()
+      $k = Read-PageKey { $q.Count -gt 0 -and $clock.ElapsedMilliseconds -ge $q.Peek().At } { $q.Dequeue().K }
+      $k.KeyChar | Should -Be 'q'
+    } finally { $script:TermMouse = $false; $script:TermCarry = $null }
   }
   It 'takes one key, skips the mouse move before it, and leaves the key after it for the table' {
     $script:TermMouse = $true
