@@ -624,6 +624,93 @@ Describe 'a session waiting on a question for you' -Tag Integration -Skip:$scrip
   }
 }
 
+Describe 'the mouse in a terminal' -Tag Integration -Skip:$script:noTmux {
+  BeforeAll {
+    $script:mfx = New-Fixture (Join-Path $TestDrive 'mouse') @() -Turns 2
+    $sid = '11111111-1111-4111-8111-111111111111'
+    $reply = @{ type = 'assistant'; sessionId = $sid; timestamp = [DateTime]::UtcNow.ToString('o'); cwd = '/w'; effort = 'xhigh'
+                message = @{ role = 'assistant'; model = 'claude-sonnet-5-5'; id = 'msg_effort'; content = @(@{ type = 'text'; text = 'done' })
+                             usage = @{ input_tokens = 10; output_tokens = 20; cache_read_input_tokens = 3000; cache_creation_input_tokens = 0 } } }
+    [IO.File]::AppendAllText((Join-Path $mfx.Cfg "projects/-w/$sid.jsonl"), ($reply | ConvertTo-Json -Compress -Depth 12) + "`n")
+    # an SGR mouse report, as a terminal sends one: button code, 0-based cell, M for a press or move, m a release
+    function Send-Mouse([string]$s, [int]$b, [int]$x, [int]$y, [string]$end = 'M') { & tmux send-keys -t $s -l "$([char]27)[<$b;$($x + 1);$($y + 1)$end" }
+    # the screen line (0-based) that starts with $name, and the column where $text is on it
+    function Find-Cell([string]$s, [string]$name, [string]$text) {
+      $lines = @((Get-Screen $s) -split "`n")
+      for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -match "^$([regex]::Escape($name)) ") { return @{ Y = $i; X = $lines[$i].IndexOf($text) } } }
+      return $null
+    }
+  }
+  It 'turns the terminal''s mouse reports on, and off again when it quits' {
+    $s = Start-Ctop $mfx ''
+    try {
+      Wait-Screen $s '(?m)^live-one ' 30 | Should -Not -BeNullOrEmpty
+      & tmux display -p -t $s '#{mouse_all_flag} #{mouse_sgr_flag}' | Should -Be '1 1'
+      & tmux send-keys -t $s q
+      $x = Wait-Exit $s 5
+      Test-CleanExit $x | Should -BeTrue
+      & tmux display -p -t $s '#{mouse_any_flag} #{mouse_sgr_flag}' | Should -Be '0 0'
+    } finally { Stop-Ctop $s }
+  }
+  It 'takes no mouse with -NoMouse' {
+    $s = Start-Ctop $mfx '-NoMouse'
+    try {
+      Wait-Screen $s '(?m)^live-one ' 30 | Should -Not -BeNullOrEmpty
+      & tmux display -p -t $s '#{mouse_any_flag}' | Should -Be '0'
+    } finally { Stop-Ctop $s }
+  }
+  It 'shows the hover box over MODEL, with the thinking level, when the pointer rests there (<Mode>)' -ForEach @(
+    @{ Mode = 'worker'; CtopArgs = '' }, @{ Mode = 'one process'; CtopArgs = '-InProcess' }
+  ) {
+    $s = Start-Ctop $mfx $CtopArgs
+    try {
+      Wait-Screen $s '(?m)^live-one .*sonnet-5-5' 30 | Should -Not -BeNullOrEmpty
+      $c = Find-Cell $s 'live-one' 'sonnet-5-5'
+      Send-Mouse $s 35 ($c.X + 1) $c.Y
+      Wait-Screen $s 'MODEL · live-one' 5 | Should -Not -BeNullOrEmpty
+      Get-Screen $s | Should -Match 'sonnet-5-5 · thinking xhigh'
+    } finally { Stop-Ctop $s }
+  }
+  It 'opens peek on a click on the selected row, shows the thinking level there, and closes it on a click' {
+    $s = Start-Ctop $mfx ''
+    try {
+      Wait-Screen $s '(?m)^live-one ' 30 | Should -Not -BeNullOrEmpty
+      $c = Find-Cell $s 'live-one' 'live-one'
+      Send-Mouse $s 0 2 $c.Y; Send-Mouse $s 0 2 $c.Y 'm'        # the only row is selected: a click peeks
+      Wait-Screen $s 'ctop — live-one' 5 | Should -Not -BeNullOrEmpty
+      Get-Screen $s | Should -Match 'MODEL sonnet-5-5      THINKING xhigh'
+      Start-Sleep -Milliseconds 600                                # past a double-click
+      Send-Mouse $s 0 2 5; Send-Mouse $s 0 2 5 'm'
+      Wait-Screen $s '(?m)^live-one ' 5 | Should -Not -BeNullOrEmpty
+      Get-Screen $s | Should -Not -Match 'ctop — live-one'
+    } finally { Stop-Ctop $s }
+  }
+  It 'takes a legacy report (no SGR) at column 81 for a pointer move, not for the q it holds' {
+    $s = Start-Ctop $mfx ''
+    try {
+      Wait-Screen $s '(?m)^live-one ' 30 | Should -Not -BeNullOrEmpty
+      & tmux send-keys -t $s -l "$([char]27)[MCq!"               # a move with no button at column 81, line 1
+      Start-Sleep -Seconds 2
+      $screen = Get-Screen $s
+      $screen | Should -Not -Match 'CTOP-EXITED'
+      $screen | Should -Match '(?m)^live-one '
+    } finally { Stop-Ctop $s }
+  }
+  It 'keeps the help page open while the pointer moves over it' {
+    $s = Start-Ctop $mfx ''
+    try {
+      Wait-Screen $s '(?m)^live-one ' 30 | Should -Not -BeNullOrEmpty
+      & tmux send-keys -t $s h
+      Wait-Screen $s 'page 1/' 5 | Should -Not -BeNullOrEmpty
+      foreach ($i in 1..5) { Send-Mouse $s 35 (10 + $i) 3 }
+      Start-Sleep -Milliseconds 800
+      Get-Screen $s | Should -Match 'page 1/' -Because 'a pointer move is no key'
+      & tmux send-keys -t $s q
+      Wait-Screen $s '(?m)^live-one ' 5 | Should -Not -BeNullOrEmpty
+    } finally { Stop-Ctop $s }
+  }
+}
+
 Describe 'copying a contact' -Tag Integration -Skip:$script:noTmux {
   It 'puts the selected session''s contact on the clipboard with n, and its ID with d (OSC 52 into tmux)' {
     $fx = New-Fixture (Join-Path $TestDrive 'contact') @()

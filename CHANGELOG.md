@@ -2,6 +2,20 @@
 
 Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build number. Newest first.
 
+## 2026.11.30.2 — the mouse on Linux and macOS, and the thinking level
+
+- The mouse now works in Linux and macOS terminals as it does on Windows: click a row to select it, click
+  it again or double-click to peek, scroll with the wheel, click footer items, and rest the pointer on a
+  cell for its hover box. ctop asks the terminal for xterm's SGR mouse reports (modes 1000, 1003 and
+  1006) and turns them off on exit; hold Shift (Option in macOS Terminal and iTerm2) to select text.
+  `-NoMouse` leaves the mouse to the terminal there too. Moving the mouse no longer turns the page of
+  help or the closed-sessions list. Tested under tmux on Ubuntu 24.04; macOS is untested.
+- Peek's MODEL line and the MODEL hover box show the thinking level the session ran at (`THINKING high`),
+  where the agent records it: Claude Code (each reply's `effort`), Copilot chats (the model picker's
+  reasoning effort on each request) and Copilot CLI. Copilot CLI's peek showed it already, as
+  `(high effort)`. Cline records none.
+- The built-in price table was checked against Anthropic's pricing page and is unchanged.
+
 ## 2026.11.30.1 — refactor step 5, one list of feeds, and one model id for pricing
 
 - `-PricingFile` now sees a Copilot chat's or Copilot CLI session's model id in the same form as Claude Code's.

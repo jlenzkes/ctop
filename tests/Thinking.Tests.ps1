@@ -1,0 +1,70 @@
+﻿# The thinking level (effort) a session ran at, in peek and the MODEL hover box: Claude Code writes it on each
+# assistant line ("effort", Claude Code 2.1.332, seen 2026-11-30); VS Code records the model picker's
+# setting on each Copilot chat request (modelConfiguration.reasoningEffort); Copilot CLI's was read already.
+BeforeAll {
+  . (Join-Path $PSScriptRoot 'Import-Ctop.ps1')
+  $script:Pricing = @(@{ Match = 'opus'; In = 4; Out = 20; Read = 0.2; W5 = 5; W1h = 8 })
+  $script:Color = $false
+  function Reply([string]$model, [string]$effort, [string]$id = 'msg_1') {
+    $e = if ($null -ne $effort) { ',"effort":"' + $effort + '"' } else { '' }
+    '{"type":"assistant","timestamp":"2026-11-30T12:00:00.000Z"' + $e + ',"message":{"id":"' + $id + '","model":"' + $model + '","content":[{"type":"text","text":"done"}],"usage":{"input_tokens":3,"output_tokens":5,"cache_read_input_tokens":1000,"cache_creation_input_tokens":0}}}'
+  }
+  function Prompt { '{"type":"user","timestamp":"2026-11-30T12:00:00.000Z","message":{"role":"user","content":"go on"}}' }
+  function Act([string[]]$lines) {
+    $script:TailCache = @{}; $script:ScanCache = @{}; $script:ScanVerified = @{}
+    $f = Join-Path $TestDrive "t-$([guid]::NewGuid().ToString('N')).jsonl"
+    [IO.File]::WriteAllText($f, (($lines -join "`n") + "`n"))
+    Get-LastAction (Get-Item -LiteralPath $f) ([guid]::NewGuid().ToString())
+  }
+}
+
+Describe 'Get-LastAction: the thinking level of a Claude Code session' {
+  It 'is the newest reply''s effort' {
+    (Act @((Prompt), (Reply 'claude-opus-5-5' 'medium' 'a'), (Prompt), (Reply 'claude-opus-5-5' 'xhigh' 'b'))).Effort | Should -Be 'xhigh'
+  }
+  It 'is empty for a transcript that records none (older Claude Code)' {
+    $line = (Reply 'claude-opus-5-5' $null)
+    (Act @((Prompt), $line)).Effort | Should -Be ''
+  }
+  It 'is the newest real reply''s, of the model shown, when the newest entry is synthetic' {
+    $syn = '{"type":"assistant","timestamp":"2026-11-30T12:01:00.000Z","message":{"id":"syn","model":"<synthetic>","content":[{"type":"text","text":"API Error: overloaded"}],"usage":{"input_tokens":0,"output_tokens":0}}}'
+    $a = Act @((Prompt), (Reply 'claude-opus-5-5' 'high'), (Prompt), $syn)
+    $a.Model | Should -Be 'opus-5-5'
+    $a.Effort | Should -Be 'high'
+  }
+  It 'ignores an effort that is not a string' {
+    $line = (Reply 'claude-opus-5-5' 'x') -replace '"effort":"x"', '"effort":{"level":"high"}'
+    (Act @((Prompt), $line)).Effort | Should -Be ''
+  }
+}
+
+Describe 'Get-ChatSummary: the thinking level of a Copilot chat' {
+  It 'is the last request''s model picker setting' {
+    $s = [pscustomobject]@{ sessionId = 's'; requests = @(
+      [pscustomobject]@{ modelId = 'anthropic/Anthropic/claude-opus-5-5'; modelConfiguration = [pscustomobject]@{ reasoningEffort = 'medium' } }
+      [pscustomobject]@{ modelId = 'anthropic/Anthropic/claude-opus-5-5'; modelConfiguration = [pscustomobject]@{ reasoningEffort = 'high' } }) }
+    (Get-ChatSummary $s).Effort | Should -Be 'high'
+  }
+  It 'is empty when the request records none' {
+    $s = [pscustomobject]@{ sessionId = 's'; requests = @([pscustomobject]@{ modelId = 'copilot/gpt-5' }) }
+    (Get-ChatSummary $s).Effort | Should -Be ''
+  }
+}
+
+Describe 'Format-PeekThinking and the MODEL hover box' {
+  It 'adds THINKING to peek''s MODEL line, and nothing when there is no level' {
+    Format-PeekThinking @{ Effort = 'xhigh' } | Should -Be '      THINKING xhigh'
+    Format-PeekThinking @{ Effort = '' } | Should -Be ''
+    Format-PeekThinking $null | Should -Be ''
+  }
+  It 'cleans a level of terminal codes and cuts a long one short' {
+    Format-PeekThinking @{ Effort = "hi$([char]27)[31mgh" } | Should -Be '      THINKING high'
+    (Format-PeekThinking @{ Effort = ('x' * 40) }).Length | Should -Be ('      THINKING '.Length + 24)
+  }
+  It 'shows the level in the MODEL box' {
+    $r = [pscustomobject]@{ NAME = 'a'; MODEL = 'opus-5-5'; _Act = @{ Effort = 'high' } }
+    (Get-HoverParts $r 'MODEL').Value | Should -Be 'opus-5-5 · thinking high'
+    $r._Act = @{ Effort = '' }
+    (Get-HoverParts $r 'MODEL').Value | Should -Be 'opus-5-5'
+  }
+}

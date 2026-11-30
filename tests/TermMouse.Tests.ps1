@@ -1,0 +1,140 @@
+﻿# The mouse in a Linux or macOS terminal: xterm's SGR reports (ESC [ < b ; x ; y M / m) come in on standard
+# input, which .NET's ReadKey hands over as Escape and then one key per character (PowerShell 7.6.9 on
+# Ubuntu 24.04 under tmux, measured 2026-11-30). ctop puts them back together into the event the Windows
+# console would give, so Resolve-Mouse and the hover box serve both.
+BeforeAll {
+  . (Join-Path $PSScriptRoot 'Import-Ctop.ps1')
+  $script:T0 = [datetime]::new(2026, 11, 30, 12, 0, 0, [DateTimeKind]::Utc)
+  # the keys ReadKey gives for $text: Escape, then each character
+  function Keys([string]$text) {
+    foreach ($ch in $text.ToCharArray()) {
+      if ($ch -eq [char]27) { [ConsoleKeyInfo]::new([char]27, [ConsoleKey]::Escape, $false, $false, $false) }
+      else { [ConsoleKeyInfo]::new($ch, [Enum]::ToObject([ConsoleKey], 0), $false, $false, $false) }   # (a cast of 0 to ConsoleKey throws on 5.1)
+    }
+  }
+  # Read-TermInput over a fixed list of keys; what it queued
+  function Read-From([object[]]$keys) {
+    $script:InQ = [System.Collections.Generic.Queue[object]]::new(); $script:LastPress = $null
+    $q = [System.Collections.Generic.Queue[object]]::new(); foreach ($k in $keys) { $q.Enqueue($k) }
+    Read-TermInput { $q.Count -gt 0 } { $q.Dequeue() }
+    $out = @(); while ($script:InQ.Count) { $out += $script:InQ.Dequeue() }; , $out
+  }
+}
+
+Describe 'ConvertFrom-SgrMouse' {
+  BeforeEach { $script:LastPress = $null }
+  It 'reads a move with no button as a pointer move at 0-based cells' {
+    $e = ConvertFrom-SgrMouse '[<35;10;5M' $T0
+    $e.X | Should -Be 9; $e.Y | Should -Be 4; $e.Flags | Should -Be 1; $e.Buttons | Should -Be 0
+  }
+  It 'reads a left press and its release' {
+    $p = ConvertFrom-SgrMouse '[<0;12;6M' $T0
+    $p.Buttons | Should -Be 1; $p.Flags | Should -Be 0
+    $r = ConvertFrom-SgrMouse '[<0;12;6m' $T0
+    $r.Buttons | Should -Be 0; $r.Flags | Should -Be 0
+  }
+  It 'reads a second left press on the same cell within 500 ms as a double-click, and a third as a click again' {
+    (ConvertFrom-SgrMouse '[<0;3;4M' $T0).Flags | Should -Be 0
+    (ConvertFrom-SgrMouse '[<0;3;4M' $T0.AddMilliseconds(300)).Flags | Should -Be 2
+    (ConvertFrom-SgrMouse '[<0;3;4M' $T0.AddMilliseconds(400)).Flags | Should -Be 0
+  }
+  It 'does not read presses <What> as a double-click' -ForEach @(
+    @{ What = 'on another cell'; Second = '[<0;4;4M'; Ms = 100 }, @{ What = '600 ms apart'; Second = '[<0;3;4M'; Ms = 600 }
+  ) {
+    $null = ConvertFrom-SgrMouse '[<0;3;4M' $T0
+    (ConvertFrom-SgrMouse $Second $T0.AddMilliseconds($Ms)).Flags | Should -Be 0
+  }
+  It 'gives the wheel''s direction as Windows does, which Resolve-Mouse turns into <Key>' -ForEach @(
+    @{ Report = '[<64;5;5M'; Key = 'UpArrow' }, @{ Report = '[<65;5;5M'; Key = 'DownArrow' }
+  ) {
+    $e = ConvertFrom-SgrMouse $Report $T0
+    $e.Flags | Should -Be 4
+    (Resolve-Mouse $e '' $false 0).Key.Key | Should -Be $Key
+  }
+  It 'reads the right and middle buttons as buttons Resolve-Mouse ignores' {
+    (ConvertFrom-SgrMouse '[<2;5;5M' $T0).Buttons | Should -Be 2
+    (ConvertFrom-SgrMouse '[<1;5;5M' $T0).Buttons | Should -Be 4
+    Resolve-Mouse (ConvertFrom-SgrMouse '[<2;5;5M' $T0) '' $false 0 | Should -BeNullOrEmpty
+  }
+  It 'reads a drag (a move with the left button held) as no pointer move' {
+    $e = ConvertFrom-SgrMouse '[<32;5;5M' $T0
+    $e.Flags | Should -Be 1; $e.Buttons | Should -Be 1
+  }
+  It 'adds the window''s top line to Y, as the Windows console reports Y' {
+    (ConvertFrom-SgrMouse '[<35;1;1M' $T0 7).Y | Should -Be 7
+  }
+  It 'ignores <What>' -ForEach @(
+    @{ What = 'a sideways wheel'; Report = '[<66;5;5M' }, @{ What = 'an extra button'; Report = '[<128;5;5M' }
+    @{ What = 'a cell 0 (not SGR)'; Report = '[<0;0;5M' }, @{ What = 'anything else'; Report = '[A' }
+  ) {
+    ConvertFrom-SgrMouse $Report $T0 | Should -BeNullOrEmpty
+  }
+}
+
+Describe 'Read-TermInput' {
+  It 'puts a report''s keys back together into one mouse event' {
+    $out = Read-From @(Keys "$([char]27)[<35;10;5M")
+    $out.Count | Should -Be 1
+    $out[0] | Should -Not -BeOfType [ConsoleKeyInfo]
+    $out[0].X | Should -Be 9
+  }
+  It 'keeps the keys around reports, in order' {
+    $out = Read-From @(Keys "j$([char]27)[<0;2;2M$([char]27)[<0;2;2mq")
+    $out.Count | Should -Be 4
+    $out[0].KeyChar | Should -Be 'j'
+    $out[1].Buttons | Should -Be 1
+    $out[2].Buttons | Should -Be 0
+    $out[3].KeyChar | Should -Be 'q'
+  }
+  It 'passes a lone Escape through as Escape' {
+    $out = Read-From @(Keys "$([char]27)")
+    $out.Count | Should -Be 1
+    $out[0].Key | Should -Be ([ConsoleKey]::Escape)
+  }
+  It 'passes Escape and other keys through as the keys they were' {
+    $out = Read-From @(Keys "$([char]27)[x")
+    @($out | ForEach-Object { [int]$_.KeyChar }) | Should -Be @(27, [int][char]'[', [int][char]'x')
+  }
+  It 'reads a legacy report (ESC [ M and three characters) as a mouse event, not keys' {
+    $out = Read-From @(Keys "$([char]27)[M !!")
+    $out.Count | Should -Be 1
+    $out[0].X | Should -Be 0; $out[0].Y | Should -Be 0; $out[0].Buttons | Should -Be 1
+  }
+  It 'reads a legacy report that .NET gave as F1 and three characters, so a pointer at column 81 types no q' {
+    $f1 = [ConsoleKeyInfo]::new([char]0, [ConsoleKey]::F1, $false, $false, $false)
+    $out = Read-From @(@($f1) + @(Keys 'Cq!'))
+    $out.Count | Should -Be 1
+    $out[0].Flags | Should -Be 1; $out[0].X | Should -Be 80; $out[0].Y | Should -Be 0
+  }
+  It 'passes F1 through when no report follows it' {
+    $f1 = [ConsoleKeyInfo]::new([char]0, [ConsoleKey]::F1, $false, $false, $false)
+    $out = Read-From @($f1)
+    $out.Count | Should -Be 1
+    $out[0].Key | Should -Be ([ConsoleKey]::F1)
+  }
+  It 'reads a legacy release (button code 3) as a release' {
+    ConvertTo-SgrText ('#!!'.ToCharArray()) | Should -Be '[<0;1;1m'
+    ConvertTo-SgrText ('`!!'.ToCharArray()) | Should -Be '[<64;1;1M'
+  }
+  It 'gives up on a report cut short after 50 ms, and passes its keys through' {
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    $out = Read-From @(Keys "$([char]27)[<35;1")
+    $sw.ElapsedMilliseconds | Should -BeLessThan 1000
+    $out.Count | Should -Be 7
+    $out[0].Key | Should -Be ([ConsoleKey]::Escape)
+  }
+}
+
+Describe 'Enable-Mouse and Disable-Mouse in a terminal' {
+  It 'writes nothing and stays off with -NoMouse' {
+    $script:TermMouse = $false
+    $NoMouse = $true
+    Enable-Mouse
+    $script:TermMouse | Should -BeFalse
+  }
+  It 'turns the modes off on exit only when it turned them on' {
+    $script:TermMouse = $false; $script:ConModeOld = $null
+    { Disable-Mouse } | Should -Not -Throw
+    $script:TermMouse | Should -BeFalse
+  }
+}

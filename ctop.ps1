@@ -73,10 +73,12 @@
   Include background sessions too (kind == "background").
 
 .PARAMETER NoMouse
-  Windows: don't take the mouse. By default ctop turns on console mouse input (and turns QuickEdit
-  off while it runs) so you can click rows, double-click to peek, scroll with the wheel and click
-  footer items; the terminal's own drag-to-select then needs Shift. The console mode is restored
-  on exit.
+  Don't take the mouse. By default ctop turns on mouse input so you can click rows, double-click to
+  peek, scroll with the wheel, click footer items and rest the pointer on a cell for its hover box;
+  the terminal's own drag-to-select then needs Shift (Option in macOS Terminal and iTerm2). On
+  Windows ctop turns on console mouse input and turns QuickEdit off while it runs; on Linux and macOS
+  it asks the terminal for xterm mouse reports (SGR form, modes 1000, 1003 and 1006). Either is
+  undone on exit.
 
 .PARAMETER Version
   Print ctop's version and exit.
@@ -102,7 +104,7 @@
   sees. Width: -MaxWidth, else the window's, else 200 columns.
 
 .NOTES
-  VERSION 2026.11.30.1 — calendar versioning: YYYY.MM.DD of the build, then that day's build
+  VERSION 2026.11.30.2 — calendar versioning: YYYY.MM.DD of the build, then that day's build
   number. Shown as "build …" at the end of the instrument strip (line 2), on the help screen and
   on any crash message; -Version prints it.
   Release notes: CHANGELOG.md, beside this script.
@@ -139,7 +141,7 @@ param(
   [switch]$Version,
   [Parameter(DontShow)][switch]$Worker
 )
-$script:CtopVersion = '2026.11.30.1'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
+$script:CtopVersion = '2026.11.30.2'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
 if ($Version) { "ctop $script:CtopVersion"; return }
 # CTOP_TRACE=<file>: each process appends when it reaches a startup phase (Unix ms, ms since its own start,
 # role, phase), to see where startup time goes. Off unless set; failures to write are ignored.
@@ -689,7 +691,8 @@ function Find-Subagents([System.IO.FileInfo]$parent, [string]$sessionId) {
 # fast mode deployments (claude-fable-5-2-fast, claude-mythos-5-2-fast, claude-opus-5-5-fast), at the fast mode prices
 # of platform.claude.com/docs/en/build-with-claude/fast-mode ($16/$80 and $8/$40), with the pricing page's cache
 # multipliers on top, as that page says they stack (writes 1.25x and 2x; reads 0.025x on 5.2, 0.05x on Opus 5.5),
-# read 2026-11-23. Elsewhere fast mode is speed: "fast" on the standard id, which these rows don't see. List price —
+# read 2026-11-23. Elsewhere fast mode is speed: "fast" on the standard id, which these rows don't see. Every row checked
+# again against the pricing page (pricing.md) on 2026-11-30: unchanged. List price —
 # the same basis Claude Code's own /usage figures use; does not reflect subscription plans
 # or contracted rates. For a session billed to an API key, list price is roughly the real charge.
 # Order matters: first regex match wins. MaxPrompt: the row applies only to requests whose prompt
@@ -1869,8 +1872,23 @@ function Read-TailLines([string]$path, [int]$bytes) {
   } catch { return @() } finally { if ($fs) { $fs.Dispose() } }
 }
 
+# The thinking level (effort) Claude Code recorded on an assistant entry: its top-level "effort" ("high",
+# "xhigh", …; Claude Code 2.1.332 writes it on every reply line, seen 2026-11-30; older transcripts have none),
+# '' when there is none or it is not a string.
+function Get-EntryEffort($obj) {
+  $p = if ($obj) { $obj.PSObject.Properties['effort'] }
+  if ($p -and $p.Value -is [string]) { return ([string]$p.Value).Trim() }
+  return ''
+}
+# The thinking level for a peek's MODEL line ("      THINKING high"), or '' when the agent recorded none.
+function Format-PeekThinking($act) {
+  $e = if ($act) { (Get-PlainSessionText ([string]$act.Effort)).Trim() } else { '' }
+  if (-not $e) { return '' }
+  if ($e.Length -gt 24) { $e = (Limit-Chars $e 23) + [char]0x2026 }
+  return "      THINKING $e"
+}
 function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
-  $out = [ordered]@{ State = '-'; Last = '-'; LastFull = ''; Questions = @(); ToolLog = @(); Handback = $false; Synthetic = $null; SysError = $false; Cwd = ''; GitBranch = ''; ToolMix = ''; Compacts = 0; LastCompactAt = $null; LastCompactTrigger = ''; LastCompactPreTokens = 0; Turns = '-'; Model = '-'; Ctx = '-'; Tools = '-'; TurnStart = $null; Cost = 0.0; InTok = 0; OutTok = 0; CacheR = 0; CacheW = 0; CacheAnchor = ''; CacheTtl = ''; RecacheTok = 0; CacheCompactAt = ''; LastCompactPostTokens = 0 }
+  $out = [ordered]@{ State = '-'; Last = '-'; LastFull = ''; Questions = @(); ToolLog = @(); Handback = $false; Synthetic = $null; SysError = $false; Cwd = ''; GitBranch = ''; ToolMix = ''; Compacts = 0; LastCompactAt = $null; LastCompactTrigger = ''; LastCompactPreTokens = 0; Turns = '-'; Model = '-'; Ctx = '-'; Tools = '-'; TurnStart = $null; Cost = 0.0; InTok = 0; OutTok = 0; CacheR = 0; CacheW = 0; CacheAnchor = ''; CacheTtl = ''; RecacheTok = 0; CacheCompactAt = ''; LastCompactPostTokens = 0; Effort = '' }
   if (-not $file) { return $out }
   $stamp = $script:TailCache[$sessionId]
   # the same file, unchanged: a session's transcript can become another file (it follows the cwd)
@@ -1933,7 +1951,7 @@ function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
     # Claude Code writes some assistant messages itself (usage-limit notices, API errors) with
     # model "<synthetic>" and no API call behind them. Never show that as the model.
     if ($null -eq $out.Synthetic) { $out.Synthetic = ($msg.model -eq '<synthetic>') }
-    if ($msg.model -and $msg.model -ne '<synthetic>' -and $out.Model -eq '-') { $out.Model = ($msg.model -replace '^claude-', ''); $out.ModelId = [string]$msg.model }
+    if ($msg.model -and $msg.model -ne '<synthetic>' -and $out.Model -eq '-') { $out.Model = ($msg.model -replace '^claude-', ''); $out.ModelId = [string]$msg.model; $out.Effort = Get-EntryEffort $obj }
     if ($msg.usage -and $out.Ctx -eq '-') {
       $u = $msg.usage
       $ctx = [long]0
@@ -2058,6 +2076,17 @@ function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
   }
   # newest message was synthetic: fall back to the last REAL model the scanner saw
   if ($out.Model -eq '-' -and $sc.Model -and $sc.Model -ne '-') { $out.Model = ($sc.Model -replace '^claude-', ''); $out.ModelId = [string]$sc.Model }
+  # ...and the thinking level of the newest real reply in the tail, when its model is the one shown (a
+  # synthetic entry records none)
+  if ($out.Synthetic -and -not $out.Effort -and $out.ModelId) {
+    for ($j = $lines.Count - 1; $j -ge 0; $j--) {
+      if (-not $lines[$j].Contains('"type":"assistant"')) { continue }
+      $o4 = $null; try { $o4 = $lines[$j] | ConvertFrom-Json } catch { continue }
+      if (-not $o4 -or $o4.type -ne 'assistant' -or -not $o4.message.model -or $o4.message.model -eq '<synthetic>') { continue }
+      if ([string]$o4.message.model -ceq $out.ModelId) { $out.Effort = Get-EntryEffort $o4 }
+      break
+    }
+  }
   $out.Synthetic = [bool]$out.Synthetic
   # a Claude-Code-written notice that the turn could not run: usage limit or API error
   $out.SysError = $out.Synthetic -and ($out.LastFull -match '(?i)limit|error|overloaded|unavailable|too long|credit')
@@ -2528,8 +2557,7 @@ function Show-Closed {
     $chunk = @($lines[($pg * $per)..([math]::Min($lines.Count, ($pg + 1) * $per) - 1)])
     $foot = if ($pg -lt $pages - 1) { "  page $($pg + 1)/$pages   any key: next   q: close" } else { "  page $($pg + 1)/$pages   any key to close" }
     Write-Frame $chunk $foot
-    while ([Console]::KeyAvailable) { $null = [Console]::ReadKey($true) }
-    $k = [Console]::ReadKey($true)
+    $k = Read-PageKey
     if ($k.KeyChar -eq 'q' -or $k.Key -eq 'Escape') { break }
   }
 }
@@ -3018,7 +3046,7 @@ function Invoke-ChatEntry($state, $e) {
 # What a chat says, in the same fields as Get-LastAction, plus the chat's own (title, credits, state).
 function Get-ChatSummary($session) {
   $out = [ordered]@{ State = '-'; Last = '-'; LastFull = ''; Questions = @(); ToolLog = @(); Handback = $false; Synthetic = $false; SysError = $false; Cwd = ''; GitBranch = ''; ToolMix = ''; Compacts = 0; LastCompactAt = $null; LastCompactTrigger = ''; LastCompactPreTokens = 0; Turns = '-'; Model = '-'; Ctx = '-'; Tools = '-'; TurnStart = $null; Cost = 0.0; InTok = 0; OutTok = 0; CacheR = 0; CacheW = 0
-                     ChatState = $null; Credits = 0.0; TokenCost = 0.0; CostFrom = ''; TurnsPriced = 0; TurnsLastCall = 0; TurnsUnpriced = 0; TurnsWithUsage = 0; ModelId = ''; Title = ''; Created = $null; SessionId = ''; CtxLimit = 0 }
+                     Effort = ''; ChatState = $null; Credits = 0.0; TokenCost = 0.0; CostFrom = ''; TurnsPriced = 0; TurnsLastCall = 0; TurnsUnpriced = 0; TurnsWithUsage = 0; ModelId = ''; Title = ''; Created = $null; SessionId = ''; CtxLimit = 0 }
   if ($null -eq $session) { return $out }
   $out.SessionId = [string]$session.sessionId
   if ($session.creationDate) { $out.Created = ConvertFrom-UnixMs $session.creationDate }
@@ -3078,6 +3106,11 @@ function Get-ChatSummary($session) {
   if ($last) {
     $out.ModelId = [string]$last.modelId
     if ($out.ModelId) { $out.Model = (($out.ModelId -split '/')[-1]) -replace '^claude-', '' }
+    # the thinking level the request ran at: VS Code records the model picker's setting on each request,
+    # modelConfiguration.reasoningEffort (seen 2026-11-30 in 325 of 586 chat files on one machine; older chats
+    # and models without the setting have none)
+    $mc = $last.modelConfiguration
+    if ($mc -and $mc.reasoningEffort -is [string]) { $out.Effort = ([string]$mc.reasoningEffort).Trim() }
     $ms = $last.modelState
     $out.ChatState = if ($null -ne $ms -and $null -ne $ms.value) { [int]$ms.value } elseif ($null -ne $last.result) { 1 } else { 0 }
     if ($last.timestamp) { $out.TurnStart = ConvertFrom-UnixMs $last.timestamp }
@@ -3455,7 +3488,7 @@ function Build-CopilotPeek([object]$r) {
     "  STARTED      $(if ($r._StartedAt) { ([datetime]$r._StartedAt).ToString('yyyy-MM-dd HH:mm:ss') } else { '-' })   (age $(Get-PlainSessionText $r.AGE))",
     "  IDLE         $(Get-PlainSessionText $r.IDLE)      TURN $(Paint $(if ($r.TURN) { Get-PlainSessionText $r.TURN } else { '-' }) (Cell-Color 'TURN' $r))      TURNS $(Get-PlainSessionText $r.TURNS)",
     $(Peek-Block 'TOOLS' "$($r.TOOLS) calls$(if ($act.ToolMix) { ':  ' + $act.ToolMix })" $pw),
-    "  CTX          $(Get-PlainSessionText $r.CTX) tokens in context$(if ($act.CtxLimit) { " of $([math]::Round($act.CtxLimit / 1000))K" })      MODEL $(Paint (Get-PlainSessionText $r.MODEL) (Cell-Color 'MODEL' $r))$(if ($act.ModelId) { " ($(Get-PlainSessionText $act.ModelId))" })      BRANCH $(Get-PlainSessionText $r.BRANCH)",
+    "  CTX          $(Get-PlainSessionText $r.CTX) tokens in context$(if ($act.CtxLimit) { " of $([math]::Round($act.CtxLimit / 1000))K" })      MODEL $(Paint (Get-PlainSessionText $r.MODEL) (Cell-Color 'MODEL' $r))$(if ($act.ModelId) { " ($(Get-PlainSessionText $act.ModelId))" })$(Format-PeekThinking $act)      BRANCH $(Get-PlainSessionText $r.BRANCH)",
     "  COST         $(Format-CopilotCost $act)     tokens: prompt $(Get-PlainSessionText $act.InTok)  completion $(Get-PlainSessionText $act.OutTok)",
     "  ACTIVITY     $(Paint-Spark (Get-PlainSessionText $r.ACTIVITY))   ($(Paint-Spark '█') working  $(Paint-Spark '·') idle  $(Paint-Spark '▁') waiting on you, 1 char = 2 s, newest right)",
     $(Peek-Block 'LAST ACTION' $(if ($act.LastFull) { $act.LastFull } else { $r.'LAST ACTION' }) $pw),
@@ -3906,7 +3939,7 @@ function Build-CopilotCliPeek([object]$r) {
     "  STARTED      $(if ($r._StartedAt) { ([datetime]$r._StartedAt).ToString('yyyy-MM-dd HH:mm:ss') } else { '-' })   (age $(Get-PlainSessionText $r.AGE))",
     "  IDLE         $(Get-PlainSessionText $r.IDLE)      TURN $(Paint $(if ($r.TURN) { Get-PlainSessionText $r.TURN } else { '-' }) (Cell-Color 'TURN' $r))      TURNS $(Get-PlainSessionText $r.TURNS)      MODEL CALLS $(Get-PlainSessionText $act.Calls)",
     $(Peek-Block 'TOOLS' "$($r.TOOLS) calls$(if ($act.ToolMix) { ':  ' + $act.ToolMix })" $pw),
-    "  CTX          $(Get-PlainSessionText $r.CTX) tokens in context$(if ($act.CtxLimit) { " of $([math]::Round($act.CtxLimit / 1000))K" })      MODEL $(Paint (Get-PlainSessionText $r.MODEL) (Cell-Color 'MODEL' $r))$(if ($act.Effort) { " ($(Get-PlainSessionText $act.Effort) effort)" })      BRANCH $(Get-PlainSessionText $r.BRANCH)",
+    "  CTX          $(Get-PlainSessionText $r.CTX) tokens in context$(if ($act.CtxLimit) { " of $([math]::Round($act.CtxLimit / 1000))K" })      MODEL $(Paint (Get-PlainSessionText $r.MODEL) (Cell-Color 'MODEL' $r))$(Format-PeekThinking $act)      BRANCH $(Get-PlainSessionText $r.BRANCH)",
     $(if ($act.Compacts) { "  COMPACTIONS  $(Get-PlainSessionText $act.Compacts), the last $(Get-Since $act.LastCompactAt) ago at $([math]::Round($act.LastCompactPreTokens / 1000))K tokens" } else { $null }),
     "  COST         $(Format-CopilotCliCost $act)$(if ($r.RATE -and $r.RATE -ne '-') { "   ($(Get-PlainSessionText $r.RATE)/h)" })",
     "               tokens: prompt $(Get-PlainSessionText $act.InTok) (cache read $(Get-PlainSessionText $act.CacheR), cache write $(Get-PlainSessionText $act.CacheW))  output $(Get-PlainSessionText $act.OutTok)",
@@ -5300,7 +5333,7 @@ function Build-Peek([object]$r) {
     "  IDLE         $(Get-PlainSessionText $r.IDLE)      TURN $(Paint $(if ($r.TURN) { Get-PlainSessionText $r.TURN } else { '-' }) (Cell-Color 'TURN' $r))      TURNS $(Get-PlainSessionText $r.TURNS)",
     "  CACHE        $(Paint (Get-PlainSessionText (Format-CachePeek $r._Cache (Get-PriceModel $r._Act))) (Cell-Color 'CACHE' $r))",
     $(Peek-Block 'TOOLS' "$($r.TOOLS) calls$(if ($r._Act.ToolMix) { ':  ' + $r._Act.ToolMix })" $pw),
-    "  CTX          $(Get-PlainSessionText $r.CTX) tokens in context      MODEL $(Paint (Get-PlainSessionText $r.MODEL) (Cell-Color 'MODEL' $r))      BRANCH $(Get-PlainSessionText $r.BRANCH)",
+    "  CTX          $(Get-PlainSessionText $r.CTX) tokens in context      MODEL $(Paint (Get-PlainSessionText $r.MODEL) (Cell-Color 'MODEL' $r))$(Format-PeekThinking $r._Act)      BRANCH $(Get-PlainSessionText $r.BRANCH)",
     "  COMPACTIONS  $(if ($r._Act.Compacts) { "$(Get-PlainSessionText $r._Act.Compacts)   last $(Get-Since $r._Act.LastCompactAt) ago ($(Get-PlainSessionText $r._Act.LastCompactTrigger), $([math]::Round($r._Act.LastCompactPreTokens / 1000))K tokens before it) — context now holds a summary, not the full history" } else { 'none' })",
     "  COST         $(Get-PlainSessionText $r.COST) at list price$(if ($r.RATE -and $r.RATE -ne '-') { "   ($(Get-PlainSessionText $r.RATE)/h)" })     tokens: in $(Get-PlainSessionText $r._Act.InTok)  out $(Get-PlainSessionText $r._Act.OutTok)  cache read $(Get-PlainSessionText $r._Act.CacheR)  cache write $(Get-PlainSessionText $r._Act.CacheW)",
     "  PRICES       $(Get-PlainSessionText $script:PriceFrom)",
@@ -5410,7 +5443,9 @@ function Get-ColumnDescriptions {
   @{ Source = 'T'; Name = 'TOOLS'; Meaning = @('tool calls so far; peek lists them by tool') }
   @{ Source = 'T'; Name = 'MODEL'; Meaning = @('model on the newest assistant entry that came from the API (a <synthetic> entry, which',
       'Claude Code writes itself for limits / errors, is skipped). Magenta when it matches -HighlightModel',
-      '(default fable|mythos): catches a session on a model you did not intend') }
+      '(default fable|mythos): catches a session on a model you did not intend. Peek and the hover box add the',
+      'thinking level (effort) the session ran at, where the agent records it: Claude Code, Copilot chats, Copilot',
+      'CLI (Cline records none)') }
   @{ Source = 'T'; Name = 'COST'; Meaning = @('session spend at API LIST price from per-turn usage (same basis as /usage; not',
       'your plan''s billing). Yellow >= $100',
       "Prices: $script:PriceFrom") }
@@ -5538,9 +5573,10 @@ function Show-Help {
     'COLUMNS   (source: J = claude agents --json, R = Claude Code''s session registry (~/.claude/sessions),',
     '           O = OS, T = transcript file — heuristic. Without the claude command, J comes from R too.',
     '           A Cline session (VIA cline) is read from Cline''s own files instead: see CLINE below)',
-    'MOUSE   (Windows; -NoMouse turns it off)  click a row to select it, click it again or double-click',
-    '  to peek, wheel to move, click a footer item for its key, click in peek to close it. To select',
-    '  text in the terminal while ctop runs, hold Shift while dragging. Rest the pointer on a cell and a box',
+    'MOUSE   (-NoMouse turns it off; Linux and macOS: a terminal that reports the mouse in xterm''s SGR form)',
+    '  click a row to select it, click it again or double-click to peek, wheel to move, click a footer item',
+    '  for its key, click in peek to close it. To select text in the terminal while ctop runs, hold Shift',
+    '  (Option in macOS Terminal and iTerm2) while dragging. Rest the pointer on a cell and a box',
     '  under it shows the cell whole, with what its column means; a key or moving off the cell closes it.',
     ''
     foreach ($column in (Get-ColumnDescriptions)) {
@@ -5594,8 +5630,7 @@ function Show-Help {
     $chunk = @($help[($pg * $per)..([math]::Min($help.Count, ($pg + 1) * $per) - 1)])
     $foot = if ($pg -lt $pages - 1) { "  page $($pg + 1)/$pages   any key: next page   q: close" } else { "  page $($pg + 1)/$pages   any key to close" }
     Write-Frame $chunk $foot
-    while ([Console]::KeyAvailable) { $null = [Console]::ReadKey($true) }   # drain
-    $k = [Console]::ReadKey($true)
+    $k = Read-PageKey
     if ($k.KeyChar -eq 'q' -or $k.Key -eq 'Escape') { break }
   }
 }
@@ -5818,14 +5853,137 @@ function Import-ConType {
   return [bool]('CtopCon.Con' -as [type])
 }
 function Enable-Mouse {
-  if ($NoMouse -or -not ($IsWindows -or $env:OS -eq 'Windows_NT')) { return }
+  if ($NoMouse) { return }
+  if (-not ($IsWindows -or $env:OS -eq 'Windows_NT')) { Enable-TermMouse; return }
   try {
     if (-not (Import-ConType)) { $script:Mouse = $false; return }
     $old = [CtopCon.Con]::Enable()
     if ($old -ge 0) { $script:ConModeOld = $old; $script:Mouse = $true }
   } catch { $script:Mouse = $false }
 }
-function Disable-Mouse { if ($null -ne $script:ConModeOld) { try { [CtopCon.Con]::Restore($script:ConModeOld) } catch {} } }
+function Disable-Mouse {
+  if ($null -ne $script:ConModeOld) { try { [CtopCon.Con]::Restore($script:ConModeOld) } catch {} }
+  Disable-TermMouse
+}
+
+# ---- mouse (Linux and macOS terminals) ---------------------------------------------------
+# There is no console input queue to read: ctop asks the terminal to report the mouse (xterm's DECSET 1000
+# presses, 1003 every move, for the hover box; 1006 the SGR form, ESC [ < b ; x ; y M or m), and the
+# reports arrive on standard input among the keys. .NET's ReadKey does not know them: on PowerShell 7.6
+# (.NET 10, measured 2026-11-30 under tmux on Ubuntu 24.04) ESC [ < 35 ; 10 ; 5 M arrives as the key Escape,
+# then one key per character, all at once. Next-Input puts them back together (Read-TermInput) and hands
+# on an event in the Windows console's terms, so Resolve-Mouse and the hover box serve both. A terminal
+# that does not know mode 1006 sends the legacy form instead, which is read too. The modes are reset on exit, a crash
+# included; a ctop killed outright (kill -9) leaves them on until the terminal is reset (`reset`).
+$script:TermMouse = $false
+$script:TermMouseOn  = "$([char]27)[?1000h$([char]27)[?1003h$([char]27)[?1006h"
+$script:TermMouseOff = "$([char]27)[?1006l$([char]27)[?1003l$([char]27)[?1000l"
+function Enable-TermMouse {
+  try {
+    if ([Console]::IsInputRedirected -or [Console]::IsOutputRedirected -or "$env:TERM" -in 'dumb', '') { return }
+    [Console]::Out.Write($script:TermMouseOn); [Console]::Out.Flush()
+    $script:TermMouse = $true
+  } catch { $script:TermMouse = $false }
+}
+function Disable-TermMouse {
+  if (-not $script:TermMouse) { return }
+  try { [Console]::Out.Write($script:TermMouseOff); [Console]::Out.Flush() } catch {}
+  $script:TermMouse = $false
+}
+# One SGR mouse report, the text after its ESC ("[<0;12;6M"), as the event the Windows console would give:
+# X and Y in cells from 0 (Y in buffer lines, as Windows reports it: plus WindowTop), Buttons (1 left,
+# 2 right, 4 middle; a wheel's signed delta in the high word), Flags (1 moved, 2 double-click, 4 wheel).
+# A press of the left button within 500 ms of the last one, on the same cell, is a double-click, as the
+# Windows console reports one. $null for a report ctop has no use for (sideways wheel, extra buttons).
+$script:LastPress = $null
+function ConvertFrom-SgrMouse([string]$text, [datetime]$now = [datetime]::UtcNow, [int]$top = 0) {
+  if ($text -cnotmatch '^\[<(\d{1,4});(\d{1,5});(\d{1,5})([Mm])$') { return $null }
+  $b = [int]$Matches[1]; $x = [int]$Matches[2] - 1; $y = [int]$Matches[3] - 1 + $top; $press = $Matches[4] -ceq 'M'
+  if ($x -lt 0 -or $y -lt $top -or ($b -band 128)) { return $null }
+  $btn = $b -band 3
+  $ev = [pscustomobject]@{ Kind = 2; X = $x; Y = $y; Buttons = [long]0; Flags = [long]0 }
+  if ($b -band 64) {   # wheel: 64 up, 65 down (66 and 67: sideways)
+    if ($btn -gt 1) { return $null }
+    $delta = if ($btn -eq 0) { 120 } else { -120 }
+    $ev.Buttons = [long](($delta -band 0xFFFF) * 65536); $ev.Flags = 4
+    return $ev
+  }
+  $bit = switch ($btn) { 0 { 1 } 1 { 4 } 2 { 2 } default { 0 } }
+  if ($b -band 32) { $ev.Flags = 1; $ev.Buttons = $bit; return $ev }   # a move (3: with no button held)
+  if (-not $press) { return $ev }   # a release: no button, no flag, as Windows reports one
+  $ev.Buttons = $bit
+  if ($bit -eq 1) {
+    $last = $script:LastPress
+    if ($last -and $last.X -eq $x -and $last.Y -eq $y -and ($now - $last.At).TotalMilliseconds -le 500) { $ev.Flags = 2; $script:LastPress = $null }
+    else { $script:LastPress = @{ X = $x; Y = $y; At = $now } }
+  }
+  return $ev
+}
+# A legacy (X10) mouse report's three characters, after its ESC [ M, as SGR text: each is 32 plus the button
+# code, the column or the line (1-based); a release is button code 3. A terminal that does not know mode
+# 1006 sends this form, and its characters must not reach the keys: a pointer at column 81 sends a q.
+# Columns past 223 cannot be sent in this form (nor read here, past 95: their bytes are not UTF-8).
+function ConvertTo-SgrText([object[]]$c) {
+  if (@($c).Count -ne 3) { return $null }
+  $b = [int][char]$c[0] - 32; $x = [int][char]$c[1] - 32; $y = [int][char]$c[2] - 32
+  if ($b -lt 0 -or $x -lt 1 -or $y -lt 1 -or $x -gt 9999 -or $y -gt 9999) { return $null }
+  $end = 'M'
+  if (($b -band 3) -eq 3 -and -not ($b -band 96)) { $b = $b -band -4; $end = 'm' }   # a release
+  return "[<$b;$x;$y$end"
+}
+# The keys waiting on standard input into the input queue, with each mouse report put back together into
+# one event. A report's characters come in one write, so they are all there when its first key is; a
+# report cut short (a slow link) is waited for up to 50 ms once its "[<" or "[M" has come. .NET reads an
+# SGR report as Escape and its characters, and a legacy one (ESC [ M and three characters) as F1 and the
+# three (both measured on PowerShell 7.6.9 under tmux, 2026-11-30); an Escape followed by anything else,
+# or an F1 not followed at once by three characters, is the keys it was. $avail / $read: the console's
+# KeyAvailable and ReadKey (tests pass others).
+function Read-TermInput([scriptblock]$avail = { [Console]::KeyAvailable }, [scriptblock]$read = { [Console]::ReadKey($true) }) {
+  $top = $(try { [Console]::WindowTop } catch { 0 })
+  while (& $avail) {
+    $k = & $read
+    $plain = -not [int]$k.Modifiers
+    $esc = $plain -and $k.Key -eq [ConsoleKey]::Escape -and [int]$k.KeyChar -eq 27
+    $f1 = $plain -and $k.Key -eq [ConsoleKey]::F1 -and [int]$k.KeyChar -eq 0
+    if (-not ($esc -or $f1)) { $script:InQ.Enqueue($k); continue }
+    $held = [Collections.Generic.List[object]]::new(); $held.Add($k)
+    $text = if ($f1) { '[M' } else { '' }; $sw = $null
+    $whole = '^\[(<[\d;]*[Mm]|M[\s\S]{3})$'
+    while ($true) {
+      if ($text -cmatch $whole) { break }
+      if ($text.Length -gt 20 -or ($text -and $text -cnotmatch '^\[(<[\d;]*|M[\s\S]{0,2})?$')) { break }   # not a report
+      if (& $avail) {
+        $n = & $read; $held.Add($n)
+        if ($text.StartsWith('[M') -and [int]$n.KeyChar -lt 32) { break }   # a key, not a report's character
+        $text += [string]$n.KeyChar; continue
+      }
+      if ($f1 -or $text.Length -lt 2) { break }   # a lone Escape (or Escape and [), or F1: nothing more is coming
+      if ($null -eq $sw) { $sw = [Diagnostics.Stopwatch]::StartNew() }
+      if ($sw.ElapsedMilliseconds -ge 50) { break }
+      Start-Sleep -Milliseconds 2
+    }
+    $sgr = if ($text -cmatch '^\[<[\d;]*[Mm]$') { $text } elseif ($text -cmatch '^\[M[\s\S]{3}$') { ConvertTo-SgrText $text.Substring(2).ToCharArray() }
+    if ($null -ne $sgr) {
+      $ev = ConvertFrom-SgrMouse $sgr ([datetime]::UtcNow) $top
+      if ($ev) { $script:InQ.Enqueue($ev) }
+    } else { foreach ($h in $held) { $script:InQ.Enqueue($h) } }
+  }
+}
+# A key for a paged screen (help, closed sessions), waiting for one. Mouse reports are not keys there: on
+# Windows ReadKey drops them; in a terminal they are read and dropped here, so moving the mouse does not
+# turn the page.
+function Read-PageKey {
+  if (-not $script:TermMouse) {
+    while ([Console]::KeyAvailable) { $null = [Console]::ReadKey($true) }   # drain
+    return [Console]::ReadKey($true)
+  }
+  $script:InQ.Clear(); Read-TermInput; $script:InQ.Clear()   # drain
+  while ($true) {
+    Read-TermInput
+    while ($script:InQ.Count) { $i = $script:InQ.Dequeue(); if ($i -is [ConsoleKeyInfo]) { $script:InQ.Clear(); return $i } }
+    Start-Sleep -Milliseconds 15
+  }
+}
 # One queue for keys and mouse: Next-Input returns a ConsoleKeyInfo, a CtopCon.Ev (mouse), or $null.
 $script:InQ = [System.Collections.Generic.Queue[object]]::new()
 # A console key record as a ConsoleKeyInfo, or $null. ConsoleKey names only some key codes, and casting any
@@ -5850,6 +6008,7 @@ function Add-ConsoleInputEvents($events) {
 function Next-Input {
   if ($script:InQ.Count -eq 0) {
     if ($script:Mouse) { Add-ConsoleInputEvents ([CtopCon.Con]::Read()) }
+    elseif ($script:TermMouse) { Read-TermInput }
     elseif ([Console]::KeyAvailable) { $script:InQ.Enqueue([Console]::ReadKey($true)) }
   }
   if ($script:InQ.Count) { return $script:InQ.Dequeue() }
@@ -6092,6 +6251,8 @@ function Get-HoverParts($r, [string]$name) {
     'CTX'         { $ceil = Get-RowCeiling $r
                     if ($ceil) { "$([string]$r.CTX) tokens in context; compacts at about $([math]::Round($ceil.Tokens / 1000))K ($($ceil.Source))" } else { [string]$r.CTX } }
     'LAST ACTION' { if ($r._Act.LastFull) { [string]$r._Act.LastFull } else { [string]$r.$name } }
+    'MODEL'       { $t = [string]$r.MODEL; $e = (Format-PeekThinking $r._Act) -replace '^\s*THINKING ', ''
+                    if ($e) { "$t · thinking $e" } else { $t } }
     'COST'        { $t = [string]$r.COST
                     if (-not $r._Parent -and $null -ne $r._TreeCost -and [double]$r._TreeCost -ge [double]$r._Act.Cost + 0.005) { $t += ' · whole tree Σ$' + ([double]$r._TreeCost).ToString('0.00', $inv) }
                     $t }

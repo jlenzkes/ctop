@@ -77,8 +77,8 @@ left off, from what it saved. With nothing running, it says so. To update: `git 
 `ctop` folder.
 
 Then: **`↑` `↓`** pick a session, **`Enter`** opens peek (everything about it, live), **`h`** is the
-full help, **`q`** quits. On Windows the mouse works too: click a row, double-click to peek, and rest
-the pointer on any cell to see its whole value and what the column means.
+full help, **`q`** quits. The mouse works too: click a row, double-click to peek, and rest the pointer
+on any cell to see its whole value and what the column means.
 
 To start it as `ctop` from anywhere, add this to your PowerShell profile (`$PROFILE`; `powershell` in
 place of `pwsh` for 5.1):
@@ -177,7 +177,7 @@ Everything below is reference.
 | `-SelectBg`       | `48;5;238`         | ANSI SGR parameters for the selected row's background. Try `48;5;254` on a light theme, or `7` for inverse video. |
 | `-NoColor`        |                    | Disable ANSI colors. |
 | `-All`            |                    | Include background sessions (`kind == "background"`). |
-| `-NoMouse`        |                    | Windows: leave the mouse to the terminal (see [Mouse](#mouse)). |
+| `-NoMouse`        |                    | Leave the mouse to the terminal (see [Mouse](#mouse)). |
 | `-PricingFile`    |                    | A JSON price table in place of the built-in one (see [Pricing](#pricing)). |
 | `-InProcess`      |                    | Run as one process instead of a display process plus a worker (see [Two processes](#two-processes)). |
 | `-Snapshot`       |                    | Print one frame as plain text and exit: every session listed, no colors. It saves no scan cache, closed-log entries or helper DLLs (it may clear stale cache temp files, and `CTOP_TRACE` still writes). Width: `-MaxWidth`, else the window's, else 200. |
@@ -216,11 +216,16 @@ once, with the script line it happened on, so a column stuck at `-` can be trace
 
 ### Mouse
 
-On Windows, ctop turns on console mouse input while it runs: click a row to select it, click it again or
-double-click to peek, scroll with the wheel, and click footer items. Rest the pointer on a cell and a
-box opens under it with the cell's whole value and what the column means; it closes when the pointer
-leaves the cell or a key is pressed. QuickEdit is switched off for the duration, so hold **Shift** while
-dragging to select text. The console mode is restored on exit. Use `-NoMouse` to keep the terminal's
+ctop takes the mouse while it runs: click a row to select it, click it again or double-click to peek,
+scroll with the wheel, and click footer items. Rest the pointer on a cell and a box opens under it with
+the cell's whole value and what the column means; it closes when the pointer leaves the cell or a key is
+pressed. Over MODEL it also shows the thinking level the session ran at, where the agent records one.
+
+On Windows, ctop turns on console mouse input and switches QuickEdit off, so hold **Shift** while
+dragging to select text. On Linux and macOS it asks the terminal for mouse reports (xterm's modes 1000,
+1003 and 1006, the SGR form most terminals and tmux support); hold **Shift** (Option in macOS Terminal
+and iTerm2) to select text. Both are undone on exit, a crash included; a ctop killed with `kill -9`
+leaves the terminal reporting the mouse until you run `reset`. Use `-NoMouse` to keep the terminal's
 own mouse behavior.
 
 ### Copying
@@ -451,7 +456,10 @@ tmux.
   mouse is untested on 5.1.
 - **The terminal UI on Windows in CI.** GitHub's Windows runners have no console to drive it.
 - **VS Code sessions on Linux.**
-- **macOS.** The process-table code is written for Linux `ps` and `/proc`.
+- **The mouse in a real Linux terminal.** The integration tests send tmux the reports a terminal sends
+  (PowerShell 7.6.9 and tmux 3.4 on Ubuntu 24.04, 2026-11-30); no terminal emulator has been driven by hand.
+  How a .NET older than 10 (PowerShell 7.4) hands those reports to ctop is not checked.
+- **macOS.** The process-table code is written for Linux `ps` and `/proc`. The mouse is untested there.
 
 ### Development
 
