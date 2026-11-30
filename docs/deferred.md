@@ -362,8 +362,9 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
   a click at the cell they spell. F1 is not a ctop key. Sol's preliminary read of PR #12 (30 Nov 2026) weighed it
   HOLDS (a key `main` delivers is lost); the author argued it once as a NOTE: it needs F1, which does nothing in
   ctop, plus three keys in one read.
-- **Why kept:** the alternative is to read no legacy reports at all, which lets a legacy-only terminal type `q`
-  (quit) with the pointer at column 81.
+- **Why kept:** reading no legacy reports at all would let a legacy-only terminal type `q` (quit) with the
+  pointer at column 81; asking the terminal first (below) adds a reply to wait for at start, and whether tmux and
+  the common terminals answer it is not checked. The argument rests on how rare the case is.
 - **Possible fix:** ask the terminal whether it knows mode 1006 (DECRQM, `CSI ? 1006 $ p`) and read the legacy
   form only when it does not; or read standard input below .NET's key parser.
 
