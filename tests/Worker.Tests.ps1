@@ -165,6 +165,15 @@ Describe 'Invoke-FrontendLoop against a worker that misbehaves' {
     Mock Get-WindowWidth { 120 }; Mock Get-WindowHeight { 40 }
     Mock Invoke-Fallback { $script:why = $why }
   }
+  It 'quits when the worker write fails while waiting for a pending copy' {
+    $stdin = [IO.StringWriter]::new(); $stdin.Dispose()
+    $script:EarlyWorker = @{ Proc = @{ HasExited = $false; StandardInput = $stdin }; Reply = $null }
+    Mock Read-Keys { $view.PendingCopies = @(@{ What = 't'; Id = 's1' }); 'quit' }
+    Mock Stop-Worker {}
+    { Invoke-FrontendLoop } | Should -Not -Throw
+    Should -Invoke Stop-Worker -Times 1 -Exactly
+    Should -Invoke Invoke-Fallback -Times 0 -Exactly
+  }
   It 'gives up on the worker and runs in one process when it sends something that is not a frame' {
     $script:EarlyWorker = Start-FakeWorker 'Exception: something broke'
     Mock Read-Keys { if ($script:clock.Elapsed.TotalSeconds -gt 20) { 'quit' } }

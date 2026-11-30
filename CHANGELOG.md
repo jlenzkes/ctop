@@ -2,6 +2,13 @@
 
 Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build number. Newest first.
 
+## 2026.11.29.4 — refactor step 3, a bad value costs one record, not ctop
+
+- ctop keeps showing sessions when it encounters unreadable counts in a Cline reply, a bad PID in a Cline manifest
+  or the session registry, unreadable usage data in a Copilot CLI event, an unreadable closed-sessions log line,
+  or a bad start time when two roster entries share a PID. Cline replies with bad counts still contribute tool
+  calls and model information.
+
 ## 2026.11.29.3 — refactor step 2, column meanings as data
 
 - Help and hover now read the same column descriptions from one list. The wording and layout stay the same.

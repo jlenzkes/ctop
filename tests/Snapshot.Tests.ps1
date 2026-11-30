@@ -183,6 +183,42 @@ Describe 'a snapshot (-Snapshot)' {
     $row | Should -Match '\b42K\b' -Because 'CTX: 900 + 41000 + 100'
     $row | Should -Match 'execute_command: ls logs'
   }
+  It 'prints Claude Code, Cline and Copilot CLI rows when two feeds have a bad record' {
+    $fx = New-Fixture (Join-Path $TestDrive 'snap-bad-records') @()
+    $fx.Cline = Join-Path $fx.Cfg 'cline-sessions'
+    $fx.CopilotCli = Join-Path $fx.Cfg 'copilot-home'
+    $clineDir = Join-Path $fx.Cline '1793562129035_phf3k'
+    $cliDir = Join-Path $fx.CopilotCli 'session-state/4033627a-32bb-4f5e-a0dc-930c8e19319a'
+    New-Item -ItemType Directory -Force -Path $clineDir, $cliDir | Out-Null
+    [IO.File]::WriteAllText((Join-Path $clineDir '1793562129035_phf3k.json'), '{"session_id":"1793562129035_phf3k","pid":1,"status":"completed","cwd":"/w"}')
+    [IO.File]::WriteAllText((Join-Path $clineDir '1793562129035_phf3k.messages.json'), '{"messages":[{"role":"assistant","metrics":{"cost":0.5}},{"role":"assistant","metrics":{"inputTokens":"abc","cost":9}},{"role":"assistant","metrics":{"cost":0.75}}]}')
+    [IO.File]::WriteAllText((Join-Path $cliDir 'workspace.yaml'), "cwd: /w`nname: Build`n")
+    [IO.File]::WriteAllLines((Join-Path $cliDir 'events.jsonl'), [string[]]@(
+      '{"type":"session.usage_record","data":{"usage":{"model":"claude-opus-5-5","inputTokens":100000}}}'
+      '{"type":"session.usage_record","data":{"usage":{"model":"claude-opus-5-5","inputTokens":900000,"cachePolicyTtlSeconds":"abc"}}}'
+      '{"type":"session.usage_record","data":{"usage":{"model":"claude-opus-5-5","inputTokens":200000}}}'
+    ))
+    $x = Invoke-Snapshot $fx @('-MaxWidth', '400', '-Keep', 'inf')
+    $x.Code | Should -Be 0 -Because $x.Err
+    ($x.Text + $x.Err) | Should -Not -Match 'stopped:'
+    $x.Text | Should -Match '(?m)^live-one '
+    $x.Text | Should -Match '(?m)^cline-phf3k .*\$1\.25\b'
+    $x.Text | Should -Match '(?m)^cpcli-4033627a .*\$1\.20\b'
+  }
+  It 'keeps the newer entry on a duplicate pid when the other startedAt is unreadable' {
+    $root = Join-Path $TestDrive 'snap-bad-start'
+    $fx = New-Fixture $root @()
+    $rosterPath = Join-Path $root 'roster.json'
+    $good = (Get-Content -LiteralPath $rosterPath -Raw | ConvertFrom-Json) | Select-Object -First 1
+    # Different IDs, neither with a transcript: startedAt decides even when the current row is bad.
+    $good.sessionId = '22222222-2222-4222-8222-222222222222'
+    $bad = @{ pid = $good.pid; cwd = $root; kind = 'interactive'; sessionId = '33333333-3333-4333-8333-333333333333'; name = 'bad-start'; startedAt = 'abc' }
+    [IO.File]::WriteAllText($rosterPath, (ConvertTo-Json -InputObject @($bad, $good) -Compress))
+    $x = Invoke-Snapshot $fx @('-MaxWidth', '400', '-Keep', '0')
+    $x.Code | Should -Be 0 -Because $x.Err
+    $x.Text | Should -Match '(?m)^live-one '
+    $x.Text | Should -Not -Match '(?m)^bad-start '
+  }
   It 'reads every Cline session''s conversation before it prints, however many there are' {
     # the per-frame read limit is for the live display; a snapshot prints one frame and exits
     $fx = New-Fixture (Join-Path $TestDrive 'snap-cline-many') @() -NoLive

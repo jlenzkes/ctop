@@ -100,7 +100,7 @@
   sees. Width: -MaxWidth, else the window's, else 200 columns.
 
 .NOTES
-  VERSION 2026.11.29.3 — calendar versioning: YYYY.MM.DD of the build, then that day's build
+  VERSION 2026.11.29.4 — calendar versioning: YYYY.MM.DD of the build, then that day's build
   number. Shown as "build …" at the end of the instrument strip (line 2), on the help screen and
   on any crash message; -Version prints it.
   Release notes: CHANGELOG.md, beside this script.
@@ -137,7 +137,7 @@ param(
   [switch]$Version,
   [Parameter(DontShow)][switch]$Worker
 )
-$script:CtopVersion = '2026.11.29.3'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
+$script:CtopVersion = '2026.11.29.4'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
 if ($Version) { "ctop $script:CtopVersion"; return }
 # CTOP_TRACE=<file>: each process appends when it reaches a startup phase (Unix ms, ms since its own start,
 # role, phase), to see where startup time goes. Off unless set; failures to write are ignored.
@@ -2427,22 +2427,24 @@ function Update-Departed([hashtable]$Departed, [object[]]$OldRoster, [object[]]$
   }
   foreach ($id in @($Departed.Keys)) { if ($id -in $liveIds) { $Departed.Remove($id) } }
 }
+# PowerShell 7 can decode ISO strings as DateTime; Windows PowerShell leaves the string.
+function ConvertFrom-ClosedAt($value) {
+  if ($value -is [datetime]) { return $value }
+  try { [DateTimeOffset]::Parse([string]$value, [Globalization.CultureInfo]::InvariantCulture).LocalDateTime } catch {}
+}
 # The closed-sessions log as Departed entries (newest line per session id), so gone rows from
 # earlier runs can be shown. Unreadable lines are skipped.
 function Read-ClosedHistory([string]$Path) {
   $h = @{}
   if (-not $Path -or -not (Test-Path -LiteralPath $Path)) { return $h }
   foreach ($l in [IO.File]::ReadAllLines($Path)) {   # ReadAllLines drops a UTF-8 BOM (Windows PowerShell writes one)
-    if (-not $l.Trim()) { continue }
+    if (-not $l.TrimStart().StartsWith('{')) { continue }
     try { $r = ConvertFrom-Json -InputObject $l -ErrorAction Stop } catch { continue }
     $id = [string]$r.sessionId
-    if (-not $id -or -not $r.closedAt) { continue }
-    # PowerShell 7 turns an ISO date string into a [datetime] while parsing; older versions leave the string
-    $c = $r.closedAt
-    try {
-      $at = if ($c -is [datetime]) { if ($c.Kind -eq [DateTimeKind]::Utc) { $c.ToLocalTime() } else { $c } }
-            else { [DateTimeOffset]::Parse([string]$c, [Globalization.CultureInfo]::InvariantCulture).LocalDateTime }
-    } catch { continue }
+    if (-not $id) { continue }
+    $at = ConvertFrom-ClosedAt $r.closedAt
+    if ($null -eq $at) { continue }
+    if ($at.Kind -eq [DateTimeKind]::Utc) { $at = $at.ToLocalTime() }
     if ($h.ContainsKey($id) -and $h[$id].GoneAt -ge $at) { continue }
     $sess = [pscustomobject]@{ sessionId = $id; name = $r.name; title = $r.title; cwd = $r.cwd; pid = $r.pid; startedAt = $r.startedAt
                                kind = $(if ($r.kind) { [string]$r.kind } else { 'interactive' }); entrypoint = $r.entrypoint }   # entrypoint: VIA
@@ -2501,10 +2503,19 @@ function Write-ClosedLog($sess, [datetime]$when, [string]$why = 'closed', [strin
 function Read-ClosedLog([int]$max = 200) {
   if (-not (Test-Path -LiteralPath $script:ClosedLogPath)) { return @() }
   $recs = @()
-  foreach ($l in (Get-Content -LiteralPath $script:ClosedLogPath -Tail $max -Encoding UTF8)) { try { $recs += ($l | ConvertFrom-Json) } catch {} }
+  foreach ($l in (Get-Content -LiteralPath $script:ClosedLogPath -Tail $max -Encoding UTF8)) {
+    if (-not $l.TrimStart().StartsWith('{')) { continue }
+    try { $r = ConvertFrom-Json -InputObject $l -ErrorAction Stop } catch { continue }
+    if ([string]$r.sessionId) {
+      $at = ConvertFrom-ClosedAt $r.closedAt
+      if ($null -eq $at) { continue }
+      $r.closedAt = $at
+      $recs += $r
+    }
+  }
   # newest first; one entry per session id
   $seen = @{}; $out = @()
-  foreach ($r in ($recs | Sort-Object { [datetime]$_.closedAt } -Descending)) { if (-not $seen[[string]$r.sessionId]) { $seen[[string]$r.sessionId] = $true; $out += $r } }
+  foreach ($r in ($recs | Sort-Object closedAt -Descending)) { if (-not $seen[[string]$r.sessionId]) { $seen[[string]$r.sessionId] = $true; $out += $r } }
   return $out
 }
 # The closed-sessions list (x), as lines: each record's text without escape sequences of its own.
@@ -2512,8 +2523,10 @@ function Get-ClosedLines([object[]]$recs) {
   $lines = @(@{ Text = "  ctop — closed sessions   ($($recs.Count), newest first; clr = replaced by /clear, still resumable)   log: $($script:ClosedLogPath)"; Inverse = $true }, '')
   if ($recs.Count -eq 0) { $lines += '  (none recorded yet — sessions are logged here when they leave the roster)' }
   foreach ($rec in $recs) {
+    $at = ConvertFrom-ClosedAt $rec.closedAt
+    if ($null -eq $at) { continue }
     $r = Get-PlainView $rec 1
-    $t = ([datetime]$r.closedAt).ToString('MM-dd HH:mm')
+    $t = $at.ToString('MM-dd HH:mm')
     $nm = [string]$r.name; $nm += ' ' * [math]::Max(0, 14 - (Get-CellWidth $nm))   # cells, not characters
     $lines += "  $t  $(if ($r.why -eq 'cleared') { 'clr' } else { '   ' })  $nm  $($r.title)"
     $lines += "                              claude --resume $($r.sessionId)     $($r.cwd)"
@@ -2563,11 +2576,12 @@ function Read-SessionRegistry([string]$dir) {
 # another process. An entry counts as live only while its pid names a process that started no later than
 # the session did: a process that got the pid afterwards started after it. $getStart: pid -> the process's
 # start time, $null when no process has that pid, or 'unknown' when the start time cannot be read.
-function Test-RegistryLive($entry, [scriptblock]$getStart) { Test-ProcessSince ([int]$entry.pid) (ConvertFrom-UnixMs $entry.startedAt) $getStart }
+function Test-RegistryLive($entry, [scriptblock]$getStart) { Test-ProcessSince $entry.pid (ConvertFrom-UnixMs $entry.startedAt) $getStart }
 # $id names a process that started no later than $began (+5 s): the one that wrote the entry, not a later
 # process given the same pid. $began $null, or a start time that cannot be read: the process is enough;
 # with -Verified, a start time that cannot be read is not (the Copilot CLI's locks).
-function Test-ProcessSince([int]$id, $began, [scriptblock]$getStart, [switch]$Verified) {
+function Test-ProcessSince($id, $began, [scriptblock]$getStart, [switch]$Verified) {
+  try { $id = [int]$id } catch { return $false }
   $start = & $getStart $id
   if ($null -eq $start) { return $false }
   if ($start -is [string]) { return (-not $Verified) }   # cannot tell: the process is there
@@ -2734,14 +2748,17 @@ function Read-ClineMessages([string]$path, [switch]$CachedOnly) {
       foreach ($b in $blocks) {
         if ($b -and $b.type -eq 'tool_use') { $tools++; $n = [string]$b.name; if ($n) { $counts[$n] = 1 + [int]$counts[$n] } }
       }
+      if ($msg.modelInfo -and $msg.modelInfo.id) { $out.Model = ([string]$msg.modelInfo.id -replace '^claude-', '') }
       $mt = $msg.metrics
       if ($mt) {
-        $in = [long]$mt.inputTokens; $cr = [long]$mt.cacheReadTokens; $cw = [long]$mt.cacheWriteTokens
-        $out.InTok += $in; $out.OutTok += [long]$mt.outputTokens; $out.CacheR += $cr; $out.CacheW += $cw
+        try {
+          $in = [long]$mt.inputTokens; $cr = [long]$mt.cacheReadTokens
+          $cw = [long]$mt.cacheWriteTokens; $replyOut = [long]$mt.outputTokens
+        } catch { continue }
+        $out.InTok += $in; $out.OutTok += $replyOut; $out.CacheR += $cr; $out.CacheW += $cw
         $cost = 0.0; if ([double]::TryParse("$($mt.cost)", [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$cost) -and -not [double]::IsNaN($cost) -and -not [double]::IsInfinity($cost) -and $cost -gt 0) { $out.Cost += $cost }
         if ($in + $cr + $cw -gt 0) { $out.Ctx = [math]::Round(($in + $cr + $cw) / 1000) }
       }
-      if ($msg.modelInfo -and $msg.modelInfo.id) { $out.Model = ([string]$msg.modelInfo.id -replace '^claude-', '') }
     }
   }
   $out.Turns = $turns; $out.Tools = $tools
@@ -2798,7 +2815,12 @@ function Update-ClineRoster([scriptblock]$getStart = ${function:Get-ProcessStart
     $status = ([string]$m.status).Trim().ToLowerInvariant()
     $open = $status -in 'idle', 'running', 'pending'
     if (-not $open -and $x.Ended -and -not (Test-KeepWindow $x.Ended $now $script:KeepMin)) { continue }   # ended before the window
-    $live = $open -and (Test-ProcessSince ([int]$m.pid) $x.Began $getStart)
+    $live = $false
+    if ($open -and $null -ne $m.pid) {
+      $procId = $null
+      try { $procId = [int]$m.pid } catch { $m.pid = $null }   # the cached manifest is retried only after a change
+      if ($null -ne $procId) { $live = Test-ProcessSince $procId $x.Began $getStart }
+    }
     $msgPath = if ("$($m.messages_path)".Trim()) { [string]$m.messages_path } else { [IO.Path]::Combine($x.File.DirectoryName, [string]$m.session_id + '.messages.json') }
     $lastWrite = $x.File.LastWriteTime
     try { $mf = [IO.FileInfo]::new($msgPath); if ($mf.Exists -and $mf.LastWriteTime -gt $lastWrite) { $lastWrite = $mf.LastWriteTime } } catch { }
@@ -3633,21 +3655,34 @@ function Update-CopilotCliScan([IO.FileInfo]$f) {
       'permission.completed' { if ($d.requestId) { $st.OpenPerms.Remove([string]$d.requestId) } }
       'session.usage_record' {
         $u = $d.usage; if ($null -eq $u) { break }
-        $in = [long]$u.inputTokens; $cr = [long]$u.cacheReadTokens; $cw = [long]$u.cacheWriteTokens; $out = [long]$u.outputTokens
+        $own = -not $u.parentToolCallId
+        try {
+          $in = [long]$u.inputTokens; $cr = [long]$u.cacheReadTokens
+          $cw = [long]$u.cacheWriteTokens; $out = [long]$u.outputTokens
+          if ($own) { $limit = [long]$u.maxPromptTokens }
+          $sourceModel = [string]$u.model
+        } catch { break }
+        $model = Get-CopilotCliModel $sourceModel
+        $billed = [bool]($u.isByok -eq $false)
+        $p = if (-not $billed) { Get-Price $model $in }
+        if ($p) { try { $ttl = [long]$u.cachePolicyTtlSeconds } catch { break } }
         $st.Calls++; $st.InTok += $in; $st.OutTok += $out; $st.CacheR += $cr; $st.CacheW += $cw
-        $model = Get-CopilotCliModel ([string]$u.model)
-        if (-not $u.parentToolCallId) {   # the session's own context, not a subagent's
+        if ($own) {   # the session's own context, not a subagent's
           if ($in -gt 0) { $st.Ctx = $in }
-          if ([long]$u.maxPromptTokens -gt 0) { $st.CtxLimit = [long]$u.maxPromptTokens }
-          if ($u.model) { $st.Model = [string]$u.model }
+          if ($limit -gt 0) { $st.CtxLimit = $limit }
+          if ($u.model) { $st.Model = $sourceModel }
         }
-        if ($u.isByok -eq $false) { $st.Billed++; break }   # billed by Copilot, not to a key: no price here
-        $p = Get-Price $model $in
+        if ($billed) { $st.Billed++; break }   # billed by Copilot, not to a key: no price here
         if (-not $p) { $st.Unpriced++; if ($model) { $st.UnpricedModels[$model] = $true }; break }
-        $wRate = if ([long]$u.cachePolicyTtlSeconds -ge 3600) { $p.W1h } else { $p.W5 }
+        $wRate = if ($ttl -ge 3600) { $p.W1h } else { $p.W5 }
         $st.Cost += ([math]::Max(0L, $in - $cr - $cw) * $p.In + $cw * $wRate + $cr * $p.Read + $out * $p.Out) / 1e6
       }
-      'session.compaction_complete' { if ($d.success -ne $false) { $st.Compacts++; $st.LastCompactAt = $at; $st.LastCompactPreTokens = [long]$d.preCompactionTokens } }
+      'session.compaction_complete' {
+        if ($d.success -ne $false) {
+          try { $pre = [long]$d.preCompactionTokens } catch { break }
+          $st.Compacts++; $st.LastCompactAt = $at; $st.LastCompactPreTokens = $pre
+        }
+      }
       'session.error' { $st.Error = [string]$d.message }
       'abort' { $st.OpenTools = @{}; $st.OpenTurns = @{}; $st.OpenPerms = @{}; $st.AfterPrompt = $false; $st.Aborted = $true }
       'session.shutdown' { $st.ShutdownAt = $at; $st.ShutdownType = [string]$d.shutdownType; $st.OpenTools = @{}; $st.OpenTurns = @{}; $st.OpenPerms = @{}; $st.AfterPrompt = $false }
@@ -4264,7 +4299,12 @@ function Read-Roster {
     $tNew = $script:TranscriptIndex[[string]$x.sessionId];   $tCur = $script:TranscriptIndex[[string]$cur.sessionId]
     $wNew = if ($tNew) { $tNew.LastWriteTimeUtc } else { [datetime]::MinValue }
     $wCur = if ($tCur) { $tCur.LastWriteTimeUtc } else { [datetime]::MinValue }
-    if ($wNew -gt $wCur -or ($wNew -eq $wCur -and [long]$x.startedAt -gt [long]$cur.startedAt)) { $byPid[$k] = $x }
+    if ($wNew -gt $wCur) { $byPid[$k] = $x }
+    elseif ($wNew -eq $wCur) {
+      try { $newStart = [long]$x.startedAt } catch { $newStart = 0L }
+      try { $curStart = [long]$cur.startedAt } catch { $curStart = 0L }
+      if ($newStart -gt $curStart) { $byPid[$k] = $x }
+    }
   }
   $live = @($byPid.Values)
   $i = 0; foreach ($x in $live) { $x | Add-Member -NotePropertyName _order -NotePropertyValue $i -Force; $i++ }
@@ -6538,7 +6578,9 @@ function Invoke-FrontendLoop {
         $qsw = [Diagnostics.Stopwatch]::StartNew()
         while (@($view.PendingCopies).Count -and $qsw.ElapsedMilliseconds -lt 2000 -and -not $w.Proc.HasExited) {
           if (-not $w.Reply) {
-            $w.Proc.StandardInput.WriteLine((ConvertTo-AsciiJson @{ W = $winW; H = $winH; View = $view })); $w.Proc.StandardInput.Flush()
+            $line = ConvertTo-AsciiJson @{ W = $winW; H = $winH; View = $view }
+            try { $w.Proc.StandardInput.WriteLine($line); $w.Proc.StandardInput.Flush() }
+            catch { Write-SwallowedErrors; break }
             $w.Reply = $w.Proc.StandardOutput.ReadLineAsync()
           }
           if ($w.Reply.Wait(50)) {

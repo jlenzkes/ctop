@@ -208,13 +208,6 @@ Flaky tests are listed in `CLAUDE.md`.
 - **Why kept:** none is reached by what the CLI writes.
 - **Possible fix:** read `session.compaction_start`; pick the state-bearing fields out of a line without parsing all of it; clear `Error` on the next prompt; use ordinal maps for the open ids.
 
-### D27. A malformed number in an agent's file stops ctop
-
-- **Where:** casts without a guard: Cline token counts (`Read-ClineMessages`) and manifest pid (`Update-ClineRoster`), a registry pid (`Test-RegistryLive`), `startedAt` in `Read-Roster`'s duplicate-pid tie-break, `closedAt` in the closed-sessions list, Copilot CLI token counts (`Update-CopilotCliScan`), and the quit path's last write to the worker.
-- **What happens:** a value such as `"abc"` or `1e30` in one of those fields ends ctop with "stopped: RuntimeException" (run on both runtimes, 2026-11-23): ctop's one top-level `try` catches it, with no `try` around one session or one frame. No real file seen holds such a value: 178 Cline token counts, 45 manifests, 8,381 closed-log lines, 3,177 Copilot CLI usage records. The quit write fails only if the worker dies between the check and the write.
-- **Why kept:** no writer produces such a value; the fix is the design change below. Related: D7.
-- **Possible fix:** read each session inside its own `try`, so one bad file costs its row, not ctop.
-
 ### D29. Long runs: caches grow, and settings files are re-checked for every folder ever seen
 
 - **Where:** script caches keyed by session or file (`TailCache`, `MetaCache`, `SpawnerCache`, `SidecarCache`, `AllAgents`, `History`, `CompactSeen`, `ScanVerified`, `ClineMsgCache`, the in-memory `ScanCache`, `CeilingCache`), and `Sync-SettingsFiles`.
@@ -302,6 +295,19 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
   its cost.
 - **Possible fix:** `@($column.Meaning)` in `Show-Help`, or a test that every `Meaning` is a `string[]`; find
   `$script:Columns` by its syntax tree in those two tests, as `tests/Display.Tests.ps1:399` does.
+
+### D35. A malformed value in the roster or a subagent's metadata still stops ctop
+
+- **Where:** the roster PID in `Update-JobMap` and the process, job and launch lookups in `Build-Rows`, a PID
+  that overflows in `Sort-Rows`, and subagent `spawnDepth` in `Get-Spawner` and `Build-Rows`.
+- **What happens:** on 29 Nov 2026, the builder reproduced conversion failures with synthetic roster PIDs in
+  `Update-JobMap` and the process lookup in `Build-Rows`, an overflowing PID in `Sort-Rows`, and bad
+  `spawnDepth` in both consumers. Claude's round-1 snapshots showed ctop stopping with malformed roster PIDs
+  and bad `spawnDepth`. Both ran on PowerShell 7 and Windows PowerShell 5.1. Claude Code writes these values
+  itself, and no real file is known to contain a malformed one.
+- **Why kept:** these conversions are outside refactor step 3, which closed the sites listed in D27.
+- **Possible fix:** convert each value once when its record enters ctop, in `Read-Roster` for the roster
+  and where ctop reads the subagent's metadata for `spawnDepth`.
 
 ## Not yet checked (not bugs)
 
