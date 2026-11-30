@@ -39,6 +39,18 @@ Describe 'Get-LastAction: the thinking level of a Claude Code session' {
     $a.Model | Should -Be 'opus-5-5'
     $a.Effort | Should -Be 'xhigh'
   }
+  It 'is the scanned reply''s when the newest entry is a prompt after more than the 256 KB tail of other lines' {
+    $big = '{"type":"user","timestamp":"2026-11-30T12:00:30.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t","content":"' + ('x' * 300000) + '"}]}}'
+    $a = Act @((Prompt), (Reply 'claude-opus-5-5' 'medium'), $big, (Prompt))
+    $a.Model | Should -Be 'opus-5-5'
+    $a.Effort | Should -Be 'medium'
+  }
+  It 'reads the level the same with the regex reader (no C# compiler)' {
+    $line = Reply 'claude-opus-5-5' 'xhigh'
+    $e = Read-EntryRx $line
+    $e.Effort | Should -Be 'xhigh'
+    $e.Model | Should -Be 'claude-opus-5-5'
+  }
   It 'ignores an effort that is not a string' {
     $line = (Reply 'claude-opus-5-5' 'x') -replace '"effort":"x"', '"effort":{"level":"high"}'
     (Act @((Prompt), $line)).Effort | Should -Be ''

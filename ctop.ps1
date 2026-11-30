@@ -702,7 +702,7 @@ $script:PriceVer = 4   # the price table's version: raise it with any change to 
 $script:PriceFrom = 'the built-in table, read 2026-10-20, Fable 5.2 2026-11-22, fast mode ids 2026-11-23 (-PricingFile for your own)'   # the date in the Source line above; peek and help show it
 # ScanVer: the version of what a scan extracts. Raise it whenever that changes: cached scan state saved under
 # another version is redone once.
-$script:ScanVer = 13
+$script:ScanVer = 14
 $script:Pricing = @(
   @{ Match = 'fable-5-2-fast|mythos-5-2-fast'; In = 16; W5 = 20; W1h = 32; Read = 0.4; Out = 80 }   # fast mode (Foundry)
   @{ Match = 'fable-5-2|mythos-5-2'; In = 8;   W5 = 10;    W1h = 16;  Read = 0.2;  Out = 40 }
@@ -798,6 +798,7 @@ namespace CtopJson {
     public string Cwd, GitBranch, AiTitle, Summary, CustomTitle;
     public bool HasTrigger, HasPreTokens, HasPostTokens; public string Trigger; public long PreTokens, PostTokens;   // compactMetadata's
     public string Model, Id;                              // the message's
+    public string Effort;                                 // the entry's "effort" (Claude Code's thinking level), when a string
     public string ContentText;                            // its content, when a string
     public List<Block> Blocks;                            // its content's objects, when an array
     public bool HasUsage;                                 // its usage is an object
@@ -814,7 +815,7 @@ namespace CtopJson {
   }
   sealed class Scanner {
     static readonly string[] EntryKeys = { "type", "subtype", "isSidechain", "isCompactSummary", "timestamp", "cwd", "gitBranch",
-                                           "aiTitle", "summary", "customTitle", "compactMetadata", "message" };
+                                           "aiTitle", "summary", "customTitle", "compactMetadata", "message", "effort" };
     static readonly string[] CompactKeys = { "trigger", "preTokens", "postTokens" };
     static readonly string[] MessageKeys = { "model", "id", "content", "usage" };
     static readonly string[] UsageKeys = { "input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "cache_creation" };
@@ -1099,6 +1100,7 @@ namespace CtopJson {
           case 11:
             e.Model = null; e.Id = null; e.ContentText = null; e.Blocks = null; ClearUsage(e);
             ok = s[i] == '{' ? MessageObj(e) : Skip(); break;
+          case 12: ok = StrOrNull(out e.Effort); break;
           default: ok = Skip(); break;
         }
         if (!ok) return false;
@@ -1297,7 +1299,7 @@ function Get-JsonRx {
     $content = '\[\s*(?>(?<el>' + $val + ')\s*(?:,\s*|(?=\])))*\]'
     $message = & $object 'model', 'id', 'content', 'usage' @{ content = $content; usage = $usage }
     $compact = & $object 'trigger', 'preTokens', 'postTokens'
-    $entry   = & $object 'type', 'subtype', 'isSidechain', 'isCompactSummary', 'timestamp', 'cwd', 'gitBranch', 'message', 'aiTitle', 'summary', 'customTitle', 'compactMetadata' @{ message = $message; compactMetadata = $compact }
+    $entry   = & $object 'type', 'subtype', 'isSidechain', 'isCompactSummary', 'timestamp', 'cwd', 'gitBranch', 'message', 'aiTitle', 'summary', 'customTitle', 'compactMetadata', 'effort' @{ message = $message; compactMetadata = $compact }
     $first = { param([string]$k) [regex]::new('\G\{\s*(?:(?>' + $str + '\s*:\s*' + $val + ')\s*,\s*)*?"' + $k + '"\s*:\s*(?<v>' + $val + ')', 'Compiled') }
     $script:JsonRx = @{
       # (a file's first line can start with a byte-order mark: Windows PowerShell 5.1's -Encoding utf8 writes one)
@@ -1309,7 +1311,7 @@ function Get-JsonRx {
       StrFields = @(@('type', 'Type', $null), @('subtype', 'Subtype', $null), @('timestamp', 'Timestamp', $null),
         @('cwd', 'Cwd', 'HasCwd'), @('gitBranch', 'GitBranch', 'HasGitBranch'), @('aiTitle', 'AiTitle', 'HasAiTitle'),
         @('summary', 'Summary', 'HasSummary'), @('customTitle', 'CustomTitle', 'HasCustomTitle'), @('trigger', 'Trigger', 'HasTrigger'),
-        @('model', 'Model', $null), @('id', 'Id', $null))
+        @('model', 'Model', $null), @('id', 'Id', $null), @('effort', 'Effort', $null))
       LongFields = @(@('preTokens', 'PreTokens', 'HasPreTokens'), @('postTokens', 'PostTokens', 'HasPostTokens'), @('input_tokens', 'InputTokens', $null),
         @('output_tokens', 'OutputTokens', $null), @('cache_read_input_tokens', 'CacheReadInputTokens', $null),
         @('cache_creation_input_tokens', 'CacheCreationInputTokens', $null), @('ephemeral_1h_input_tokens', 'Ephemeral1h', $null),
@@ -1530,7 +1532,7 @@ function Test-SameHead([string]$path, [string]$head) {
 function New-ScanState([System.IO.FileInfo]$file) {
   @{ Path = $file.FullName; Head = (Get-HeadPrint $file.FullName)
      PriceVer = $script:PriceVer; ScanVer = $script:ScanVer; Reader = (Get-EntryReader); Offset = 0; Turns = 0; Tools = 0; TurnStart = $null; Cost = 0.0; InTok = 0; OutTok = 0; CacheR = 0; CacheW = 0;
-     RecentCalls = @(); SeenIds = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal); Model = '-'; AiTitle = ''; Summary = ''; Title = ''; First = ''; MsgSummary = ''; Cwd = ''; GitBranch = ''; ToolCounts = @{}
+     RecentCalls = @(); SeenIds = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal); Model = '-'; Effort = ''; AiTitle = ''; Summary = ''; Title = ''; First = ''; MsgSummary = ''; Cwd = ''; GitBranch = ''; ToolCounts = @{}
      Compacts = 0; LastCompactAt = $null; LastCompactTrigger = ''; LastCompactPreTokens = 0; LastCompactPostTokens = 0; ToolLog = @()
      CacheAnchor = ''; CacheAnchorId = ''; CacheTtl = ''; RecacheTok = 0; CacheCompactAt = ''; CacheReqAt = ''; CacheModel = '' }
 }
@@ -1659,7 +1661,8 @@ function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
         if ($n -ceq 'SendMessage' -and -not $st.MsgSummary) { $st.MsgSummary = [string]$b.InputSummary }
       }
       $model = [string]$e.Model
-      if ($model -and $model -ne '<synthetic>') { $st.Model = $model }
+      # the thinking level goes with the model of the same entry: a reply that records none clears it
+      if ($model -and $model -ne '<synthetic>') { $st.Model = $model; $st.Effort = ([string]$e.Effort).Trim() }
       if (-not $e.HasUsage) { continue }   # no usage object
       $id = [string]$e.Id
       $in = $e.InputTokens; $out = $e.OutputTokens; $cr = $e.CacheReadInputTokens; $cw = $e.CacheCreationInputTokens
@@ -2078,24 +2081,8 @@ function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
     }
   }
   # newest message was synthetic: fall back to the last REAL model the scanner saw
-  if ($out.Model -eq '-' -and $sc.Model -and $sc.Model -ne '-') { $out.Model = ($sc.Model -replace '^claude-', ''); $out.ModelId = [string]$sc.Model }
-  # ...and the thinking level of the newest real reply, when its model is the one shown (a synthetic entry
-  # records none). That reply can lie further back than the tail read above, which stopped at the synthetic
-  # entry: the window widens as it did there, until it holds a real reply or covers the whole file.
-  if ($out.Synthetic -and -not $out.Effort -and $out.ModelId) {
-    $found = $false
-    foreach ($win in 262144, 4194304, 16777216) {
-      $tl = @(if ($win -eq 262144) { $lines } else { Read-TailLines $file.FullName $win })
-      for ($j = $tl.Count - 1; $j -ge 0; $j--) {
-        if (-not $tl[$j].Contains('"type":"assistant"')) { continue }
-        $o4 = $null; try { $o4 = $tl[$j] | ConvertFrom-Json } catch { continue }
-        if (-not $o4 -or $o4.type -ne 'assistant' -or -not $o4.message.model -or $o4.message.model -eq '<synthetic>') { continue }
-        if ([string]$o4.message.model -ceq $out.ModelId) { $out.Effort = Get-EntryEffort $o4 }
-        $found = $true; break
-      }
-      if ($found -or $win -ge $file.Length) { break }
-    }
-  }
+  # (with the thinking level the scan read from that same reply)
+  if ($out.Model -eq '-' -and $sc.Model -and $sc.Model -ne '-') { $out.Model = ($sc.Model -replace '^claude-', ''); $out.ModelId = [string]$sc.Model; $out.Effort = [string]$sc.Effort }
   $out.Synthetic = [bool]$out.Synthetic
   # a Claude-Code-written notice that the turn could not run: usage limit or API error
   $out.SysError = $out.Synthetic -and ($out.LastFull -match '(?i)limit|error|overloaded|unavailable|too long|credit')
@@ -3581,9 +3568,12 @@ function Get-CopilotCliModel([string]$id) { ((("$id".Trim()) -split '/')[-1]) -r
 $script:CopilotCliScans = @{}   # events.jsonl path -> scan state
 # The thinking level an event records, with the model it goes with: session.start and session.model_change
 # carry reasoningEffort (null when the model has none), and so does each model call's usage record (seen
-# 2026-11-30 in 3,519 usage records on one machine). An event without the field changes nothing.
-function Set-CopilotCliEffort($st, $d, [string]$model) {
-  if ($null -eq $d -or -not $d.PSObject.Properties['reasoningEffort']) { return }
+# 2026-11-30 in 3,519 usage records on one machine). -ModelSet: the event chose the model (start, resume, a
+# model change); one that records no level then leaves none, so a later change back to an earlier model does
+# not bring back that model's old level. A usage record without the field changes nothing.
+function Set-CopilotCliEffort($st, $d, [string]$model, [switch]$ModelSet) {
+  $has = $null -ne $d -and $d.PSObject.Properties['reasoningEffort']
+  if (-not $has) { if ($ModelSet) { $st.Effort = ''; $st.EffortModel = '' }; return }
   $v = $d.reasoningEffort
   $st.Effort = if ($v -is [string]) { $v.Trim() } else { '' }
   $st.EffortModel = $model
@@ -3651,8 +3641,7 @@ function Update-CopilotCliScan([IO.FileInfo]$f) {
     switch -CaseSensitive ($type) {
       'session.start' {
         $st.Started = ConvertFrom-IsoTime $d.startTime; if (-not $st.Started) { $st.Started = $at }
-        if ($d.selectedModel) { $st.Model = [string]$d.selectedModel }
-        Set-CopilotCliEffort $st $d $st.Model
+        if ($d.selectedModel) { $st.Model = [string]$d.selectedModel; Set-CopilotCliEffort $st $d $st.Model -ModelSet }
         if ($d.context) { $st.Cwd = [string]$d.context.cwd; $st.Branch = [string]$d.context.branch }
       }
       'session.resume' {
@@ -3660,10 +3649,10 @@ function Update-CopilotCliScan([IO.FileInfo]$f) {
         # pending is still out (a prompt, a tool, a turn, a permission): a killed process writes no shutdown
         # (else a prompt, a kill, then a resume would stay thinking)
         $st.ShutdownAt = $null; $st.ShutdownType = ''; $st.OpenTools = @{}; $st.OpenTurns = @{}; $st.OpenPerms = @{}; $st.AfterPrompt = $false
-        if ($d.selectedModel) { $st.Model = [string]$d.selectedModel }
+        if ($d.selectedModel) { $st.Model = [string]$d.selectedModel; Set-CopilotCliEffort $st $d $st.Model -ModelSet }
         if ($d.context -and $d.context.cwd) { $st.Cwd = [string]$d.context.cwd; $st.Branch = [string]$d.context.branch }
       }
-      'session.model_change' { if ($d.newModel) { $st.Model = [string]$d.newModel }; Set-CopilotCliEffort $st $d $st.Model }
+      'session.model_change' { if ($d.newModel) { $st.Model = [string]$d.newModel; Set-CopilotCliEffort $st $d $st.Model -ModelSet } }
       'user.message' {
         $text = [string]$d.content
         # a prompt of yours: no source. Not autopilot's own continuation (source autopilot), nor a message
@@ -3748,8 +3737,9 @@ function Get-CopilotCliSummary($st) {
   $out.Cost = $st.Cost; $out.InTok = $st.InTok; $out.OutTok = $st.OutTok; $out.CacheR = $st.CacheR; $out.CacheW = $st.CacheW
   # the thinking level only for the model it was recorded with: a model change, a resume or a call on another
   # model that records none leaves no level, rather than the last model's
-  $em = if ($st.EffortModel) { Get-CopilotCliModel $st.EffortModel } else { '' }
-  $out.Effort = if ($st.Effort -and $em -and $em -ceq (Get-CopilotCliModel $st.Model)) { $st.Effort } else { '' }
+  # (compared as the ids pricing uses: the vendor path dropped, the rest kept)
+  $em = if ($st.EffortModel) { Get-CopilotPricingModel $st.EffortModel } else { '' }
+  $out.Effort = if ($st.Effort -and $em -and $em -ceq (Get-CopilotPricingModel ([string]$st.Model))) { $st.Effort } else { '' }
   $out.Started = $st.Started; $out.Headless = $st.Headless; $out.First = $st.First
   $out.Calls = $st.Calls; $out.Unpriced = $st.Unpriced; $out.UnpricedModels = (@($st.UnpricedModels.Keys) | Sort-Object) -join ', '; $out.Billed = $st.Billed
   $out.CtxLimit = $st.CtxLimit; $out.ShutdownAt = $st.ShutdownAt; $out.ShutdownType = $st.ShutdownType; $out.Error = $st.Error; $out.Offset = $st.Offset

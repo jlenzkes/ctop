@@ -91,6 +91,11 @@ Describe 'Update-CopilotCliScan: what a session log says' {
     [IO.File]::AppendAllText($p, (Usage 'claude-sonnet-5-5' 100 10 0 0 @{ reasoningEffort = 7 }) + "`n")
     (Scan $p).Effort | Should -Be ''
   }
+  It 'does not bring back a model''s old level when the session changes back to it without one' {
+    [IO.File]::WriteAllText($p, (((Start-Ev), (Ev 'session.model_change' @{ newModel = 'claude-sonnet-5-5' }), (Ev 'session.model_change' @{ newModel = 'claude-opus-5-5' })) -join "`n") + "`n")
+    $a = Scan $p
+    $a.Model | Should -Be 'opus-5-5'; $a.Effort | Should -Be ''
+  }
   It 'cuts LAST ACTION to 120 characters, between characters, and keeps the whole reply for peek and hover' {
     # a smiley straddles the cut: the cell stops before it, not inside it
     $long = ('a' * 119) + [char]::ConvertFromUtf32(0x1F600) + ' ' + ((1..800 | ForEach-Object { "word$_" }) -join ' ')
