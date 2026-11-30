@@ -142,11 +142,11 @@ Describe 'Read-TermInput' {
     Read-TermInput { $q.Count -gt 0 -and $clock.ElapsedMilliseconds -ge $q.Peek().At } { $q.Dequeue().K }
     @($script:InQ.ToArray() | ForEach-Object { if ($_ -is [ConsoleKeyInfo]) { if ($_.Key -eq [ConsoleKey]::F1) { 'F1' } else { [string]$_.KeyChar } } else { 'mouse' } }) | Should -Be @('F1', 'q', 'r', 'r')
   }
-  It 'takes nothing into a report that comes after its deadline' {
+  It 'does not wait past a report''s deadline for its rest' {
     $script:InQ = [System.Collections.Generic.Queue[object]]::new(); $script:LastPress = $null
     $q = [System.Collections.Generic.Queue[object]]::new()
     $q.Enqueue(@{ At = 0; K = (Keys "$([char]27)")[0] })
-    foreach ($k in @(Keys '[<35;10;5M')) { $q.Enqueue(@{ At = 70; K = $k }) }
+    foreach ($k in @(Keys '[<35;10;5M')) { $q.Enqueue(@{ At = 300; K = $k }) }
     $clock = [Diagnostics.Stopwatch]::StartNew()
     Read-TermInput { $q.Count -gt 0 -and $clock.ElapsedMilliseconds -ge $q.Peek().At } { $q.Dequeue().K }
     $script:InQ.Count | Should -Be 1

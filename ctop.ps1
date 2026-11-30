@@ -6030,8 +6030,11 @@ function Find-MouseReport([System.Collections.Generic.List[object]]$keys, [int]$
 # The keys waiting on standard input into the input queue, each mouse report among them as one event and
 # every other key as itself, in order. A report's characters come in one write, so they are normally all
 # there together. When the keys end inside a report's start (an Escape on its own included), the rest is
-# waited for: one 50 ms deadline per report, however many reads its rest comes in, and nothing that comes
-# after the deadline is taken into it; then the keys are taken as keys.
+# waited for: at most 50 ms per report in all, however many reads its rest comes in (the deadline is not
+# restarted by a read). What has come by the time ctop looks at the deadline is taken (a process held up past
+# its deadline still finds a rest that came in time); then the keys are taken as keys. Taking a late rest can
+# only join a report's own bytes: a key typed after a report starts with no Escape, and an Escape ends what
+# came before it.
 # -NoWait (a pager's drain, which must not take keys that come after it): nothing is waited for, and a report's
 # start at the end of what has come is kept for the next call, so its rest is still read as the report; if it
 # turns out to be no report, those drained keys are dropped, as the rest of the drain was.
@@ -6052,8 +6055,8 @@ function Read-TermInput([scriptblock]$avail = { [Console]::KeyAvailable }, [scri
       if ($expired -ne $i) {
         if ($pending -ne $i) { $pending = $i; $sw = [Diagnostics.Stopwatch]::StartNew() }
         while (-not (& $avail) -and $sw.ElapsedMilliseconds -lt 50) { Start-Sleep -Milliseconds 2 }
-        if ($sw.ElapsedMilliseconds -lt 50 -and (& $avail)) { while (& $avail) { $keys.Add((& $read)) }; continue }   # look again, with the rest
-        $expired = $i   # the deadline passed: what is there is keys (what comes later is the next call's)
+        if (& $avail) { while (& $avail) { $keys.Add((& $read)) }; continue }   # look again, with the rest
+        $expired = $i   # the deadline passed with nothing more: what is there is keys
       }
     }
     if ($r) {
