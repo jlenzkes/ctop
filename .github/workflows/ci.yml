@@ -164,7 +164,10 @@ jobs:
             DEBIAN_FRONTEND=noninteractive apt-get install -y -q /tmp/pwsh.deb
           else
             dnf install -y procps-ng
-            if [ "${{ matrix.integration }}" = Expect ]; then dnf install -y tmux; fi
+            if [ "${{ matrix.integration }}" = Expect ]; then
+              dnf install -y tmux
+              command -v script >/dev/null || dnf install -y /usr/bin/script   # (Fedora: its own package; a test runs ctop under it)
+            fi
             dnf install -y https://packages.microsoft.com/rhel/9/prod/Packages/p/powershell-${{ matrix.pwsh }}-1.rh.x86_64.rpm
           fi
           head -2 /etc/os-release
