@@ -9,7 +9,7 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
   (`99.5% of the prompt read from the cache · saved ≈ $1,239.70 at list price, net of cache writes`). A read
   saves the input price less the read price; a write costs its write price less the input price. The figure
   is negative when the writes cost more than the reads saved. A session with no priced call shows the share
-  alone, and one with some calls that have no price says the dollars are for `the calls with a price only`.
+  alone, and one with some calls that have no price says `the calls with a price saved ≈ …`.
   Copilot and Cline rows have no such line.
 - Totals saved by an older build are recomputed once.
 

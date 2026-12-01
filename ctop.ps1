@@ -1940,25 +1940,26 @@ function Get-ThinkingLevel($act) {
 # Peek's THINKING line, under the CTX / MODEL line (on a line of its own, so the MODEL line keeps its width), or
 # $null when there is no level.
 # peek's CACHE USE line, for a Claude Code row: the share of the session's prompt tokens (input, cache reads and
-# cache writes) that was read from the prompt cache, rounded down to a tenth, and never 100% unless the whole
-# prompt was read; and what the cache saved at list price, net of what it cost to write (Update-Scan's CacheSaved:
-# negative when the writes cost more than the reads saved), for a session with a priced call (one a price row
-# fits, whatever it cost), saying so when other calls had no price and are not in the dollars. No line for a
-# session with no prompt tokens. A count that is not a number (a row built by hand) is no count.
+# cache writes) that was read from the prompt cache, rounded down to a tenth (in decimal: exact for any three
+# longs, so only a prompt read whole shows 100%); and what the cache saved at list price, net of what it cost to
+# write (Update-Scan's CacheSaved: negative when the writes cost more than the reads saved), for a session with a
+# priced call (one a price row fits, whatever it cost). When other calls had no price the dollars are not theirs,
+# and the line says so before the amount, so a narrow window's cut cannot take that and leave the amount.
+# No line for a session with no prompt tokens. A count that is not a number (a row built by hand) is no count.
 function Get-PeekCacheUseLine($act) {
   if (-not $act) { return $null }
   $n = @(foreach ($v in $act.CacheR, $act.InTok, $act.CacheW, $act.CacheSaved, $act.PricedCalls, $act.UnpricedCalls) {
-    if ($v -is [int] -or $v -is [long] -or $v -is [double] -or $v -is [decimal]) { [double]$v } else { 0.0 }
+    if ($v -is [int] -or $v -is [long] -or $v -is [decimal]) { [decimal]$v }
+    elseif ($v -is [double] -and [math]::Abs($v) -lt 1e27) { [decimal]$v }   # (a double: a total read back from a saved scan)
+    else { [decimal]0 }
   })
-  $cr = $n[0]; $all = $n[0] + $n[1] + $n[2]
+  $cr = [math]::Max([decimal]0, $n[0]); $all = $cr + [math]::Max([decimal]0, $n[1]) + [math]::Max([decimal]0, $n[2])
   if ($all -le 0) { return $null }
   $inv = [Globalization.CultureInfo]::InvariantCulture
   $pct = [math]::Floor(1000 * $cr / $all) / 10
-  if ($pct -ge 100 -and ($n[1] -gt 0 -or $n[2] -gt 0)) { $pct = 99.9 }   # past 2^53 tokens the sum and the division round a token away
   $line = "  CACHE USE    $($pct.ToString('0.#', $inv))% of the prompt read from the cache"
   if ($n[4] -gt 0) {
-    $line += " · saved ≈ $(if ($n[3] -lt 0) { '-' })`$$([math]::Abs($n[3]).ToString('N2', $inv)) at list price, net of cache writes"
-    if ($n[5] -gt 0) { $line += ' (the calls with a price only)' }
+    $line += " · $(if ($n[5] -gt 0) { 'the calls with a price ' })saved ≈ $(if ($n[3] -lt 0) { '-' })`$$([math]::Abs($n[3]).ToString('N2', $inv)) at list price, net of cache writes"
   }
   $line
 }

@@ -80,13 +80,18 @@ Describe 'what the prompt cache saved' {
     }
     It 'says the dollars cover the priced calls only, when the session has calls with no price' {
       $act = Get-LastAction (Write-Lines @((New-Line 'msg_1' 'some-other-model' @(0, 0, 0, 9000000, 0)), (New-Line 'msg_2' 'claude-opus-5-5' @(0, 0, 1000000, 0, 5)))) 'mixed'
-      Get-PeekCacheUseLine $act | Should -Be '  CACHE USE    90% of the prompt read from the cache · saved ≈ -$4.00 at list price, net of cache writes (the calls with a price only)'
+      Get-PeekCacheUseLine $act | Should -Be '  CACHE USE    90% of the prompt read from the cache · the calls with a price saved ≈ -$4.00 at list price, net of cache writes'
     }
     It 'shows the saving of a call whose price row makes it cost nothing (a pricing file with free cache reads)' {
       $script:Pricing = @(@{ Match = 'opus-5-5'; In = 4; W5 = 5; W1h = 8; Read = 0; Out = 20 })
       $act = Get-LastAction (Write-Lines @(New-Line 'msg_1' 'claude-opus-5-5' @(0, 0, 0, 1000000, 0))) 'free'
       $act.Cost | Should -Be 0
       Get-PeekCacheUseLine $act | Should -Be '  CACHE USE    100% of the prompt read from the cache · saved ≈ $4.00 at list price, net of cache writes'
+    }
+    It 'rounds the exact share down, past where a double can count tokens' {
+      Get-PeekCacheUseLine @{ InTok = 9007199254740996; CacheR = 9007199254740995; CacheW = 0; CacheSaved = 0.0; PricedCalls = 0; UnpricedCalls = 1 } | Should -Be '  CACHE USE    49.9% of the prompt read from the cache'
+      Get-PeekCacheUseLine @{ InTok = 0; CacheR = 160247817903728655; CacheW = 0; CacheSaved = 0.0; PricedCalls = 0; UnpricedCalls = 1 } | Should -Be '  CACHE USE    100% of the prompt read from the cache'
+      Get-PeekCacheUseLine @{ InTok = [long]::MaxValue; CacheR = [long]::MaxValue; CacheW = [long]::MaxValue; CacheSaved = 0.0; PricedCalls = 0; UnpricedCalls = 1 } | Should -Be '  CACHE USE    33.3% of the prompt read from the cache'
     }
     It 'never shows 100% while a token was not read from the cache, however many were' {
       Get-PeekCacheUseLine @{ InTok = 1; CacheR = 9007199254740992; CacheW = 0; CacheSaved = 0.0; PricedCalls = 0; UnpricedCalls = 1 } | Should -Be '  CACHE USE    99.9% of the prompt read from the cache'
