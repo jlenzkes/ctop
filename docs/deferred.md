@@ -166,10 +166,13 @@ Flaky tests are listed in `CLAUDE.md`.
   price all three, though none has been seen in this machine's logs). Rates: the pricing page and the fast mode
   page, read 2026-11-30.
 - **What happens:**
-  - **Not checked against a real call.** Every test line is written by hand from the documented shape
-    (`"speed":"fast"`, `"inference_geo":"us"`, `"service_tier":"batch"`, read exactly). No transcript on this
-    machine holds one (counted 2026-11-30: `speed` standard or null, `inference_geo` global, `service_tier`
-    standard or null). A value spelled another way would price at standard rates without a word.
+  - **Not checked against a real fast, US-only or batch call.** The three field names are real: this
+    project's Claude Code transcripts hold `"speed":"standard"`, `"inference_geo":"global"` and
+    `"service_tier":"standard"` (3,451 of each, counted 2026-11-30). The values ctop prices by (`"fast"`,
+    `"us"`, `"batch"`, read exactly) are from the documentation; no transcript on this machine holds one, and
+    every test line is written by hand. A value spelled another way would price at standard rates without a
+    word. Fast mode in Claude Code on a subscription needs usage credits turned on (the owner tried `/fast`
+    on 30 Nov 2026: "Fast mode requires usage credits"), so a live check is a paid step.
   - **Copilot CLI, Copilot chats and Cline** record none of the three (Copilot CLI: 162 sessions'
     `session.usage_record` events searched), so their calls stay at standard rates; Cline reports its own cost.
   - **A fast call on a model with no fast rate on the page** is priced at its standard rates. The page lists
