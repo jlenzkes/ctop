@@ -132,7 +132,7 @@ param(
   [ValidateSet('activity','roster','start','cost','ctx','cache')][string]$Sort = 'activity',
   [ValidateSet('wrap','truncate')][string]$Layout = 'wrap',
   [int]$WrapLines = 2,
-  [int]$MaxWidth = 0,
+  [Alias('M')][int]$MaxWidth = 0,   # (-M was -MaxWidth before there was a -Mouse)
   [ValidateScript({ try { $null = [regex]::new($_); $true } catch { throw "not a valid regular expression: $($_.Exception.Message)" } })]
   [string]$HighlightModel = 'fable|mythos',
   [ValidatePattern('^[0-9;]*$')][string]$SelectBg = '48;5;238',
@@ -458,7 +458,14 @@ function Set-ConsoleCursor([int]$x, [int]$y) {
   $t = Get-CursorTarget $x $y
   try { [Console]::SetCursorPosition($t[0], $t[1]) } catch { }
 }
+# Waits while ctop's terminal helper has given the terminal up (Linux, macOS, -Mouse: Ctrl+Z, and bg after it), until
+# it is ctop's again (fg): meanwhile nothing is read from it and nothing drawn on it.
+function Wait-Terminal {
+  if (-not $script:Tty) { return }
+  try { $t = Get-TtyType; while ($t::Released) { Start-Sleep -Milliseconds 50 } } catch { }
+}
 function Write-Frame([object[]]$lines, [string]$Footer = '') {
+  Wait-Terminal
   $w = (Get-WindowWidth)
   $h = (Get-WindowHeight)
   $E = [char]27
@@ -5965,6 +5972,8 @@ function Enable-TermMouse {
   try {
     if ([Console]::IsInputRedirected -or [Console]::IsOutputRedirected -or "$env:TERM" -in 'dumb', '') { return }
     if (-not [IO.File]::Exists('/dev/tty')) { return }
+    # a terminal with SCO's keys sends F1 as ESC [ M, a legacy mouse report's first bytes: its keys stay with .NET
+    if ("$env:TERM" -match 'sco') { return }
     $dll = Get-TtyDllPath
     if ((Get-TtyType) -or ($dll -and [IO.File]::Exists($dll))) { Start-Tty } else { $script:TtyPending = $true }
   } catch { $script:TermMouse = $false }
@@ -6063,11 +6072,14 @@ function Test-TtyReady {
 # the prompt after ctop quits is the PowerShell's). stty runs with its standard streams redirected, so .NET leaves
 # the terminal alone around it, and with a time limit.
 # Signals: Ctrl+Z (SIGTSTP) puts the terminal back as it was (settings, no mouse reports, no bracketed paste) and
-# stops the process (a handler for SIGTSTP keeps .NET from doing it: SIGSTOP, 19 on Linux, 17 on macOS); fg
-# (SIGCONT) takes it again, 150 ms on (after .NET's own handling of SIGCONT), when nothing has released or closed it
-# since: in the foreground; in the background (bg) ctop stops itself until fg, as main does there; SIGTERM and SIGHUP put it back before the process ends. .NET calls
-# these handlers on a thread of its own, where PowerShell cannot run, so they are C#. While released the thread
-# reads nothing.
+# then lets SIGTSTP do what it does on main: the handler is taken off and the signal raised again, so the kernel
+# stops the process, or does nothing where it would stop nothing (an orphaned process group: no shell could run
+# fg). While given up, the reader thread reads nothing and looks 50 times a second whether ctop is the terminal's
+# foreground job (again): then it takes the terminal back. That is fg after Ctrl+Z, fg after bg (a job running in
+# the background gets no SIGCONT from fg), and at once where Ctrl+Z stopped nothing. After bg ctop runs on in the
+# background, reading and drawing nothing. .NET's own handling of SIGCONT (it sets the terminal) is cancelled
+# while ctop has the terminal's keys. SIGTERM and SIGHUP put the terminal back before the process ends. .NET calls
+# these handlers on a thread of its own, where PowerShell cannot run, so they are C#.
 $script:TtySrc = @'
 using System; using System.Collections.Concurrent; using System.Diagnostics; using System.IO;
 using System.Runtime.InteropServices; using System.Threading;
@@ -6075,21 +6087,20 @@ namespace CtopTty {
   public static class Tty {
     static readonly object gate = new object();
     static string path, saved, raw, on, paste, off;
-    static int fd = -1; static Thread reader; static volatile bool active, released, ending; static volatile int gen;
+    static int fd = -1; static Thread reader; static volatile bool active, released, ending; static volatile int gen, epoch;
     static readonly ConcurrentQueue<byte[]> q = new ConcurrentQueue<byte[]>();
     static PosixSignalRegistration a, b, c, d;
     public static volatile bool Paused;   // a pager has turned mouse reports off
     // changes whenever the terminal was given up or taken: what the parser held from before is stale then
     public static int Generation { get { return gen; } }
-    [DllImport("libc", SetLastError = true)] static extern int kill(int pid, int sig);
+    // the terminal is given up (Ctrl+Z; bg after it) and not yet taken back
+    public static bool Released { get { return active && released; } }
+    [DllImport("libc", SetLastError = true)] static extern int raise(int sig);
     [DllImport("libc", SetLastError = true)] static extern int open(string path, int flags);
     [DllImport("libc", SetLastError = true)] static extern int close(int fd);
     [DllImport("libc", SetLastError = true)] static extern IntPtr read(int fd, byte[] buf, IntPtr count);
     [DllImport("libc", SetLastError = true)] static extern int tcgetpgrp(int fd);
     [DllImport("libc", SetLastError = true)] static extern int getpgrp();
-    [DllImport("libc", SetLastError = true)] static extern int getppid();
-    [DllImport("libc", SetLastError = true)] static extern int getpgid(int pid);
-    [DllImport("libc", SetLastError = true)] static extern int getsid(int pid);
     [DllImport("libc", SetLastError = true)] static extern IntPtr ttyname(int fd);
     [DllImport("libc", EntryPoint = "_exit")] static extern void Exit(int status);
     [StructLayout(LayoutKind.Sequential)] struct PollFd { public int fd; public short events; public short revents; }
@@ -6105,30 +6116,32 @@ namespace CtopTty {
     static bool Claim() { var s = Slot(); lock (s) { if (s[0] != null) return false; s[0] = gate; return true; } }
     static void Free() { var s = Slot(); lock (s) { if (s[0] == gate) s[0] = null; } }
     // stty on the terminal, run as the shell's own process (exec), its standard streams redirected (so .NET leaves
-    // the terminal alone around it), all of it within 3 s
+    // the terminal alone around it), all of it within 3 s. It ignores SIGTTOU, so it can put the settings back from
+    // the background too: under a wrapper shell that Ctrl+Z stops at once, the terminal is the shell's again before
+    // ctop has given it back, and a stty stopped there (and ctop with it, SIGTTOU goes to the whole group) would
+    // finish only after fg (measured: ctop then stopped itself in the foreground, its wrapper running).
     public static string Stty(string args) {
       Process p = null;
       try {
         var sw = Stopwatch.StartNew();
         var psi = new ProcessStartInfo("/bin/sh") { UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
-        psi.ArgumentList.Add("-c"); psi.ArgumentList.Add("exec stty " + args + " < '" + path + "'");
+        psi.ArgumentList.Add("-c"); psi.ArgumentList.Add("trap '' TTOU; exec stty " + args + " < '" + path + "'");
         p = Process.Start(psi);
         p.StandardInput.Close();
         var o = p.StandardOutput.ReadToEndAsync(); var e = p.StandardError.ReadToEndAsync();
         int left = 3000 - (int)sw.ElapsedMilliseconds;
-        if (left <= 0 || !p.WaitForExit(left)) { try { p.Kill(true); } catch { } return null; }
-        left = Math.Max(1, 3000 - (int)sw.ElapsedMilliseconds);
-        if (!System.Threading.Tasks.Task.WaitAll(new System.Threading.Tasks.Task[] { o, e }, left)) return null;
+        if (left <= 0 || !p.WaitForExit(left)) { EndStty(p); return null; }
+        left = 3000 - (int)sw.ElapsedMilliseconds;
+        if (left <= 0 || !System.Threading.Tasks.Task.WaitAll(new System.Threading.Tasks.Task[] { o, e }, left)) { EndStty(p); return null; }
         return p.ExitCode == 0 ? o.Result.Trim() : null;
-      } catch { if (p != null) { try { if (!p.HasExited) p.Kill(true); } catch { } } return null; }
+      } catch { if (p != null) EndStty(p); return null; }
       finally { if (p != null) p.Dispose(); }
     }
+    // ends a stty that ran out of time, and waits for its end (2 s more at most): what the caller does next to the
+    // terminal must not meet a stty still setting it
+    static void EndStty(Process p) { try { if (!p.HasExited) { p.Kill(true); p.WaitForExit(2000); } } catch { } }
     static bool Out(string s) { try { Console.Out.Write(s); Console.Out.Flush(); return true; } catch { return false; } }
     static bool Foreground() { try { return fd >= 0 && tcgetpgrp(fd) == getpgrp(); } catch { return false; } }
-    // The kernel's orphaned process group, judged by the parent: no parent in this session outside this group (ctop
-    // run directly by a terminal, tmux or ssh, with no job-control shell). There Ctrl+Z stops nothing on main: the
-    // kernel discards the stop, and no shell could run fg.
-    static bool Orphaned() { try { int pp = getppid(); return !(getsid(pp) == getsid(0) && getpgid(pp) != getpgrp()); } catch { return false; } }
     static void Unregister() { foreach (var r in new[] { a, b, c, d }) { if (r != null) r.Dispose(); } a = b = c = d = null; }
     // The terminal ctop's input and output are on: both must be the same one, else ctop leaves the keys to .NET.
     public static string Terminal() { var i = TtyName(0); var o = TtyName(1); return (i != null && i == o) ? i : null; }
@@ -6136,93 +6149,118 @@ namespace CtopTty {
     public static bool Open(string rawSettings, string onSeq, string pasteSeq, string offSeq) {
       lock (gate) {
         if (active || !Claim()) return false;
-        bool regd = false, rawSet = false;
+        bool rawSet = false, modes = false;
         try {
-          path = Terminal(); if (path == null) return Fail(false, false);
+          path = Terminal(); if (path == null) return Fail(false, false, true);
           ending = false;
-          a = PosixSignalRegistration.Create(PosixSignal.SIGTSTP, ctx => {
-            if (!active || ending) return;
-            if (Orphaned()) { ctx.Cancel = true; return; }   // (as main: nothing)
-            lock (gate) { if (!active || ending) return; ReleaseLocked(); }
-            ctx.Cancel = true; kill(Environment.ProcessId, Mac ? 17 : 19);   // SIGSTOP, as .NET would stop it
-          });
-          // Continued in the background with the terminal given up (bg, or the SIGCONT a shell sends after kill %1):
-          // Cancel keeps .NET from setting the terminal again, which from the background can stop the process for
-          // good (SIGTTOU; see End).
-          b = PosixSignalRegistration.Create(PosixSignal.SIGCONT, ctx => { if (active && released && !Foreground()) ctx.Cancel = true; if (ending) return; int g = gen; ThreadPool.QueueUserWorkItem(_ => { Thread.Sleep(150); Retake(g); }); });
+          a = PosixSignalRegistration.Create(PosixSignal.SIGTSTP, Stop);
+          // .NET's own answer to SIGCONT sets the terminal: not while its keys are ctop's (and from the background
+          // that can stop the process for good: SIGTTOU; see End)
+          b = PosixSignalRegistration.Create(PosixSignal.SIGCONT, ctx => { if (active) ctx.Cancel = true; });
           c = PosixSignalRegistration.Create(PosixSignal.SIGTERM, ctx => { End(143); });
           d = PosixSignalRegistration.Create(PosixSignal.SIGHUP, ctx => { End(129); });
-          regd = true;
-          saved = Stty("-g"); if (string.IsNullOrEmpty(saved)) return Fail(regd, false);
+          saved = Stty("-g"); if (string.IsNullOrEmpty(saved)) return Fail(false, false, true);
           raw = rawSettings; on = onSeq; paste = pasteSeq; off = offSeq; Paused = false;
           fd = open(path, Mac ? 0x4 : 0x800);   // O_RDONLY | O_NONBLOCK
-          if (fd < 0) return Fail(regd, false);
-          if (Stty(raw) == null) return Fail(regd, true);
+          if (fd < 0) return Fail(false, false, true);
+          // only this process's own controlling terminal: of any other, who has the foreground cannot be asked
+          if (tcgetpgrp(fd) < 0) return Fail(false, false, true);
+          if (Stty(raw) == null) return Fail(true, false, true);
           rawSet = true;
-          byte[] stale; while (q.TryDequeue(out stale)) { }
+          Clear();
           active = true; released = false; gen++;
-          reader = new Thread(Read) { IsBackground = true, Name = "ctop-tty" }; reader.Start();
-          if (!Out(on)) { active = false; var t = reader; reader = null; Monitor.Exit(gate); try { t.Join(1000); } finally { Monitor.Enter(gate); } return Fail(regd, true); }
+          int mine = ++epoch;
+          reader = new Thread(() => Read(mine)) { IsBackground = true, Name = "ctop-tty" }; reader.Start();
+          modes = true;
+          if (!Out(on)) {
+            active = false; var t = reader; reader = null; bool ended = false;
+            Monitor.Exit(gate); try { ended = t.Join(10000); } finally { Monitor.Enter(gate); }
+            return Fail(true, true, ended);
+          }
           return true;
-        } catch { active = false; return Fail(regd, rawSet || fd >= 0); }
+        } catch { active = false; return Fail(rawSet || fd >= 0, modes, true); }
       }
     }
-    // undoes a failed Open's steps (under the lock): the settings, the fd, the handlers, the claim
-    static bool Fail(bool regd, bool restore) {
-      if (restore && !string.IsNullOrEmpty(saved)) Stty("'" + saved + "'");
-      if (fd >= 0) { close(fd); fd = -1; }
-      if (regd) Unregister();
-      gen++; Free();
+    // undoes a failed Open's steps (under the lock): the modes, where any of them may have been written; the
+    // settings; every handler registered; the fd and the claim, unless the reader thread has not ended (then both
+    // stay as they are, and no ctop in this process takes the terminal again)
+    static bool Fail(bool restore, bool modes, bool readerEnded) {
+      if (modes) Out(off);
+      if (restore && !string.IsNullOrEmpty(saved)) Restore();
+      Unregister();
+      gen++;
+      if (readerEnded) { if (fd >= 0) { close(fd); fd = -1; } Free(); }
       return false;
     }
-    static void Read() {
+    static void Restore() { if (Stty("'" + saved + "'") == null) Stty("'" + saved + "'"); }   // (a second try)
+    static void Clear() { byte[] x; while (q.TryDequeue(out x)) { } }
+    // the reader thread of one Open (mine): it ends with that Open, also if a later one has begun
+    static void Read(int mine) {
       var buf = new byte[4096]; var pfd = new PollFd[] { new PollFd { fd = fd, events = 1 } };   // POLLIN
-      while (active) {
+      while (active && epoch == mine) {
+        if (released) { if (!Retake(mine)) Thread.Sleep(1000); Thread.Sleep(20); continue; }
         pfd[0].revents = 0;
         int r = poll(pfd, (UIntPtr)1, 100);
-        if (!active) break;
-        if (released || r <= 0 || (pfd[0].revents & 1) == 0) { if (r < 0 || released) Thread.Sleep(20); continue; }
+        if (!active || epoch != mine) break;
+        if (released || r <= 0 || (pfd[0].revents & 1) == 0) { if (r < 0) Thread.Sleep(20); continue; }
         lock (gate) {
-          if (!active || released) continue;
+          if (!active || epoch != mine || released) continue;
           long n = (long)read(fd, buf, (IntPtr)buf.Length);   // O_NONBLOCK: nothing there now is -1 (EAGAIN), never a wait
           if (n > 0) { var x = new byte[n]; Array.Copy(buf, x, n); q.Enqueue(x); }
         }
       }
     }
-    // the bytes read since the last call
-    public static byte[] Bytes() {
-      byte[] x; if (!q.TryDequeue(out x)) return new byte[0];
-      var ms = new MemoryStream(); ms.Write(x, 0, x.Length);
-      while (q.TryDequeue(out x)) ms.Write(x, 0, x.Length);
-      return ms.ToArray();
+    // the bytes read since the last call, and the generation they are of (bytes are queued, and the queue emptied
+    // at every change of generation, under the same lock)
+    public static byte[] Take(out int generation) {
+      lock (gate) {
+        generation = gen;
+        byte[] x; if (!q.TryDequeue(out x)) return new byte[0];
+        var ms = new MemoryStream(); ms.Write(x, 0, x.Length);
+        while (q.TryDequeue(out x)) ms.Write(x, 0, x.Length);
+        return ms.ToArray();
+      }
     }
-    static void ReleaseLocked() { if (!active || released) return; released = true; gen++; Out(off); Stty("'" + saved + "'"); }
+    static void ReleaseLocked() { if (!active || released) return; released = true; gen++; Clear(); Out(off); Restore(); }
     public static void Release() { lock (gate) { ReleaseLocked(); } }
+    // Ctrl+Z: the terminal back, then SIGTSTP's own action, as on main (the handler off, the signal raised on this
+    // thread: the kernel stops the process here, or does nothing in an orphaned process group). All of it under the
+    // lock, so a quit or a retake comes wholly before it or wholly after it. Running again, continued or never
+    // stopped, the handler is put back; the reader thread takes the terminal when ctop has the foreground.
+    static void Stop(PosixSignalContext ctx) {
+      ctx.Cancel = true;
+      lock (gate) {
+        if (!active || ending) return;
+        ReleaseLocked();
+        if (a != null) { a.Dispose(); a = null; }
+        raise(Mac ? 18 : 20);   // SIGTSTP
+        try { if (active && !ending) a = PosixSignalRegistration.Create(PosixSignal.SIGTSTP, Stop); } catch { }
+      }
+    }
     // SIGTERM, SIGHUP: the terminal back, and no retake after it, also when it was given up already (Ctrl+Z, then
     // kill %1 or a closed window: the shell sends SIGCONT after them). Given up already, ctop is in the background
     // with the terminal as it found it: it ends at once, before .NET sets the terminal on the way out. From the
     // background that can stop the process for good: the kernel answers with SIGTTOU, which .NET means to catch on
     // the thread that set the terminal (inference from .NET 10's pal_console.c: when another thread gets it, the
     // call is made again with no handler left). .NET sets the terminal after SIGTERM and after SIGCONT alike
-    // (pal_signal.c), so both are kept from it
-    // (here, and Cancel in the SIGCONT handler). Measured 2026-11-30, WSL on two cores, kill %1 of a suspended ctop
-    // left stopped by SIGTTOU: 4 of 22 with this only, 4 of 25 with the Cancel only, 0 of 50 with both.
+    // (pal_signal.c), so both are kept from it (here, and Cancel in the SIGCONT handler). Measured 2026-11-30, WSL
+    // on two cores, kill %1 of a suspended ctop left stopped by SIGTTOU: 4 of 22 with this only, 4 of 25 with the
+    // Cancel only, 0 of 50 with both.
     static void End(int code) {
       bool gone;
       lock (gate) { ending = true; gen++; gone = active && released; ReleaseLocked(); }
       if (gone) Exit(code);
     }
-    // A SIGCONT after Ctrl+Z: in the foreground, take the terminal again; in the background (bg), stop again, as
-    // main's ctop does there (.NET's own terminal reset stops it): a job running in the background gets no SIGCONT
-    // from fg, so it would never take the terminal back. A SIGCONT with nothing given up does nothing.
-    static void Retake(int g) {
-      bool stop = false;
+    // Given up, and ctop is the terminal's foreground job (fg; or Ctrl+Z stopped nothing): the terminal is taken
+    // again. In the background nothing is done. false when the settings could not be set (the caller waits a
+    // second before the next try).
+    static bool Retake(int mine) {
       lock (gate) {
-        if (!active || ending || g != gen || !released) return;
-        if (!Foreground()) stop = true;
-        else { if (Stty(raw) == null) return; released = false; gen++; Out(Paused ? paste : on); }
+        if (!active || epoch != mine || ending || !released || !Foreground()) return true;
+        if (Stty(raw) == null) return false;
+        Clear(); released = false; gen++; Out(Paused ? paste : on);
+        return true;
       }
-      if (stop) kill(Environment.ProcessId, Mac ? 17 : 19);   // SIGSTOP: fg continues it, and that SIGCONT takes it
     }
     public static void Pause(bool paused, string seq) { lock (gate) { Paused = paused; if (active && !released) Out(seq); } }
     // gives the terminal back and lets it go: the owner slot is freed only once the reader has ended and the
@@ -6236,8 +6274,12 @@ namespace CtopTty {
         if (!released) Out(off);
         t = reader; reader = null;
       }
-      if (t != null) t.Join(1000);   // (within 0.1 s: its poll)
-      lock (gate) { if (fd >= 0) { close(fd); fd = -1; } if (!released) Stty("'" + saved + "'"); released = false; Free(); }
+      bool ended = t == null || t.Join(10000);   // (within 0.1 s: its poll; longer only behind a stty's time limit)
+      lock (gate) {
+        if (!released) Restore();
+        released = false; Clear();
+        if (ended) { if (fd >= 0) { close(fd); fd = -1; } Free(); }   // (a reader that has not ended keeps both)
+      }
     }
   }
 }
@@ -6340,7 +6382,7 @@ function Read-TtySequence([System.Collections.Generic.List[byte]]$buf, [int]$i, 
       $key = switch -CaseSensitive ([string]$f) {
         'A' { 'UpArrow' } 'x' { 'UpArrow' } 'a' { 'UpArrow' } 'B' { 'DownArrow' } 'r' { 'DownArrow' } 'b' { 'DownArrow' }
         'C' { 'RightArrow' } 'v' { 'RightArrow' } 'c' { 'RightArrow' } 'D' { 'LeftArrow' } 't' { 'LeftArrow' } 'd' { 'LeftArrow' }
-        'F' { 'End' } 'q' { 'End' } 'w' { 'End' } 'H' { 'Home' } 'n' { 'Delete' } 'p' { 'Insert' } 's' { 'PageDown' } 'y' { 'PageUp' }
+        'F' { 'End' } 'q' { 'End' } 'w' { if ("$env:TERM" -match 'rxvt') { 'Home' } else { 'End' } } 'H' { 'Home' } 'n' { 'Delete' } 'p' { 'Insert' } 's' { 'PageDown' } 'y' { 'PageUp' }
         'j' { 'Multiply' } 'k' { 'Add' } 'm' { 'Subtract' } 'o' { 'Divide' } 'M' { 'Enter' }
         'P' { 'F1' } 'Q' { 'F2' } 'R' { 'F3' } 'S' { 'F4' } 'T' { 'F5' } 'U' { 'F6' } 'V' { 'F7' } 'W' { 'F8' }
         'X' { 'F9' } 'Y' { 'F10' } 'Z' { 'F11' } '[' { 'F12' } default { $null }
@@ -6393,9 +6435,11 @@ function Read-TtyInput([scriptblock]$read = $null) {
   if ($read) { foreach ($x in @(& $read)) { foreach ($y in @($x)) { $script:TtyBuf.Add([byte]$y) } } }
   elseif ($script:Tty) {
     try {
-      $t = Get-TtyType; $g = [int]$t::Generation
+      Wait-Terminal
+      $t = Get-TtyType
+      $g = 0; $bytes = [byte[]]$t::Take([ref]$g)   # the bytes and the generation they are of, in one reading
       if ($g -ne $script:TtyGen) { $script:TtyGen = $g; $script:TtyBuf.Clear(); $script:TtyWait = $null; $script:TtyPaste = $false; $script:TtyDrained = 0 }
-      $script:TtyBuf.AddRange([byte[]]$t::Bytes())
+      $script:TtyBuf.AddRange($bytes)
     } catch { }
   }
   $buf = $script:TtyBuf; $i = 0

@@ -44,6 +44,11 @@ Describe 'the command line' {
     $first = Get-Content (Join-Path (Split-Path -Parent $ctop) 'CHANGELOG.md') | Where-Object { $_ -match '^## ' } | Select-Object -First 1
     $first | Should -Match ('^## ' + [regex]::Escape($v) + '(\s|$)')
   }
+  It 'still takes -M as -MaxWidth, now that there is a -Mouse' {
+    $x = Invoke-Ctop @('-M', '123', '-Version')
+    $x.Code | Should -Be 0
+    $x.Text | Should -Match '^ctop \d{4}\.\d{2}\.\d{2}\.\d+'
+  }
   It 'still runs a correct command line (-Version)' {
     $x = Invoke-Ctop @('-Version')
     $x.Code | Should -Be 0

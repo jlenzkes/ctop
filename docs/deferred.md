@@ -390,6 +390,44 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 - **Possible fix:** hand over only after a quiet moment with no input (narrows the window, does not close it);
   or keep .NET's reader for the whole first run.
 
+### D41. With `-Mouse`, keys are read as an xterm-style terminal sends them, not from the terminal's own key table
+
+- **Where:** `Read-TtySequence` (2026.11.30.3, with `-Mouse`). .NET's key reader looks a sequence up in the
+  terminal's terminfo entry first and falls back to xterm's and rxvt's sequences (`KeyParser`, dotnet/runtime
+  v10.0.0); ctop's reader has only the fallback, with rxvt's keypad Home told by `TERM`.
+- **What happens:** on a terminal whose terminfo entry gives a key a sequence that means something else to
+  xterm, that key is another key with `-Mouse` than without. The one case known: SCO keys (F1 is `ESC [ M`, a
+  legacy mouse report's first bytes), so a `TERM` naming `sco` keeps .NET's reader and gets no mouse. PuTTY set
+  to SCO keys with `TERM=xterm` is not told apart. Found by reading (Sol, round 1 of PR #13, 30 Nov 2026); not
+  reproduced.
+- **Why kept:** reading terminfo is a parser of its own; every terminal named in the README sends xterm's
+  sequences.
+- **Possible fix:** read the terminfo entry's key capabilities, as .NET does, and look them up first.
+
+### D42. Two ctops in one PowerShell process, one with `-Mouse`, take each other's input
+
+- **Where:** `Start-Tty` and `Next-Input` (2026.11.30.3). One ctop in a process can have the terminal's keys
+  (the owner slot); a second one started in the same process meanwhile (another runspace) reads keys through
+  .NET, from the same terminal.
+- **What happens:** each reads bytes meant for the other; the first one's mouse reports can reach the second as
+  keys. On `main` two ctops in one process already take each other's keys; the mouse reports are new. Found by
+  reading (Sol, rounds 6 and 7 of PR #12 and round 1 of PR #13); not reproduced.
+- **Why kept:** two full-screen ctops on one terminal cannot both work, with or without the mouse.
+- **Possible fix:** a second ctop in a process whose terminal another one has ends with a message.
+
+### D43. With `-Mouse`, a terminal that cannot be written to is taken for given back
+
+- **Where:** `ReleaseLocked` and `Close` in the terminal helper (2026.11.30.3). Giving the terminal back writes
+  the mode sequences and runs `stty` (twice at most, 3 s each).
+- **What happens:** when the write or both `stty` runs fail, ctop still counts the terminal as given back and
+  goes on (stops, or ends): the terminal can be left raw or reporting the mouse, as after `kill -9`; `reset`
+  puts it right. With `tostop` set on the terminal, the mode write from the background (Ctrl+Z under a wrapper
+  shell) stops ctop with SIGTTOU before `stty` runs. Found by reading (Sol, round 1 of PR #13); not reproduced.
+- **Why kept:** there is nothing more ctop can do to a terminal that takes no writes, and waiting would keep a
+  stopping or ending ctop alive.
+- **Possible fix:** none known for the failed write; for `tostop`, the mode write done by a child that ignores
+  SIGTTOU, as `stty` is.
+
 ## Not yet checked (not bugs)
 
 - **Cline's `cost`:** that it is in dollars is inference. Whether it equals the manifest's `metadata.totalCost` is unverified. A run that prints both would settle it.

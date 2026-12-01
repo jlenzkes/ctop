@@ -799,11 +799,11 @@ Describe 'the mouse in a terminal' -Tag Integration -Skip:$script:noTmux {
       & tmux display -p -t $s '#{mouse_any_flag}' | Should -Be '0' -Because 'q, after fg, still quits'
     } finally { & tmux kill-session -t $s 2>$null }
   }
-  It 'stays stopped after Ctrl+Z and bg, then takes the terminal on fg (<Mode>)' -ForEach @(
+  It 'draws nothing after Ctrl+Z and bg, then takes the terminal on fg (<Mode>)' -ForEach @(
     @{ Mode = 'worker'; CtopArgs = '' }, @{ Mode = 'one process'; CtopArgs = '-InProcess' }
   ) {
-    # a job running in the background gets no SIGCONT from fg: a ctop that ran on in the background would never
-    # take the terminal back (measured: q then did nothing). It stops itself there, as main's ctop does.
+    # a job running in the background gets no SIGCONT from fg: ctop's reader thread sees for itself when ctop has
+    # the foreground again. In the background ctop runs on, reading and drawing nothing.
     $script:n++; $s = "ctop-it-$PID-$($script:n)-bg"
     & tmux new-session -d -s $s -x 200 -y 50 'bash --norc --noprofile -i'
     try {
@@ -814,9 +814,12 @@ Describe 'the mouse in a terminal' -Tag Integration -Skip:$script:noTmux {
       & tmux send-keys -t $s C-z
       Wait-Screen $s 'Stopped' 5 | Should -Not -BeNullOrEmpty
       & tmux send-keys -t $s 'clear; bg' Enter
-      Start-Sleep -Seconds 2
+      Start-Sleep -Seconds 3
+      & tmux display -p -t $s '#{mouse_any_flag}' | Should -Be '0' -Because 'in the background ctop leaves the terminal to the shell'
+      Get-Screen $s | Should -Not -Match 'live-one' -Because 'in the background ctop draws nothing'
       & tmux send-keys -t $s 'jobs' Enter
-      Wait-Screen $s 'Stopped' 5 | Should -Not -BeNullOrEmpty -Because 'ctop does not run on in the background'
+      Wait-Screen $s 'Running' 5 | Should -Not -BeNullOrEmpty -Because 'nothing stops ctop in the background (as SIGTTOU would)'
+      Get-Screen $s | Should -Not -Match 'Stopped'
       & tmux send-keys -t $s 'fg' Enter
       Start-Sleep -Seconds 2
       & tmux display -p -t $s '#{mouse_any_flag} #{mouse_sgr_flag}' | Should -Be '1 1'
@@ -825,6 +828,32 @@ Describe 'the mouse in a terminal' -Tag Integration -Skip:$script:noTmux {
       & tmux display -p -t $s '#{mouse_any_flag}' | Should -Be '0' -Because 'q, after bg and fg, still quits'
       & tmux send-keys -t $s 'echo ok-after' Enter
       Wait-Screen $s '(?m)^ok-after' 10 | Should -Not -BeNullOrEmpty
+    } finally { & tmux kill-session -t $s 2>$null }
+  }
+  It 'stops on Ctrl+Z, the terminal given back, when a wrapper shell stays in its process group' {
+    # ctop's parent is then in ctop's own group, and the shell that could run fg is the wrapper's parent: only the
+    # kernel knows the group is not orphaned. (A ctop that judged by its parent ran on, the mouse on, at the prompt.)
+    $script:n++; $s = "ctop-it-$PID-$($script:n)-wrapper"
+    & tmux new-session -d -s $s -x 200 -y 50 'bash --norc --noprofile -i'
+    try {
+      Start-Sleep -Milliseconds 500
+      $inner = "$($mfx.Env) '$($script:pwsh)' -NoProfile -File '$($script:ctop)' -ClosedLog '$($mfx.Log)' -NoColor -Mouse; :"
+      & tmux send-keys -t $s "sh -c `"$($inner -replace '"', '\"')`"" Enter
+      Wait-Screen $s '(?m)^live-one ' 30 | Should -Not -BeNullOrEmpty
+      Wait-MouseOn $s
+      & tmux send-keys -t $s C-z
+      Wait-Screen $s 'Stopped' 5 | Should -Not -BeNullOrEmpty
+      Start-Sleep -Seconds 1
+      & tmux display -p -t $s '#{mouse_any_flag} #{mouse_sgr_flag}' | Should -Be '0 0' -Because 'a stopped ctop leaves the shell no mouse reports'
+      $clock = { if ((Get-Screen $s) -match 'ctop  (\d\d:\d\d:\d\d)') { $Matches[1] } }
+      $t1 = & $clock; Start-Sleep -Seconds 2; $t2 = & $clock
+      $t2 | Should -Be $t1 -Because 'ctop is stopped with its wrapper'
+      & tmux send-keys -t $s 'fg' Enter
+      Start-Sleep -Seconds 2
+      & tmux display -p -t $s '#{mouse_any_flag} #{mouse_sgr_flag}' | Should -Be '1 1'
+      & tmux send-keys -t $s q
+      Start-Sleep -Seconds 2
+      & tmux display -p -t $s '#{mouse_any_flag}' | Should -Be '0' -Because 'q, after fg, still quits'
     } finally { & tmux kill-session -t $s 2>$null }
   }
   It 'does nothing on Ctrl+Z where no shell could run fg (an orphaned process group, under script)' -Skip:(-not (Get-Command script -ErrorAction SilentlyContinue)) {
@@ -842,7 +871,7 @@ Describe 'the mouse in a terminal' -Tag Integration -Skip:$script:noTmux {
       $clock = { if ((Get-Screen $s) -match 'ctop  (\d\d:\d\d:\d\d)') { $Matches[1] } }
       $t1 = & $clock; Start-Sleep -Seconds 2; $t2 = & $clock
       $t2 | Should -Not -Be $t1 -Because 'ctop is not stopped: as on main, Ctrl+Z does nothing where no shell could continue it'
-      & tmux display -p -t $s '#{mouse_any_flag}' | Should -Be '1'
+      & tmux display -p -t $s '#{mouse_any_flag}' | Should -Be '1' -Because 'the terminal, given up for the stop that did not come, is taken again'
       & tmux send-keys -t $s q
       Wait-Screen $s '(?m)^\S*[$#] *$' 10 | Should -Not -BeNullOrEmpty   # (# in CI's containers: root)
     } finally { & tmux kill-session -t $s 2>$null }

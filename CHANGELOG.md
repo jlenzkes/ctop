@@ -11,15 +11,20 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
   paste, and reads the terminal's keys and reports itself from its terminal device in raw mode, so F1, a
   legacy report and a paste are told apart from mouse reports, and a report split across reads is joined
   (unless the split is more than 50 ms right after its first byte, or more than a second: D38). Keys are
-  read as .NET reads them. The mouse comes on once ctop's terminal helper is loaded (on a first run, a
+  read as .NET reads an xterm-style terminal's (rxvt's keypad Home included); a terminal whose own key table
+  says otherwise is not followed (D41), and one with SCO's keys (`TERM` naming `sco`) keeps .NET's reader and
+  gets no mouse. The mouse comes on once ctop's terminal helper is loaded (on a first run, a
   few seconds after the first frame, while it compiles); without `stty` or a compiler, or with input and
   output on different terminals, it stays off. The terminal is put back on exit, on Ctrl+Z (taken again on
-  `fg`; after `bg` ctop stays stopped until `fg`), and on `kill` or a closed terminal; where no shell
-  could run `fg` (a terminal that runs ctop directly), Ctrl+Z does nothing, as without `-Mouse`. Mouse
+  `fg`; after `bg` ctop runs on in the background, reading and drawing nothing, until `fg`), and on `kill`
+  or a closed terminal; where no shell could run `fg` (a terminal that runs ctop directly), Ctrl+Z stops
+  nothing, as without `-Mouse` (the mouse is off for a moment). Mouse
   reports are off while help or the closed-sessions list is shown. Hold Shift (Option in macOS Terminal
   and iTerm2) to select text; `-NoMouse` wins over `-Mouse`. After `kill -9`, run `reset`. Tested under
   tmux and `script` on Ubuntu 24.04, started both as `pwsh -File` and from an interactive pwsh; macOS is
   untested.
+
+- `-M` is still `-MaxWidth`, as before there was a `-Mouse`.
 
 ## 2026.11.30.2 — the thinking level
 

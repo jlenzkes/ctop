@@ -187,6 +187,12 @@ Describe 'Read-TtyInput: keys' {
     Show (Feed (B '`eOk`eOm`eOj`eOo')) | Should -Be @('+', '-', '*', '/')
     Show (Feed (B '`eOy`eOs`eOp`eOn`eOq`eOx`eOr')) | Should -Be @('PageUp', 'PageDown', 'Insert', 'Delete', 'End', 'UpArrow', 'DownArrow')
     Show (Feed (B '`eOT`eO[')) | Should -Be @('F5', 'F12')
+    # ESC O w: End, and Home on rxvt (as .NET: MapKeyIdOXterm's isRxvt, from TERM)
+    $term = $env:TERM
+    try {
+      $env:TERM = 'xterm-256color'; Show (Feed (B '`eOw')) | Should -Be @('End')
+      $env:TERM = 'rxvt-unicode-256color'; Show (Feed (B '`eOw')) | Should -Be @('Home')
+    } finally { $env:TERM = $term }
     $k = (Feed (B '`eOa'))[0]
     $k.Key | Should -Be ([ConsoleKey]::UpArrow); $k.Modifiers | Should -Be ([ConsoleModifiers]::Shift)
   }
@@ -264,6 +270,19 @@ Describe 'Enable-Mouse and Disable-Mouse in a terminal' {
     Enable-Mouse
     $script:TermMouse | Should -BeFalse
     $script:TtyPending | Should -BeFalse
+  }
+  It 'leaves the keys to .NET on a terminal with SCO keys, also with -Mouse (its F1 is ESC [ M)' -Skip:($IsWindows -or $env:OS -eq 'Windows_NT') {
+    $script:TermMouse = $false; $script:TtyPending = $false; $script:Tty = $false
+    $NoMouse = $false; $Mouse = $true
+    $term = $env:TERM
+    try {
+      $env:TERM = 'putty-sco'
+      Mock Start-Tty { }
+      Enable-Mouse
+      Should -Invoke Start-Tty -Times 0
+      $script:TtyPending | Should -BeFalse
+      $script:TermMouse | Should -BeFalse
+    } finally { $env:TERM = $term }
   }
   It 'writes nothing and stays off with -NoMouse, also with -Mouse' {
     $script:TermMouse = $false; $script:TtyPending = $false
