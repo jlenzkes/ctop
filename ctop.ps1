@@ -1567,7 +1567,7 @@ function Test-SameHead([string]$path, [string]$head) {
 }
 function New-ScanState([System.IO.FileInfo]$file) {
   @{ Path = $file.FullName; Head = (Get-HeadPrint $file.FullName)
-     PriceVer = $script:PriceVer; ScanVer = $script:ScanVer; Reader = (Get-EntryReader); Offset = 0; Turns = 0; Tools = 0; TurnStart = $null; Cost = 0.0; CacheSaved = 0.0; InTok = 0; OutTok = 0; CacheR = 0; CacheW = 0;
+     PriceVer = $script:PriceVer; ScanVer = $script:ScanVer; Reader = (Get-EntryReader); Offset = 0; Turns = 0; Tools = 0; TurnStart = $null; Cost = 0.0; CacheSaved = 0.0; PricedCalls = 0; UnpricedCalls = 0; InTok = 0; OutTok = 0; CacheR = 0; CacheW = 0;
      RecentCalls = @(); SeenIds = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal); Model = '-'; Effort = ''; AiTitle = ''; Summary = ''; Title = ''; First = ''; MsgSummary = ''; Cwd = ''; GitBranch = ''; ToolCounts = @{}
      Compacts = 0; LastCompactAt = $null; LastCompactTrigger = ''; LastCompactPreTokens = 0; LastCompactPostTokens = 0; ToolLog = @()
      CacheAnchor = ''; CacheAnchorId = ''; CacheTtl = ''; RecacheTok = 0; CacheCompactAt = ''; CacheReqAt = ''; CacheModel = ''; CacheSpeed = ''; CacheFactor = 1.0 }
@@ -1736,6 +1736,7 @@ function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
         $call.Cost = $c; $call.Saved = $sv; $call.Out = $out
       } elseif (-not $id -or $st.SeenIds.Add($id)) {
         $st.InTok += $in; $st.CacheR += $cr; $st.CacheW += $cw; $st.Cost += $c; $st.CacheSaved += $sv; $st.OutTok += $out
+        if ($price) { $st.PricedCalls++ } else { $st.UnpricedCalls++ }   # which calls CacheSaved covers: a call is priced when a row fits it, whatever it cost
         if ($id) { $st.RecentCalls = @(@($st.RecentCalls) + @(@{ Id = $id; Cost = $c; Saved = $sv; Out = $out }) | Select-Object -Last 8) }
       }
     }
@@ -1939,21 +1940,25 @@ function Get-ThinkingLevel($act) {
 # Peek's THINKING line, under the CTX / MODEL line (on a line of its own, so the MODEL line keeps its width), or
 # $null when there is no level.
 # peek's CACHE USE line, for a Claude Code row: the share of the session's prompt tokens (input, cache reads and
-# cache writes) that was read from the prompt cache, rounded down to a tenth so that only a prompt read whole
-# shows 100%; and what the cache saved at list price, net of what it cost to write (Update-Scan's CacheSaved:
-# negative when the writes cost more than the reads saved), for a session with a priced call. No line for a
-# session with no prompt tokens.
+# cache writes) that was read from the prompt cache, rounded down to a tenth, and never 100% unless the whole
+# prompt was read; and what the cache saved at list price, net of what it cost to write (Update-Scan's CacheSaved:
+# negative when the writes cost more than the reads saved), for a session with a priced call (one a price row
+# fits, whatever it cost), saying so when other calls had no price and are not in the dollars. No line for a
+# session with no prompt tokens. A count that is not a number (a row built by hand) is no count.
 function Get-PeekCacheUseLine($act) {
   if (-not $act) { return $null }
-  # (the counts are numbers in a scan; anything else, as in a row built by hand, is no count, and no line)
-  $n = @(foreach ($v in $act.CacheR, $act.InTok, $act.CacheW, $act.Cost, $act.CacheSaved) { if ($v -is [ValueType] -and $v -isnot [bool] -and $v -isnot [char]) { [double]$v } else { 0.0 } })
+  $n = @(foreach ($v in $act.CacheR, $act.InTok, $act.CacheW, $act.CacheSaved, $act.PricedCalls, $act.UnpricedCalls) {
+    if ($v -is [int] -or $v -is [long] -or $v -is [double] -or $v -is [decimal]) { [double]$v } else { 0.0 }
+  })
   $cr = $n[0]; $all = $n[0] + $n[1] + $n[2]
   if ($all -le 0) { return $null }
   $inv = [Globalization.CultureInfo]::InvariantCulture
-  $line = "  CACHE USE    $(([math]::Floor(1000 * $cr / $all) / 10).ToString('0.#', $inv))% of the prompt read from the cache"
-  if ($n[3] -gt 0) {
-    $d = $n[4]
-    $line += " · saved ≈ $(if ($d -lt 0) { '-' })`$$([math]::Abs($d).ToString('N2', $inv)) at list price, net of cache writes"
+  $pct = [math]::Floor(1000 * $cr / $all) / 10
+  if ($pct -ge 100 -and ($n[1] -gt 0 -or $n[2] -gt 0)) { $pct = 99.9 }   # past 2^53 tokens the sum and the division round a token away
+  $line = "  CACHE USE    $($pct.ToString('0.#', $inv))% of the prompt read from the cache"
+  if ($n[4] -gt 0) {
+    $line += " · saved ≈ $(if ($n[3] -lt 0) { '-' })`$$([math]::Abs($n[3]).ToString('N2', $inv)) at list price, net of cache writes"
+    if ($n[5] -gt 0) { $line += ' (the calls with a price only)' }
   }
   $line
 }
@@ -2147,7 +2152,7 @@ function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
   if ($interrupted) { $out.Last = 'interrupted · was ' + $out.Last; $out.LastFull = 'interrupted · was ' + $out.LastFull }
   $sc = Update-Scan $file $sessionId
   $out.Turns = $sc.Turns; $out.Tools = $sc.Tools; $out.TurnStart = $sc.TurnStart
-  $out.Cost = $sc.Cost; $out.CacheSaved = $sc.CacheSaved; $out.InTok = $sc.InTok; $out.OutTok = $sc.OutTok; $out.CacheR = $sc.CacheR; $out.CacheW = $sc.CacheW
+  $out.Cost = $sc.Cost; $out.CacheSaved = $sc.CacheSaved; $out.PricedCalls = $sc.PricedCalls; $out.UnpricedCalls = $sc.UnpricedCalls; $out.InTok = $sc.InTok; $out.OutTok = $sc.OutTok; $out.CacheR = $sc.CacheR; $out.CacheW = $sc.CacheW
   $out.Cwd = $sc.Cwd
   $out.ToolLog = @($sc.ToolLog)
   $out.GitBranch = $sc.GitBranch

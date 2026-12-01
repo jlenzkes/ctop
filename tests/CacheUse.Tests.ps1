@@ -67,19 +67,39 @@ Describe 'what the prompt cache saved' {
       Get-PeekCacheUseLine $act | Should -Be '  CACHE USE    66.6% of the prompt read from the cache · saved ≈ $3.60 at list price, net of cache writes'
     }
     It 'groups thousands, and rounds the share down so that only a prompt read whole shows 100%' {
-      Get-PeekCacheUseLine @{ InTok = 1; CacheR = 99999; CacheW = 0; CacheSaved = 1239.7; Cost = 5.0 } |
+      Get-PeekCacheUseLine @{ InTok = 1; CacheR = 99999; CacheW = 0; CacheSaved = 1239.7; PricedCalls = 3; UnpricedCalls = 0 } |
         Should -Be '  CACHE USE    99.9% of the prompt read from the cache · saved ≈ $1,239.70 at list price, net of cache writes'
-      Get-PeekCacheUseLine @{ InTok = 0; CacheR = 5; CacheW = 0; CacheSaved = 0.5; Cost = 5.0 } | Should -Match ' 100% of the prompt'
+      Get-PeekCacheUseLine @{ InTok = 0; CacheR = 5; CacheW = 0; CacheSaved = 0.5; PricedCalls = 1; UnpricedCalls = 0 } | Should -Match ' 100% of the prompt'
     }
     It 'shows a cache that cost more to write than its reads saved as a negative saving' {
-      Get-PeekCacheUseLine @{ InTok = 0; CacheR = 0; CacheW = 1000000; CacheSaved = -4.0; Cost = 8.0 } |
+      Get-PeekCacheUseLine @{ InTok = 0; CacheR = 0; CacheW = 1000000; CacheSaved = -4.0; PricedCalls = 1; UnpricedCalls = 0 } |
         Should -Be '  CACHE USE    0% of the prompt read from the cache · saved ≈ -$4.00 at list price, net of cache writes'
     }
     It 'gives the share alone for a session with no priced call' {
-      Get-PeekCacheUseLine @{ InTok = 1000; CacheR = 3000; CacheW = 0; CacheSaved = 0.0; Cost = 0.0 } | Should -Be '  CACHE USE    75% of the prompt read from the cache'
+      Get-PeekCacheUseLine @{ InTok = 1000; CacheR = 3000; CacheW = 0; CacheSaved = 0.0; PricedCalls = 0; UnpricedCalls = 2 } | Should -Be '  CACHE USE    75% of the prompt read from the cache'
+    }
+    It 'says the dollars cover the priced calls only, when the session has calls with no price' {
+      $act = Get-LastAction (Write-Lines @((New-Line 'msg_1' 'some-other-model' @(0, 0, 0, 9000000, 0)), (New-Line 'msg_2' 'claude-opus-5-5' @(0, 0, 1000000, 0, 5)))) 'mixed'
+      Get-PeekCacheUseLine $act | Should -Be '  CACHE USE    90% of the prompt read from the cache · saved ≈ -$4.00 at list price, net of cache writes (the calls with a price only)'
+    }
+    It 'shows the saving of a call whose price row makes it cost nothing (a pricing file with free cache reads)' {
+      $script:Pricing = @(@{ Match = 'opus-5-5'; In = 4; W5 = 5; W1h = 8; Read = 0; Out = 20 })
+      $act = Get-LastAction (Write-Lines @(New-Line 'msg_1' 'claude-opus-5-5' @(0, 0, 0, 1000000, 0))) 'free'
+      $act.Cost | Should -Be 0
+      Get-PeekCacheUseLine $act | Should -Be '  CACHE USE    100% of the prompt read from the cache · saved ≈ $4.00 at list price, net of cache writes'
+    }
+    It 'never shows 100% while a token was not read from the cache, however many were' {
+      Get-PeekCacheUseLine @{ InTok = 1; CacheR = 9007199254740992; CacheW = 0; CacheSaved = 0.0; PricedCalls = 0; UnpricedCalls = 1 } | Should -Be '  CACHE USE    99.9% of the prompt read from the cache'
+      Get-PeekCacheUseLine @{ InTok = 0; CacheR = 9007199254740992; CacheW = 1; CacheSaved = 0.0; PricedCalls = 0; UnpricedCalls = 1 } | Should -Be '  CACHE USE    99.9% of the prompt read from the cache'
+    }
+    It 'takes a count that is not a number as no count (<Name>)' -ForEach @(
+      @{ Name = 'a date'; Value = [datetime]'2026-12-01' }, @{ Name = 'text'; Value = "5$([char]27)[31m" }, @{ Name = 'true'; Value = $true }
+    ) {
+      Get-PeekCacheUseLine @{ InTok = 0; CacheR = $Value; CacheW = 0; CacheSaved = 0.0; PricedCalls = 0; UnpricedCalls = 0 } | Should -BeNullOrEmpty
+      Get-PeekCacheUseLine ([pscustomobject]@{ InTok = 10; CacheR = $Value; CacheW = 0; CacheSaved = $Value; PricedCalls = $Value; UnpricedCalls = 0 }) | Should -Be '  CACHE USE    0% of the prompt read from the cache'
     }
     It 'gives no line for a session with no prompt tokens, or no record at all' {
-      Get-PeekCacheUseLine @{ InTok = 0; CacheR = 0; CacheW = 0; CacheSaved = 0.0; Cost = 0.0 } | Should -BeNullOrEmpty
+      Get-PeekCacheUseLine @{ InTok = 0; CacheR = 0; CacheW = 0; CacheSaved = 0.0; PricedCalls = 0; UnpricedCalls = 0 } | Should -BeNullOrEmpty
       Get-PeekCacheUseLine $null | Should -BeNullOrEmpty
     }
     It 'is in a Claude Code row''s peek, after COST' {
