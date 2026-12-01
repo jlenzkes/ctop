@@ -764,6 +764,34 @@ Describe 'the mouse in a terminal' -Tag Integration -Skip:$script:noTmux {
       & tmux display -p -t $s '#{mouse_any_flag}' | Should -Be '0' -Because 'q, after fg, still quits'
     } finally { & tmux kill-session -t $s 2>$null }
   }
+  It 'stays stopped after Ctrl+Z and bg, then takes the terminal on fg (<Mode>)' -ForEach @(
+    @{ Mode = 'worker'; CtopArgs = '' }, @{ Mode = 'one process'; CtopArgs = '-InProcess' }
+  ) {
+    # a job running in the background gets no SIGCONT from fg: a ctop that ran on in the background would never
+    # take the terminal back (measured: q then did nothing). It stops itself there, as main's ctop does.
+    $script:n++; $s = "ctop-it-$PID-$($script:n)-bg"
+    & tmux new-session -d -s $s -x 200 -y 50 'bash --norc --noprofile -i'
+    try {
+      Start-Sleep -Milliseconds 500
+      & tmux send-keys -t $s "$($mfx.Env) '$($script:pwsh)' -NoProfile -File '$($script:ctop)' -ClosedLog '$($mfx.Log)' -NoColor $CtopArgs" Enter
+      Wait-Screen $s '(?m)^live-one ' 30 | Should -Not -BeNullOrEmpty
+      Wait-MouseOn $s
+      & tmux send-keys -t $s C-z
+      Wait-Screen $s 'Stopped' 5 | Should -Not -BeNullOrEmpty
+      & tmux send-keys -t $s 'clear; bg' Enter
+      Start-Sleep -Seconds 2
+      & tmux send-keys -t $s 'jobs' Enter
+      Wait-Screen $s 'Stopped' 5 | Should -Not -BeNullOrEmpty -Because 'ctop does not run on in the background'
+      & tmux send-keys -t $s 'fg' Enter
+      Start-Sleep -Seconds 2
+      & tmux display -p -t $s '#{mouse_any_flag} #{mouse_sgr_flag}' | Should -Be '1 1'
+      & tmux send-keys -t $s q
+      Start-Sleep -Seconds 2
+      & tmux display -p -t $s '#{mouse_any_flag}' | Should -Be '0' -Because 'q, after bg and fg, still quits'
+      & tmux send-keys -t $s 'echo ok-after' Enter
+      Wait-Screen $s '(?m)^ok-after' 10 | Should -Not -BeNullOrEmpty
+    } finally { & tmux kill-session -t $s 2>$null }
+  }
   It 'keeps drawing, takes the mouse and quits when started from an interactive PowerShell (<Mode>)' -ForEach @(
     @{ Mode = 'worker'; CtopArgs = '' }, @{ Mode = 'one process'; CtopArgs = '-InProcess' }
   ) {
@@ -795,6 +823,25 @@ Describe 'the mouse in a terminal' -Tag Integration -Skip:$script:noTmux {
       Wait-Screen $s '(?m)^ok-after' 10 | Should -Not -BeNullOrEmpty
       ([regex]::Matches((Get-Screen $s), [regex]::Escape("Write-Output ('ok' + '-after')"))).Count | Should -Be 1
     } finally { & tmux kill-session -t $s 2>$null }
+  }
+  It 'quits on a bare q while a slow roster poll runs, started from an interactive PowerShell (one process)' {
+    # the roster's child (claude agents --json) runs 8 s: a child that shared the terminal would have .NET put the
+    # terminal back to line mode around it, and the q would wait for its end
+    Set-Content -LiteralPath $mfx.Fake -Value "#!/bin/sh`nsleep 8`ncat '$($mfx.RosterFile)'"
+    $script:n++; $s = "ctop-it-$PID-$($script:n)-slow"
+    & tmux new-session -d -s $s -x 200 -y 50 "$($mfx.Env) '$($script:pwsh)' -NoProfile -NoLogo"
+    try {
+      & tmux resize-window -t $s -x 200 -y 50 2>$null
+      Wait-Screen $s 'PS ' 20 | Should -Not -BeNullOrEmpty
+      & tmux send-keys -t $s "& '$($script:ctop)' -ClosedLog '$($mfx.Log)' -NoColor -InProcess" Enter
+      Wait-Screen $s '(?m)^live-one ' 40 | Should -Not -BeNullOrEmpty   # (the first poll's 8 s)
+      Wait-MouseOn $s
+      Start-Sleep -Seconds 3   # the next poll started 2 s after the first ended, and runs for 8 s
+      $sw = [Diagnostics.Stopwatch]::StartNew()
+      & tmux send-keys -t $s q
+      Wait-Screen $s '(?m)^PS .*>\s*$' 10 | Should -Not -BeNullOrEmpty
+      $sw.Elapsed.TotalSeconds | Should -BeLessThan 3 -Because 'the q reaches ctop while the roster child runs'
+    } finally { & tmux kill-session -t $s 2>$null; Set-Content -LiteralPath $mfx.Fake -Value "#!/bin/sh`ncat '$($mfx.RosterFile)'" }   # (as New-Fixture writes it)
   }
   It 'keeps the help page open while the pointer moves over it' {
     $s = Start-Ctop $mfx ''

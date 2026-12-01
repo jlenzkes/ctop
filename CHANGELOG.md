@@ -12,7 +12,8 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
   (unless the split is more than 50 ms right after its first byte, or more than a second: D38). The mouse
   comes on once ctop's terminal helper is loaded (on a first run, a few seconds after the first frame,
   while it compiles); without `/dev/tty`, `stty` or a compiler it stays off. The terminal is put back on
-  exit, on Ctrl+Z (taken again on `fg`) and on `kill`; mouse reports are off while help or the
+  exit, on Ctrl+Z (taken again on `fg`, also after `bg`, where ctop stays stopped as it did before) and on
+  `kill`; mouse reports are off while help or the
   closed-sessions list is shown. Hold Shift (Option in macOS Terminal and iTerm2) to select text;
   `-NoMouse` leaves the mouse and keys to the terminal and .NET as before. After `kill -9`, run `reset`.
   Tested under tmux on Ubuntu 24.04, started both as `pwsh -File` and from an interactive pwsh; macOS is

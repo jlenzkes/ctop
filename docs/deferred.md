@@ -371,6 +371,21 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
   `/dev/tty` reads every byte as sent, also while child processes start and end.
 - **Possible fix:** none planned.
 
+### D40. A character typed as ctop takes the terminal over from .NET can be split between the two readers
+
+- **Where:** `Start-Tty` (2026.11.30.2). On a first run (no compiled terminal helper yet), keys come through
+  .NET until the helper has compiled in the background, a few seconds after the first frame; then ctop moves
+  the keys .NET has read into its queue and reads the terminal's bytes itself.
+- **What happens:** a character of two or more UTF-8 bytes whose first byte .NET has read and whose rest
+  arrives after the hand-over is split: ctop's reader reads the rest as U+FFFD (a key ctop ignores), and in an
+  interactive PowerShell the byte .NET holds can come out as one more U+FFFD at its prompt after ctop quits.
+  Found by reading (Sol, round 6 of PR #12, 30 Nov 2026); not reproduced.
+- **Why kept:** it needs a non-ASCII character typed in the moment of the hand-over, once per new build, and
+  ctop has no key that is not ASCII. The other way, keeping .NET's reader for the whole first run, would leave
+  the first run of every new build without the mouse.
+- **Possible fix:** hand over only after a quiet moment with no input (narrows the window, does not close it);
+  or keep .NET's reader for the whole first run.
+
 ## Not yet checked (not bugs)
 
 - **Cline's `cost`:** that it is in dollars is inference. Whether it equals the manifest's `metadata.totalCost` is unverified. A run that prints both would settle it.

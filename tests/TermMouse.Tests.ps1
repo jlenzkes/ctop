@@ -153,8 +153,32 @@ Describe 'Read-TtyInput: keys' {
     Start-Sleep -Milliseconds 80
     Show (Feed (B '')) | Should -Be @('Escape')
   }
-  It 'reads Escape then a sequence (ESC ESC [ A) as Escape and Up' {
-    Show (Feed (B '`e`e[A')) | Should -Be @('Escape', 'UpArrow')
+  It 'reads Escape before a key''s sequence (ESC ESC [ B) as Alt and that key, as .NET does (which ctop ignores)' {
+    $out = Feed (B '`e`e[B')
+    $out.Count | Should -Be 1
+    $out[0].Key | Should -Be ([ConsoleKey]::DownArrow); $out[0].Modifiers | Should -Be ([ConsoleModifiers]::Alt)
+    $k = (Feed (B '`e`eOP'))[0]
+    $k.Key | Should -Be ([ConsoleKey]::F1); $k.Modifiers | Should -Be ([ConsoleModifiers]::Alt)
+  }
+  It 'reads Escape before a mouse report as Escape and the report, the report read once' {
+    Show (Feed (B '`e`e[<35;10;5M')) | Should -Be @('Escape', 'mouse')
+    Show (Feed ([byte[]](0x1b, 0x1b, 0x5b, 0x4d, 0x43, 0x71, 0x21))) | Should -Be @('Escape', 'mouse')
+  }
+  It 'reads two Escapes typed together as two Escapes' {
+    (Feed (B '`e`e')).Count | Should -Be 0
+    Start-Sleep -Milliseconds 80
+    Show (Feed (B '')) | Should -Be @('Escape')
+    Start-Sleep -Milliseconds 80
+    Show (Feed (B '')) | Should -Be @('Escape')
+  }
+  It 'reads the Linux console''s F1 to F5 (ESC [ [ A to E), and drops ESC [ [ with anything else' {
+    Show (Feed (B '`e[[A`e[[E')) | Should -Be @('F1', 'F5')
+    Show (Feed (B '`e[[Zq')) | Should -Be @('Z', 'q')
+  }
+  It 'reads an unfinished SS3 (ESC O) before a legacy report as Alt+O and the report, so the report''s q is no key' {
+    $out = Feed ([byte[]](0x1b, 0x4f, 0x1b, 0x5b, 0x4d, 0x43, 0x71, 0x21))
+    Show $out | Should -Be @('O', 'mouse')
+    $out[0].Modifiers -band [ConsoleModifiers]::Alt | Should -Be ([ConsoleModifiers]::Alt)
   }
   It 'drops a sequence ctop has no key for, and keeps what follows' {
     Show (Feed (B '`e[99~q')) | Should -Be @('q')
@@ -192,6 +216,13 @@ Describe 'Read-PageKey in a terminal' {
     $k = Read-PageKey (Batches @((B '`e'), (B 'q')))
     $k.KeyChar | Should -Be 'q'
     $k.Modifiers | Should -Be ([ConsoleModifiers]0)
+  }
+  It 'reads a report that makes no event (<What>) whose start the drain found as that report, not as page keys' -ForEach @(
+    @{ What = 'legacy, sideways wheel'; First = [byte[]](0x1b, 0x5b, 0x4d, 0x62); Rest = [byte[]](0x71, 0x21) }
+    @{ What = 'SGR, sideways wheel'; First = [Text.Encoding]::ASCII.GetBytes("$([char]27)[<66;5"); Rest = [Text.Encoding]::ASCII.GetBytes(';5M') }
+  ) {
+    $k = Read-PageKey (Batches @($First, $Rest, (B 'x')))
+    $k.KeyChar | Should -Be 'x'
   }
   It 'reads a report whose start the drain found and whose rest came after as the report, not as page keys' {
     $k = Read-PageKey (Batches @((B '`e[<35;1'), (B '0;5M'), (B 'q')))
