@@ -286,9 +286,10 @@ match add nothing to COST (a session with only those shows `-`). Restart ctop af
 
 A Claude Code call is priced the way it was billed: at the model's fast mode rates when it ran at fast
 speed, 1.1 times the price for US-only inference, and half for the Batch API. With `-PricingFile`, a fast
-call is priced by the first row matching the model id with `-fast` added (`claude-opus-5-5-fast`), and by
-the id's own row where there is none; the US-only and batch factors multiply your rates too. Copilot and
-Cline rows record none of this and are priced at standard rates.
+call is looked up as the model id with `-fast` added (`claude-opus-5-5-fast`). If the first row that fits
+that is a fast rule, one that does not fit the plain id as well, it prices the call; otherwise the id's own
+row does. So put a fast rule above any broader rule that fits both ids. The US-only and batch factors
+multiply your rates too. Copilot and Cline rows record none of this and are priced at standard rates.
 
 The table sees the transcript's model id for Claude Code (`claude-opus-5-5`). Copilot chats and
 Copilot CLI sessions drop the vendor prefix and keep `claude-` (`copilot/claude-opus-5-5` → `claude-opus-5-5`).
