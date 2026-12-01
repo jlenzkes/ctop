@@ -2,6 +2,22 @@
 
 Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build number. Newest first.
 
+## 2026.11.30.3 — fast mode, US-only inference and the Batch API are priced
+
+- COST and RATE now price a Claude Code call the way it was billed, from three fields of its usage. ctop counted
+  all three at standard rates.
+  - **Fast mode on a standard model id** (`"speed":"fast"`): the model's fast rates, twice the standard ones
+    ($8/$40 per million on Opus 5.5, $16/$80 on Fable 5.2 and Mythos 5.2, $10/$50 on Opus 5, and on Opus 4.8,
+    whose fast mode ended on 30 Nov 2026), with the cache prices scaled the same.
+  - **US-only inference** (`"inference_geo":"us"`): 1.1 times every price, fast mode included.
+  - **The Batch API** (`"service_tier":"batch"`): half of every price.
+- RECACHE and peek's next-turn estimate follow the speed and geography of the call that set the cache.
+- `-PricingFile`: a fast call is priced by the first rule matching `<id>-fast` (`claude-opus-5-5-fast`), and by
+  the id's own rule where the file has none. The US-only and batch factors multiply the file's rates too.
+- Totals saved by an older build are recomputed once. Copilot CLI, Copilot chats and Cline record none of the
+  three fields, so their rows are unchanged. No real call in any of the three modes has been seen yet: see D23 in
+  `docs/deferred.md`.
+
 ## 2026.11.30.2 — the thinking level
 
 - Peek shows the thinking level the session ran at, and the MODEL hover box (where ctop has the mouse: Windows) adds it

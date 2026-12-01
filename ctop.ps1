@@ -102,7 +102,7 @@
   sees. Width: -MaxWidth, else the window's, else 200 columns.
 
 .NOTES
-  VERSION 2026.11.30.2 — calendar versioning: YYYY.MM.DD of the build, then that day's build
+  VERSION 2026.11.30.3 — calendar versioning: YYYY.MM.DD of the build, then that day's build
   number. Shown as "build …" at the end of the instrument strip (line 2), on the help screen and
   on any crash message; -Version prints it.
   Release notes: CHANGELOG.md, beside this script.
@@ -139,7 +139,7 @@ param(
   [switch]$Version,
   [Parameter(DontShow)][switch]$Worker
 )
-$script:CtopVersion = '2026.11.30.2'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
+$script:CtopVersion = '2026.11.30.3'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
 if ($Version) { "ctop $script:CtopVersion"; return }
 # CTOP_TRACE=<file>: each process appends when it reaches a startup phase (Unix ms, ms since its own start,
 # role, phase), to see where startup time goes. Off unless set; failures to write are ignored.
@@ -689,26 +689,30 @@ function Find-Subagents([System.IO.FileInfo]$parent, [string]$sessionId) {
 # fast mode deployments (claude-fable-5-2-fast, claude-mythos-5-2-fast, claude-opus-5-5-fast), at the fast mode prices
 # of platform.claude.com/docs/en/build-with-claude/fast-mode ($16/$80 and $8/$40), with the pricing page's cache
 # multipliers on top, as that page says they stack (writes 1.25x and 2x; reads 0.025x on 5.2, 0.05x on Opus 5.5),
-# read 2026-11-23. Elsewhere fast mode is speed: "fast" on the standard id, which these rows don't see. Every row checked
-# again against the pricing page (pricing.md) on 2026-11-30: unchanged. List price —
+# read 2026-11-23. Elsewhere fast mode is speed: "fast" on the standard id: such a call is priced as <id>-fast
+# (Get-PriceId), so the -fast rows price it too; the opus-5 / opus-4-8 one is there for that alone ($10/$50; Opus 4.8's
+# fast mode ended on 2026-11-30, and older transcripts can hold such calls). US-only inference and the Batch API
+# multiply a call's price (Get-PriceFactor). Every row checked again against the pricing page (pricing.md) and
+# the fast mode page on 2026-11-30: unchanged. List price —
 # the same basis Claude Code's own /usage figures use; does not reflect subscription plans
 # or contracted rates. For a session billed to an API key, list price is roughly the real charge.
 # Order matters: first regex match wins. MaxPrompt: the row applies only to requests whose prompt
 # (input + cache reads + cache writes) is at most that many tokens (Haiku 5.5 is tiered at 100k).
 # Bump PriceVer whenever this table changes: cached cost totals from an older table are recomputed.
-$script:PriceVer = 4   # the price table's version: raise it with any change to the table
-$script:PriceFrom = 'the built-in table, read 2026-10-20, Fable 5.2 2026-11-22, fast mode ids 2026-11-23 (-PricingFile for your own)'   # the date in the Source line above; peek and help show it
+$script:PriceVer = 5   # the price table's version: raise it with any change to the table
+$script:PriceFrom = 'the built-in table, read 2026-10-20, Fable 5.2 2026-11-22, fast mode, US-only and batch 2026-11-30 (-PricingFile for your own)'   # the date in the Source line above; peek and help show it
 # ScanVer: the version of what a scan extracts. Raise it whenever that changes: cached scan state saved under
 # another version is redone once.
-$script:ScanVer = 14
+$script:ScanVer = 15
 $script:Pricing = @(
-  @{ Match = 'fable-5-2-fast|mythos-5-2-fast'; In = 16; W5 = 20; W1h = 32; Read = 0.4; Out = 80 }   # fast mode (Foundry)
+  @{ Match = 'fable-5-2-fast|mythos-5-2-fast'; In = 16; W5 = 20; W1h = 32; Read = 0.4; Out = 80 }   # fast mode: Foundry's id, and speed: "fast" on the standard id
   @{ Match = 'fable-5-2|mythos-5-2'; In = 8;   W5 = 10;    W1h = 16;  Read = 0.2;  Out = 40 }
   @{ Match = 'fable-5-1|mythos-5-1'; In = 10;  W5 = 12.5;  W1h = 20;  Read = 0.25; Out = 50 }
   @{ Match = 'fable-5|mythos-5';     In = 10;  W5 = 12.5;  W1h = 20;  Read = 1;    Out = 50 }
-  @{ Match = 'opus-5-5-fast';        In = 8;   W5 = 10;    W1h = 16;  Read = 0.4;  Out = 40 }   # fast mode (Foundry)
+  @{ Match = 'opus-5-5-fast';        In = 8;   W5 = 10;    W1h = 16;  Read = 0.4;  Out = 40 }   # fast mode: the same two
   @{ Match = 'opus-5-5';             In = 4;   W5 = 5;     W1h = 8;   Read = 0.2;  Out = 20 }
   @{ Match = 'opus-4-1|opus-4-2025|opus-4$'; In = 15; W5 = 18.75; W1h = 30; Read = 1.5; Out = 75 }
+  @{ Match = 'opus-(5|4-8)-fast';    In = 10;  W5 = 12.5;  W1h = 20;  Read = 1;    Out = 50 }   # fast mode: speed: "fast" on Opus 5, and on Opus 4.8 before 2026-11-30
   @{ Match = 'opus-';                In = 5;   W5 = 6.25;  W1h = 10;  Read = 0.5;  Out = 25 }   # Opus 5, 4.5-4.8
   @{ Match = 'sonnet-5-5';           In = 2;   W5 = 2.5;   W1h = 4;   Read = 0.1;  Out = 10 }
   @{ Match = 'sonnet-5';             In = 2;   W5 = 2.5;   W1h = 4;   Read = 0.2;  Out = 10 }
@@ -723,6 +727,9 @@ $script:Pricing = @(
 # in dollars per million tokens (W5 / W1h: 5-minute / 1-hour cache writes; Read: cache reads). Every rate
 # is required (a missing one would price at $0 without a word). Cached costs are versioned by the file's
 # content, so editing it recomputes them.
+# A Claude Code call at fast speed (its usage's "speed" is "fast") is priced by the first row matching <id>-fast
+# (claude-opus-5-5-fast), and by the id's own row where none does. US-only inference (1.1x) and the Batch API
+# (half) multiply whichever row prices the call.
 # Claude Code uses the transcript's id (claude-opus-5-5). Copilot chats and Copilot CLI drop the vendor
 # prefix and keep claude- (copilot/claude-opus-5-5 -> claude-opus-5-5). Cline uses its recorded cost.
 function Import-PricingFile([string]$path) {
@@ -758,6 +765,26 @@ function Get-CopilotPricingModel([string]$id) { ($id.Trim() -split '/')[-1] }
 function Get-Price([string]$model, [long]$prompt = 0) {
   foreach ($p in $script:Pricing) { if ($model -match $p.Match -and (-not $p.MaxPrompt -or $prompt -le $p.MaxPrompt)) { return $p } }
   return $null
+}
+# How a call is billed, from three members of its usage (pricing page and fast mode page, read 2026-11-30). Each
+# is read exactly: "fast", "us", "batch"; any other value, or none, is the standard price.
+# The id a call is priced by: <id>-fast for a call at fast speed ("speed":"fast"), the id Microsoft Foundry gives
+# its fast mode deployments, so one row prices both; the id itself where no row matches that (a -PricingFile with
+# no fast rule; in the built-in table a model with no published fast rate matches its standard row either way),
+# or where the id is a fast one already. The cache multipliers are in the row.
+function Get-PriceId([string]$model, [string]$speed) {
+  if ($speed -cne 'fast' -or -not $model -or $model -match '-fast$') { return $model }
+  if (Get-Price "$model-fast") { return "$model-fast" }
+  return $model
+}
+# What multiplies a call's price: 1.1 for US-only inference ("inference_geo":"us": every kind of token, on fast
+# mode too), 0.5 for the Batch API ("service_tier":"batch": the cache multipliers stack with it). Fast mode is not
+# offered with the Batch API; a call recording both would get both.
+function Get-PriceFactor([string]$geo, [string]$tier) {
+  $k = 1.0
+  if ($geo -ceq 'us') { $k *= 1.1 }
+  if ($tier -ceq 'batch') { $k *= 0.5 }
+  $k
 }
 
 # ---- incremental transcript scanner ------------------------------------------------
@@ -801,6 +828,7 @@ namespace CtopJson {
     public List<Block> Blocks;                            // its content's objects, when an array
     public bool HasUsage;                                 // its usage is an object
     public long InputTokens, OutputTokens, CacheReadInputTokens, CacheCreationInputTokens, Ephemeral1h, Ephemeral5m;
+    public string Speed, InferenceGeo, ServiceTier;       // its usage's "speed", "inference_geo" and "service_tier", when strings: how the call is billed
   }
   public static class Reader {
     // The entry a line holds: exactly one JSON object (RFC 8259), after an optional U+FEFF and around JSON
@@ -816,7 +844,8 @@ namespace CtopJson {
                                            "aiTitle", "summary", "customTitle", "compactMetadata", "message", "effort" };
     static readonly string[] CompactKeys = { "trigger", "preTokens", "postTokens" };
     static readonly string[] MessageKeys = { "model", "id", "content", "usage" };
-    static readonly string[] UsageKeys = { "input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "cache_creation" };
+    static readonly string[] UsageKeys = { "input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "cache_creation",
+                                           "speed", "inference_geo", "service_tier" };
     static readonly string[] WriteKeys = { "ephemeral_1h_input_tokens", "ephemeral_5m_input_tokens" };
     static readonly string[] BlockKeys = { "type", "name", "input" };
     static readonly string[] InputKeys = { "summary" };
@@ -1123,6 +1152,7 @@ namespace CtopJson {
     static void ClearUsage(Entry e) {
       e.HasUsage = false; e.InputTokens = e.OutputTokens = e.CacheReadInputTokens = e.CacheCreationInputTokens = 0;
       e.Ephemeral1h = e.Ephemeral5m = 0;
+      e.Speed = e.InferenceGeo = e.ServiceTier = null;
     }
     bool MessageObj(Entry e) {
       if (!Open()) return true;
@@ -1159,6 +1189,9 @@ namespace CtopJson {
           case 2: ok = Count(out e.CacheReadInputTokens); break;
           case 3: ok = Count(out e.CacheCreationInputTokens); break;
           case 4: e.Ephemeral1h = e.Ephemeral5m = 0; ok = s[i] == '{' ? WritesObj(e) : Skip(); break;
+          case 5: ok = StrOrNull(out e.Speed); break;
+          case 6: ok = StrOrNull(out e.InferenceGeo); break;
+          case 7: ok = StrOrNull(out e.ServiceTier); break;
           default: ok = Skip(); break;
         }
         if (!ok) return false;
@@ -1293,7 +1326,7 @@ function Get-JsonRx {
       '\{\s*(?>' + $m + '\s*(?:,\s*|(?=\})))*\}'
     }
     $writes  = & $object 'ephemeral_1h_input_tokens', 'ephemeral_5m_input_tokens'
-    $usage   = & $object 'input_tokens', 'output_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens', 'cache_creation' @{ cache_creation = $writes }
+    $usage   = & $object 'input_tokens', 'output_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens', 'cache_creation', 'speed', 'inference_geo', 'service_tier' @{ cache_creation = $writes }
     $content = '\[\s*(?>(?<el>' + $val + ')\s*(?:,\s*|(?=\])))*\]'
     $message = & $object 'model', 'id', 'content', 'usage' @{ content = $content; usage = $usage }
     $compact = & $object 'trigger', 'preTokens', 'postTokens'
@@ -1309,7 +1342,8 @@ function Get-JsonRx {
       StrFields = @(@('type', 'Type', $null), @('subtype', 'Subtype', $null), @('timestamp', 'Timestamp', $null),
         @('cwd', 'Cwd', 'HasCwd'), @('gitBranch', 'GitBranch', 'HasGitBranch'), @('aiTitle', 'AiTitle', 'HasAiTitle'),
         @('summary', 'Summary', 'HasSummary'), @('customTitle', 'CustomTitle', 'HasCustomTitle'), @('trigger', 'Trigger', 'HasTrigger'),
-        @('model', 'Model', $null), @('id', 'Id', $null), @('effort', 'Effort', $null))
+        @('model', 'Model', $null), @('id', 'Id', $null), @('effort', 'Effort', $null),
+        @('speed', 'Speed', $null), @('inference_geo', 'InferenceGeo', $null), @('service_tier', 'ServiceTier', $null))
       LongFields = @(@('preTokens', 'PreTokens', 'HasPreTokens'), @('postTokens', 'PostTokens', 'HasPostTokens'), @('input_tokens', 'InputTokens', $null),
         @('output_tokens', 'OutputTokens', $null), @('cache_read_input_tokens', 'CacheReadInputTokens', $null),
         @('cache_creation_input_tokens', 'CacheCreationInputTokens', $null), @('ephemeral_1h_input_tokens', 'Ephemeral1h', $null),
@@ -1532,7 +1566,7 @@ function New-ScanState([System.IO.FileInfo]$file) {
      PriceVer = $script:PriceVer; ScanVer = $script:ScanVer; Reader = (Get-EntryReader); Offset = 0; Turns = 0; Tools = 0; TurnStart = $null; Cost = 0.0; InTok = 0; OutTok = 0; CacheR = 0; CacheW = 0;
      RecentCalls = @(); SeenIds = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal); Model = '-'; Effort = ''; AiTitle = ''; Summary = ''; Title = ''; First = ''; MsgSummary = ''; Cwd = ''; GitBranch = ''; ToolCounts = @{}
      Compacts = 0; LastCompactAt = $null; LastCompactTrigger = ''; LastCompactPreTokens = 0; LastCompactPostTokens = 0; ToolLog = @()
-     CacheAnchor = ''; CacheAnchorId = ''; CacheTtl = ''; RecacheTok = 0; CacheCompactAt = ''; CacheReqAt = ''; CacheModel = '' }
+     CacheAnchor = ''; CacheAnchorId = ''; CacheTtl = ''; RecacheTok = 0; CacheCompactAt = ''; CacheReqAt = ''; CacheModel = ''; CacheFactor = 1.0 }
 }
 function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
   $isSub = $file.DirectoryName -match '[\\/]subagents$'   # a subagent's own transcript: all of it is sidechain
@@ -1668,7 +1702,7 @@ function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
       # the extension records no cache frame for a synthetic entry (an API error, a session limit, an
       # interrupt) or a sidechain one in the main thread; Update-CacheAnchor drops a call with no tokens
       if ($model -ne '<synthetic>' -and ($isSub -or -not $side)) {
-        Update-CacheAnchor $st $ts $id $in $cr $cw $cw1h $cw5m $model
+        Update-CacheAnchor $st $ts $id $in $cr $cw $cw1h $cw5m (Get-PriceId $model ([string]$e.Speed)) (Get-PriceFactor ([string]$e.InferenceGeo) ([string]$e.ServiceTier))
       }
       # the 5-minute writes, subtracted in decimal (exact for any two longs), then a double for the dollars: as doubles
       # the two counts round apart past 2^53, which loses or doubles a token; and [math]::Max(0, a long) takes the
@@ -1676,8 +1710,9 @@ function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
       # (a 1-hour part larger than the write it splits counts only up to the write: real zeroed lines carry one)
       $cw5 = [double][math]::Max([decimal]0, [decimal]$cw - [decimal]$cw1h)
       $w1h = [double][math]::Max([decimal]0, [math]::Min([decimal]$cw1h, [decimal]$cw))
-      $price = Get-Price $st.Model (Get-PromptTokens $in $cr $cw)
-      $c = if ($price) { ([double]$in * $price.In + [double]$out * $price.Out + [double]$cr * $price.Read + $cw5 * $price.W5 + $w1h * $price.W1h) / 1e6 } else { 0.0 }
+      # priced as the call was billed: at its speed's rates, times its geography's and service tier's factor
+      $price = Get-Price (Get-PriceId $st.Model ([string]$e.Speed)) (Get-PromptTokens $in $cr $cw)
+      $c = if ($price) { (Get-PriceFactor ([string]$e.InferenceGeo) ([string]$e.ServiceTier)) * ([double]$in * $price.In + [double]$out * $price.Out + [double]$cr * $price.Read + $cw5 * $price.W5 + $w1h * $price.W1h) / 1e6 } else { 0.0 }
       # One reply is one call. Claude Code writes it as one line per content block, each with the usage so far, and
       # another reply's lines can come between them: a later line of a recent reply replaces its cost and output
       # (the last carries the final output_tokens). A reply can also come again much later, copied whole or with
@@ -1723,14 +1758,17 @@ function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
 # webview/index.js, read 2026-11-13): anchored on the last model call (lines of one message keep the first
 # one's time); 1h or 5m from that call's cache writes, the previous TTL when it only read the cache, unknown
 # when it used none; a compaction makes it cold until a later call.
-function Update-CacheAnchor($st, [string]$ts, [string]$id, [long]$in, [long]$cr, [long]$cw, [long]$w1h, [long]$w5m, [string]$model = '') {
+function Update-CacheAnchor($st, [string]$ts, [string]$id, [long]$in, [long]$cr, [long]$cw, [long]$w1h, [long]$w5m, [string]$model = '', [double]$factor = 1.0) {
   $tok = Get-PromptTokens $in $cr $cw
   if ($tok -le 0) { return }   # the extension's recacheTokens is undefined: no frame, nothing changes
   # the frame's prompt is priced by this call's own model id: a later entry's (a sidechain call, an assistant entry
   # with no usage) sets no frame, and is not the model of this prompt. A line without a model keeps the
   # one known: a later line of the same call refines its usage, not its model, and a new call without one is priced
   # as the last call that wrote this thread's cache, not by a sidechain's model or the newest entry's
+  # ($model is the id the call is priced by, <id>-fast for a fast one, and $factor its geography's and service
+  # tier's: the next turn is priced as the call that set the cache was)
   if ($model) { $st.CacheModel = $model }
+  $st.CacheFactor = $factor
   $same = $id -and $id -ceq $st.CacheAnchorId
   if (-not ($same -and $st.CacheAnchor)) {
     # anchored on the request when it came no later than the reply (the extension's eqt), else the reply; with
@@ -1789,9 +1827,10 @@ function Get-CacheState($act, [datetime]$now) {
   $tok = [long]$act.RecacheTok
   $c = ConvertFrom-CacheTime ([string]$act.CacheCompactAt)
   $ttl = [string]$act.CacheTtl
+  $k = if ($act.CacheFactor) { [double]$act.CacheFactor } else { 1.0 }   # the price factor of the call that set the cache (Get-PriceFactor)
   if ($c) {
     # the next turn caches the compacted conversation (the boundary's postTokens), at the TTL the last call before it used
-    $cold = @{ Kind = 'cold'; Reason = 'compacted'; IdleMs = [math]::Max(0.0, ($now - $c).TotalMilliseconds); RecacheTokens = [long]$act.LastCompactPostTokens }
+    $cold = @{ Kind = 'cold'; Reason = 'compacted'; IdleMs = [math]::Max(0.0, ($now - $c).TotalMilliseconds); RecacheTokens = [long]$act.LastCompactPostTokens; Factor = $k }
     if ($ttl -in '1h', '5m') { $cold.Ttl = $ttl }
     return $cold
   }
@@ -1799,8 +1838,8 @@ function Get-CacheState($act, [datetime]$now) {
   if (-not $a -or $ttl -notin '1h', '5m') { return @{ Kind = 'unknown' } }
   $len = if ($ttl -eq '1h') { 3600000.0 } else { 300000.0 }
   $left = [math]::Min($len, $len - ($now - $a).TotalMilliseconds)   # Sort-Rows' cache key is this same calculation
-  if ($left -gt 0) { return @{ Kind = 'warm'; Ttl = $ttl; MsLeft = $left; MinutesLeft = [math]::Ceiling($left / 60000); RecacheTokens = $tok; Anchor = $a } }
-  return @{ Kind = 'cold'; Reason = 'expired'; Ttl = $ttl; IdleMs = ($now - $a).TotalMilliseconds; RecacheTokens = $tok; Anchor = $a }
+  if ($left -gt 0) { return @{ Kind = 'warm'; Ttl = $ttl; MsLeft = $left; MinutesLeft = [math]::Ceiling($left / 60000); RecacheTokens = $tok; Anchor = $a; Factor = $k } }
+  return @{ Kind = 'cold'; Reason = 'expired'; Ttl = $ttl; IdleMs = ($now - $a).TotalMilliseconds; RecacheTokens = $tok; Anchor = $a; Factor = $k }
 }
 function Format-CacheCell($state) {
   if (-not $state) { return '-' }
@@ -1818,8 +1857,9 @@ function Get-CacheColdDollars($state, [string]$model) {
   if ($tok -le 0) { return $null }
   $p = Get-Price $model $tok
   if (-not $p) { return $null }
-  return $tok * $(if ($state.Ttl -eq '1h') { [double]$p.W1h } else { [double]$p.W5 }) / 1e6
+  return (Get-CacheFactor $state) * $tok * $(if ($state.Ttl -eq '1h') { [double]$p.W1h } else { [double]$p.W5 }) / 1e6
 }
+function Get-CacheFactor($state) { if ($state.Factor) { [double]$state.Factor } else { 1.0 } }
 # The model a row's CACHE is priced by: the transcript's own id (claude-opus-5-5), as COST is, not MODEL's
 # shortened one (opus-5-5), so a -PricingFile rule on the id prices both; and the id of the call that set the
 # cache (CacheModel), not the newest entry's: a later sidechain call or an assistant entry with no usage sets no
@@ -1844,7 +1884,7 @@ function Format-CachePeek($state, [string]$model) {
   $cold = '$' + $(if ($null -ne $cd) { $cd } else { 0.0 }).ToString('0.00', $inv)
   if ($state.Kind -eq 'warm') {
     $at = ([datetime]$state.Anchor).ToLocalTime().ToString('HH:mm:ss', $inv)
-    $cost = if ($p) { ' ≈ $' + ($tok * [double]$p.Read / 1e6).ToString('0.00', $inv) + " warm, $cold cold" } else { '' }
+    $cost = if ($p) { ' ≈ $' + ((Get-CacheFactor $state) * $tok * [double]$p.Read / 1e6).ToString('0.00', $inv) + " warm, $cold cold" } else { '' }
     return "warm, $($state.MinutesLeft) min left ($($state.Ttl), last call $at) · next turn$cost ($tokText)"
   }
   $t = [math]::Max(0, [math]::Floor([double]$state.IdleMs / 60000))   # the extension's idle format
@@ -2085,7 +2125,7 @@ function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
   $out.ToolLog = @($sc.ToolLog)
   $out.GitBranch = $sc.GitBranch
   $out.Compacts = $sc.Compacts; $out.LastCompactAt = $sc.LastCompactAt; $out.LastCompactTrigger = $sc.LastCompactTrigger; $out.LastCompactPreTokens = $sc.LastCompactPreTokens
-  $out.CacheAnchor = $sc.CacheAnchor; $out.CacheTtl = $sc.CacheTtl; $out.RecacheTok = $sc.RecacheTok; $out.CacheCompactAt = $sc.CacheCompactAt; $out.CacheModel = $sc.CacheModel; $out.LastCompactPostTokens = $sc.LastCompactPostTokens
+  $out.CacheAnchor = $sc.CacheAnchor; $out.CacheTtl = $sc.CacheTtl; $out.RecacheTok = $sc.RecacheTok; $out.CacheCompactAt = $sc.CacheCompactAt; $out.CacheModel = $sc.CacheModel; $out.CacheFactor = $sc.CacheFactor; $out.LastCompactPostTokens = $sc.LastCompactPostTokens
   $out.ToolMix = ($sc.ToolCounts.GetEnumerator() | Sort-Object Value -Descending | ForEach-Object { "$($_.Key) $($_.Value)" }) -join ' · '
   # newest message was synthetic: its zero usage must not mask the context size; take CTX from
   # the newest real assistant entry in the tail
@@ -5242,7 +5282,7 @@ function Row-Key([object[]]$cols, $r, [string]$sig) {
   $cmpRecent = $false
   if ($r._Act -and $r._Act.LastCompactAt) { try { $cmpRecent = ((Get-Date) - [datetime]$r._Act.LastCompactAt).TotalMinutes -lt 10 } catch {} }
   # with MODEL, the ids CACHE's cold cost is priced by (Get-PriceModel): two ids of one MODEL can be priced apart
-  [void]$sb.Append([char]30).Append("$([bool]$r._Gone)|$(if ($r._Cache) { "$($r._Cache.Ttl)/$($r._Cache.RecacheTokens)" })|$($r._Act.Model)|$($r._Act.CacheModel)|$($r._Act.ModelId)|$((Minutes $r.IDLE) -ge 2)|$($r._LaunchCwd)|$cmpRecent|$jc|$($r._LiveKids)|$($r._TreeLast)|$($r._Depth)|$($r._Done)|$($r._Orphaned)|$($r._Parent -ne $null)|$([math]::Round([double]$r._TreeCost, 2))")
+  [void]$sb.Append([char]30).Append("$([bool]$r._Gone)|$(if ($r._Cache) { "$($r._Cache.Ttl)/$($r._Cache.RecacheTokens)" })|$($r._Act.Model)|$($r._Act.CacheModel)|$($r._Act.CacheFactor)|$($r._Act.ModelId)|$((Minutes $r.IDLE) -ge 2)|$($r._LaunchCwd)|$cmpRecent|$jc|$($r._LiveKids)|$($r._TreeLast)|$($r._Depth)|$($r._Done)|$($r._Orphaned)|$($r._Parent -ne $null)|$([math]::Round([double]$r._TreeCost, 2))")
   return $sb.ToString()
 }
 function Get-RowLines([object[]]$cols, $r, [string]$sep, [int]$maxLines, [string]$sig) {
