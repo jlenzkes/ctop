@@ -847,28 +847,29 @@ Describe 'the mouse in a terminal' -Tag Integration -Skip:$script:noTmux {
       Wait-Screen $s '(?m)^\S*[$#] *$' 10 | Should -Not -BeNullOrEmpty   # (# in CI's containers: root)
     } finally { & tmux kill-session -t $s 2>$null }
   }
-  It 'ends, the terminal given back, on kill of a stopped ctop (kill %1: SIGTERM, then SIGCONT)' {
+  It 'ends, the terminal given back, on kill of a stopped ctop (kill %1: SIGTERM, then SIGCONT; <Mode>)' -ForEach @(
+    @{ Mode = 'with -Mouse'; CtopArgs = '-Mouse' }, @{ Mode = 'without -Mouse, as main'; CtopArgs = '' }
+  ) {
     $script:n++; $s = "ctop-it-$PID-$($script:n)-killstopped"
     & tmux new-session -d -s $s -x 200 -y 50 'bash --norc --noprofile -i'
     try {
       Start-Sleep -Milliseconds 500
       $tty = & tmux display -p -t $s '#{pane_tty}'
-      $before = (& stty -g -F $tty)
-      & tmux send-keys -t $s "$($mfx.Env) '$($script:pwsh)' -NoProfile -File '$($script:ctop)' -ClosedLog '$($mfx.Log)' -NoColor -Mouse" Enter
+      & tmux send-keys -t $s "$($mfx.Env) '$($script:pwsh)' -NoProfile -File '$($script:ctop)' -ClosedLog '$($mfx.Log)' -NoColor $CtopArgs" Enter
       Wait-Screen $s '(?m)^live-one ' 30 | Should -Not -BeNullOrEmpty
-      Wait-MouseOn $s
+      if ($CtopArgs) { Wait-MouseOn $s } else { Start-Sleep -Seconds 2 }
       & tmux send-keys -t $s C-z
       Wait-Screen $s 'Stopped' 5 | Should -Not -BeNullOrEmpty
       # bash sends SIGTERM, then SIGCONT. What counts is ctop's own process (the job's leader, from jobs -p): it ends,
-      # and the terminal is back. (Its worker, which never takes the terminal, can be left stopped by the kill, as
-      # main's is.) A guard, not a witness: round 7's head passes it too (pwsh exits before the SIGCONT's retake,
-      # 150 ms on, could stop it).
-      & tmux send-keys -t $s 'clear; p=$(jobs -p); kill %1; sleep 3; kill -0 $p 2>/dev/null || echo front-gone' Enter
-      Wait-Screen $s '(?m)^front-gone' 15 | Should -Not -BeNullOrEmpty -Because 'the killed ctop ends: no retake stops it again'
+      # and the terminal is back. A guard, not a witness: round 7's head passes it too in WSL (pwsh exits before the
+      # SIGCONT's retake, 150 ms on, could stop it). Where it has not ended, the job's processes and their states are
+      # printed (pid, state, what each waits in), for the test's report.
+      & tmux send-keys -t $s 'clear; p=$(jobs -p); kill %1; sleep 5; if kill -0 $p 2>/dev/null; then ps -o pid=,stat=,wchan:16=,args= -g $p | cut -c1-120; echo front-alive; else echo front-gone; fi' Enter
+      Wait-Screen $s '(?m)^front-(gone|alive)' 20 | Should -Not -BeNullOrEmpty
+      Get-Screen $s | Should -Match '(?m)^front-gone' -Because 'the killed ctop ends: no retake stops it again'
       & tmux display -p -t $s '#{mouse_any_flag}' | Should -Be '0'
       Start-Sleep -Milliseconds 500
-      $shellNow = (& stty -a -F $tty) -join ' '
-      $shellNow | Should -Not -Match '-ixon' -Because 'the terminal is as ctop found it (bash sets its own line editing around the prompt)'
+      ((& stty -a -F $tty) -join ' ') | Should -Not -Match '-ixon' -Because 'the terminal is as ctop found it (bash sets its own line editing around the prompt)'
     } finally { & tmux kill-session -t $s 2>$null }
   }
   It 'keeps drawing, takes the mouse and quits when started from an interactive PowerShell (<Mode>)' -ForEach @(
