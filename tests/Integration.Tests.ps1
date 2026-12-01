@@ -624,6 +624,28 @@ Describe 'a session waiting on a question for you' -Tag Integration -Skip:$scrip
   }
 }
 
+Describe 'the thinking level in a terminal' -Tag Integration -Skip:$script:noTmux {
+  BeforeAll {
+    $script:tfx = New-Fixture (Join-Path $TestDrive 'thinking') @() -Turns 2
+    $sid = '11111111-1111-4111-8111-111111111111'
+    $reply = @{ type = 'assistant'; sessionId = $sid; timestamp = [DateTime]::UtcNow.ToString('o'); cwd = '/w'; effort = 'xhigh'
+                message = @{ role = 'assistant'; model = 'claude-sonnet-5-5'; id = 'msg_effort'; content = @(@{ type = 'text'; text = 'done' })
+                             usage = @{ input_tokens = 10; output_tokens = 20; cache_read_input_tokens = 3000; cache_creation_input_tokens = 0 } } }
+    [IO.File]::AppendAllText((Join-Path $tfx.Cfg "projects/-w/$sid.jsonl"), ($reply | ConvertTo-Json -Compress -Depth 12) + "`n")
+  }
+  It 'shows the thinking level in peek (Enter), on a line of its own' {
+    $s = Start-Ctop $tfx ''
+    try {
+      Wait-Screen $s '(?m)^live-one ' 30 | Should -Not -BeNullOrEmpty
+      & tmux send-keys -t $s Enter
+      Wait-Screen $s 'ctop — live-one' 5 | Should -Not -BeNullOrEmpty
+      Wait-Screen $s '(?m)^  THINKING +xhigh' 5 | Should -Not -BeNullOrEmpty   # (the title can be drawn before the rest of peek)
+      & tmux send-keys -t $s Escape
+      Wait-Screen $s '(?m)^live-one ' 5 | Should -Not -BeNullOrEmpty
+    } finally { Stop-Ctop $s }
+  }
+}
+
 Describe 'copying a contact' -Tag Integration -Skip:$script:noTmux {
   It 'puts the selected session''s contact on the clipboard with n, and its ID with d (OSC 52 into tmux)' {
     $fx = New-Fixture (Join-Path $TestDrive 'contact') @()

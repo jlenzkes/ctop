@@ -102,7 +102,7 @@
   sees. Width: -MaxWidth, else the window's, else 200 columns.
 
 .NOTES
-  VERSION 2026.11.30.1 — calendar versioning: YYYY.MM.DD of the build, then that day's build
+  VERSION 2026.11.30.2 — calendar versioning: YYYY.MM.DD of the build, then that day's build
   number. Shown as "build …" at the end of the instrument strip (line 2), on the help screen and
   on any crash message; -Version prints it.
   Release notes: CHANGELOG.md, beside this script.
@@ -139,7 +139,7 @@ param(
   [switch]$Version,
   [Parameter(DontShow)][switch]$Worker
 )
-$script:CtopVersion = '2026.11.30.1'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
+$script:CtopVersion = '2026.11.30.2'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
 if ($Version) { "ctop $script:CtopVersion"; return }
 # CTOP_TRACE=<file>: each process appends when it reaches a startup phase (Unix ms, ms since its own start,
 # role, phase), to see where startup time goes. Off unless set; failures to write are ignored.
@@ -689,7 +689,8 @@ function Find-Subagents([System.IO.FileInfo]$parent, [string]$sessionId) {
 # fast mode deployments (claude-fable-5-2-fast, claude-mythos-5-2-fast, claude-opus-5-5-fast), at the fast mode prices
 # of platform.claude.com/docs/en/build-with-claude/fast-mode ($16/$80 and $8/$40), with the pricing page's cache
 # multipliers on top, as that page says they stack (writes 1.25x and 2x; reads 0.025x on 5.2, 0.05x on Opus 5.5),
-# read 2026-11-23. Elsewhere fast mode is speed: "fast" on the standard id, which these rows don't see. List price —
+# read 2026-11-23. Elsewhere fast mode is speed: "fast" on the standard id, which these rows don't see. Every row checked
+# again against the pricing page (pricing.md) on 2026-11-30: unchanged. List price —
 # the same basis Claude Code's own /usage figures use; does not reflect subscription plans
 # or contracted rates. For a session billed to an API key, list price is roughly the real charge.
 # Order matters: first regex match wins. MaxPrompt: the row applies only to requests whose prompt
@@ -699,7 +700,7 @@ $script:PriceVer = 4   # the price table's version: raise it with any change to 
 $script:PriceFrom = 'the built-in table, read 2026-10-20, Fable 5.2 2026-11-22, fast mode ids 2026-11-23 (-PricingFile for your own)'   # the date in the Source line above; peek and help show it
 # ScanVer: the version of what a scan extracts. Raise it whenever that changes: cached scan state saved under
 # another version is redone once.
-$script:ScanVer = 13
+$script:ScanVer = 14
 $script:Pricing = @(
   @{ Match = 'fable-5-2-fast|mythos-5-2-fast'; In = 16; W5 = 20; W1h = 32; Read = 0.4; Out = 80 }   # fast mode (Foundry)
   @{ Match = 'fable-5-2|mythos-5-2'; In = 8;   W5 = 10;    W1h = 16;  Read = 0.2;  Out = 40 }
@@ -795,6 +796,7 @@ namespace CtopJson {
     public string Cwd, GitBranch, AiTitle, Summary, CustomTitle;
     public bool HasTrigger, HasPreTokens, HasPostTokens; public string Trigger; public long PreTokens, PostTokens;   // compactMetadata's
     public string Model, Id;                              // the message's
+    public string Effort;                                 // the entry's "effort" (Claude Code's thinking level), when a string
     public string ContentText;                            // its content, when a string
     public List<Block> Blocks;                            // its content's objects, when an array
     public bool HasUsage;                                 // its usage is an object
@@ -811,7 +813,7 @@ namespace CtopJson {
   }
   sealed class Scanner {
     static readonly string[] EntryKeys = { "type", "subtype", "isSidechain", "isCompactSummary", "timestamp", "cwd", "gitBranch",
-                                           "aiTitle", "summary", "customTitle", "compactMetadata", "message" };
+                                           "aiTitle", "summary", "customTitle", "compactMetadata", "message", "effort" };
     static readonly string[] CompactKeys = { "trigger", "preTokens", "postTokens" };
     static readonly string[] MessageKeys = { "model", "id", "content", "usage" };
     static readonly string[] UsageKeys = { "input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "cache_creation" };
@@ -1096,6 +1098,7 @@ namespace CtopJson {
           case 11:
             e.Model = null; e.Id = null; e.ContentText = null; e.Blocks = null; ClearUsage(e);
             ok = s[i] == '{' ? MessageObj(e) : Skip(); break;
+          case 12: ok = StrOrNull(out e.Effort); break;
           default: ok = Skip(); break;
         }
         if (!ok) return false;
@@ -1294,7 +1297,7 @@ function Get-JsonRx {
     $content = '\[\s*(?>(?<el>' + $val + ')\s*(?:,\s*|(?=\])))*\]'
     $message = & $object 'model', 'id', 'content', 'usage' @{ content = $content; usage = $usage }
     $compact = & $object 'trigger', 'preTokens', 'postTokens'
-    $entry   = & $object 'type', 'subtype', 'isSidechain', 'isCompactSummary', 'timestamp', 'cwd', 'gitBranch', 'message', 'aiTitle', 'summary', 'customTitle', 'compactMetadata' @{ message = $message; compactMetadata = $compact }
+    $entry   = & $object 'type', 'subtype', 'isSidechain', 'isCompactSummary', 'timestamp', 'cwd', 'gitBranch', 'message', 'aiTitle', 'summary', 'customTitle', 'compactMetadata', 'effort' @{ message = $message; compactMetadata = $compact }
     $first = { param([string]$k) [regex]::new('\G\{\s*(?:(?>' + $str + '\s*:\s*' + $val + ')\s*,\s*)*?"' + $k + '"\s*:\s*(?<v>' + $val + ')', 'Compiled') }
     $script:JsonRx = @{
       # (a file's first line can start with a byte-order mark: Windows PowerShell 5.1's -Encoding utf8 writes one)
@@ -1306,7 +1309,7 @@ function Get-JsonRx {
       StrFields = @(@('type', 'Type', $null), @('subtype', 'Subtype', $null), @('timestamp', 'Timestamp', $null),
         @('cwd', 'Cwd', 'HasCwd'), @('gitBranch', 'GitBranch', 'HasGitBranch'), @('aiTitle', 'AiTitle', 'HasAiTitle'),
         @('summary', 'Summary', 'HasSummary'), @('customTitle', 'CustomTitle', 'HasCustomTitle'), @('trigger', 'Trigger', 'HasTrigger'),
-        @('model', 'Model', $null), @('id', 'Id', $null))
+        @('model', 'Model', $null), @('id', 'Id', $null), @('effort', 'Effort', $null))
       LongFields = @(@('preTokens', 'PreTokens', 'HasPreTokens'), @('postTokens', 'PostTokens', 'HasPostTokens'), @('input_tokens', 'InputTokens', $null),
         @('output_tokens', 'OutputTokens', $null), @('cache_read_input_tokens', 'CacheReadInputTokens', $null),
         @('cache_creation_input_tokens', 'CacheCreationInputTokens', $null), @('ephemeral_1h_input_tokens', 'Ephemeral1h', $null),
@@ -1527,7 +1530,7 @@ function Test-SameHead([string]$path, [string]$head) {
 function New-ScanState([System.IO.FileInfo]$file) {
   @{ Path = $file.FullName; Head = (Get-HeadPrint $file.FullName)
      PriceVer = $script:PriceVer; ScanVer = $script:ScanVer; Reader = (Get-EntryReader); Offset = 0; Turns = 0; Tools = 0; TurnStart = $null; Cost = 0.0; InTok = 0; OutTok = 0; CacheR = 0; CacheW = 0;
-     RecentCalls = @(); SeenIds = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal); Model = '-'; AiTitle = ''; Summary = ''; Title = ''; First = ''; MsgSummary = ''; Cwd = ''; GitBranch = ''; ToolCounts = @{}
+     RecentCalls = @(); SeenIds = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal); Model = '-'; Effort = ''; AiTitle = ''; Summary = ''; Title = ''; First = ''; MsgSummary = ''; Cwd = ''; GitBranch = ''; ToolCounts = @{}
      Compacts = 0; LastCompactAt = $null; LastCompactTrigger = ''; LastCompactPreTokens = 0; LastCompactPostTokens = 0; ToolLog = @()
      CacheAnchor = ''; CacheAnchorId = ''; CacheTtl = ''; RecacheTok = 0; CacheCompactAt = ''; CacheReqAt = ''; CacheModel = '' }
 }
@@ -1656,7 +1659,8 @@ function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
         if ($n -ceq 'SendMessage' -and -not $st.MsgSummary) { $st.MsgSummary = [string]$b.InputSummary }
       }
       $model = [string]$e.Model
-      if ($model -and $model -ne '<synthetic>') { $st.Model = $model }
+      # the thinking level goes with the model of the same entry: a reply that records none clears it
+      if ($model -and $model -ne '<synthetic>') { $st.Model = $model; $st.Effort = ([string]$e.Effort).Trim() }
       if (-not $e.HasUsage) { continue }   # no usage object
       $id = [string]$e.Id
       $in = $e.InputTokens; $out = $e.OutputTokens; $cr = $e.CacheReadInputTokens; $cw = $e.CacheCreationInputTokens
@@ -1869,8 +1873,46 @@ function Read-TailLines([string]$path, [int]$bytes) {
   } catch { return @() } finally { if ($fs) { $fs.Dispose() } }
 }
 
+# The thinking level (effort) Claude Code recorded on an assistant entry: its top-level "effort" ("high",
+# "xhigh", …; Claude Code 2.1.332 writes it on every reply line, seen 2026-11-30; older transcripts have none),
+# '' when there is none or it is not a string.
+function Get-EntryEffort($obj) {
+  $p = if ($obj) { $obj.PSObject.Properties['effort'] }
+  if ($p -and $p.Value -is [string]) { return ([string]$p.Value).Trim() }
+  return ''
+}
+# The thinking level a session ran at, cleaned of terminal codes and cut to 24 characters, as peek and the
+# MODEL hover box show it; '' when the agent recorded none.
+function Get-ThinkingLevel($act) {
+  $e = if ($act) { (Get-PlainSessionText ([string]$act.Effort)).Trim() } else { '' }
+  if ($e.Length -gt 24) { $e = (Limit-Chars $e 23) + [char]0x2026 }
+  return $e
+}
+# Peek's THINKING line, under the CTX / MODEL line (on a line of its own, so the MODEL line keeps its width), or
+# $null when there is no level.
+function Get-PeekThinkingLine($act) { $e = Get-ThinkingLevel $act; if ($e) { "  THINKING     $e" } else { $null } }
+# Peek's lines for a window of $rows lines (the footer's below them) and $width cells. A THINKING line that would
+# push peek's last line off the window is taken out, so what fit on a window of that size before the level was
+# shown still fits; the level then goes on the CTX / MODEL line above it, after the model, if that line still fits
+# the width, else not at all.
+function Fit-PeekThinking([object[]]$lines, [int]$rows, [int]$width) {
+  if ($lines.Count -le $rows) { return ,$lines }
+  $t = -1
+  for ($k = 0; $k -lt $lines.Count; $k++) { if ($lines[$k] -is [string] -and $lines[$k].StartsWith('  THINKING     ')) { $t = $k; break } }
+  if ($t -lt 0) { return ,$lines }
+  $out = [System.Collections.Generic.List[object]]::new()
+  for ($k = 0; $k -lt $lines.Count; $k++) { if ($k -ne $t) { $out.Add($lines[$k]) } }
+  # (as Copilot CLI's peek showed it before: "(high effort)" after the model, before BRANCH)
+  $add = ' (' + ($lines[$t].Trim() -replace '^THINKING\s+', '') + ' effort)'
+  if ($t -gt 0 -and $out[$t - 1] -is [string]) {
+    $m = $out[$t - 1]; $at = $m.IndexOf('      BRANCH ')
+    $folded = if ($at -ge 0) { $m.Substring(0, $at) + $add + $m.Substring($at) } else { $m + $add }
+    if ((Get-CellWidth (Strip-Ansi $folded)) -le $width - 1) { $out[$t - 1] = $folded }
+  }
+  return ,$out.ToArray()
+}
 function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
-  $out = [ordered]@{ State = '-'; Last = '-'; LastFull = ''; Questions = @(); ToolLog = @(); Handback = $false; Synthetic = $null; SysError = $false; Cwd = ''; GitBranch = ''; ToolMix = ''; Compacts = 0; LastCompactAt = $null; LastCompactTrigger = ''; LastCompactPreTokens = 0; Turns = '-'; Model = '-'; Ctx = '-'; Tools = '-'; TurnStart = $null; Cost = 0.0; InTok = 0; OutTok = 0; CacheR = 0; CacheW = 0; CacheAnchor = ''; CacheTtl = ''; RecacheTok = 0; CacheCompactAt = ''; LastCompactPostTokens = 0 }
+  $out = [ordered]@{ State = '-'; Last = '-'; LastFull = ''; Questions = @(); ToolLog = @(); Handback = $false; Synthetic = $null; SysError = $false; Cwd = ''; GitBranch = ''; ToolMix = ''; Compacts = 0; LastCompactAt = $null; LastCompactTrigger = ''; LastCompactPreTokens = 0; Turns = '-'; Model = '-'; Ctx = '-'; Tools = '-'; TurnStart = $null; Cost = 0.0; InTok = 0; OutTok = 0; CacheR = 0; CacheW = 0; CacheAnchor = ''; CacheTtl = ''; RecacheTok = 0; CacheCompactAt = ''; LastCompactPostTokens = 0; Effort = '' }
   if (-not $file) { return $out }
   $stamp = $script:TailCache[$sessionId]
   # the same file, unchanged: a session's transcript can become another file (it follows the cwd)
@@ -1933,7 +1975,7 @@ function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
     # Claude Code writes some assistant messages itself (usage-limit notices, API errors) with
     # model "<synthetic>" and no API call behind them. Never show that as the model.
     if ($null -eq $out.Synthetic) { $out.Synthetic = ($msg.model -eq '<synthetic>') }
-    if ($msg.model -and $msg.model -ne '<synthetic>' -and $out.Model -eq '-') { $out.Model = ($msg.model -replace '^claude-', ''); $out.ModelId = [string]$msg.model }
+    if ($msg.model -and $msg.model -ne '<synthetic>' -and $out.Model -eq '-') { $out.Model = ($msg.model -replace '^claude-', ''); $out.ModelId = [string]$msg.model; $out.Effort = Get-EntryEffort $obj }
     if ($msg.usage -and $out.Ctx -eq '-') {
       $u = $msg.usage
       $ctx = [long]0
@@ -2057,7 +2099,8 @@ function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
     }
   }
   # newest message was synthetic: fall back to the last REAL model the scanner saw
-  if ($out.Model -eq '-' -and $sc.Model -and $sc.Model -ne '-') { $out.Model = ($sc.Model -replace '^claude-', ''); $out.ModelId = [string]$sc.Model }
+  # (with the thinking level the scan read from that same reply)
+  if ($out.Model -eq '-' -and $sc.Model -and $sc.Model -ne '-') { $out.Model = ($sc.Model -replace '^claude-', ''); $out.ModelId = [string]$sc.Model; $out.Effort = [string]$sc.Effort }
   $out.Synthetic = [bool]$out.Synthetic
   # a Claude-Code-written notice that the turn could not run: usage limit or API error
   $out.SysError = $out.Synthetic -and ($out.LastFull -match '(?i)limit|error|overloaded|unavailable|too long|credit')
@@ -3018,7 +3061,7 @@ function Invoke-ChatEntry($state, $e) {
 # What a chat says, in the same fields as Get-LastAction, plus the chat's own (title, credits, state).
 function Get-ChatSummary($session) {
   $out = [ordered]@{ State = '-'; Last = '-'; LastFull = ''; Questions = @(); ToolLog = @(); Handback = $false; Synthetic = $false; SysError = $false; Cwd = ''; GitBranch = ''; ToolMix = ''; Compacts = 0; LastCompactAt = $null; LastCompactTrigger = ''; LastCompactPreTokens = 0; Turns = '-'; Model = '-'; Ctx = '-'; Tools = '-'; TurnStart = $null; Cost = 0.0; InTok = 0; OutTok = 0; CacheR = 0; CacheW = 0
-                     ChatState = $null; Credits = 0.0; TokenCost = 0.0; CostFrom = ''; TurnsPriced = 0; TurnsLastCall = 0; TurnsUnpriced = 0; TurnsWithUsage = 0; ModelId = ''; Title = ''; Created = $null; SessionId = ''; CtxLimit = 0 }
+                     Effort = ''; ChatState = $null; Credits = 0.0; TokenCost = 0.0; CostFrom = ''; TurnsPriced = 0; TurnsLastCall = 0; TurnsUnpriced = 0; TurnsWithUsage = 0; ModelId = ''; Title = ''; Created = $null; SessionId = ''; CtxLimit = 0 }
   if ($null -eq $session) { return $out }
   $out.SessionId = [string]$session.sessionId
   if ($session.creationDate) { $out.Created = ConvertFrom-UnixMs $session.creationDate }
@@ -3078,6 +3121,11 @@ function Get-ChatSummary($session) {
   if ($last) {
     $out.ModelId = [string]$last.modelId
     if ($out.ModelId) { $out.Model = (($out.ModelId -split '/')[-1]) -replace '^claude-', '' }
+    # the thinking level the request ran at: VS Code records the model picker's setting on each request,
+    # modelConfiguration.reasoningEffort (seen 2026-11-30 in 325 of 586 chat files on one machine; older chats
+    # and models without the setting have none)
+    $mc = $last.modelConfiguration
+    if ($mc -and $mc.reasoningEffort -is [string]) { $out.Effort = ([string]$mc.reasoningEffort).Trim() }
     $ms = $last.modelState
     $out.ChatState = if ($null -ne $ms -and $null -ne $ms.value) { [int]$ms.value } elseif ($null -ne $last.result) { 1 } else { 0 }
     if ($last.timestamp) { $out.TurnStart = ConvertFrom-UnixMs $last.timestamp }
@@ -3456,6 +3504,7 @@ function Build-CopilotPeek([object]$r) {
     "  IDLE         $(Get-PlainSessionText $r.IDLE)      TURN $(Paint $(if ($r.TURN) { Get-PlainSessionText $r.TURN } else { '-' }) (Cell-Color 'TURN' $r))      TURNS $(Get-PlainSessionText $r.TURNS)",
     $(Peek-Block 'TOOLS' "$($r.TOOLS) calls$(if ($act.ToolMix) { ':  ' + $act.ToolMix })" $pw),
     "  CTX          $(Get-PlainSessionText $r.CTX) tokens in context$(if ($act.CtxLimit) { " of $([math]::Round($act.CtxLimit / 1000))K" })      MODEL $(Paint (Get-PlainSessionText $r.MODEL) (Cell-Color 'MODEL' $r))$(if ($act.ModelId) { " ($(Get-PlainSessionText $act.ModelId))" })      BRANCH $(Get-PlainSessionText $r.BRANCH)",
+    $(Get-PeekThinkingLine $act),
     "  COST         $(Format-CopilotCost $act)     tokens: prompt $(Get-PlainSessionText $act.InTok)  completion $(Get-PlainSessionText $act.OutTok)",
     "  ACTIVITY     $(Paint-Spark (Get-PlainSessionText $r.ACTIVITY))   ($(Paint-Spark '█') working  $(Paint-Spark '·') idle  $(Paint-Spark '▁') waiting on you, 1 char = 2 s, newest right)",
     $(Peek-Block 'LAST ACTION' $(if ($act.LastFull) { $act.LastFull } else { $r.'LAST ACTION' }) $pw),
@@ -3536,9 +3585,22 @@ function Get-CopilotCliModel([string]$id) { ((("$id".Trim()) -split '/')[-1]) -r
 # A log that can't be opened (held exclusively for a moment) is not a replaced one: the scan comes back
 # unchanged with Unread set, and the roster keeps its last read and tries again.
 $script:CopilotCliScans = @{}   # events.jsonl path -> scan state
+# The thinking level an event records, with the model it goes with: session.start and session.model_change
+# carry reasoningEffort (null when the model has none), and so does each model call's usage record (seen
+# 2026-11-30 in 3,519 usage records on one machine). -ModelSet: the event changed the model shown (start,
+# resume, a model change, a call on another model); one that records no level then leaves none, so a later
+# change back to an earlier model does not bring back that model's old level. Otherwise an event without the
+# field changes nothing.
+function Set-CopilotCliEffort($st, $d, [string]$model, [switch]$ModelSet) {
+  $has = $null -ne $d -and $d.PSObject.Properties['reasoningEffort']
+  if (-not $has) { if ($ModelSet) { $st.Effort = ''; $st.EffortModel = '' }; return }
+  $v = $d.reasoningEffort
+  $st.Effort = if ($v -is [string]) { $v.Trim() } else { '' }
+  $st.EffortModel = $model
+}
 function New-CopilotCliScan([IO.FileInfo]$f) {
   @{ Path = $f.FullName; Head = (Get-HeadPrint $f.FullName); Write = 0L; Offset = 0L; PriceVer = $script:PriceVer; Unread = $false
-     Started = $null; Model = ''; Effort = ''; Cwd = ''; Branch = ''; Headless = $false; First = ''
+     Started = $null; Model = ''; Effort = ''; EffortModel = ''; Cwd = ''; Branch = ''; Headless = $false; First = ''
      Turns = 0; Tools = 0; ToolCounts = @{}; OpenTools = @{}; OpenTurns = @{}; OpenPerms = @{}; AfterPrompt = $false
      Last = ''; LastAt = $null; TurnStart = $null; Cost = 0.0; InTok = 0L; OutTok = 0L; CacheR = 0L; CacheW = 0L
      Calls = 0; Unpriced = 0; UnpricedModels = @{}; Billed = 0; Ctx = 0L; CtxLimit = 0L
@@ -3599,8 +3661,7 @@ function Update-CopilotCliScan([IO.FileInfo]$f) {
     switch -CaseSensitive ($type) {
       'session.start' {
         $st.Started = ConvertFrom-IsoTime $d.startTime; if (-not $st.Started) { $st.Started = $at }
-        if ($d.selectedModel) { $st.Model = [string]$d.selectedModel }
-        if ($d.reasoningEffort) { $st.Effort = [string]$d.reasoningEffort }
+        if ($d.selectedModel) { $st.Model = [string]$d.selectedModel; Set-CopilotCliEffort $st $d $st.Model -ModelSet }
         if ($d.context) { $st.Cwd = [string]$d.context.cwd; $st.Branch = [string]$d.context.branch }
       }
       'session.resume' {
@@ -3608,10 +3669,13 @@ function Update-CopilotCliScan([IO.FileInfo]$f) {
         # pending is still out (a prompt, a tool, a turn, a permission): a killed process writes no shutdown
         # (else a prompt, a kill, then a resume would stay thinking)
         $st.ShutdownAt = $null; $st.ShutdownType = ''; $st.OpenTools = @{}; $st.OpenTurns = @{}; $st.OpenPerms = @{}; $st.AfterPrompt = $false
+        # a new run: its level is what this event records, with the model it names or the one shown (none: no level
+        # until a call or a model change says one, never the last run's)
         if ($d.selectedModel) { $st.Model = [string]$d.selectedModel }
+        Set-CopilotCliEffort $st $d $st.Model -ModelSet
         if ($d.context -and $d.context.cwd) { $st.Cwd = [string]$d.context.cwd; $st.Branch = [string]$d.context.branch }
       }
-      'session.model_change' { if ($d.newModel) { $st.Model = [string]$d.newModel }; if ($d.reasoningEffort) { $st.Effort = [string]$d.reasoningEffort } }
+      'session.model_change' { if ($d.newModel) { $st.Model = [string]$d.newModel; Set-CopilotCliEffort $st $d $st.Model -ModelSet } }
       'user.message' {
         $text = [string]$d.content
         # a prompt of yours: no source. Not autopilot's own continuation (source autopilot), nor a message
@@ -3657,7 +3721,11 @@ function Update-CopilotCliScan([IO.FileInfo]$f) {
         if ($own) {   # the session's own context, not a subagent's
           if ($in -gt 0) { $st.Ctx = $in }
           if ($limit -gt 0) { $st.CtxLimit = $limit }
-          if ($u.model) { $st.Model = $sourceModel }
+          if ($u.model) {
+            # a call on another model than the one shown changes the model shown: its level goes with it, or none
+            $changed = (Get-CopilotPricingModel $sourceModel) -cne (Get-CopilotPricingModel ([string]$st.Model))
+            $st.Model = $sourceModel; Set-CopilotCliEffort $st $u $sourceModel -ModelSet:$changed
+          }
         }
         if ($billed) { $st.Billed++; break }   # billed by Copilot, not to a key: no price here
         if (-not $p) { $st.Unpriced++; if ($model) { $st.UnpricedModels[$model] = $true }; break }
@@ -3694,7 +3762,12 @@ function Get-CopilotCliSummary($st) {
   $out.Model = if ($st.Model) { Get-CopilotCliModel $st.Model } else { '-' }
   $out.Ctx = if ($st.Ctx -gt 0) { [math]::Round($st.Ctx / 1000) } else { '-' }
   $out.Cost = $st.Cost; $out.InTok = $st.InTok; $out.OutTok = $st.OutTok; $out.CacheR = $st.CacheR; $out.CacheW = $st.CacheW
-  $out.Started = $st.Started; $out.Effort = $st.Effort; $out.Headless = $st.Headless; $out.First = $st.First
+  # the thinking level only for the model it was recorded with: a model change, a resume or a call on another
+  # model that records none leaves no level, rather than the last model's
+  # (compared as the ids pricing uses: the vendor path dropped, the rest kept)
+  $em = if ($st.EffortModel) { Get-CopilotPricingModel $st.EffortModel } else { '' }
+  $out.Effort = if ($st.Effort -and $em -and $em -ceq (Get-CopilotPricingModel ([string]$st.Model))) { $st.Effort } else { '' }
+  $out.Started = $st.Started; $out.Headless = $st.Headless; $out.First = $st.First
   $out.Calls = $st.Calls; $out.Unpriced = $st.Unpriced; $out.UnpricedModels = (@($st.UnpricedModels.Keys) | Sort-Object) -join ', '; $out.Billed = $st.Billed
   $out.CtxLimit = $st.CtxLimit; $out.ShutdownAt = $st.ShutdownAt; $out.ShutdownType = $st.ShutdownType; $out.Error = $st.Error; $out.Offset = $st.Offset
   return $out
@@ -3906,7 +3979,7 @@ function Build-CopilotCliPeek([object]$r) {
     "  STARTED      $(if ($r._StartedAt) { ([datetime]$r._StartedAt).ToString('yyyy-MM-dd HH:mm:ss') } else { '-' })   (age $(Get-PlainSessionText $r.AGE))",
     "  IDLE         $(Get-PlainSessionText $r.IDLE)      TURN $(Paint $(if ($r.TURN) { Get-PlainSessionText $r.TURN } else { '-' }) (Cell-Color 'TURN' $r))      TURNS $(Get-PlainSessionText $r.TURNS)      MODEL CALLS $(Get-PlainSessionText $act.Calls)",
     $(Peek-Block 'TOOLS' "$($r.TOOLS) calls$(if ($act.ToolMix) { ':  ' + $act.ToolMix })" $pw),
-    "  CTX          $(Get-PlainSessionText $r.CTX) tokens in context$(if ($act.CtxLimit) { " of $([math]::Round($act.CtxLimit / 1000))K" })      MODEL $(Paint (Get-PlainSessionText $r.MODEL) (Cell-Color 'MODEL' $r))$(if ($act.Effort) { " ($(Get-PlainSessionText $act.Effort) effort)" })      BRANCH $(Get-PlainSessionText $r.BRANCH)",
+    "  CTX          $(Get-PlainSessionText $r.CTX) tokens in context$(if ($act.CtxLimit) { " of $([math]::Round($act.CtxLimit / 1000))K" })      MODEL $(Paint (Get-PlainSessionText $r.MODEL) (Cell-Color 'MODEL' $r))$(if (Get-ThinkingLevel $act) { " ($(Get-ThinkingLevel $act) effort)" })      BRANCH $(Get-PlainSessionText $r.BRANCH)",
     $(if ($act.Compacts) { "  COMPACTIONS  $(Get-PlainSessionText $act.Compacts), the last $(Get-Since $act.LastCompactAt) ago at $([math]::Round($act.LastCompactPreTokens / 1000))K tokens" } else { $null }),
     "  COST         $(Format-CopilotCliCost $act)$(if ($r.RATE -and $r.RATE -ne '-') { "   ($(Get-PlainSessionText $r.RATE)/h)" })",
     "               tokens: prompt $(Get-PlainSessionText $act.InTok) (cache read $(Get-PlainSessionText $act.CacheR), cache write $(Get-PlainSessionText $act.CacheW))  output $(Get-PlainSessionText $act.OutTok)",
@@ -5301,6 +5374,7 @@ function Build-Peek([object]$r) {
     "  CACHE        $(Paint (Get-PlainSessionText (Format-CachePeek $r._Cache (Get-PriceModel $r._Act))) (Cell-Color 'CACHE' $r))",
     $(Peek-Block 'TOOLS' "$($r.TOOLS) calls$(if ($r._Act.ToolMix) { ':  ' + $r._Act.ToolMix })" $pw),
     "  CTX          $(Get-PlainSessionText $r.CTX) tokens in context      MODEL $(Paint (Get-PlainSessionText $r.MODEL) (Cell-Color 'MODEL' $r))      BRANCH $(Get-PlainSessionText $r.BRANCH)",
+    $(Get-PeekThinkingLine $r._Act),
     "  COMPACTIONS  $(if ($r._Act.Compacts) { "$(Get-PlainSessionText $r._Act.Compacts)   last $(Get-Since $r._Act.LastCompactAt) ago ($(Get-PlainSessionText $r._Act.LastCompactTrigger), $([math]::Round($r._Act.LastCompactPreTokens / 1000))K tokens before it) — context now holds a summary, not the full history" } else { 'none' })",
     "  COST         $(Get-PlainSessionText $r.COST) at list price$(if ($r.RATE -and $r.RATE -ne '-') { "   ($(Get-PlainSessionText $r.RATE)/h)" })     tokens: in $(Get-PlainSessionText $r._Act.InTok)  out $(Get-PlainSessionText $r._Act.OutTok)  cache read $(Get-PlainSessionText $r._Act.CacheR)  cache write $(Get-PlainSessionText $r._Act.CacheW)",
     "  PRICES       $(Get-PlainSessionText $script:PriceFrom)",
@@ -5410,7 +5484,9 @@ function Get-ColumnDescriptions {
   @{ Source = 'T'; Name = 'TOOLS'; Meaning = @('tool calls so far; peek lists them by tool') }
   @{ Source = 'T'; Name = 'MODEL'; Meaning = @('model on the newest assistant entry that came from the API (a <synthetic> entry, which',
       'Claude Code writes itself for limits / errors, is skipped). Magenta when it matches -HighlightModel',
-      '(default fable|mythos): catches a session on a model you did not intend') }
+      '(default fable|mythos): catches a session on a model you did not intend. Peek and the hover box add the',
+      'thinking level (effort) the session ran at, where the agent records it: Claude Code, Copilot chats, Copilot',
+      'CLI (Cline records none)') }
   @{ Source = 'T'; Name = 'COST'; Meaning = @('session spend at API LIST price from per-turn usage (same basis as /usage; not',
       'your plan''s billing). Yellow >= $100',
       "Prices: $script:PriceFrom") }
@@ -6092,6 +6168,8 @@ function Get-HoverParts($r, [string]$name) {
     'CTX'         { $ceil = Get-RowCeiling $r
                     if ($ceil) { "$([string]$r.CTX) tokens in context; compacts at about $([math]::Round($ceil.Tokens / 1000))K ($($ceil.Source))" } else { [string]$r.CTX } }
     'LAST ACTION' { if ($r._Act.LastFull) { [string]$r._Act.LastFull } else { [string]$r.$name } }
+    'MODEL'       { $t = [string]$r.MODEL; $e = Get-ThinkingLevel $r._Act
+                    if ($e) { "$t · thinking $e" } else { $t } }
     'COST'        { $t = [string]$r.COST
                     if (-not $r._Parent -and $null -ne $r._TreeCost -and [double]$r._TreeCost -ge [double]$r._Act.Cost + 0.005) { $t += ' · whole tree Σ$' + ([double]$r._TreeCost).ToString('0.00', $inv) }
                     $t }
@@ -6332,7 +6410,7 @@ function Invoke-Frame($view) {
   $lines = Add-HoverBox $frame (Get-HoverBox $view $sorted (Get-WindowWidth) (Get-WindowHeight)); $footer = $foot
   if ($script:PeekId) {
     $pr = $sorted | Where-Object _SessionId -eq $script:PeekId | Select-Object -First 1
-    if ($pr) { $lines = Build-Peek $pr; $footer = "  live peek   ↑↓ other session   esc/enter close   t path   y resume   n contact   d ID   h help" }
+    if ($pr) { $lines = Fit-PeekThinking (Build-Peek $pr) ((Get-WindowHeight) - 1) (Get-WindowWidth); $footer = "  live peek   ↑↓ other session   esc/enter close   t path   y resume   n contact   d ID   h help" }
     else { $script:PeekId = $null }
   }
   # what t / y / n / d copy: for the session a waiting copy asked for (CopyFor), else the selected row

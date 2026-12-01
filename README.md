@@ -219,7 +219,8 @@ once, with the script line it happened on, so a column stuck at `-` can be trace
 On Windows, ctop turns on console mouse input while it runs: click a row to select it, click it again or
 double-click to peek, scroll with the wheel, and click footer items. Rest the pointer on a cell and a
 box opens under it with the cell's whole value and what the column means; it closes when the pointer
-leaves the cell or a key is pressed. QuickEdit is switched off for the duration, so hold **Shift** while
+leaves the cell or a key is pressed; over MODEL it also shows the thinking level the session ran at, where
+the agent records one. QuickEdit is switched off for the duration, so hold **Shift** while
 dragging to select text. The console mode is restored on exit. Use `-NoMouse` to keep the terminal's
 own mouse behavior.
 
@@ -414,7 +415,7 @@ policies only occurs on Windows platforms": [about_Execution_Policies][ep]).
 ### Tested on
 
 **CI** ([workflow](.github/workflows/ci.yml)), on pushes and pull requests (a notes-only commit may skip
-it): the Pester unit tests (a few apply to one operating system only), and, where tmux is available, the 41
+it): the Pester unit tests (a few apply to one operating system only), and, where tmux is available, the 42
 integration tests, which drive the real ctop in tmux against a fake `claude` and a 300-session history:
 sessions coming and going, a hung roster poll, hostile session text, wide characters, titles in
 non-Latin scripts, and the worker process (busy, and killed). A job that expects the integration tests

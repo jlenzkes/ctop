@@ -2,6 +2,17 @@
 
 Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build number. Newest first.
 
+## 2026.11.30.2 — the thinking level
+
+- Peek shows the thinking level the session ran at, and the MODEL hover box (where ctop has the mouse: Windows) adds it
+  (`opus-5-5 · thinking high`), where the agent records it: Claude Code (the `effort` of the reply whose
+  model is shown) and Copilot chats (the model picker's reasoning effort on the last request), on a
+  `THINKING` line under the MODEL line (on a window too short for it, after the model if the line still
+  fits); and Copilot CLI, whose peek showed it already as `(high effort)` and still does, now only with the
+  model it was recorded for (a model change, or a call on another model, that records none shows none).
+  Cline records none.
+- The built-in price table was checked against Anthropic's pricing page and is unchanged.
+
 ## 2026.11.30.1 — refactor step 5, one list of feeds, and one model id for pricing
 
 - `-PricingFile` now sees a Copilot chat's or Copilot CLI session's model id in the same form as Claude Code's.
