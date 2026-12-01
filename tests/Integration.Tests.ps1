@@ -859,11 +859,12 @@ Describe 'the mouse in a terminal' -Tag Integration -Skip:$script:noTmux {
       Wait-MouseOn $s
       & tmux send-keys -t $s C-z
       Wait-Screen $s 'Stopped' 5 | Should -Not -BeNullOrEmpty
-      # bash sends SIGTERM, then SIGCONT; the job's worker can show as stopped for a moment on the way (it touches the
-      # terminal from the background, as main's does), so what counts is the end: no ctop left, terminal back. A guard,
-      # not a witness: round 7's head passes it too (pwsh exits before the SIGCONT's retake, 150 ms on, could stop it)
-      & tmux send-keys -t $s "clear; kill %1; sleep 3; jobs; pgrep -f '$($mfx.Log)' >/dev/null || echo no-ctop-left" Enter
-      Wait-Screen $s '(?m)^no-ctop-left' 15 | Should -Not -BeNullOrEmpty -Because 'the killed ctop ends: no retake stops it again'
+      # bash sends SIGTERM, then SIGCONT. What counts is ctop's own process (the job's leader, from jobs -p): it ends,
+      # and the terminal is back. (Its worker, which never takes the terminal, can be left stopped by the kill, as
+      # main's is.) A guard, not a witness: round 7's head passes it too (pwsh exits before the SIGCONT's retake,
+      # 150 ms on, could stop it).
+      & tmux send-keys -t $s 'clear; p=$(jobs -p); kill %1; sleep 3; kill -0 $p 2>/dev/null || echo front-gone' Enter
+      Wait-Screen $s '(?m)^front-gone' 15 | Should -Not -BeNullOrEmpty -Because 'the killed ctop ends: no retake stops it again'
       & tmux display -p -t $s '#{mouse_any_flag}' | Should -Be '0'
       Start-Sleep -Milliseconds 500
       $shellNow = (& stty -a -F $tty) -join ' '
@@ -882,7 +883,7 @@ Describe 'the mouse in a terminal' -Tag Integration -Skip:$script:noTmux {
       & tmux resize-window -t $s -x 200 -y 50 2>$null
       $sw = [Diagnostics.Stopwatch]::StartNew()
       while ((& tmux display -p -t $s '#{pane_width}x#{pane_height}') -ne '200x50' -and $sw.Elapsed.TotalSeconds -lt 5) { Start-Sleep -Milliseconds 50 }
-      Wait-Screen $s 'PS ' 20 | Should -Not -BeNullOrEmpty
+      Wait-Screen $s 'PS ' 40 | Should -Not -BeNullOrEmpty   # (a first interactive pwsh in a CI container can take 20 s)
       & tmux send-keys -t $s "& '$($script:ctop)' -ClosedLog '$($mfx.Log)' -NoColor -Mouse $CtopArgs" Enter
       Wait-Screen $s '(?m)^live-one ' 30 | Should -Not -BeNullOrEmpty
       Wait-MouseOn $s
@@ -910,7 +911,7 @@ Describe 'the mouse in a terminal' -Tag Integration -Skip:$script:noTmux {
     & tmux new-session -d -s $s -x 200 -y 50 "$($mfx.Env) '$($script:pwsh)' -NoProfile -NoLogo"
     try {
       & tmux resize-window -t $s -x 200 -y 50 2>$null
-      Wait-Screen $s 'PS ' 20 | Should -Not -BeNullOrEmpty
+      Wait-Screen $s 'PS ' 40 | Should -Not -BeNullOrEmpty   # (a first interactive pwsh in a CI container can take 20 s)
       & tmux send-keys -t $s "& '$($script:ctop)' -ClosedLog '$($mfx.Log)' -NoColor -Mouse -InProcess" Enter
       Wait-Screen $s '(?m)^live-one ' 40 | Should -Not -BeNullOrEmpty   # (the first poll's 8 s)
       Wait-MouseOn $s
