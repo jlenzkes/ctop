@@ -354,6 +354,40 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 - **Possible fix:** let `Build-Rows` stamp `_Agent` from the feed, make `Get-RowCeiling` test `[bool]$r._Agent`,
   and add a test that every name in every feed entry is assigned at ctop's top level.
 
+### D38. In a terminal, a key sequence split by a long pause is read as keys
+
+- **Where:** `Read-TtyInput` (2026.11.30.2), ctop's reader of the terminal's bytes on Linux and macOS.
+- **What happens:** bytes that end inside a sequence wait in a buffer for the rest: 50 ms after an Escape on its
+  own (the time a terminal gives a lone Escape key), a second once `ESC [` has come (no one types that fast).
+  A mouse report split right after its first byte by more than 50 ms, or anywhere by more than a second, is
+  then read as Escape and keys: in the table Escape closes peek, and the rest's characters act as keys (a
+  legacy report's column byte can be a `q`); in help or the closed-sessions list (where the terminal reports
+  no mouse, so only a report already on its way can be split) Escape closes the page. Every terminal program
+  that reads Escape has the same limit. Reads arrive whole in measured use (tmux, Ubuntu 24.04, 2026-11-30).
+- **Why kept:** a longer wait after a lone Escape would make the Escape key slow; none at all would make every
+  split report keys.
+- **The history:** PR #12 first read mouse reports after .NET's key reader had decoded them, where F1 and a
+  legacy report looked the same and a report's bytes could not be told from keys; four review rounds (Sol,
+  30 Nov 2026) each found narrower cases of that, and the owner chose a reader of the terminal's own bytes
+  instead (option (d) of the round-4 question). Measured then: after `stty -icanon -echo` a `FileStream` on
+  `/dev/tty` reads every byte as sent, also while child processes start and end.
+- **Possible fix:** none planned.
+
+### D40. A character typed as ctop takes the terminal over from .NET can be split between the two readers
+
+- **Where:** `Start-Tty` (2026.11.30.2). On a first run (no compiled terminal helper yet), keys come through
+  .NET until the helper has compiled in the background, a few seconds after the first frame; then ctop moves
+  the keys .NET has read into its queue and reads the terminal's bytes itself.
+- **What happens:** a character of two or more UTF-8 bytes whose first byte .NET has read and whose rest
+  arrives after the hand-over is split: ctop's reader reads the rest as U+FFFD (a key ctop ignores), and in an
+  interactive PowerShell the byte .NET holds can come out as one more U+FFFD at its prompt after ctop quits.
+  Found by reading (Sol, round 6 of PR #12, 30 Nov 2026); not reproduced.
+- **Why kept:** it needs a non-ASCII character typed in the moment of the hand-over, once per new build, and
+  ctop has no key that is not ASCII. The other way, keeping .NET's reader for the whole first run, would leave
+  the first run of every new build without the mouse.
+- **Possible fix:** hand over only after a quiet moment with no input (narrows the window, does not close it);
+  or keep .NET's reader for the whole first run.
+
 ## Not yet checked (not bugs)
 
 - **Cline's `cost`:** that it is in dollars is inference. Whether it equals the manifest's `metadata.totalCost` is unverified. A run that prints both would settle it.
