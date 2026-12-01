@@ -22,8 +22,10 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
   - **US-only inference** (`"inference_geo":"us"`): 1.1 times every price, fast mode included.
   - **The Batch API** (`"service_tier":"batch"`): half of every price.
 - RECACHE and peek's next-turn estimate follow the speed and geography of the call that set the cache.
-- `-PricingFile`: a fast call is priced by the first rule matching `<id>-fast` (`claude-opus-5-5-fast`), and by
-  the id's own rule where the file has none. The US-only and batch factors multiply the file's rates too.
+- `-PricingFile`: a fast call is looked up as `<id>-fast` (`claude-opus-5-5-fast`). If the first rule that fits
+  that is a fast rule, one that does not fit the plain id as well, it prices the call; otherwise the id's own
+  rule does. Put a fast rule above any broader rule that fits both ids. The US-only and batch factors multiply
+  the file's rates too.
 - Totals saved by an older build are recomputed once. Copilot CLI, Copilot chats and Cline record none of the
   three fields, so their rows are unchanged. No real call in any of the three modes has been seen yet: see D23 in
   `docs/deferred.md`.

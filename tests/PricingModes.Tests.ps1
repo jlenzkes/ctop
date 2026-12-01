@@ -135,6 +135,18 @@ Describe 'fast mode on a standard id, US-only inference and the Batch API' {
     $act = Get-LastAction (Write-Call 'claude-opus-5-5' '"speed":"fast"' @(20000, 0, 200000, 0, 5)) 'tier3'
     Format-CacheCost (Get-CacheState $act (Get-Date)) (Get-PriceModel $act) | Should -Be '$1.76' -Because '220K is past the fast rule: the id''s 1-hour write price'
   }
+  # first match wins, as everywhere in the table: a broader rule above the fast rule fits <id>-fast first, and it is
+  # no fast rule (it fits the plain id too), so the id's own row prices the call
+  It 'prices a fast call by <Row> when the pricing file has <Order>' -ForEach @(
+    @{ Order = 'a broader rule above the fast rule'; Row = 'the id''s own row'; Dollars = 4
+       Json = '[{"Match":"^claude-opus-5-5$","In":4,"W5":4,"W1h":4,"Read":4,"Out":4},{"Match":"^claude-opus-5-5","In":7,"W5":7,"W1h":7,"Read":7,"Out":7},{"Match":"^claude-opus-5-5-fast$","In":9,"W5":9,"W1h":9,"Read":9,"Out":9}]' }
+    @{ Order = 'the fast rule above a broader rule'; Row = 'the fast rule'; Dollars = 9
+       Json = '[{"Match":"^claude-opus-5-5$","In":4,"W5":4,"W1h":4,"Read":4,"Out":4},{"Match":"^claude-opus-5-5-fast$","In":9,"W5":9,"W1h":9,"Read":9,"Out":9},{"Match":"^claude-opus-5-5","In":7,"W5":7,"W1h":7,"Read":7,"Out":7}]' }
+  ) {
+    $f = Join-Path $TestDrive "order-$([guid]::NewGuid().ToString('N')).json"; [IO.File]::WriteAllText($f, $Json)
+    $script:Pricing = (Import-PricingFile $f).Table
+    [math]::Round((Update-Scan (Write-Call 'claude-opus-5-5' '"speed":"fast"' @(1000000, 0, 0, 0, 0)) "o-$([guid]::NewGuid())").Cost, 6) | Should -Be $Dollars
+  }
   It 'leaves a fast id unpriced by a pricing file with no rule for it, as before' {
     $f = Join-Path $TestDrive 'plainonly.json'; [IO.File]::WriteAllText($f, '[{"Match":"^claude-opus-5-5$","In":4,"W5":5,"W1h":8,"Read":0.2,"Out":20}]')
     $script:Pricing = (Import-PricingFile $f).Table

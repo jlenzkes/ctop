@@ -727,8 +727,9 @@ $script:Pricing = @(
 # in dollars per million tokens (W5 / W1h: 5-minute / 1-hour cache writes; Read: cache reads). Every rate
 # is required (a missing one would price at $0 without a word). Cached costs are versioned by the file's
 # content, so editing it recomputes them.
-# A Claude Code call at fast speed (its usage's "speed" is "fast") is priced by the first row matching <id>-fast
-# (claude-opus-5-5-fast) and not the id itself, and by the id's own row where there is none. US-only inference (1.1x) and the Batch API
+# A Claude Code call at fast speed (its usage's "speed" is "fast") is looked up as <id>-fast (claude-opus-5-5-fast):
+# if the first row that fits that is a fast rule, one that does not fit the plain id as well, it prices the call;
+# otherwise the id's own row does. So a fast rule goes above any broader rule that fits both ids. US-only inference (1.1x) and the Batch API
 # (half) multiply whichever row prices the call.
 # Claude Code uses the transcript's id (claude-opus-5-5). Copilot chats and Copilot CLI drop the vendor
 # prefix and keep claude- (copilot/claude-opus-5-5 -> claude-opus-5-5). Cline uses its recorded cost.
@@ -765,10 +766,11 @@ function Get-CopilotPricingModel([string]$id) { ($id.Trim() -split '/')[-1] }
 # How a call is billed, from three members of its usage (pricing page and fast mode page, read 2026-11-30). Each
 # is read exactly: "fast", "us", "batch"; any other value, or none, is the standard price.
 # The row a call is priced by: the first whose Match fits the model id and whose MaxPrompt, if any, the prompt
-# is within. A call at fast speed ($speed 'fast', its usage's "speed") is priced by the first such row for
-# <id>-fast, the id Microsoft Foundry gives its fast mode deployments, so one row prices both - when that row is a
-# fast rule, one the id itself does not match. Else by the id's own row: a model with no fast rate, a -PricingFile
-# with no fast rule or none for a prompt this long, an id that is a fast one already. The cache multipliers are
+# is within. A call at fast speed ($speed 'fast', its usage's "speed") is looked up as <id>-fast, the id Microsoft
+# Foundry gives its fast mode deployments, so one row prices both: the first such row for that prices the call
+# when it is a fast rule, one the id itself does not match. Else the id's own row does: a model with no fast
+# rate, a -PricingFile with no fast rule, none for a prompt this long, or one below a broader rule that fits
+# both ids (first match wins, as everywhere in the table), an id that is a fast one already. The cache multipliers are
 # in the row.
 function Get-Price([string]$model, [long]$prompt = 0, [string]$speed = '') {
   if ($speed -ceq 'fast' -and $model -and $model -notmatch '-fast$') {
