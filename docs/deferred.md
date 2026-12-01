@@ -159,41 +159,37 @@ Flaky tests are listed in `CLAUDE.md`.
 - **Why kept:** no real transcript has been seen with another shape, and reading more of V8's grammar means matching its local-time rules, DST folds, normalisation and runtime differences exactly.
 - **Possible fix:** when a real transcript shows another shape, add exactly that shape, with its V8 value as the test.
 
-### D23. Price fast mode on a standard id, US-only inference and the Batch API (owner: do it)
+### D23. Fast mode, US-only inference and the Batch API: what is still priced at standard rates
 
-- **Decision:** the owner, 30 Nov 2026: "Yes, I want to do all of these because they're basic use cases even
-  though I personally have not used fast mode. I have definitely used batch mode though before. You don't need to
-  look for it." So this is queued work, not a limitation to keep: price all three, though none has been seen in
-  this machine's logs.
-- **What happens now:** ctop prices every call by its model id alone, so three billing modes the API records per
-  call come out wrong:
-  - **fast mode** on a standard id (`speed: "fast"` on `claude-opus-5-5`, `claude-fable-5-2`; everywhere but
-    Microsoft Foundry, whose `-fast` ids the table already prices): billed at the model's fast rates ($8/$40 for
-    Opus 5.5, $16/$80 for Fable 5.2 and Mythos 5.2, $10/$50 for Opus 5), with the cache multipliers on top; ctop
-    counts it at standard rates. Opus 4.8 had fast mode at $10/$50 until Anthropic removed it on 30 Nov 2026
-    (release notes of that day: requests to `claude-opus-4-8` with `speed: "fast"` now return an error); transcripts
-    from before then can still hold such calls, so price them, but check fast mode live on a model that still has it. The API records it as `usage.speed`.
-  - **US-only inference** (`inference_geo: "us"`): 1.1x every token price on Claude 4.6 and later, fast mode
-    included; recorded as `usage.inference_geo`.
-  - **the Batch API**: half price; recorded as `usage.service_tier: "batch"`.
-  Pricing page and fast mode page read 2026-11-30 (`platform.claude.com/docs/en/about-claude/pricing.md`,
-  `.../build-with-claude/fast-mode.md`): re-read them for the rates and for how the batch discount stacks with
-  cache prices before building.
-- **What the logs hold:** Claude Code's transcripts carry all three fields in each call's `message.usage`
-  (counted 2026-11-30 over one machine's transcripts: `speed` standard or null, `inference_geo` global,
-  `service_tier` standard or null; none fast, us or batch). Copilot CLI's `session.usage_record` carries none of
-  them (162 sessions' events searched), so its calls stay at standard rates. Copilot chats and Cline record no such
-  field (Cline reports its own cost).
-- **Touches:** CtopJson's `UsageKeys` and the regex reader's `$usage` / `StrFields` (`Get-JsonRx`,
-  `Read-EntryRx`) for the three strings; `Update-Scan`'s cost line; `Get-Price` or a row lookup for a fast rate
-  by id (the table's `-fast` rows match `<id>-fast`); `$script:ScanVer` and `$script:PriceVer`; the price
-  comment and `PriceFrom`; `-PricingFile`'s format if a fast or batch rate must be settable there; CHANGELOG and a
-  build bump. The prompt-cache cell's RECACHE dollars (`Get-CacheColdDollars`) price by model too: decide whether
-  it follows the last call's speed and geography.
-- **Done looks like:** a call's dollars equal the pricing page's for each of: fast on a standard id, US-only,
-  batch, US-only and fast together, and a cache write and read under each; a test per case, red on `main`; a line
-  with none of the fields prices as today; both readers agree (D15); cached scans rescan once.
-- **Not in it:** Priority Tier (contract pricing, not on the list price page); Copilot CLI (no field to read).
+- **Where:** `Get-Price` (its `$speed`), `Get-PriceFactor`, and the cost line of `Update-Scan`. Since 2026.11.30.3 a Claude Code
+  call is priced by its usage's `speed`, `inference_geo` and `service_tier` (the owner's decision, 30 Nov 2026:
+  price all three, though none has been seen in this machine's logs). Rates: the pricing page and the fast mode
+  page, read 2026-11-30.
+- **What happens:**
+  - **Not checked against a real fast, US-only or batch call.** The three field names are real: this
+    project's Claude Code transcripts hold `"speed":"standard"`, `"inference_geo":"global"` and
+    `"service_tier":"standard"` (3,451 of each, counted 2026-11-30). The values ctop prices by (`"fast"`,
+    `"us"`, `"batch"`, read exactly) are from the documentation; no transcript on this machine holds one, and
+    every test line is written by hand. A value spelled another way would price at standard rates without a
+    word. Fast mode in Claude Code on a subscription needs usage credits turned on (the owner tried `/fast`
+    on 30 Nov 2026: "Fast mode requires usage credits"), so a live check is a paid step.
+  - **Copilot CLI, Copilot chats and Cline** record none of the three (Copilot CLI: 162 sessions'
+    `session.usage_record` events searched), so their calls stay at standard rates; Cline reports its own cost.
+  - **A fast call on a model with no fast rate on the page** is priced at its standard rates. The page lists
+    Fable 5.2, Mythos 5.2, Opus 5.5 and Opus 5; ctop adds Opus 4.8 at the $10/$50 it had until 30 Nov 2026. A
+    transcript from when an older model had a fast mode (not on the page now) is under-counted.
+  - **A later line of a call that left the three fields out** would re-price the call at standard rates, and
+    a line with no model is priced by the last model seen (that part as on `main`). Claude Code repeats the
+    whole usage on each line of a reply: of 75,240 calls in 400 transcripts on this machine (2026-12-01), none
+    had lines that disagreed on which of the fields were there.
+  - **US-only on a model before Claude 4.6** would be multiplied too; the API refuses the parameter there, so
+    no such call should exist. **RECACHE after a batch call** is halved like the call, though the next turn
+    need not be a batch one.
+  - **Priority Tier** is contract pricing, not on the list price page: priced at standard rates.
+  - **Peek does not say** that a session's calls were fast, US-only or batch; COST and RECACHE just come out at
+    those rates.
+- **Possible fix:** run one turn with fast mode on and compare COST with the usage page; add a rate where a real
+  transcript shows a mode that is not priced; name the mode on peek's PRICES line.
 
 ### D24. A helper DLL published while a damaged one is moved aside can be left under a temporary name
 
