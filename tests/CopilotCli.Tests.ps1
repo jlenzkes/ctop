@@ -91,6 +91,13 @@ Describe 'Update-CopilotCliScan: what a session log says' {
     [IO.File]::AppendAllText($p, (Usage 'claude-sonnet-5-5' 100 10 0 0 @{ reasoningEffort = 7 }) + "`n")
     (Scan $p).Effort | Should -Be ''
   }
+  It 'shows no level from the last run after a resume that names neither a model nor a level' {
+    [IO.File]::WriteAllText($p, (((Ev 'session.start' @{ sessionId = 'x'; startTime = (Iso (Get-Date).AddMinutes(-10)); selectedModel = 'claude-opus-5-5'; reasoningEffort = 'high'; context = @{ cwd = 'C:\work' } } (Get-Date).AddMinutes(-10)), (Ev 'session.resume' @{ resumeTime = (Iso (Get-Date)) })) -join "`n") + "`n")
+    $a = Scan $p
+    $a.Model | Should -Be 'opus-5-5'; $a.Effort | Should -Be ''
+    [IO.File]::WriteAllText($p, (((Start-Ev), (Ev 'session.resume' @{ resumeTime = (Iso (Get-Date)); reasoningEffort = 'low' })) -join "`n") + "`n")
+    (Scan $p).Effort | Should -Be 'low'
+  }
   It 'does not bring back a model''s old level when the session changes back to it without one' {
     [IO.File]::WriteAllText($p, (((Start-Ev), (Ev 'session.model_change' @{ newModel = 'claude-sonnet-5-5' }), (Ev 'session.model_change' @{ newModel = 'claude-opus-5-5' })) -join "`n") + "`n")
     $a = Scan $p

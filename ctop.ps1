@@ -3669,7 +3669,10 @@ function Update-CopilotCliScan([IO.FileInfo]$f) {
         # pending is still out (a prompt, a tool, a turn, a permission): a killed process writes no shutdown
         # (else a prompt, a kill, then a resume would stay thinking)
         $st.ShutdownAt = $null; $st.ShutdownType = ''; $st.OpenTools = @{}; $st.OpenTurns = @{}; $st.OpenPerms = @{}; $st.AfterPrompt = $false
-        if ($d.selectedModel) { $st.Model = [string]$d.selectedModel; Set-CopilotCliEffort $st $d $st.Model -ModelSet }
+        # a new run: its level is what this event records, with the model it names or the one shown (none: no level
+        # until a call or a model change says one, never the last run's)
+        if ($d.selectedModel) { $st.Model = [string]$d.selectedModel }
+        Set-CopilotCliEffort $st $d $st.Model -ModelSet
         if ($d.context -and $d.context.cwd) { $st.Cwd = [string]$d.context.cwd; $st.Branch = [string]$d.context.branch }
       }
       'session.model_change' { if ($d.newModel) { $st.Model = [string]$d.newModel; Set-CopilotCliEffort $st $d $st.Model -ModelSet } }

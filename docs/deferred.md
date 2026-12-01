@@ -169,8 +169,10 @@ Flaky tests are listed in `CLAUDE.md`.
   call come out wrong:
   - **fast mode** on a standard id (`speed: "fast"` on `claude-opus-5-5`, `claude-fable-5-2`; everywhere but
     Microsoft Foundry, whose `-fast` ids the table already prices): billed at the model's fast rates ($8/$40 for
-    Opus 5.5, $16/$80 for Fable 5.2 and Mythos 5.2, $10/$50 for Opus 5 and 4.8), with the cache multipliers on
-    top; ctop counts it at standard rates. The API records it as `usage.speed`.
+    Opus 5.5, $16/$80 for Fable 5.2 and Mythos 5.2, $10/$50 for Opus 5), with the cache multipliers on top; ctop
+    counts it at standard rates. Opus 4.8 had fast mode at $10/$50 until Anthropic removed it on 30 Nov 2026
+    (release notes of that day: requests to `claude-opus-4-8` with `speed: "fast"` now return an error); transcripts
+    from before then can still hold such calls, so price them, but check fast mode live on a model that still has it. The API records it as `usage.speed`.
   - **US-only inference** (`inference_geo: "us"`): 1.1x every token price on Claude 4.6 and later, fast mode
     included; recorded as `usage.inference_geo`.
   - **the Batch API**: half price; recorded as `usage.service_tier: "batch"`.
