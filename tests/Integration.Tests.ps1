@@ -844,7 +844,7 @@ Describe 'the mouse in a terminal' -Tag Integration -Skip:$script:noTmux {
       $t2 | Should -Not -Be $t1 -Because 'ctop is not stopped: as on main, Ctrl+Z does nothing where no shell could continue it'
       & tmux display -p -t $s '#{mouse_any_flag}' | Should -Be '1'
       & tmux send-keys -t $s q
-      Wait-Screen $s '(?m)^\S*\$ *$' 10 | Should -Not -BeNullOrEmpty
+      Wait-Screen $s '(?m)^\S*[$#] *$' 10 | Should -Not -BeNullOrEmpty   # (# in CI's containers: root)
     } finally { & tmux kill-session -t $s 2>$null }
   }
   It 'ends, the terminal given back, on kill of a stopped ctop (kill %1: SIGTERM, then SIGCONT)' {
@@ -859,9 +859,11 @@ Describe 'the mouse in a terminal' -Tag Integration -Skip:$script:noTmux {
       Wait-MouseOn $s
       & tmux send-keys -t $s C-z
       Wait-Screen $s 'Stopped' 5 | Should -Not -BeNullOrEmpty
-      & tmux send-keys -t $s 'clear; kill %1; sleep 3; jobs; echo jobs-listed' Enter
-      Wait-Screen $s '(?m)^jobs-listed' 15 | Should -Not -BeNullOrEmpty
-      (Get-Screen $s) | Should -Not -Match 'Stopped' -Because 'the killed ctop ends: no retake stops it again'
+      # bash sends SIGTERM, then SIGCONT; the job's worker can show as stopped for a moment on the way (it touches the
+      # terminal from the background, as main's does), so what counts is the end: no ctop left, terminal back. A guard,
+      # not a witness: round 7's head passes it too (pwsh exits before the SIGCONT's retake, 150 ms on, could stop it)
+      & tmux send-keys -t $s "clear; kill %1; sleep 3; jobs; pgrep -f '$($mfx.Log)' >/dev/null || echo no-ctop-left" Enter
+      Wait-Screen $s '(?m)^no-ctop-left' 15 | Should -Not -BeNullOrEmpty -Because 'the killed ctop ends: no retake stops it again'
       & tmux display -p -t $s '#{mouse_any_flag}' | Should -Be '0'
       Start-Sleep -Milliseconds 500
       $shellNow = (& stty -a -F $tty) -join ' '
