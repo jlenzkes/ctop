@@ -624,239 +624,24 @@ Describe 'a session waiting on a question for you' -Tag Integration -Skip:$scrip
   }
 }
 
-Describe 'the mouse in a terminal' -Tag Integration -Skip:$script:noTmux {
+Describe 'the thinking level in a terminal' -Tag Integration -Skip:$script:noTmux {
   BeforeAll {
-    $script:mfx = New-Fixture (Join-Path $TestDrive 'mouse') @() -Turns 2
+    $script:tfx = New-Fixture (Join-Path $TestDrive 'thinking') @() -Turns 2
     $sid = '11111111-1111-4111-8111-111111111111'
     $reply = @{ type = 'assistant'; sessionId = $sid; timestamp = [DateTime]::UtcNow.ToString('o'); cwd = '/w'; effort = 'xhigh'
                 message = @{ role = 'assistant'; model = 'claude-sonnet-5-5'; id = 'msg_effort'; content = @(@{ type = 'text'; text = 'done' })
                              usage = @{ input_tokens = 10; output_tokens = 20; cache_read_input_tokens = 3000; cache_creation_input_tokens = 0 } } }
-    [IO.File]::AppendAllText((Join-Path $mfx.Cfg "projects/-w/$sid.jsonl"), ($reply | ConvertTo-Json -Compress -Depth 12) + "`n")
-    # an SGR mouse report, as a terminal sends one: button code, 0-based cell, M for a press or move, m a release
-    function Send-Mouse([string]$s, [int]$b, [int]$x, [int]$y, [string]$end = 'M') { & tmux send-keys -t $s -l "$([char]27)[<$b;$($x + 1);$($y + 1)$end" }
-    # ctop turns the mouse on once its terminal helper is loaded: at once when compiled before, else after the
-    # first frame and a compile in the background (the fixture's config folder starts without the DLL)
-    function Wait-MouseOn([string]$s) {
-      $sw = [Diagnostics.Stopwatch]::StartNew()
-      while ((& tmux display -p -t $s '#{mouse_any_flag}') -ne '1' -and $sw.Elapsed.TotalSeconds -lt 30) { Start-Sleep -Milliseconds 100 }
-      & tmux display -p -t $s '#{mouse_any_flag}' | Should -Be '1' -Because 'ctop turns the mouse on'
-    }
-    # the screen line (0-based) that starts with $name, and the column where $text is on it
-    function Find-Cell([string]$s, [string]$name, [string]$text) {
-      $lines = @((Get-Screen $s) -split "`n")
-      for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -match "^$([regex]::Escape($name)) ") { return @{ Y = $i; X = $lines[$i].IndexOf($text) } } }
-      return $null
-    }
+    [IO.File]::AppendAllText((Join-Path $tfx.Cfg "projects/-w/$sid.jsonl"), ($reply | ConvertTo-Json -Compress -Depth 12) + "`n")
   }
-  It 'turns the terminal''s mouse reports on, and off again when it quits' {
-    $s = Start-Ctop $mfx ''
+  It 'shows the thinking level in peek (Enter), on a line of its own' {
+    $s = Start-Ctop $tfx ''
     try {
       Wait-Screen $s '(?m)^live-one ' 30 | Should -Not -BeNullOrEmpty
-      Wait-MouseOn $s
-      & tmux display -p -t $s '#{mouse_all_flag} #{mouse_sgr_flag}' | Should -Be '1 1'
-      & tmux send-keys -t $s q
-      $x = Wait-Exit $s 5
-      Test-CleanExit $x | Should -BeTrue
-      & tmux display -p -t $s '#{mouse_any_flag} #{mouse_sgr_flag}' | Should -Be '0 0'
-    } finally { Stop-Ctop $s }
-  }
-  It 'takes no mouse with -NoMouse' {
-    $s = Start-Ctop $mfx '-NoMouse'
-    try {
-      Wait-Screen $s '(?m)^live-one ' 30 | Should -Not -BeNullOrEmpty
-      & tmux display -p -t $s '#{mouse_any_flag}' | Should -Be '0'
-    } finally { Stop-Ctop $s }
-  }
-  It 'shows the hover box over MODEL, with the thinking level, when the pointer rests there (<Mode>)' -ForEach @(
-    @{ Mode = 'worker'; CtopArgs = '' }, @{ Mode = 'one process'; CtopArgs = '-InProcess' }
-  ) {
-    $s = Start-Ctop $mfx $CtopArgs
-    try {
-      Wait-Screen $s '(?m)^live-one .*sonnet-5-5' 30 | Should -Not -BeNullOrEmpty
-      Wait-MouseOn $s
-      $c = Find-Cell $s 'live-one' 'sonnet-5-5'
-      Send-Mouse $s 35 ($c.X + 1) $c.Y
-      Wait-Screen $s 'MODEL · live-one' 5 | Should -Not -BeNullOrEmpty
-      Get-Screen $s | Should -Match 'sonnet-5-5 · thinking xhigh'
-    } finally { Stop-Ctop $s }
-  }
-  It 'opens peek on a click on the selected row, shows the thinking level there, and closes it on a click' {
-    $s = Start-Ctop $mfx ''
-    try {
-      Wait-Screen $s '(?m)^live-one ' 30 | Should -Not -BeNullOrEmpty
-      Wait-MouseOn $s
-      $c = Find-Cell $s 'live-one' 'live-one'
-      Send-Mouse $s 0 2 $c.Y; Send-Mouse $s 0 2 $c.Y 'm'        # the only row is selected: a click peeks
+      & tmux send-keys -t $s Enter
       Wait-Screen $s 'ctop — live-one' 5 | Should -Not -BeNullOrEmpty
       Wait-Screen $s '(?m)^  THINKING +xhigh' 5 | Should -Not -BeNullOrEmpty   # (the title can be drawn before the rest of peek)
-      Start-Sleep -Milliseconds 600                                # past a double-click
-      Send-Mouse $s 0 2 5; Send-Mouse $s 0 2 5 'm'
+      & tmux send-keys -t $s Escape
       Wait-Screen $s '(?m)^live-one ' 5 | Should -Not -BeNullOrEmpty
-      Get-Screen $s | Should -Not -Match 'ctop — live-one'
-    } finally { Stop-Ctop $s }
-  }
-  It 'takes a legacy report (no SGR) at column 81 for a pointer move, not for the q it holds' {
-    $s = Start-Ctop $mfx ''
-    try {
-      Wait-Screen $s '(?m)^live-one ' 30 | Should -Not -BeNullOrEmpty
-      Wait-MouseOn $s
-      & tmux send-keys -t $s -l "$([char]27)[MCq!"               # a move with no button at column 81, line 1
-      Start-Sleep -Seconds 2
-      $screen = Get-Screen $s
-      $screen | Should -Not -Match 'CTOP-EXITED'
-      $screen | Should -Match '(?m)^live-one '
-    } finally { Stop-Ctop $s }
-  }
-  It 'reads a legacy report split inside its bytes as the report: its q does not quit' {
-    $s = Start-Ctop $mfx ''
-    try {
-      Wait-Screen $s '(?m)^live-one ' 30 | Should -Not -BeNullOrEmpty
-      Wait-MouseOn $s
-      & tmux send-keys -t $s -l "$([char]27)[MC"; Start-Sleep -Milliseconds 300; & tmux send-keys -t $s -l 'q!'
-      Start-Sleep -Seconds 2
-      Get-Screen $s | Should -Not -Match 'CTOP-EXITED'
-    } finally { Stop-Ctop $s }
-  }
-  It 'keeps help open when a report is split by a pause' {
-    $s = Start-Ctop $mfx ''
-    try {
-      Wait-Screen $s '(?m)^live-one ' 30 | Should -Not -BeNullOrEmpty
-      Wait-MouseOn $s
-      & tmux send-keys -t $s h
-      Wait-Screen $s 'page 1/' 5 | Should -Not -BeNullOrEmpty
-      & tmux send-keys -t $s -l "$([char]27)[<35;1"; Start-Sleep -Milliseconds 300; & tmux send-keys -t $s -l '0;5M'
-      Start-Sleep -Seconds 1.5
-      Get-Screen $s | Should -Match 'page 1/'
-    } finally { Stop-Ctop $s }
-  }
-  It 'gives the terminal back as it was on kill -TERM' {
-    $s = Start-Ctop $mfx ''
-    try {
-      Wait-Screen $s '(?m)^live-one ' 30 | Should -Not -BeNullOrEmpty
-      Wait-MouseOn $s
-      $tty = & tmux display -p -t $s '#{pane_tty}'
-      (& stty -a -F $tty) -join ' ' | Should -Match '-icanon' -Because 'ctop reads the terminal raw while it runs'
-      $shell = & tmux display -p -t $s '#{pane_pid}'
-      $ctopPid = @(& pgrep -P $shell -f 'ctop.ps1')[0]
-      & kill -TERM $ctopPid
-      Wait-Screen $s 'CTOP-EXITED' 10 | Should -Not -BeNullOrEmpty
-      (& stty -a -F $tty) -join ' ' | Should -Match '(^| )icanon .*(^| )echo '
-      & tmux display -p -t $s '#{mouse_any_flag} #{mouse_sgr_flag}' | Should -Be '0 0'
-    } finally { Stop-Ctop $s }
-  }
-  It 'gives the terminal back on Ctrl+Z, and takes it again on fg' {
-    $script:n++; $s = "ctop-it-$PID-$($script:n)-jobs"
-    & tmux new-session -d -s $s -x 200 -y 50 'bash --norc --noprofile -i'
-    try {
-      Start-Sleep -Milliseconds 500
-      & tmux send-keys -t $s "$($mfx.Env) '$($script:pwsh)' -NoProfile -File '$($script:ctop)' -ClosedLog '$($mfx.Log)' -NoColor" Enter
-      Wait-Screen $s '(?m)^live-one ' 30 | Should -Not -BeNullOrEmpty
-      Wait-MouseOn $s
-      & tmux display -p -t $s '#{mouse_any_flag}' | Should -Be '1'
-      & tmux send-keys -t $s C-z
-      Wait-Screen $s 'Stopped' 5 | Should -Not -BeNullOrEmpty
-      & tmux display -p -t $s '#{mouse_any_flag} #{mouse_sgr_flag}' | Should -Be '0 0' -Because 'a stopped ctop leaves the shell no mouse reports'
-      & tmux send-keys -t $s 'fg' Enter
-      Start-Sleep -Seconds 2
-      & tmux display -p -t $s '#{mouse_any_flag} #{mouse_sgr_flag}' | Should -Be '1 1'
-      & tmux send-keys -t $s q
-      Start-Sleep -Seconds 2
-      & tmux display -p -t $s '#{mouse_any_flag}' | Should -Be '0' -Because 'q, after fg, still quits'
-    } finally { & tmux kill-session -t $s 2>$null }
-  }
-  It 'stays stopped after Ctrl+Z and bg, then takes the terminal on fg (<Mode>)' -ForEach @(
-    @{ Mode = 'worker'; CtopArgs = '' }, @{ Mode = 'one process'; CtopArgs = '-InProcess' }
-  ) {
-    # a job running in the background gets no SIGCONT from fg: a ctop that ran on in the background would never
-    # take the terminal back (measured: q then did nothing). It stops itself there, as main's ctop does.
-    $script:n++; $s = "ctop-it-$PID-$($script:n)-bg"
-    & tmux new-session -d -s $s -x 200 -y 50 'bash --norc --noprofile -i'
-    try {
-      Start-Sleep -Milliseconds 500
-      & tmux send-keys -t $s "$($mfx.Env) '$($script:pwsh)' -NoProfile -File '$($script:ctop)' -ClosedLog '$($mfx.Log)' -NoColor $CtopArgs" Enter
-      Wait-Screen $s '(?m)^live-one ' 30 | Should -Not -BeNullOrEmpty
-      Wait-MouseOn $s
-      & tmux send-keys -t $s C-z
-      Wait-Screen $s 'Stopped' 5 | Should -Not -BeNullOrEmpty
-      & tmux send-keys -t $s 'clear; bg' Enter
-      Start-Sleep -Seconds 2
-      & tmux send-keys -t $s 'jobs' Enter
-      Wait-Screen $s 'Stopped' 5 | Should -Not -BeNullOrEmpty -Because 'ctop does not run on in the background'
-      & tmux send-keys -t $s 'fg' Enter
-      Start-Sleep -Seconds 2
-      & tmux display -p -t $s '#{mouse_any_flag} #{mouse_sgr_flag}' | Should -Be '1 1'
-      & tmux send-keys -t $s q
-      Start-Sleep -Seconds 2
-      & tmux display -p -t $s '#{mouse_any_flag}' | Should -Be '0' -Because 'q, after bg and fg, still quits'
-      & tmux send-keys -t $s 'echo ok-after' Enter
-      Wait-Screen $s '(?m)^ok-after' 10 | Should -Not -BeNullOrEmpty
-    } finally { & tmux kill-session -t $s 2>$null }
-  }
-  It 'keeps drawing, takes the mouse and quits when started from an interactive PowerShell (<Mode>)' -ForEach @(
-    @{ Mode = 'worker'; CtopArgs = '' }, @{ Mode = 'one process'; CtopArgs = '-InProcess' }
-  ) {
-    # an interactive pwsh has read keys through .NET (PSReadLine), so .NET puts its own terminal settings back
-    # after every child process that shares the terminal; ctop runs inside it (&), not as pwsh -File
-    $script:n++; $s = "ctop-it-$PID-$($script:n)-host"
-    & tmux new-session -d -s $s -x 200 -y 50 "$($mfx.Env) '$($script:pwsh)' -NoProfile -NoLogo"
-    try {
-      # (as Start-Ctop: some tmux builds keep a detached session at 80x24 until it is resized)
-      & tmux resize-window -t $s -x 200 -y 50 2>$null
-      $sw = [Diagnostics.Stopwatch]::StartNew()
-      while ((& tmux display -p -t $s '#{pane_width}x#{pane_height}') -ne '200x50' -and $sw.Elapsed.TotalSeconds -lt 5) { Start-Sleep -Milliseconds 50 }
-      Wait-Screen $s 'PS ' 20 | Should -Not -BeNullOrEmpty
-      & tmux send-keys -t $s "& '$($script:ctop)' -ClosedLog '$($mfx.Log)' -NoColor $CtopArgs" Enter
-      Wait-Screen $s '(?m)^live-one ' 30 | Should -Not -BeNullOrEmpty
-      Wait-MouseOn $s
-      $clock = { if ((Get-Screen $s) -match 'ctop  (\d\d:\d\d:\d\d)') { $Matches[1] } }
-      $t1 = & $clock; Start-Sleep -Seconds 3; $t2 = & $clock
-      $t2 | Should -Not -Be $t1 -Because 'frames keep coming: a read on the terminal must not hold ctop'
-      $c = Find-Cell $s 'live-one' 'sonnet-5-5'
-      Send-Mouse $s 35 ($c.X + 1) $c.Y
-      Wait-Screen $s 'MODEL · live-one' 5 | Should -Not -BeNullOrEmpty
-      & tmux send-keys -t $s q
-      Wait-Screen $s '(?m)^PS .*>\s*$' 10 | Should -Not -BeNullOrEmpty
-      & tmux display -p -t $s '#{mouse_any_flag}' | Should -Be '0'
-      # PowerShell's prompt works as before: a command typed is shown once (no echo of the terminal's own on top of
-      # PowerShell's) and runs (a reader left behind would take it)
-      & tmux send-keys -t $s "Write-Output ('ok' + '-after')" Enter
-      Wait-Screen $s '(?m)^ok-after' 10 | Should -Not -BeNullOrEmpty
-      ([regex]::Matches((Get-Screen $s), [regex]::Escape("Write-Output ('ok' + '-after')"))).Count | Should -Be 1
-    } finally { & tmux kill-session -t $s 2>$null }
-  }
-  It 'quits on a bare q while a slow roster poll runs, started from an interactive PowerShell (one process)' {
-    # the roster's child (claude agents --json) runs 8 s: a child that shared the terminal would have .NET put the
-    # terminal back to line mode around it, and the q would wait for its end
-    Set-Content -LiteralPath $mfx.Fake -Value "#!/bin/sh`nsleep 8`ncat '$($mfx.RosterFile)'"
-    $script:n++; $s = "ctop-it-$PID-$($script:n)-slow"
-    & tmux new-session -d -s $s -x 200 -y 50 "$($mfx.Env) '$($script:pwsh)' -NoProfile -NoLogo"
-    try {
-      & tmux resize-window -t $s -x 200 -y 50 2>$null
-      Wait-Screen $s 'PS ' 20 | Should -Not -BeNullOrEmpty
-      & tmux send-keys -t $s "& '$($script:ctop)' -ClosedLog '$($mfx.Log)' -NoColor -InProcess" Enter
-      Wait-Screen $s '(?m)^live-one ' 40 | Should -Not -BeNullOrEmpty   # (the first poll's 8 s)
-      Wait-MouseOn $s
-      Start-Sleep -Seconds 3   # the next poll started 2 s after the first ended, and runs for 8 s
-      $sw = [Diagnostics.Stopwatch]::StartNew()
-      & tmux send-keys -t $s q
-      Wait-Screen $s '(?m)^PS .*>\s*$' 10 | Should -Not -BeNullOrEmpty
-      $sw.Elapsed.TotalSeconds | Should -BeLessThan 3 -Because 'the q reaches ctop while the roster child runs'
-    } finally { & tmux kill-session -t $s 2>$null; Set-Content -LiteralPath $mfx.Fake -Value "#!/bin/sh`ncat '$($mfx.RosterFile)'" }   # (as New-Fixture writes it)
-  }
-  It 'keeps the help page open while the pointer moves over it' {
-    $s = Start-Ctop $mfx ''
-    try {
-      Wait-Screen $s '(?m)^live-one ' 30 | Should -Not -BeNullOrEmpty
-      Wait-MouseOn $s
-      & tmux send-keys -t $s h
-      Wait-Screen $s 'page 1/' 5 | Should -Not -BeNullOrEmpty
-      & tmux display -p -t $s '#{mouse_any_flag}' | Should -Be '0' -Because 'a pager takes no mouse: the terminal stops reporting it'
-      foreach ($i in 1..5) { Send-Mouse $s 35 (10 + $i) 3 }
-      Start-Sleep -Milliseconds 800
-      Get-Screen $s | Should -Match 'page 1/' -Because 'a pointer move is no key'
-      & tmux send-keys -t $s q
-      Wait-Screen $s '(?m)^live-one ' 5 | Should -Not -BeNullOrEmpty
-      & tmux display -p -t $s '#{mouse_all_flag} #{mouse_sgr_flag}' | Should -Be '1 1' -Because 'the table takes the mouse again'
     } finally { Stop-Ctop $s }
   }
 }
