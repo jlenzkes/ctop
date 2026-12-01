@@ -2,6 +2,16 @@
 
 Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build number. Newest first.
 
+## 2026.12.01.1 — peek says what the prompt cache saved
+
+- A Claude Code row's peek has a `CACHE USE` line under COST: the share of the session's prompt tokens read
+  from the prompt cache, and the dollars that saved at list price, net of what the cache cost to write
+  (`99.5% of the prompt read from the cache · saved ≈ $1,239.70 at list price, net of cache writes`). A read
+  saves the input price less the read price; a write costs its write price less the input price. The figure
+  is negative when the writes cost more than the reads saved. A session with no priced call shows the share
+  alone. Copilot and Cline rows have no such line.
+- Totals saved by an older build are recomputed once.
+
 ## 2026.11.30.3 — fast mode, US-only inference and the Batch API are priced
 
 - COST and RATE now price a Claude Code call the way it was billed, from three fields of its usage. ctop counted
