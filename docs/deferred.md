@@ -161,7 +161,7 @@ Flaky tests are listed in `CLAUDE.md`.
 
 ### D23. Fast mode, US-only inference and the Batch API: what is still priced at standard rates
 
-- **Where:** `Get-PriceId`, `Get-PriceFactor`, and the cost line of `Update-Scan`. Since 2026.11.30.3 a Claude Code
+- **Where:** `Get-Price` (its `$speed`), `Get-PriceFactor`, and the cost line of `Update-Scan`. Since 2026.11.30.3 a Claude Code
   call is priced by its usage's `speed`, `inference_geo` and `service_tier` (the owner's decision, 30 Nov 2026:
   price all three, though none has been seen in this machine's logs). Rates: the pricing page and the fast mode
   page, read 2026-11-30.
@@ -178,6 +178,13 @@ Flaky tests are listed in `CLAUDE.md`.
   - **A fast call on a model with no fast rate on the page** is priced at its standard rates. The page lists
     Fable 5.2, Mythos 5.2, Opus 5.5 and Opus 5; ctop adds Opus 4.8 at the $10/$50 it had until 30 Nov 2026. A
     transcript from when an older model had a fast mode (not on the page now) is under-counted.
+  - **A later line of a call that left the three fields out** would re-price the call at standard rates, and
+    a line with no model is priced by the last model seen (that part as on `main`). Claude Code repeats the
+    whole usage on each line of a reply: of 75,240 calls in 400 transcripts on this machine (2026-12-01), none
+    had lines that disagreed on which of the fields were there.
+  - **US-only on a model before Claude 4.6** would be multiplied too; the API refuses the parameter there, so
+    no such call should exist. **RECACHE after a batch call** is halved like the call, though the next turn
+    need not be a batch one.
   - **Priority Tier** is contract pricing, not on the list price page: priced at standard rates.
   - **Peek does not say** that a session's calls were fast, US-only or batch; COST and RECACHE just come out at
     those rates.

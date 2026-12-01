@@ -59,6 +59,13 @@ Describe 'fast mode on a standard id, US-only inference and the Batch API' {
       @{ Model = 'claude-opus-5-5';   Case = 'the fields null';           Modes = '"speed":null,"inference_geo":null,"service_tier":null'; Total = 37.2 }
       @{ Model = 'claude-opus-5-5';   Case = 'the fields not strings, or in another case'; Modes = '"speed":true,"inference_geo":"US","service_tier":["batch"]'; Total = 37.2 }
       @{ Model = 'claude-opus-5-5-fast'; Case = 'fast on a fast id (doubled once)'; Modes = $fast; Total = 74.4 }
+      # a dated id: the date stays before -fast
+      @{ Model = 'claude-opus-5-5-20260901';  Case = 'fast, a dated id'; Modes = $fast; Total = 74.4 }
+      @{ Model = 'claude-fable-5-2-20261101'; Case = 'fast, a dated id'; Modes = $fast; Total = 148.4 }
+      @{ Model = 'claude-opus-5-20260601';    Case = 'fast, a dated id'; Modes = $fast; Total = 93.5 }
+      # no fast rate: the id's own row, not the one <id>-fast happens to fall to (opus-4$ is $15/$75; opus- is $5/$25)
+      @{ Model = 'claude-opus-4';     Case = 'fast, a model with no fast rate and a row of its own'; Modes = $fast; Total = 140.25 }   # 15 + 18.75 + 30 + 1.50 + 75
+      @{ Model = 'claude-opus-4-1';   Case = 'fast, a model with no fast rate and a row of its own'; Modes = $fast; Total = 140.25 }
     )
     $script:modeCases = foreach ($r in 'cs', 'rx') { foreach ($c in $totals) { $c + @{ Reader = $r } } }
     # each kind of token alone, on claude-opus-5-5 ($4 / $5 / $8 / $0.20 / $20 per million)
@@ -117,6 +124,35 @@ Describe 'fast mode on a standard id, US-only inference and the Batch API' {
     $f = Join-Path $TestDrive 'nofast.json'; [IO.File]::WriteAllText($f, "[$std]")
     $script:Pricing = (Import-PricingFile $f).Table
     [math]::Round((Update-Scan (Write-Call 'claude-opus-5-5' '"speed":"fast"') 'pf3').Cost, 6) | Should -Be 37.2 -Because 'a file with no fast rule still prices the call, at the id''s rates'
+  }
+  # a fast rule limited to short prompts, and the id's own rule for any length: a long fast call falls to the id's rule
+  It 'prices a fast call too long for the pricing file''s fast rule by the id''s own rule, in COST and RECACHE' {
+    $f = Join-Path $TestDrive 'tiered.json'
+    [IO.File]::WriteAllText($f, '[{"Match":"^claude-opus-5-5-fast$","MaxPrompt":100000,"In":9,"W5":9,"W1h":9,"Read":9,"Out":9},{"Match":"^claude-opus-5-5$","In":4,"W5":5,"W1h":8,"Read":0.2,"Out":20}]')
+    $script:Pricing = (Import-PricingFile $f).Table
+    [math]::Round((Update-Scan (Write-Call 'claude-opus-5-5' '"speed":"fast"') 'tier1').Cost, 6) | Should -Be 37.2 -Because 'a 4M-token prompt is past the fast rule''s 100K'
+    [math]::Round((Update-Scan (Write-Call 'claude-opus-5-5' '"speed":"fast"' @(10000, 0, 0, 0, 0)) 'tier2').Cost, 6) | Should -Be 0.09 -Because 'a 10K prompt is within it'
+    $act = Get-LastAction (Write-Call 'claude-opus-5-5' '"speed":"fast"' @(20000, 0, 200000, 0, 5)) 'tier3'
+    Format-CacheCost (Get-CacheState $act (Get-Date)) (Get-PriceModel $act) | Should -Be '$1.76' -Because '220K is past the fast rule: the id''s 1-hour write price'
+  }
+  It 'leaves a fast id unpriced by a pricing file with no rule for it, as before' {
+    $f = Join-Path $TestDrive 'plainonly.json'; [IO.File]::WriteAllText($f, '[{"Match":"^claude-opus-5-5$","In":4,"W5":5,"W1h":8,"Read":0.2,"Out":20}]')
+    $script:Pricing = (Import-PricingFile $f).Table
+    (Update-Scan (Write-Call 'claude-opus-5-5-fast' '') 'foundry').Cost | Should -Be 0
+  }
+  # the cache's speed is the speed of the call that set it, whether or not that call's line names a model
+  It 'prices RECACHE by the last call''s own speed when its line has no model (<Case>)' -ForEach @(
+    @{ Case = 'standard, then fast'; First = '';                Second = ',"speed":"fast"'; Cold = '$3.52' }
+    @{ Case = 'fast, then standard'; First = ',"speed":"fast"'; Second = '';                Cold = '$1.76' }
+  ) {
+    $usage = '"usage":{"input_tokens":20000,"cache_creation_input_tokens":200000,"cache_read_input_tokens":0,"cache_creation":{"ephemeral_1h_input_tokens":200000,"ephemeral_5m_input_tokens":0},"output_tokens":5'
+    $at = { param($m) [datetime]::UtcNow.AddMinutes(-$m).ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", [Globalization.CultureInfo]::InvariantCulture) }
+    $f = Join-Path $TestDrive "nomodel-$([guid]::NewGuid().ToString('N')).jsonl"
+    [IO.File]::WriteAllText($f, ('{"type":"assistant","timestamp":"' + (& $at 10) + '","message":{"id":"msg_1","model":"claude-opus-5-5","content":[],' + $usage + $First + '}}}') + "`n" +
+      ('{"type":"assistant","timestamp":"' + (& $at 8) + '","message":{"id":"msg_2","content":[],' + $usage + $Second + '}}}') + "`n")
+    $act = Get-LastAction (Get-Item -LiteralPath $f) "nm-$([guid]::NewGuid())"
+    $act.CacheModel | Should -Be 'claude-opus-5-5'
+    Format-CacheCost (Get-CacheState $act (Get-Date)) (Get-PriceModel $act) | Should -Be $Cold
   }
   It 'does not reuse a scan saved before the modes were read (ScanVer 14)' {
     $script:ScanVer | Should -BeGreaterThan 14
