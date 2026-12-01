@@ -6146,7 +6146,10 @@ namespace CtopTty {
             lock (gate) { if (!active || ending) return; ReleaseLocked(); }
             ctx.Cancel = true; kill(Environment.ProcessId, Mac ? 17 : 19);   // SIGSTOP, as .NET would stop it
           });
-          b = PosixSignalRegistration.Create(PosixSignal.SIGCONT, ctx => { if (ending) return; int g = gen; ThreadPool.QueueUserWorkItem(_ => { Thread.Sleep(150); Retake(g); }); });
+          // Continued in the background with the terminal given up (bg, or the SIGCONT a shell sends after kill %1):
+          // Cancel keeps .NET from setting the terminal again, which from the background can stop the process for
+          // good (SIGTTOU; see End).
+          b = PosixSignalRegistration.Create(PosixSignal.SIGCONT, ctx => { if (active && released && !Foreground()) ctx.Cancel = true; if (ending) return; int g = gen; ThreadPool.QueueUserWorkItem(_ => { Thread.Sleep(150); Retake(g); }); });
           c = PosixSignalRegistration.Create(PosixSignal.SIGTERM, ctx => { End(143); });
           d = PosixSignalRegistration.Create(PosixSignal.SIGHUP, ctx => { End(129); });
           regd = true;
@@ -6197,9 +6200,13 @@ namespace CtopTty {
     public static void Release() { lock (gate) { ReleaseLocked(); } }
     // SIGTERM, SIGHUP: the terminal back, and no retake after it, also when it was given up already (Ctrl+Z, then
     // kill %1 or a closed window: the shell sends SIGCONT after them). Given up already, ctop is in the background
-    // with the terminal as it found it: it ends at once, so that .NET, which ctop's Ctrl+Z kept from undoing its own
-    // terminal set-up, does not set the terminal on the way out from the background (the kernel stops a background
-    // process that sets its terminal: measured in CI, a killed suspended ctop stopped again and lived on).
+    // with the terminal as it found it: it ends at once, before .NET sets the terminal on the way out. From the
+    // background that can stop the process for good: the kernel answers with SIGTTOU, which .NET means to catch on
+    // the thread that set the terminal (inference from .NET 10's pal_console.c: when another thread gets it, the
+    // call is made again with no handler left). .NET sets the terminal after SIGTERM and after SIGCONT alike
+    // (pal_signal.c), so both are kept from it
+    // (here, and Cancel in the SIGCONT handler). Measured 2026-11-30, WSL on two cores, kill %1 of a suspended ctop
+    // left stopped by SIGTTOU: 4 of 22 with this only, 4 of 25 with the Cancel only, 0 of 50 with both.
     static void End(int code) {
       bool gone;
       lock (gate) { ending = true; gen++; gone = active && released; ReleaseLocked(); }

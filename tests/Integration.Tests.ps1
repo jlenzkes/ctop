@@ -861,12 +861,14 @@ Describe 'the mouse in a terminal' -Tag Integration -Skip:$script:noTmux {
       & tmux send-keys -t $s C-z
       Wait-Screen $s 'Stopped' 5 | Should -Not -BeNullOrEmpty
       # bash sends SIGTERM, then SIGCONT. What counts is ctop's own process (the job's leader, from jobs -p): it ends,
-      # and the terminal is back. A guard, not a witness: round 7's head passes it too in WSL (pwsh exits before the
-      # SIGCONT's retake, 150 ms on, could stop it). Where it has not ended, the job's processes and their states are
-      # printed (pid, state, what each waits in), for the test's report.
-      & tmux send-keys -t $s 'clear; p=$(jobs -p); kill %1; sleep 5; if kill -0 $p 2>/dev/null; then ps -o pid=,ppid=,stat=,wchan:16=,args= -p $p --ppid $p | cut -c1-120; echo front-alive; else echo front-gone; fi' Enter
+      # and the terminal is back. A witness some of the time: without the fixes ctop was left stopped (SIGTTOU, .NET
+      # setting the terminal from the background) in about one run in five, in CI and in WSL held to two cores
+      # (taskset -c 0,1), and in none on all of WSL's cores. Where it has not ended, the job's processes and their
+      # states are printed (pid, state, what each waits in) and the signal that stopped it (jobs -l), for the
+      # test's report.
+      & tmux send-keys -t $s 'clear; p=$(jobs -p); kill %1; sleep 5; if kill -0 $p 2>/dev/null; then ps -o pid=,ppid=,stat=,wchan:16=,args= -p $p --ppid $p | cut -c1-120; jobs -l | cut -c1-40; echo front-alive; else echo front-gone; fi' Enter
       Wait-Screen $s '(?m)^front-(gone|alive)' 20 | Should -Not -BeNullOrEmpty
-      Get-Screen $s | Should -Match '(?m)^front-gone' -Because 'the killed ctop ends: no retake stops it again'
+      Get-Screen $s | Should -Match '(?m)^front-gone' -Because 'the killed ctop ends: nothing stops it again'
       & tmux display -p -t $s '#{mouse_any_flag}' | Should -Be '0'
       Start-Sleep -Milliseconds 500
       ((& stty -a -F $tty) -join ' ') | Should -Not -Match '-ixon' -Because 'the terminal is as ctop found it (bash sets its own line editing around the prompt)'
