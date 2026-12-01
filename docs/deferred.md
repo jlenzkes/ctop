@@ -428,6 +428,19 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 - **Possible fix:** none known for the failed write; for `tostop`, the mode write done by a child that ignores
   SIGTTOU, as `stty` is.
 
+### D44. With `-Mouse` under a wrapper shell, a frame can be drawn over the shell's "Stopped" line
+
+- **Where:** the terminal helper's SIGTSTP handler (2026.11.30.3, with `-Mouse`), when ctop is started by a
+  shell that stays in its process group (`sh -c 'pwsh … ctop.ps1 -Mouse; :'`, or a wrapper script without `exec`).
+- **What happens:** Ctrl+Z stops the wrapper at once, and the shell above it prints `[1]+ Stopped` and its
+  prompt while ctop is still giving the terminal back (a few milliseconds, on a thread of .NET's): a frame ctop
+  had begun is drawn over those lines. Seen once, in CI (ubuntu-latest, run 46592444874, 30 Nov 2026), where the
+  test ended at that point; in every other run ctop was then stopped, the mouse off. Without `-Mouse` the kernel stops ctop in the same moment as
+  the wrapper.
+- **Why kept:** .NET hands a signal to its handler on another thread, so ctop cannot stop in the moment of the
+  key; started directly by the shell, the shell prints only after ctop has stopped.
+- **Possible fix:** none known short of a signal handler outside .NET.
+
 ## Not yet checked (not bugs)
 
 - **Cline's `cost`:** that it is in dollars is inference. Whether it equals the manifest's `metadata.totalCost` is unverified. A run that prints both would settle it.

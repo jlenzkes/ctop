@@ -842,7 +842,10 @@ Describe 'the mouse in a terminal' -Tag Integration -Skip:$script:noTmux {
       Wait-Screen $s '(?m)^live-one ' 30 | Should -Not -BeNullOrEmpty
       Wait-MouseOn $s
       & tmux send-keys -t $s C-z
-      Wait-Screen $s 'Stopped' 5 | Should -Not -BeNullOrEmpty
+      # (no wait for the shell's "Stopped" line: the wrapper stops at once and the shell prints it while ctop is
+      # still giving the terminal back, so a frame ctop had begun can be drawn over it: D44)
+      $sw = [Diagnostics.Stopwatch]::StartNew()
+      while ((& tmux display -p -t $s '#{mouse_any_flag}') -ne '0' -and $sw.Elapsed.TotalSeconds -lt 5) { Start-Sleep -Milliseconds 100 }
       Start-Sleep -Seconds 1
       & tmux display -p -t $s '#{mouse_any_flag} #{mouse_sgr_flag}' | Should -Be '0 0' -Because 'a stopped ctop leaves the shell no mouse reports'
       $clock = { if ((Get-Screen $s) -match 'ctop  (\d\d:\d\d:\d\d)') { $Matches[1] } }
