@@ -813,7 +813,7 @@ Describe 'the mouse in a terminal' -Tag Integration -Skip:$script:noTmux {
       Wait-MouseOn $s
       & tmux send-keys -t $s C-z
       Wait-Screen $s 'Stopped' 5 | Should -Not -BeNullOrEmpty
-      & tmux send-keys -t $s 'clear; bg' Enter
+      & tmux send-keys -t $s 'printf "\033[H\033[2J"; bg' Enter   # (no clear command in Fedora's image)
       Start-Sleep -Seconds 3
       & tmux display -p -t $s '#{mouse_any_flag}' | Should -Be '0' -Because 'in the background ctop leaves the terminal to the shell'
       Get-Screen $s | Should -Not -Match 'live-one' -Because 'in the background ctop draws nothing'
