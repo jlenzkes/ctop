@@ -356,7 +356,7 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 
 ### D38. In a terminal, a key sequence split by a long pause is read as keys
 
-- **Where:** `Read-TtyInput` (2026.11.30.2), ctop's reader of the terminal's bytes on Linux and macOS.
+- **Where:** `Read-TtyInput` (2026.11.30.3), ctop's reader of the terminal's bytes on Linux and macOS (with `-Mouse`).
 - **What happens:** bytes that end inside a sequence wait in a buffer for the rest: 50 ms after an Escape on its
   own (the time a terminal gives a lone Escape key), a second once `ESC [` has come (no one types that fast).
   A mouse report split right after its first byte by more than 50 ms, or anywhere by more than a second, is
@@ -375,14 +375,16 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 
 ### D40. A character typed as ctop takes the terminal over from .NET can be split between the two readers
 
-- **Where:** `Start-Tty` (2026.11.30.2). On a first run (no compiled terminal helper yet), keys come through
+- **Where:** `Start-Tty` (2026.11.30.3, with `-Mouse`). On a first run of a build (no compiled terminal helper yet), or on
+  every run where the helper cannot be kept (no config folder, or one that cannot be written), keys come through
   .NET until the helper has compiled in the background, a few seconds after the first frame; then ctop moves
   the keys .NET has read into its queue and reads the terminal's bytes itself.
 - **What happens:** a character of two or more UTF-8 bytes whose first byte .NET has read and whose rest
   arrives after the hand-over is split: ctop's reader reads the rest as U+FFFD (a key ctop ignores), and in an
   interactive PowerShell the byte .NET holds can come out as one more U+FFFD at its prompt after ctop quits.
   Found by reading (Sol, round 6 of PR #12, 30 Nov 2026); not reproduced.
-- **Why kept:** it needs a non-ASCII character typed in the moment of the hand-over, once per new build, and
+- **Why kept:** it needs a non-ASCII character typed in the moment of the hand-over (once per new build, or once per
+  run where the helper cannot be kept), and
   ctop has no key that is not ASCII. The other way, keeping .NET's reader for the whole first run, would leave
   the first run of every new build without the mouse.
 - **Possible fix:** hand over only after a quiet moment with no input (narrows the window, does not close it);

@@ -73,13 +73,17 @@
   Include background sessions too (kind == "background").
 
 .PARAMETER NoMouse
-  Don't take the mouse. By default ctop turns on mouse input so you can click rows, double-click to
-  peek, scroll with the wheel, click footer items and rest the pointer on a cell for its hover box;
-  the terminal's own drag-to-select then needs Shift (Option in macOS Terminal and iTerm2). On
-  Windows ctop turns on console mouse input and turns QuickEdit off while it runs; on Linux and macOS
-  it asks the terminal for xterm mouse reports (modes 1000, 1003, 1006) and reads the terminal's keys
-  and reports itself from /dev/tty, in raw mode (stty). Either is undone on exit, and on Linux and macOS
-  also on Ctrl+Z (taken again on fg) and on kill; after kill -9, run `reset`.
+  Don't take the mouse (it wins over -Mouse). On Windows ctop takes it by default: it turns on console
+  mouse input and turns QuickEdit off while it runs, so you can click rows, double-click to peek,
+  scroll with the wheel, click footer items and rest the pointer on a cell for its hover box; the
+  terminal's own drag-to-select then needs Shift. The console mode is restored on exit.
+
+.PARAMETER Mouse
+  Linux and macOS: take the mouse, as on Windows (off by default there). ctop then asks the terminal
+  for xterm mouse reports (modes 1000, 1003, 1006) and bracketed paste, and reads the terminal's keys and
+  reports itself from its terminal device, in raw mode (stty). It is undone on exit, on Ctrl+Z (taken
+  again on fg) and on kill; after kill -9, run `reset`. Drag-to-select needs Shift (Option in macOS
+  Terminal and iTerm2). No effect on Windows, where the mouse is on unless -NoMouse.
 
 .PARAMETER Version
   Print ctop's version and exit.
@@ -105,7 +109,7 @@
   sees. Width: -MaxWidth, else the window's, else 200 columns.
 
 .NOTES
-  VERSION 2026.11.30.2 — calendar versioning: YYYY.MM.DD of the build, then that day's build
+  VERSION 2026.11.30.3 — calendar versioning: YYYY.MM.DD of the build, then that day's build
   number. Shown as "build …" at the end of the instrument strip (line 2), on the help screen and
   on any crash message; -Version prints it.
   Release notes: CHANGELOG.md, beside this script.
@@ -136,13 +140,14 @@ param(
   [switch]$NoColor,
   [switch]$All,
   [switch]$NoMouse,
+  [switch]$Mouse,
   [string]$PricingFile = '',
   [switch]$Snapshot,
   [switch]$InProcess,
   [switch]$Version,
   [Parameter(DontShow)][switch]$Worker
 )
-$script:CtopVersion = '2026.11.30.2'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
+$script:CtopVersion = '2026.11.30.3'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
 if ($Version) { "ctop $script:CtopVersion"; return }
 # CTOP_TRACE=<file>: each process appends when it reaches a startup phase (Unix ms, ms since its own start,
 # role, phase), to see where startup time goes. Off unless set; failures to write are ignored.
@@ -5626,7 +5631,7 @@ function Show-HelpPages {
     'COLUMNS   (source: J = claude agents --json, R = Claude Code''s session registry (~/.claude/sessions),',
     '           O = OS, T = transcript file — heuristic. Without the claude command, J comes from R too.',
     '           A Cline session (VIA cline) is read from Cline''s own files instead: see CLINE below)',
-    'MOUSE   (-NoMouse turns it off; Linux and macOS: ctop reads the terminal itself, from /dev/tty, in raw mode)',
+    'MOUSE   (Windows: on, -NoMouse turns it off. Linux and macOS: off, -Mouse turns it on; ctop then reads the terminal itself, in raw mode)',
     '  click a row to select it, click it again or double-click to peek, wheel to move, click a footer item',
     '  for its key, click in peek to close it. To select text in the terminal while ctop runs, hold Shift',
     '  (Option in macOS Terminal and iTerm2) while dragging. Rest the pointer on a cell and a box',
@@ -5731,7 +5736,7 @@ $tick = [math]::Max(50, $Tick)
 # ConsoleKeyInfo for the usual key handling, mouse records become actions. Modes per
 # learn.microsoft.com/windows/console/setconsolemode (read 2026-10-21): ENABLE_MOUSE_INPUT 0x10;
 # QuickEdit 0x40 must be off for clicks to reach the program; changing it needs ENABLE_EXTENDED_FLAGS 0x80.
-$script:Mouse = $false; $script:ConModeOld = $null
+$script:ConMouse = $false; $script:ConModeOld = $null
 $script:ConSrc = @'
 using System; using System.Runtime.InteropServices; using System.Collections.Generic;
 namespace CtopCon {
@@ -5907,12 +5912,12 @@ function Import-ConType {
 }
 function Enable-Mouse {
   if ($NoMouse) { return }
-  if (-not ($IsWindows -or $env:OS -eq 'Windows_NT')) { Enable-TermMouse; return }
+  if (-not ($IsWindows -or $env:OS -eq 'Windows_NT')) { if ($Mouse) { Enable-TermMouse }; return }   # (Linux, macOS: only with -Mouse)
   try {
-    if (-not (Import-ConType)) { $script:Mouse = $false; return }
+    if (-not (Import-ConType)) { $script:ConMouse = $false; return }
     $old = [CtopCon.Con]::Enable()
-    if ($old -ge 0) { $script:ConModeOld = $old; $script:Mouse = $true }
-  } catch { $script:Mouse = $false }
+    if ($old -ge 0) { $script:ConModeOld = $old; $script:ConMouse = $true }
+  } catch { $script:ConMouse = $false }
 }
 function Disable-Mouse {
   if ($null -ne $script:ConModeOld) { try { [CtopCon.Con]::Restore($script:ConModeOld) } catch {} }
@@ -5941,6 +5946,9 @@ $script:TermMouseOff = "$([char]27)[?1006l$([char]27)[?1003l$([char]27)[?1000l"
 $script:Tty = $false                                             # ctop reads /dev/tty (its CtopTty class has it)
 $script:TtyPending = $false                                      # eligible, waiting for that class to be compiled
 $script:TtyCompile = $null                                       # @{ PS; Handle } of that compile, $false if it could not start
+$script:TtyMemOnly = $false                                      # compile in memory (the DLL would not load)
+$script:TtyMemTried = $false
+$script:TtyGen = -1                                              # the helper's generation the parser's state is from
 $script:TtyBuf = [System.Collections.Generic.List[byte]]::new()  # bytes read and not yet parsed
 $script:TtyWait = $null                                          # since when the bytes have ended inside a sequence
 $script:TtyPaste = $false                                        # inside a bracketed paste
@@ -5987,8 +5995,12 @@ function Start-Tty {
   try {
     if (-not (Get-TtyType)) {
       $dll = Get-TtyDllPath
-      if (-not ($dll -and [IO.File]::Exists($dll) -and (Import-HelperDll (Get-TtySource) $dll 'ctop-tty' (Get-TtyTypeName) -noWrite))) { return }
-      if (-not $script:ReadOnly) { try { Remove-OldConDlls $dll 'ctop-tty' } catch { } }
+      if (-not ($dll -and [IO.File]::Exists($dll) -and (Import-HelperDll (Get-TtySource) $dll 'ctop-tty' (Get-TtyTypeName) -noWrite))) {
+        # gone since it was looked for (another build cleared it), or damaged: compiled in memory, in the background
+        if (-not $script:TtyMemTried) { $script:TtyMemTried = $true; $script:TtyCompile = $null; $script:TtyMemOnly = $true; $script:TtyPending = $true }
+        return
+      }
+      if (-not $script:ReadOnly) { try { Remove-StaleTtyDlls $dll } catch { } }
     }
     while ([Console]::KeyAvailable) { $script:InQ.Enqueue([Console]::ReadKey($true)) }
     $esc = [char]27
@@ -6000,16 +6012,25 @@ function Start-Tty {
 # Compiles the CtopTty class in a runspace of its own: to $dll under a name of its own, renamed into place (as
 # Import-HelperDll does); where there is no such folder, or it cannot be written, in memory (a class compiled in
 # another runspace is the process's, so this one finds it).
+# Other builds' terminal helpers, once they are a month old: a newer and an older ctop may run side by side (each
+# would otherwise delete the other's DLL and compile its own again on every start).
+function Remove-StaleTtyDlls([string]$keep) {
+  $old = [datetime]::UtcNow.AddDays(-30); $tmpOld = [datetime]::UtcNow.AddMinutes(-10)
+  Get-ChildItem -LiteralPath (Split-Path -Parent $keep) -Filter 'ctop-tty-*.dll' -File -ErrorAction SilentlyContinue |
+    Where-Object { $_.FullName -ne $keep -and (($_.Name -like 'ctop-tty-tmp-*' -and $_.LastWriteTimeUtc -lt $tmpOld) -or
+                   ($_.Name -notlike 'ctop-tty-tmp-*' -and $_.LastWriteTimeUtc -lt $old)) } |
+    Remove-Item -Force -ErrorAction SilentlyContinue
+}
 function Start-TtyCompile([string]$dll) {
   try {
-    $dir = if ($dll) { Split-Path -Parent $dll } else { $null }
+    $dir = if ($dll -and -not $script:TtyMemOnly) { Split-Path -Parent $dll } else { $null }
     $name = 'ctop-tty-tmp-' + $PID + '-' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.dll'
     $ps = [PowerShell]::Create()
     [void]$ps.AddScript({
       param($src, $dir, $name, $dll)
       if ($dir) {
         try {
-          Set-Location -LiteralPath $dir
+          Set-Location -LiteralPath $dir -ErrorAction Stop   # (else Add-Type would write the DLL wherever it is)
           Add-Type -TypeDefinition $src -OutputAssembly $name -OutputType Library -ErrorAction Stop
           [IO.File]::Move((Join-Path $dir $name), $dll)
           return
@@ -6053,58 +6074,102 @@ using System.Runtime.InteropServices; using System.Threading;
 namespace CtopTty {
   public static class Tty {
     static readonly object gate = new object();
-    static string saved, raw, on, paste, off;
-    static int fd = -1; static Thread reader; static volatile bool active, released; static int gen;
+    static string path, saved, raw, on, paste, off;
+    static int fd = -1; static Thread reader; static volatile bool active, released, ending; static volatile int gen;
     static readonly ConcurrentQueue<byte[]> q = new ConcurrentQueue<byte[]>();
     static PosixSignalRegistration a, b, c, d;
     public static volatile bool Paused;   // a pager has turned mouse reports off
+    // changes whenever the terminal was given up or taken: what the parser held from before is stale then
+    public static int Generation { get { return gen; } }
     [DllImport("libc", SetLastError = true)] static extern int kill(int pid, int sig);
     [DllImport("libc", SetLastError = true)] static extern int open(string path, int flags);
     [DllImport("libc", SetLastError = true)] static extern int close(int fd);
     [DllImport("libc", SetLastError = true)] static extern IntPtr read(int fd, byte[] buf, IntPtr count);
     [DllImport("libc", SetLastError = true)] static extern int tcgetpgrp(int fd);
     [DllImport("libc", SetLastError = true)] static extern int getpgrp();
+    [DllImport("libc", SetLastError = true)] static extern int getppid();
+    [DllImport("libc", SetLastError = true)] static extern int getpgid(int pid);
+    [DllImport("libc", SetLastError = true)] static extern int getsid(int pid);
+    [DllImport("libc", SetLastError = true)] static extern IntPtr ttyname(int fd);
     [StructLayout(LayoutKind.Sequential)] struct PollFd { public int fd; public short events; public short revents; }
     [DllImport("libc", SetLastError = true)] static extern int poll([In, Out] PollFd[] fds, UIntPtr nfds, int timeout);
     static bool Mac { get { return RuntimeInformation.IsOSPlatform(OSPlatform.OSX); } }
-    // stty on /dev/tty, its standard streams redirected (so .NET leaves the terminal alone around it), within 3 s
-    public static string Stty(string args) {
-      try {
-        var psi = new ProcessStartInfo("/bin/sh") { UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
-        psi.ArgumentList.Add("-c"); psi.ArgumentList.Add("stty " + args + " < /dev/tty");
-        using (var p = Process.Start(psi)) {
-          p.StandardInput.Close();
-          var o = p.StandardOutput.ReadToEndAsync(); var e = p.StandardError.ReadToEndAsync();
-          if (!p.WaitForExit(3000)) { try { p.Kill(); } catch { } return null; }
-          if (!o.Wait(1000)) return null;
-          return p.ExitCode == 0 ? o.Result.Trim() : null;
-        }
-      } catch { return null; }
+    static string TtyName(int f) { try { var p = ttyname(f); return p == IntPtr.Zero ? null : Marshal.PtrToStringAnsi(p); } catch { return null; } }
+    // One owner of the terminal in the process, whichever ctop build loaded this class: the slot is the process's
+    // (AppDomain data), not this class's, so a class another build compiled sees it too.
+    static object[] Slot() {
+      var dom = AppDomain.CurrentDomain;
+      lock (dom) { var o = dom.GetData("ctop-tty-owner") as object[]; if (o == null) { o = new object[1]; dom.SetData("ctop-tty-owner", o); } return o; }
     }
-    static void Out(string s) { try { Console.Out.Write(s); Console.Out.Flush(); } catch { } }
+    static bool Claim() { var s = Slot(); lock (s) { if (s[0] != null) return false; s[0] = gate; return true; } }
+    static void Free() { var s = Slot(); lock (s) { if (s[0] == gate) s[0] = null; } }
+    // stty on the terminal, run as the shell's own process (exec), its standard streams redirected (so .NET leaves
+    // the terminal alone around it), all of it within 3 s
+    public static string Stty(string args) {
+      Process p = null;
+      try {
+        var sw = Stopwatch.StartNew();
+        var psi = new ProcessStartInfo("/bin/sh") { UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
+        psi.ArgumentList.Add("-c"); psi.ArgumentList.Add("exec stty " + args + " < '" + path + "'");
+        p = Process.Start(psi);
+        p.StandardInput.Close();
+        var o = p.StandardOutput.ReadToEndAsync(); var e = p.StandardError.ReadToEndAsync();
+        int left = 3000 - (int)sw.ElapsedMilliseconds;
+        if (left <= 0 || !p.WaitForExit(left)) { try { p.Kill(true); } catch { } return null; }
+        left = Math.Max(1, 3000 - (int)sw.ElapsedMilliseconds);
+        if (!System.Threading.Tasks.Task.WaitAll(new System.Threading.Tasks.Task[] { o, e }, left)) return null;
+        return p.ExitCode == 0 ? o.Result.Trim() : null;
+      } catch { if (p != null) { try { if (!p.HasExited) p.Kill(true); } catch { } } return null; }
+      finally { if (p != null) p.Dispose(); }
+    }
+    static bool Out(string s) { try { Console.Out.Write(s); Console.Out.Flush(); return true; } catch { return false; } }
     static bool Foreground() { try { return fd >= 0 && tcgetpgrp(fd) == getpgrp(); } catch { return false; } }
+    // The kernel's orphaned process group, judged by the parent: no parent in this session outside this group (ctop
+    // run directly by a terminal, tmux or ssh, with no job-control shell). There Ctrl+Z stops nothing on main: the
+    // kernel discards the stop, and no shell could run fg.
+    static bool Orphaned() { try { int pp = getppid(); return !(getsid(pp) == getsid(0) && getpgid(pp) != getpgrp()); } catch { return false; } }
     static void Unregister() { foreach (var r in new[] { a, b, c, d }) { if (r != null) r.Dispose(); } a = b = c = d = null; }
-    // false, and the terminal as it was, when any step fails; false too when the terminal is already this process's
+    // The terminal ctop's input and output are on: both must be the same one, else ctop leaves the keys to .NET.
+    public static string Terminal() { var i = TtyName(0); var o = TtyName(1); return (i != null && i == o) ? i : null; }
+    // false, and the terminal as it was, when any step fails or another ctop in this process has the terminal
     public static bool Open(string rawSettings, string onSeq, string pasteSeq, string offSeq) {
       lock (gate) {
-        if (active) return false;
+        if (active || !Claim()) return false;
+        bool regd = false, rawSet = false;
         try {
-          a = PosixSignalRegistration.Create(PosixSignal.SIGTSTP, ctx => { if (!active) return; Release(); ctx.Cancel = true; kill(Environment.ProcessId, Mac ? 17 : 19); });
-          b = PosixSignalRegistration.Create(PosixSignal.SIGCONT, ctx => { int g = gen; ThreadPool.QueueUserWorkItem(_ => { Thread.Sleep(150); Retake(g); }); });
-          c = PosixSignalRegistration.Create(PosixSignal.SIGTERM, ctx => { Release(); });
-          d = PosixSignalRegistration.Create(PosixSignal.SIGHUP, ctx => { Release(); });
-        } catch { Unregister(); return false; }
-        saved = Stty("-g"); if (string.IsNullOrEmpty(saved)) { Unregister(); return false; }
-        raw = rawSettings; on = onSeq; paste = pasteSeq; off = offSeq; Paused = false;
-        fd = open("/dev/tty", Mac ? 0x4 : 0x800);   // O_RDONLY | O_NONBLOCK
-        if (fd < 0) { Unregister(); return false; }
-        if (Stty(raw) == null) { Stty("'" + saved + "'"); close(fd); fd = -1; Unregister(); return false; }
-        byte[] stale; while (q.TryDequeue(out stale)) { }
-        active = true; released = false; gen++;
-        reader = new Thread(Read) { IsBackground = true, Name = "ctop-tty" }; reader.Start();
-        Out(on);
-        return true;
+          path = Terminal(); if (path == null) return Fail(false, false);
+          ending = false;
+          a = PosixSignalRegistration.Create(PosixSignal.SIGTSTP, ctx => {
+            if (!active || ending) return;
+            if (Orphaned()) { ctx.Cancel = true; return; }   // (as main: nothing)
+            lock (gate) { if (!active || ending) return; ReleaseLocked(); }
+            ctx.Cancel = true; kill(Environment.ProcessId, Mac ? 17 : 19);   // SIGSTOP, as .NET would stop it
+          });
+          b = PosixSignalRegistration.Create(PosixSignal.SIGCONT, ctx => { if (ending) return; int g = gen; ThreadPool.QueueUserWorkItem(_ => { Thread.Sleep(150); Retake(g); }); });
+          c = PosixSignalRegistration.Create(PosixSignal.SIGTERM, ctx => { End(); });
+          d = PosixSignalRegistration.Create(PosixSignal.SIGHUP, ctx => { End(); });
+          regd = true;
+          saved = Stty("-g"); if (string.IsNullOrEmpty(saved)) return Fail(regd, false);
+          raw = rawSettings; on = onSeq; paste = pasteSeq; off = offSeq; Paused = false;
+          fd = open(path, Mac ? 0x4 : 0x800);   // O_RDONLY | O_NONBLOCK
+          if (fd < 0) return Fail(regd, false);
+          if (Stty(raw) == null) return Fail(regd, true);
+          rawSet = true;
+          byte[] stale; while (q.TryDequeue(out stale)) { }
+          active = true; released = false; gen++;
+          reader = new Thread(Read) { IsBackground = true, Name = "ctop-tty" }; reader.Start();
+          if (!Out(on)) { active = false; var t = reader; reader = null; Monitor.Exit(gate); try { t.Join(1000); } finally { Monitor.Enter(gate); } return Fail(regd, true); }
+          return true;
+        } catch { active = false; return Fail(regd, rawSet || fd >= 0); }
       }
+    }
+    // undoes a failed Open's steps (under the lock): the settings, the fd, the handlers, the claim
+    static bool Fail(bool regd, bool restore) {
+      if (restore && !string.IsNullOrEmpty(saved)) Stty("'" + saved + "'");
+      if (fd >= 0) { close(fd); fd = -1; }
+      if (regd) Unregister();
+      gen++; Free();
+      return false;
     }
     static void Read() {
       var buf = new byte[4096]; var pfd = new PollFd[] { new PollFd { fd = fd, events = 1 } };   // POLLIN
@@ -6127,19 +6192,26 @@ namespace CtopTty {
       while (q.TryDequeue(out x)) ms.Write(x, 0, x.Length);
       return ms.ToArray();
     }
-    public static void Release() { lock (gate) { if (!active || released) return; released = true; gen++; Out(off); Stty("'" + saved + "'"); } }
-    // in the background (bg), ctop stops itself, as main's does (.NET's own terminal reset stops it there): a job
-    // running in the background gets no SIGCONT from fg, so it would never take the terminal back
+    static void ReleaseLocked() { if (!active || released) return; released = true; gen++; Out(off); Stty("'" + saved + "'"); }
+    public static void Release() { lock (gate) { ReleaseLocked(); } }
+    // SIGTERM, SIGHUP: the terminal back, and no retake after it, also when it was given up already (Ctrl+Z, then
+    // kill %1 or a closed window: the shell sends SIGCONT after them)
+    static void End() { lock (gate) { ending = true; gen++; ReleaseLocked(); } }
+    // A SIGCONT after Ctrl+Z: in the foreground, take the terminal again; in the background (bg), stop again, as
+    // main's ctop does there (.NET's own terminal reset stops it): a job running in the background gets no SIGCONT
+    // from fg, so it would never take the terminal back. A SIGCONT with nothing given up does nothing.
     static void Retake(int g) {
       bool stop = false;
       lock (gate) {
-        if (!active || g != gen) return;
+        if (!active || ending || g != gen || !released) return;
         if (!Foreground()) stop = true;
-        else { if (Stty(raw) == null) return; released = false; Out(Paused ? paste : on); }
+        else { if (Stty(raw) == null) return; released = false; gen++; Out(Paused ? paste : on); }
       }
-      if (stop) kill(Environment.ProcessId, Mac ? 17 : 19);   // SIGSTOP: fg continues it, and the next SIGCONT takes it
+      if (stop) kill(Environment.ProcessId, Mac ? 17 : 19);   // SIGSTOP: fg continues it, and that SIGCONT takes it
     }
     public static void Pause(bool paused, string seq) { lock (gate) { Paused = paused; if (active && !released) Out(seq); } }
+    // gives the terminal back and lets it go: the owner slot is freed only once the reader has ended and the
+    // settings are back
     public static void Close() {
       Thread t;
       lock (gate) {
@@ -6150,7 +6222,7 @@ namespace CtopTty {
         t = reader; reader = null;
       }
       if (t != null) t.Join(1000);   // (within 0.1 s: its poll)
-      lock (gate) { if (fd >= 0) { close(fd); fd = -1; } if (!released) Stty("'" + saved + "'"); released = false; }
+      lock (gate) { if (fd >= 0) { close(fd); fd = -1; } if (!released) Stty("'" + saved + "'"); released = false; Free(); }
     }
   }
 }
@@ -6219,10 +6291,11 @@ function Read-TtySequence([System.Collections.Generic.List[byte]]$buf, [int]$i, 
       if ([int]$buf[$j] -lt 0x40 -or [int]$buf[$j] -gt 0x7e) { return @{ Len = $j - $i; Items = @() } }   # no final byte: the prefix is dropped, the rest read on its own
       $fin = [char]$buf[$j]; $len = $j - $i + 1
       $params = [Text.Encoding]::ASCII.GetString($buf.GetRange($i + 2, $j - $i - 2).ToArray())
-      if ($params.StartsWith('<')) {   # SGR mouse report
-        $ev = if (-not $script:TtyPaste -and ($fin -ceq 'M' -or $fin -ceq 'm')) { ConvertFrom-SgrMouse ('[' + $params + $fin) ([datetime]::UtcNow) $top }
+      if ($params -cmatch '^<\d{1,4};\d{1,5};\d{1,5}$' -and ($fin -ceq 'M' -or $fin -ceq 'm')) {   # an SGR mouse report
+        $ev = if (-not $script:TtyPaste) { ConvertFrom-SgrMouse ('[' + $params + $fin) ([datetime]::UtcNow) $top }
         return @{ Len = $len; Items = @($ev | Where-Object { $_ }); Mouse = $true }
       }
+      if ($params.StartsWith('<')) { return @{ Len = $len; Items = @() } }   # (no report: dropped)
       $p = @($params -split ';'); $mod = 0; if ($p.Count -ge 2) { $m = 0; if ([int]::TryParse($p[1], [ref]$m)) { $mod = $m - 1 } }
       $sh = [bool]($mod -band 1); $al = [bool]($mod -band 2); $ct = [bool]($mod -band 4)
       if ($fin -cin 'a', 'b', 'c', 'd' -and -not $params) { $sh = $true }   # rxvt's Shift+arrows
@@ -6246,19 +6319,20 @@ function Read-TtySequence([System.Collections.Generic.List[byte]]$buf, [int]$i, 
       if ($i + 2 -ge $n) { return @{ Partial = $true } }
       $f = [char]$buf[$i + 2]
       if ([int]$f -lt 0x40 -or [int]$f -gt 0x7e) { return @{ Len = 2; Items = @(ConvertTo-CharKey ([char]'O') $true) } }   # Alt+O, as .NET reads it
-      $kp = switch -CaseSensitive ([string]$f) { 'j' { '*' } 'k' { '+' } 'l' { ',' } 'm' { '-' } 'n' { '.' } 'o' { '/' } 'X' { '=' } default { $null } }
-      if (-not $kp -and $f -ge 'p' -and $f -le 'y') { $kp = [string][char]([int][char]'0' + [int]$f - [int][char]'p') }
-      if ($kp) { return @{ Len = 3; Items = @(ConvertTo-CharKey ([char]$kp)) } }   # the application keypad's keys
-      $ctl = $f -cin 'a', 'b', 'c', 'd'   # rxvt's Ctrl+arrows
+      # as .NET maps ESC O and a letter (KeyParser.MapKeyIdOXterm, dotnet/runtime v10.0.0): the keypad's letters are
+      # its navigation keys and operators, a-d Shift+arrows (rxvt); the rest is no key and is dropped
+      $sh = $f -cin 'a', 'b', 'c', 'd'
       $key = switch -CaseSensitive ([string]$f) {
-        'A' { 'UpArrow' } 'B' { 'DownArrow' } 'C' { 'RightArrow' } 'D' { 'LeftArrow' } 'H' { 'Home' } 'F' { 'End' }
-        'a' { 'UpArrow' } 'b' { 'DownArrow' } 'c' { 'RightArrow' } 'd' { 'LeftArrow' }
-        'P' { 'F1' } 'Q' { 'F2' } 'R' { 'F3' } 'S' { 'F4' } 'M' { 'Enter' } default { $null }
+        'A' { 'UpArrow' } 'x' { 'UpArrow' } 'a' { 'UpArrow' } 'B' { 'DownArrow' } 'r' { 'DownArrow' } 'b' { 'DownArrow' }
+        'C' { 'RightArrow' } 'v' { 'RightArrow' } 'c' { 'RightArrow' } 'D' { 'LeftArrow' } 't' { 'LeftArrow' } 'd' { 'LeftArrow' }
+        'F' { 'End' } 'q' { 'End' } 'w' { 'End' } 'H' { 'Home' } 'n' { 'Delete' } 'p' { 'Insert' } 's' { 'PageDown' } 'y' { 'PageUp' }
+        'j' { 'Multiply' } 'k' { 'Add' } 'm' { 'Subtract' } 'o' { 'Divide' } 'M' { 'Enter' }
+        'P' { 'F1' } 'Q' { 'F2' } 'R' { 'F3' } 'S' { 'F4' } 'T' { 'F5' } 'U' { 'F6' } 'V' { 'F7' } 'W' { 'F8' }
+        'X' { 'F9' } 'Y' { 'F10' } 'Z' { 'F11' } '[' { 'F12' } default { $null }
       }
       if (-not $key) { return @{ Len = 3; Items = @() } }
-      if ($ctl) { return @{ Len = 3; Items = @(New-Key ([char]0) ([ConsoleKey]$key) $false $false $true) } }
-      $ch = if ($key -eq 'Enter') { [char]13 } else { [char]0 }
-      return @{ Len = 3; Items = @(New-Key $ch ([ConsoleKey]$key)) }
+      $ch = switch ($key) { 'Enter' { [char]13 } 'Add' { [char]'+' } 'Subtract' { [char]'-' } 'Divide' { [char]'/' } 'Multiply' { [char]'*' } default { [char]0 } }
+      return @{ Len = 3; Items = @(New-Key $ch ([ConsoleKey]$key) $sh $false $false) }
     }
     if ($c -eq 0x1b) {
       if ($i + 2 -ge $n) { return @{ Partial = $true } }
@@ -6302,7 +6376,13 @@ function Read-TtySequence([System.Collections.Generic.List[byte]]$buf, [int]$i, 
 function Read-TtyInput([scriptblock]$read = $null) {
   $top = $(try { [Console]::WindowTop } catch { 0 })
   if ($read) { foreach ($x in @(& $read)) { foreach ($y in @($x)) { $script:TtyBuf.Add([byte]$y) } } }
-  elseif ($script:Tty) { try { $script:TtyBuf.AddRange([byte[]](Get-TtyType)::Bytes()) } catch { } }
+  elseif ($script:Tty) {
+    try {
+      $t = Get-TtyType; $g = [int]$t::Generation
+      if ($g -ne $script:TtyGen) { $script:TtyGen = $g; $script:TtyBuf.Clear(); $script:TtyWait = $null; $script:TtyPaste = $false; $script:TtyDrained = 0 }
+      $script:TtyBuf.AddRange([byte[]]$t::Bytes())
+    } catch { }
+  }
   $buf = $script:TtyBuf; $i = 0
   while ($i -lt $buf.Count) {
     $r = Read-TtySequence $buf $i $top
@@ -6315,7 +6395,8 @@ function Read-TtyInput([scriptblock]$read = $null) {
       if ($null -eq $script:TtyWait) { $script:TtyWait = [Diagnostics.Stopwatch]::StartNew() }
       $limit = if ($buf.Count - $i -ge 2 -and [int]$buf[$i] -eq 0x1b -and [int]$buf[$i + 1] -eq 0x5b) { 1000 } else { 50 }
       if ($script:TtyWait.ElapsedMilliseconds -lt $limit) { break }
-      $r = if ([int]$buf[$i] -eq 0x1b) { @{ Len = 1; Items = @(New-Key ([char]27) ([ConsoleKey]::Escape)) } } else { @{ Len = 1; Items = @() } }
+      $r = if ([int]$buf[$i] -eq 0x1b -and $buf.Count - $i -eq 2 -and [int]$buf[$i + 1] -ge 0x20 -and [int]$buf[$i + 1] -le 0x7e) { @{ Len = 2; Items = @(ConvertTo-CharKey ([char]$buf[$i + 1]) $true) } }   # (ESC O, ESC [)
+           elseif ([int]$buf[$i] -eq 0x1b) { @{ Len = 1; Items = @(New-Key ([char]27) ([ConsoleKey]::Escape)) } } else { @{ Len = 1; Items = @() } }
     }
     $script:TtyWait = $null
     $drained = $i -lt $script:TtyDrained
@@ -6410,7 +6491,7 @@ function Add-ConsoleInputEvents($events) {
 }
 function Next-Input {
   if ($script:InQ.Count -eq 0) {
-    if ($script:Mouse) { Add-ConsoleInputEvents ([CtopCon.Con]::Read()) }
+    if ($script:ConMouse) { Add-ConsoleInputEvents ([CtopCon.Con]::Read()) }
     elseif ($script:Tty) { Read-TtyInput }
     else {
       if ($script:TtyPending -and (Test-TtyReady)) { Start-Tty }

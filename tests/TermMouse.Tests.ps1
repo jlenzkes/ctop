@@ -183,8 +183,22 @@ Describe 'Read-TtyInput: keys' {
   It 'drops a sequence ctop has no key for, and keeps what follows' {
     Show (Feed (B '`e[99~q')) | Should -Be @('q')
   }
-  It 'reads the application keypad''s + and - (ESC O k, ESC O m) as + and -' {
-    Show (Feed (B '`eOk`eOm`eOp')) | Should -Be @('+', '-', '0')
+  It 'reads the application keypad (ESC O and a letter) as .NET does: operators, and navigation for its digits' {
+    Show (Feed (B '`eOk`eOm`eOj`eOo')) | Should -Be @('+', '-', '*', '/')
+    Show (Feed (B '`eOy`eOs`eOp`eOn`eOq`eOx`eOr')) | Should -Be @('PageUp', 'PageDown', 'Insert', 'Delete', 'End', 'UpArrow', 'DownArrow')
+    Show (Feed (B '`eOT`eO[')) | Should -Be @('F5', 'F12')
+    $k = (Feed (B '`eOa'))[0]
+    $k.Key | Should -Be ([ConsoleKey]::UpArrow); $k.Modifiers | Should -Be ([ConsoleModifiers]::Shift)
+  }
+  It 'reads a lone ESC and one character (ESC O, ESC [) as Alt and that character once its wait is over, as .NET does' {
+    (Feed (B '`eO')).Count | Should -Be 0
+    Start-Sleep -Milliseconds 80
+    $k = (Feed (B ''))[0]
+    $k.KeyChar | Should -Be 'O'; $k.Modifiers -band [ConsoleModifiers]::Alt | Should -Be ([ConsoleModifiers]::Alt)
+  }
+  It 'drops ESC [ < with what is no mouse report after it, and is no mouse report' {
+    $r = Read-TtySequence ([System.Collections.Generic.List[byte]]::new([byte[]](B '`e[<q'))) 0
+    $r.Len | Should -Be 4; $r.Mouse | Should -BeNullOrEmpty
   }
   It 'keeps a report after an unfinished ESC [ (Alt+[ typed just before it)' {
     Show (Feed (B '`e[`e[<35;10;5M')) | Should -Be @('mouse')
@@ -224,6 +238,10 @@ Describe 'Read-PageKey in a terminal' {
     $k = Read-PageKey (Batches @($First, $Rest, (B 'x')))
     $k.KeyChar | Should -Be 'x'
   }
+  It 'takes a fresh q after a drained ESC [ < as the page key (no report is made of them)' {
+    $k = Read-PageKey (Batches @((B '`e[<'), (B 'q')))
+    $k.KeyChar | Should -Be 'q'
+  }
   It 'reads a report whose start the drain found and whose rest came after as the report, not as page keys' {
     $k = Read-PageKey (Batches @((B '`e[<35;1'), (B '0;5M'), (B 'q')))
     $k.KeyChar | Should -Be 'q'
@@ -240,10 +258,18 @@ Describe 'a pager in a terminal' {
 }
 
 Describe 'Enable-Mouse and Disable-Mouse in a terminal' {
-  It 'writes nothing and stays off with -NoMouse' {
-    $script:TermMouse = $false
-    $NoMouse = $true
+  It 'leaves the mouse off on Linux and macOS without -Mouse' -Skip:($IsWindows -or $env:OS -eq 'Windows_NT') {
+    $script:TermMouse = $false; $script:TtyPending = $false
+    $NoMouse = $false; $Mouse = $false
     Enable-Mouse
+    $script:TermMouse | Should -BeFalse
+    $script:TtyPending | Should -BeFalse
+  }
+  It 'writes nothing and stays off with -NoMouse, also with -Mouse' {
+    $script:TermMouse = $false; $script:TtyPending = $false
+    $NoMouse = $true; $Mouse = $true
+    Enable-Mouse
+    $script:TtyPending | Should -BeFalse
     $script:TermMouse | Should -BeFalse
   }
   It 'turns nothing off on exit when it turned nothing on' {
