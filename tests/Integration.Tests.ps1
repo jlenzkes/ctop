@@ -864,7 +864,7 @@ Describe 'the mouse in a terminal' -Tag Integration -Skip:$script:noTmux {
       # and the terminal is back. A guard, not a witness: round 7's head passes it too in WSL (pwsh exits before the
       # SIGCONT's retake, 150 ms on, could stop it). Where it has not ended, the job's processes and their states are
       # printed (pid, state, what each waits in), for the test's report.
-      & tmux send-keys -t $s 'clear; p=$(jobs -p); kill %1; sleep 5; if kill -0 $p 2>/dev/null; then ps -o pid=,stat=,wchan:16=,args= -g $p | cut -c1-120; echo front-alive; else echo front-gone; fi' Enter
+      & tmux send-keys -t $s 'clear; p=$(jobs -p); kill %1; sleep 5; if kill -0 $p 2>/dev/null; then ps -o pid=,ppid=,stat=,wchan:16=,args= -p $p --ppid $p | cut -c1-120; echo front-alive; else echo front-gone; fi' Enter
       Wait-Screen $s '(?m)^front-(gone|alive)' 20 | Should -Not -BeNullOrEmpty
       Get-Screen $s | Should -Match '(?m)^front-gone' -Because 'the killed ctop ends: no retake stops it again'
       & tmux display -p -t $s '#{mouse_any_flag}' | Should -Be '0'

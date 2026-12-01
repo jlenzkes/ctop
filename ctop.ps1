@@ -6091,6 +6091,7 @@ namespace CtopTty {
     [DllImport("libc", SetLastError = true)] static extern int getpgid(int pid);
     [DllImport("libc", SetLastError = true)] static extern int getsid(int pid);
     [DllImport("libc", SetLastError = true)] static extern IntPtr ttyname(int fd);
+    [DllImport("libc", EntryPoint = "_exit")] static extern void Exit(int status);
     [StructLayout(LayoutKind.Sequential)] struct PollFd { public int fd; public short events; public short revents; }
     [DllImport("libc", SetLastError = true)] static extern int poll([In, Out] PollFd[] fds, UIntPtr nfds, int timeout);
     static bool Mac { get { return RuntimeInformation.IsOSPlatform(OSPlatform.OSX); } }
@@ -6146,8 +6147,8 @@ namespace CtopTty {
             ctx.Cancel = true; kill(Environment.ProcessId, Mac ? 17 : 19);   // SIGSTOP, as .NET would stop it
           });
           b = PosixSignalRegistration.Create(PosixSignal.SIGCONT, ctx => { if (ending) return; int g = gen; ThreadPool.QueueUserWorkItem(_ => { Thread.Sleep(150); Retake(g); }); });
-          c = PosixSignalRegistration.Create(PosixSignal.SIGTERM, ctx => { End(); });
-          d = PosixSignalRegistration.Create(PosixSignal.SIGHUP, ctx => { End(); });
+          c = PosixSignalRegistration.Create(PosixSignal.SIGTERM, ctx => { End(143); });
+          d = PosixSignalRegistration.Create(PosixSignal.SIGHUP, ctx => { End(129); });
           regd = true;
           saved = Stty("-g"); if (string.IsNullOrEmpty(saved)) return Fail(regd, false);
           raw = rawSettings; on = onSeq; paste = pasteSeq; off = offSeq; Paused = false;
@@ -6195,8 +6196,15 @@ namespace CtopTty {
     static void ReleaseLocked() { if (!active || released) return; released = true; gen++; Out(off); Stty("'" + saved + "'"); }
     public static void Release() { lock (gate) { ReleaseLocked(); } }
     // SIGTERM, SIGHUP: the terminal back, and no retake after it, also when it was given up already (Ctrl+Z, then
-    // kill %1 or a closed window: the shell sends SIGCONT after them)
-    static void End() { lock (gate) { ending = true; gen++; ReleaseLocked(); } }
+    // kill %1 or a closed window: the shell sends SIGCONT after them). Given up already, ctop is in the background
+    // with the terminal as it found it: it ends at once, so that .NET, which ctop's Ctrl+Z kept from undoing its own
+    // terminal set-up, does not set the terminal on the way out from the background (the kernel stops a background
+    // process that sets its terminal: measured in CI, a killed suspended ctop stopped again and lived on).
+    static void End(int code) {
+      bool gone;
+      lock (gate) { ending = true; gen++; gone = active && released; ReleaseLocked(); }
+      if (gone) Exit(code);
+    }
     // A SIGCONT after Ctrl+Z: in the foreground, take the terminal again; in the background (bg), stop again, as
     // main's ctop does there (.NET's own terminal reset stops it): a job running in the background gets no SIGCONT
     // from fg, so it would never take the terminal back. A SIGCONT with nothing given up does nothing.
