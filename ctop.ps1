@@ -102,7 +102,7 @@
   sees. Width: -MaxWidth, else the window's, else 200 columns.
 
 .NOTES
-  VERSION 2026.11.30.3 — calendar versioning: YYYY.MM.DD of the build, then that day's build
+  VERSION 2026.12.01.1 — calendar versioning: YYYY.MM.DD of the build, then that day's build
   number. Shown as "build …" at the end of the instrument strip (line 2), on the help screen and
   on any crash message; -Version prints it.
   Release notes: CHANGELOG.md, beside this script.
@@ -139,7 +139,7 @@ param(
   [switch]$Version,
   [Parameter(DontShow)][switch]$Worker
 )
-$script:CtopVersion = '2026.11.30.3'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
+$script:CtopVersion = '2026.12.01.1'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
 if ($Version) { "ctop $script:CtopVersion"; return }
 # CTOP_TRACE=<file>: each process appends when it reaches a startup phase (Unix ms, ms since its own start,
 # role, phase), to see where startup time goes. Off unless set; failures to write are ignored.
@@ -703,7 +703,7 @@ $script:PriceVer = 5   # the price table's version: raise it with any change to 
 $script:PriceFrom = 'the built-in table, read 2026-10-20, Fable 5.2 2026-11-22, fast mode, US-only and batch 2026-11-30 (-PricingFile for your own)'   # the date in the Source line above; peek and help show it
 # ScanVer: the version of what a scan extracts. Raise it whenever that changes: cached scan state saved under
 # another version is redone once.
-$script:ScanVer = 15
+$script:ScanVer = 16
 $script:Pricing = @(
   @{ Match = '(fable|mythos)-5-2(-\d{8})?-fast'; In = 16; W5 = 20; W1h = 32; Read = 0.4; Out = 80 }   # fast mode: Foundry's id, and speed: "fast" on the standard id
   @{ Match = 'fable-5-2|mythos-5-2'; In = 8;   W5 = 10;    W1h = 16;  Read = 0.2;  Out = 40 }
@@ -1567,7 +1567,7 @@ function Test-SameHead([string]$path, [string]$head) {
 }
 function New-ScanState([System.IO.FileInfo]$file) {
   @{ Path = $file.FullName; Head = (Get-HeadPrint $file.FullName)
-     PriceVer = $script:PriceVer; ScanVer = $script:ScanVer; Reader = (Get-EntryReader); Offset = 0; Turns = 0; Tools = 0; TurnStart = $null; Cost = 0.0; InTok = 0; OutTok = 0; CacheR = 0; CacheW = 0;
+     PriceVer = $script:PriceVer; ScanVer = $script:ScanVer; Reader = (Get-EntryReader); Offset = 0; Turns = 0; Tools = 0; TurnStart = $null; Cost = 0.0; CacheSaved = 0.0; PricedCalls = 0; UnpricedCalls = 0; InTok = 0; OutTok = 0; CacheR = 0; CacheW = 0;
      RecentCalls = @(); SeenIds = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal); Model = '-'; Effort = ''; AiTitle = ''; Summary = ''; Title = ''; First = ''; MsgSummary = ''; Cwd = ''; GitBranch = ''; ToolCounts = @{}
      Compacts = 0; LastCompactAt = $null; LastCompactTrigger = ''; LastCompactPreTokens = 0; LastCompactPostTokens = 0; ToolLog = @()
      CacheAnchor = ''; CacheAnchorId = ''; CacheTtl = ''; RecacheTok = 0; CacheCompactAt = ''; CacheReqAt = ''; CacheModel = ''; CacheSpeed = ''; CacheFactor = 1.0 }
@@ -1717,6 +1717,9 @@ function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
       # priced as the call was billed: at its speed's rates, times its geography's and service tier's factor
       $price = Get-Price $st.Model (Get-PromptTokens $in $cr $cw) ([string]$e.Speed)
       $c = if ($price) { (Get-PriceFactor ([string]$e.InferenceGeo) ([string]$e.ServiceTier)) * ([double]$in * $price.In + [double]$out * $price.Out + [double]$cr * $price.Read + $cw5 * $price.W5 + $w1h * $price.W1h) / 1e6 } else { 0.0 }
+      # what the prompt cache saved on this call, at the same prices: each token read cost the read price instead
+      # of the input price, and each token written cost its write price instead (peek's CACHE USE line)
+      $sv = if ($price) { (Get-PriceFactor ([string]$e.InferenceGeo) ([string]$e.ServiceTier)) * ([double]$cr * ($price.In - $price.Read) - $cw5 * ($price.W5 - $price.In) - $w1h * ($price.W1h - $price.In)) / 1e6 } else { 0.0 }
       # One reply is one call. Claude Code writes it as one line per content block, each with the usage so far, and
       # another reply's lines can come between them: a later line of a recent reply replaces its cost and output
       # (the last carries the final output_tokens). A reply can also come again much later, copied whole or with
@@ -1729,11 +1732,12 @@ function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
       if ($id) { foreach ($x in @($st.RecentCalls)) { if ($x.Id -ceq $id) { $call = $x; break } } }
       if (-not ($in -or $out -or $cr -or $cw)) { }   # no tokens: no call
       elseif ($call) {
-        $st.Cost += $c - $call.Cost; $st.OutTok += $out - $call.Out
-        $call.Cost = $c; $call.Out = $out
+        $st.Cost += $c - $call.Cost; $st.CacheSaved += $sv - $call.Saved; $st.OutTok += $out - $call.Out
+        $call.Cost = $c; $call.Saved = $sv; $call.Out = $out
       } elseif (-not $id -or $st.SeenIds.Add($id)) {
-        $st.InTok += $in; $st.CacheR += $cr; $st.CacheW += $cw; $st.Cost += $c; $st.OutTok += $out
-        if ($id) { $st.RecentCalls = @(@($st.RecentCalls) + @(@{ Id = $id; Cost = $c; Out = $out }) | Select-Object -Last 8) }
+        $st.InTok += $in; $st.CacheR += $cr; $st.CacheW += $cw; $st.Cost += $c; $st.CacheSaved += $sv; $st.OutTok += $out
+        if ($price) { $st.PricedCalls++ } else { $st.UnpricedCalls++ }   # which calls CacheSaved covers: a call is priced when a row fits it, whatever it cost
+        if ($id) { $st.RecentCalls = @(@($st.RecentCalls) + @(@{ Id = $id; Cost = $c; Saved = $sv; Out = $out }) | Select-Object -Last 8) }
       }
     }
     # The regex reader skips the kinds it doesn't read (Read-EntryRx), but a newer entry of such a kind (a
@@ -1935,6 +1939,30 @@ function Get-ThinkingLevel($act) {
 }
 # Peek's THINKING line, under the CTX / MODEL line (on a line of its own, so the MODEL line keeps its width), or
 # $null when there is no level.
+# peek's CACHE USE line, for a Claude Code row: the share of the session's prompt tokens (input, cache reads and
+# cache writes) that was read from the prompt cache, rounded down to a tenth (in decimal: exact for any three
+# longs, so only a prompt read whole shows 100%); and what the cache saved at list price, net of what it cost to
+# write (Update-Scan's CacheSaved: negative when the writes cost more than the reads saved), for a session with a
+# priced call (one a price row fits, whatever it cost). When other calls had no price the dollars are not theirs,
+# and the line says so before the amount, so a narrow window's cut cannot take that and leave the amount.
+# No line for a session with no prompt tokens. A count that is not a number (a row built by hand) is no count.
+function Get-PeekCacheUseLine($act) {
+  if (-not $act) { return $null }
+  $n = @(foreach ($v in $act.CacheR, $act.InTok, $act.CacheW, $act.CacheSaved, $act.PricedCalls, $act.UnpricedCalls) {
+    if ($v -is [int] -or $v -is [long] -or $v -is [decimal]) { [decimal]$v }
+    elseif ($v -is [double] -and [math]::Abs($v) -lt 1e27) { [decimal]$v }   # (a double: a total read back from a saved scan)
+    else { [decimal]0 }
+  })
+  $cr = [math]::Max([decimal]0, $n[0]); $all = $cr + [math]::Max([decimal]0, $n[1]) + [math]::Max([decimal]0, $n[2])
+  if ($all -le 0) { return $null }
+  $inv = [Globalization.CultureInfo]::InvariantCulture
+  $pct = [math]::Floor(1000 * $cr / $all) / 10
+  $line = "  CACHE USE    $($pct.ToString('0.#', $inv))% of the prompt read from the cache"
+  if ($n[4] -gt 0) {
+    $line += " · $(if ($n[5] -gt 0) { 'the calls with a price ' })saved ≈ $(if ($n[3] -lt 0) { '-' })`$$([math]::Abs($n[3]).ToString('N2', $inv)) at list price, net of cache writes"
+  }
+  $line
+}
 function Get-PeekThinkingLine($act) { $e = Get-ThinkingLevel $act; if ($e) { "  THINKING     $e" } else { $null } }
 # Peek's lines for a window of $rows lines (the footer's below them) and $width cells. A THINKING line that would
 # push peek's last line off the window is taken out, so what fit on a window of that size before the level was
@@ -2125,7 +2153,7 @@ function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
   if ($interrupted) { $out.Last = 'interrupted · was ' + $out.Last; $out.LastFull = 'interrupted · was ' + $out.LastFull }
   $sc = Update-Scan $file $sessionId
   $out.Turns = $sc.Turns; $out.Tools = $sc.Tools; $out.TurnStart = $sc.TurnStart
-  $out.Cost = $sc.Cost; $out.InTok = $sc.InTok; $out.OutTok = $sc.OutTok; $out.CacheR = $sc.CacheR; $out.CacheW = $sc.CacheW
+  $out.Cost = $sc.Cost; $out.CacheSaved = $sc.CacheSaved; $out.PricedCalls = $sc.PricedCalls; $out.UnpricedCalls = $sc.UnpricedCalls; $out.InTok = $sc.InTok; $out.OutTok = $sc.OutTok; $out.CacheR = $sc.CacheR; $out.CacheW = $sc.CacheW
   $out.Cwd = $sc.Cwd
   $out.ToolLog = @($sc.ToolLog)
   $out.GitBranch = $sc.GitBranch
@@ -5422,6 +5450,7 @@ function Build-Peek([object]$r) {
     $(Get-PeekThinkingLine $r._Act),
     "  COMPACTIONS  $(if ($r._Act.Compacts) { "$(Get-PlainSessionText $r._Act.Compacts)   last $(Get-Since $r._Act.LastCompactAt) ago ($(Get-PlainSessionText $r._Act.LastCompactTrigger), $([math]::Round($r._Act.LastCompactPreTokens / 1000))K tokens before it) — context now holds a summary, not the full history" } else { 'none' })",
     "  COST         $(Get-PlainSessionText $r.COST) at list price$(if ($r.RATE -and $r.RATE -ne '-') { "   ($(Get-PlainSessionText $r.RATE)/h)" })     tokens: in $(Get-PlainSessionText $r._Act.InTok)  out $(Get-PlainSessionText $r._Act.OutTok)  cache read $(Get-PlainSessionText $r._Act.CacheR)  cache write $(Get-PlainSessionText $r._Act.CacheW)",
+    $(Get-PeekCacheUseLine $r._Act),
     "  PRICES       $(Get-PlainSessionText $script:PriceFrom)",
     "  ACTIVITY     $(Paint-Spark (Get-PlainSessionText $r.ACTIVITY))   ($(Paint-Spark '█') working  $(Paint-Spark '▒') thinking  $(Paint-Spark '·') idle  $(Paint-Spark '▁') waiting on you  $(Paint-Spark '▼') compaction, 1 char = 2 s, newest right)",
     $(if ($r._Desc) { "  TASK         $(Get-PlainSessionText $r._Desc)" } else { $null }),

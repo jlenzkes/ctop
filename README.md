@@ -291,6 +291,9 @@ that is a fast rule, one that does not fit the plain id as well, it prices the c
 row does. So put a fast rule above any broader rule that fits both ids. The US-only and batch factors
 multiply your rates too. Copilot and Cline rows record none of this and are priced at standard rates.
 
+Peek's CACHE USE line, on a Claude Code row, says how much of the session's prompt was read from the
+prompt cache and what that saved at these prices, after subtracting what the cache cost to write.
+
 The table sees the transcript's model id for Claude Code (`claude-opus-5-5`). Copilot chats and
 Copilot CLI sessions drop the vendor prefix and keep `claude-` (`copilot/claude-opus-5-5` → `claude-opus-5-5`).
 Cline uses its own recorded cost without the table.

@@ -235,6 +235,7 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 - COST cuts a session's own cost of $1,000 or more to `$1,234…`, and `Σ` cuts $99.995 to $99.999 (the highest real session cost was $552).
 - Path caches would collide on a case-sensitive file system for two folders differing only in case.
 - A sidechain line in a main transcript sets the session's model (no real transcript has one; pricing is not affected).
+- Peek's CACHE USE line (`Get-PeekCacheUseLine`; Sol's round 2 on PR #16, 1 Dec 2026, not among the cases run on 23 Nov): a token total past 2^53 read back from a saved scan is a double, so the share is exact only from a fresh scan; a row built by hand with a count near `decimal.MaxValue`, or a double of 1e26, overflows the share's arithmetic. And a later line of a recent call can change the call's saving but not its token counts, which are taken at first sight, as COST's are (Claude Code repeats the whole usage on every line of a reply: D23).
 - A copy key queued behind another waits up to one frame tick, 250 ms by default.
 - `-Keep` above about 1.0e9 minutes stops ctop at start.
 - A `claude` launcher that starts but cannot run Claude Code (an npm `.cmd` whose package an update has moved
