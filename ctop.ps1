@@ -2440,7 +2440,8 @@ function Format-Contact($r, [string]$machine = [Environment]::MachineName) {
   # the address is the bare name: the messaging tool refuses '@name' (measured on Claude Code 2.1.347)
   & $row 'Name' $(if ($name -and -not $r._Gone) { "$name   (address: $name)" } elseif ($name) { $name } else { '(none)' })
   $pidNo = if ($src -and $src.pid -and -not $r._Gone) { [string]$src.pid } else { '' }
-  if ($pidNo) { & $row 'PID' "$pidNo   (ctop shows it as [$pidNo]; the session's current name is in ~/.claude/sessions/$pidNo.json while it runs)" }
+  $regFile = if ($pidNo) { Get-RegistryFile $pidNo } else { '' }
+  if ($pidNo) { & $row 'PID' "$pidNo   (ctop shows it as [$pidNo]; $regFile holds the session's current name while it runs)" }
   & $row 'Session ID' (& $c $r._SessionId)
   & $row 'Kind' (& $c $r.KIND)
   & $row 'State' (& $c $r.STATE)
@@ -2452,10 +2453,20 @@ function Format-Contact($r, [string]$machine = [Environment]::MachineName) {
     $lines.Add('It is not running: messages need it running. Resume it first.')
   } else {
     if ($src -and $src.kind -eq 'background' -and $src.id) { & $row 'Attach' "claude attach $(& $c $src.id)" }
-    if ($name) { $lines.Add("To reach it, ask Claude in another session on $(& $c $machine) to message $name$(if ($pidNo) { " (if that name no longer reaches it, the name in ~/.claude/sessions/$pidNo.json does)" }).") }
+    if ($name) { $lines.Add("To reach it, ask Claude in another session on $(& $c $machine) to message $name$(if ($pidNo) { " (if that name no longer reaches it, the name in $regFile does)" }).") }
     else { $lines.Add('It has no name to message it by: give it one with /rename in that session.') }
   }
   return ($lines -join "`n")
+}
+# Where Claude Code keeps a running session's record, named by its PID (its current name is in it): the sessions
+# folder ctop itself reads, under CLAUDE_CONFIG_DIR when that is set. Home is written ~, slashes forward.
+function Get-RegistryFile([string]$pidNo) {
+  $dir = if ($ConfigDir) { Join-Path $ConfigDir 'sessions' } else { Join-Path (Join-Path $HOME '.claude') 'sessions' }
+  $h = ([string]$HOME).TrimEnd('/', '\')
+  if ($h -and $dir.StartsWith($h, [StringComparison]::OrdinalIgnoreCase) -and ($dir.Length -eq $h.Length -or $dir[$h.Length] -in '/', '\')) {
+    $dir = '~' + $dir.Substring($h.Length)
+  }
+  ($dir -replace '\\', '/') + "/$pidNo.json"
 }
 # d: the id to copy: a session's full id, or a subagent's agent id
 function Get-CopyId($r) {
@@ -5370,19 +5381,20 @@ function Wrap-Cell([string]$text, [int]$width, [int]$maxLines, [bool]$isPath) {
 
 # A live Claude Code session's handle, drawn dimmed after its NAME and never cut off: "  [pid]". A session handed
 # "peer 27556" reads ~/.claude/sessions/27556.json for the current name to message, so the handle outlives a
-# rename and a /clear (the session id does not survive a /clear). Subagents (reached by their parent alone), jobs,
-# Copilot and Cline rows, unnamed sessions and gone ones get none: no other session messages them by a name.
+# rename and a /clear (the session id does not survive a /clear). An unnamed session shows its PID too (it is still
+# that session; it can be messaged once it has a name). Subagents (reached by their parent alone), jobs, Copilot and
+# Cline rows, and gone sessions get none.
 function Get-NameTail($r) {
   if ($r._Gone -or $r._Parent -or $r._Job -or [string]$r._Agent) { return '' }
   $src = $r._Src
-  if (-not $src -or -not $src.name -or -not $src.pid) { return '' }
+  if (-not $src -or -not $src.pid) { return '' }
   "  [$($src.pid)]"
 }
 # TITLE repeats NAME for most sessions now that a session's name follows its title: say so, dimmed, rather than
 # repeat it or leave a blank that reads as missing.
 function Test-SameTitle($r) {
   $t = Clean ([string]$r.TITLE)
-  $t -and -not $r._Parent -and [string]::Equals($t, (Clean ([string]$r.NAME)), [StringComparison]::Ordinal)
+  $t -and -not $r._Parent -and [string]::Equals($t, ((Clean ([string]$r.NAME)) -replace '^\s*[└├] ', ''), [StringComparison]::Ordinal)
 }
 function Get-ShownText([string]$col, $r) {
   if ($col -eq 'TITLE' -and (Test-SameTitle $r)) { return '= NAME' }
@@ -5736,7 +5748,8 @@ function Build-Footer {
 function Get-ColumnDescriptions {
   @{ Source = 'J'; Name = 'NAME'; Meaning = @('session name (/rename or --name); for subagents see SUBAGENT NAMES above.',
       '[27556] (dimmed) = a live session''s PID, the handle to give another session ("peer 27556"):',
-      'it finds the current name in ~/.claude/sessions/27556.json, through renames and /clear') }
+      'it finds the current name in ~/.claude/sessions/27556.json (under CLAUDE_CONFIG_DIR when set),',
+      'through renames and /clear') }
   @{ Source = 'T'; Name = 'COST Σ'; Meaning = @('second line of a session''s COST: the whole tree — the session, every subagent it',
       'ran (also those no longer listed), and sessions it launched. Breakdown in peek') }
   @{ Source = 'T'; Name = 'TITLE'; Meaning = @('the VS Code picker''s name: custom-title (rename) > ai-title (generated) > summary',

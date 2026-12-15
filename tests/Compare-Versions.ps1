@@ -92,7 +92,7 @@ try {
     $null = Wait-For $s '(?m)^live-one ' 30
     tmux send-keys -t $s Home n; Start-Sleep -Seconds 2
     $buf = ((tmux list-buffers -F '#{buffer_name}' 2>$null) | ForEach-Object { (tmux show-buffer -b $_) -join "`n" }) -join "`n---`n"
-    Record 'D. n copies a contact with the session''s @address' $v.Name $ver ($buf -match '@live-one') $(if ($buf) { ($buf -split "`n")[0] } else { 'nothing copied' })
+    Record 'D. n copies a contact with the session''s address' $v.Name $ver ($buf -match 'address: @?live-one\)')   # @name until 2026.12.15.2, the bare name after $(if ($buf) { ($buf -split "`n")[0] } else { 'nothing copied' })
     tmux kill-session -t $s; tmux kill-session -t "hold$($v.Name)"
 
     # E. the scan cache loads when priced by a pricing file (a version that is not a number); functions

@@ -15,6 +15,9 @@ Describe 'Get-NameTail' {
   It 'gives a live, named Claude Code session its PID' {
     Get-NameTail (Session @{}) | Should -Be '  [27556]'
   }
+  It 'gives an unnamed live session its PID too (it is still that session)' {
+    Get-NameTail (Session @{ NAME = '-'; _Src = [pscustomobject]@{ pid = 27556 } }) | Should -Be '  [27556]'
+  }
   It 'gives none to <Label>' -ForEach @(
     @{ Label = 'a subagent';            Over = @{ _Parent = '11111111-1111-4111-8111-111111111111' } }
     @{ Label = 'a job';                 Over = @{ _Job = $true } }
@@ -22,7 +25,6 @@ Describe 'Get-NameTail' {
     @{ Label = 'a Copilot CLI session'; Over = @{ _Agent = 'copilot-cli' } }
     @{ Label = 'a Cline task';          Over = @{ _Agent = 'cline' } }
     @{ Label = 'a gone session';        Over = @{ _Gone = (Get-Date) } }
-    @{ Label = 'an unnamed session';    Over = @{ _Src = [pscustomobject]@{ pid = 27556 } } }
     @{ Label = 'a session with no PID'; Over = @{ _Src = [pscustomobject]@{ name = 'footest' } } }
   ) {
     Get-NameTail (Session $Over) | Should -Be ''
@@ -98,9 +100,35 @@ Describe 'TITLE: = NAME where it would repeat NAME' {
   ) {
     Get-ShownText 'TITLE' (Session $Over) | Should -Be $Shown
   }
+  It 'says = NAME for a launched session shown under its launcher (the tree prefix is not part of the name)' {
+    Get-ShownText 'TITLE' (Session @{ NAME = '  └ footest'; TITLE = 'footest' }) | Should -Be '= NAME'
+  }
   It 'leaves the session''s TITLE itself untouched for peek, sorting and copying' {
     $r = Session @{}
     $null = Format-Row @([pscustomobject]@{ Name = 'TITLE'; Width = 12; Align = 'L'; Fixed = 0 }) $r '  ' 1
     $r.TITLE | Should -Be 'footest'
+  }
+}
+
+Describe 'Get-RegistryFile: where the contact says the current name is' {
+  BeforeAll { $saved = $ConfigDir }
+  AfterAll { $script:ConfigDir = $saved }
+  It 'writes the default folder from home as ~, slashes forward' {
+    $script:ConfigDir = Join-Path $HOME '.claude'
+    Get-RegistryFile '27556' | Should -Be '~/.claude/sessions/27556.json'
+  }
+  It 'follows CLAUDE_CONFIG_DIR to another folder, as ctop reads it' {
+    $script:ConfigDir = Join-Path ([IO.Path]::GetTempPath()) 'other-profile'
+    $want = ((Join-Path (Join-Path ([IO.Path]::GetTempPath()) 'other-profile') 'sessions') -replace '\\', '/') + '/27556.json'
+    $h = ([string]$HOME).TrimEnd('/', '\')
+    if ($want.StartsWith(($h -replace '\\', '/') + '/', [StringComparison]::OrdinalIgnoreCase)) { $want = '~' + $want.Substring($h.Length) }
+    Get-RegistryFile '27556' | Should -Be $want
+    $c = Format-Contact (Session @{ KIND = 'interactive'; CWD = '-'; _SessionId = 's'; _Transcript = '-'; _Src = [pscustomobject]@{ name = 'footest'; pid = 27556 } }) 'box'
+    $c | Should -Match ([regex]::Escape("$want holds the session's current name"))
+    $c | Should -Not -Match '~/\.claude/sessions'
+  }
+  It 'does not take a sibling of home for home' {
+    $script:ConfigDir = ([string]$HOME).TrimEnd('/', '\') + 'x'
+    Get-RegistryFile '1' | Should -Not -Match '^~'
   }
 }
