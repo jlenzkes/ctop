@@ -472,8 +472,8 @@ Describe 'BRANCH: at most 14 wide, a longer name on the row''s second line; LAST
     $w = Lay $rows 106 @('NAME', 'TITLE', 'LAST ACTION', 'CWD')   # 100 cells for the four, after 3 gaps
     $w['NAME'] | Should -Be 12
     $w['CWD'] | Should -Be 14
-    $w['TITLE'] | Should -Be 21          # its share: 100 x 3/14
-    $w['LAST ACTION'] | Should -Be 53    # its share (42) and the 11 cells NAME and CWD left
+    $w['TITLE'] | Should -Be 20          # its share: 100 x 3/15
+    $w['LAST ACTION'] | Should -Be 54    # its share (40) and the 14 cells NAME and CWD left
   }
 }
 

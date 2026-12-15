@@ -661,7 +661,7 @@ Describe 'copying a contact' -Tag Integration -Skip:$script:noTmux {
       & tmux send-keys -t $s Home n
       $sw = [Diagnostics.Stopwatch]::StartNew(); $got = ''
       while ($sw.Elapsed.TotalSeconds -lt 5 -and $got -notmatch 'Claude Code session') { $got = (& $buffers) -join "`n---`n"; Start-Sleep -Milliseconds 100 }
-      $got | Should -Match '(?m)^Name: +live-one +\(address: @live-one\)'
+      $got | Should -Match '(?m)^Name: +live-one +\(address: live-one\)'
       $got | Should -Match '(?m)^Session ID: +11111111-1111-4111-8111-111111111111'
       Wait-Screen $s '(copied|sent) contact' 5 | Should -Not -BeNullOrEmpty   # the flash says what was copied
       & tmux send-keys -t $s d

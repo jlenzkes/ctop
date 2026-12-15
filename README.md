@@ -6,16 +6,16 @@ GitHub Copilot CLI, and Cline. Which one is waiting on you, what each is doing, 
 how long before its prompt cache goes cold. (Claude Code's background sessions show with `-All`.)
 
 ```text
-  ctop  14:02:11                                                          4 sessions  ·  3 working  ·  1 idle  ·  1 subagents
+  ctop  14:02:11                                                                4 sessions  ·  3 working  ·  1 idle  ·  1 subagents
 
-NAME            TITLE              STATE     CACHE  RECACHE  TURN    CTX  CMP  LAST ACTION                MODEL          COST
---------------  -----------------  --------  -----  -------  ----  -----  ---  -------------------------  ----------  -------
-billing         Migrate to the v2  waiting      3m      $10   57m   640K    3  asks: Drop the old         fable-5-2    $48.75
-                API                                                /967K       invoices table?                         Σ$51.00
-  └ Explore     Find every caller  thinking    55m    $0.31    1m    78K       Grep "chargeCustomer"      sonnet-5-5    $2.25
-api-server      Fix flaky auth     working     52m    $1.84    4m   230K    1  Bash npm test -- auth      opus-5-5     $12.40
-cpcli-3f2a91c0  Review prompt.md   working       -        -    2m    96K       view prompt.md             fable-5-2     $3.20
-docs-site       Rewrite the intro  idle       cold    $2.10         262K       text: Here's the new …     opus-5-5      $6.20
+NAME                  TITLE              STATE     CACHE  RECACHE  TURN    CTX  CMP  LAST ACTION                MODEL          COST
+--------------------  -----------------  --------  -----  -------  ----  -----  ---  -------------------------  ----------  -------
+billing  [21876]      Migrate to the v2  waiting      3m      $10   57m   640K    3  asks: Drop the old         fable-5-2    $48.75
+                      API                                                /967K       invoices table?                         Σ$51.00
+  └ Explore           Find every caller  thinking    55m    $0.31    1m    78K       Grep "chargeCustomer"      sonnet-5-5    $2.25
+api-server  [30412]   Fix flaky auth     working     52m    $1.84    4m   230K    1  Bash npm test -- auth      opus-5-5     $12.40
+cpcli-3f2a91c0        Review prompt.md   working       -        -    2m    96K       view prompt.md             fable-5-2     $3.20
+docs-site  [9184]     Rewrite the intro  idle       cold    $2.10         262K       text: Here's the new …     opus-5-5      $6.20
 ```
 
 *An illustration: your sessions, and which columns fit your window, will differ.* Read it in five
@@ -259,13 +259,19 @@ PowerShell process and still reports success, so ctop doesn't rely on it.)
 
 ### Contacts
 
-`n` copies the selected session's contact: its name and `@` address, session ID, kind, state, working
-directory, machine, transcript path, and its `claude attach` command (background sessions) or
-`claude --resume` command (sessions that are gone). Paste it into another Claude Code session on the
+`n` copies the selected session's contact: its name and address (the name itself: Claude Code's messaging
+refuses `@name`), PID, session ID, kind, state, working directory, machine, transcript path, and its
+`claude attach` command (background sessions) or `claude --resume` command (sessions that are gone). Paste it into another Claude Code session on the
 same machine and ask it to message that session: Claude Code's own cross-session messaging delivers it,
 by name ([docs](https://code.claude.com/docs/en/cross-session-messaging)). ctop itself sends nothing. A
 session without a name has no address; give it one with `/rename`. A subagent's contact points at its
 parent session.
+
+A session's name follows its title, so it changes on a rename. Each live session's row therefore ends its
+NAME with its PID, dimmed: `footest  [27556]`. The name is cut short to keep the PID on screen. Tell one
+session "lanecheck with peer 27556", and it finds the current name in `~/.claude/sessions/27556.json`,
+which Claude Code keeps for each running session. The PID stays the same through a rename and a `/clear`;
+the session ID does not survive a `/clear`. Where TITLE would repeat NAME, it shows a dimmed `= NAME`.
 
 ### Keep window
 

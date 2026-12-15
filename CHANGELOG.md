@@ -2,6 +2,16 @@
 
 Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build number. Newest first.
 
+## 2026.12.15.2 — a handle for each peer session
+
+- Each live Claude Code session shows its PID after its name, dimmed: `footest  [27556]`. The name is cut
+  short to keep it, never the PID. Give it to another session ("lanecheck with peer 27556"): that session finds
+  the current name in `~/.claude/sessions/27556.json`, so the handle still works after a rename or a `/clear`.
+  Subagents, jobs, Copilot and Cline rows, and gone sessions have none. NAME is wider to make room.
+- TITLE shows a dimmed `= NAME` where it would repeat NAME: a session's name now follows its title, so most did.
+- `n`'s contact gives the address as the bare name (the messaging tool refuses `@name`) and the PID. A live
+  Copilot CLI session's contact says that a resume command comes once it stops.
+
 ## 2026.12.15.1 — the session in front of you in VS Code
 
 - Windows: the row of each Claude Code session that a VS Code window has open in its active editor tab is
