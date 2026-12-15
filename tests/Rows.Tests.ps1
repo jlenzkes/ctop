@@ -1,0 +1,583 @@
+﻿# Build-Rows on gone sessions: the real row construction, scanner and caches, with a config dir in
+# TestDrive. Only Get-GitInfo is replaced (no git here). Which transcript a session has comes from the
+# transcript index, as it does in ctop (rebuilt on roster polls).
+BeforeAll { . (Join-Path $PSScriptRoot 'Import-Ctop.ps1') }
+
+Describe 'Build-Rows: a gone row''s cache' {
+  BeforeAll {
+    Mock Get-GitInfo { @{} }
+    $sid = 'g1'
+    function Reply([string]$text, [int]$inTok = 0) {
+      $m = @{ role = 'assistant'; model = 'm'; content = @(@{ type = 'text'; text = $text }) }
+      if ($inTok) { $m.usage = @{ input_tokens = $inTok; output_tokens = 0 } }
+      @{ type = 'assistant'; sessionId = $sid; timestamp = '2026-10-31T05:19:00Z'; message = $m } | ConvertTo-Json -Compress -Depth 6
+    }
+    function Reset-State([string]$root) {
+      $script:ProjectsDir = Join-Path $root 'projects'
+      New-Item -ItemType Directory -Force -Path $script:ProjectsDir | Out-Null
+      $rec = @{ Session = [pscustomobject]@{ sessionId = $sid; pid = 1; cwd = '/w'; kind = 'interactive'; name = 'g-one'; startedAt = 1793400000000 }
+                GoneAt = (Get-Date).AddMinutes(-3); Cleared = $false; Successor = '' }
+      $script:Departed = @{ $sid = $rec }; $script:KeptGone = @($rec); $script:Roster = @()
+      $script:ShowGone = $true; $script:ShowSubagents = $false
+      $script:GoneRows = @{}; $script:History = @{}; $script:HistoryAt = Get-Date
+      $script:FreshIds = [Collections.Generic.HashSet[string]]::new(); $script:RefreshIds = [Collections.Generic.HashSet[string]]::new()
+      [void]$script:RefreshIds.Add($sid)                  # on screen: checked every frame
+      $script:GoneCheckedAt = Get-Date; $script:GoneBuildMs = 60000
+      $script:AllAgents = @{}; $script:SidecarCache = @{}; $script:RosterAt = Get-Date
+      $script:LaunchedBy = @{}; $script:JobMap = @{}; $script:SpawnerCache = @{}
+      $script:ScanCache = @{}; $script:ScanVerified = @{}; $script:TailCache = @{}; $script:PriceVer = 2; $script:ScanVer = 2
+      $script:Pricing = @(@{ Match = '^m$'; In = 1000000; W5 = 0; W1h = 0; Read = 0; Out = 0 })   # $1 an input token
+    }
+    function Row { @(Build-Rows) | Where-Object { $_._SessionId -eq $sid } | Select-Object -First 1 }
+  }
+
+  It 'reads the transcript the index now names, when it has the same size and time as the old one' {
+    Reset-State (Join-Path $TestDrive 'switch')
+    $when = [datetime]::UtcNow.AddMinutes(-5)
+    $a = Join-Path $script:ProjectsDir "-a/$sid.jsonl"; $b = Join-Path $script:ProjectsDir "-b/$sid.jsonl"
+    foreach ($p in $a, $b) { New-Item -ItemType Directory -Force -Path (Split-Path $p) | Out-Null }
+    [IO.File]::WriteAllText($a, (Reply 'alpha final') + "`n"); [IO.File]::SetLastWriteTimeUtc($a, $when)
+    [IO.File]::WriteAllText($b, (Reply 'bravo final') + "`n"); [IO.File]::SetLastWriteTimeUtc($b, $when)
+    $script:TranscriptIndex = @{ $sid = Get-Item -LiteralPath $a }
+    (Row).'LAST ACTION' | Should -Be 'text: alpha final'
+    $script:TranscriptIndex = @{ $sid = Get-Item -LiteralPath $b }   # the session's newest transcript is now b
+    $r = Row
+    $r._Transcript | Should -Be $b
+    $r.'LAST ACTION' | Should -Be 'text: bravo final'
+  }
+
+  It 'counts a subagent write that lands while the row is being built, once the row is checked again' {
+    Reset-State (Join-Path $TestDrive 'race')
+    $t = Join-Path $script:ProjectsDir "-w/$sid.jsonl"
+    $agent = Join-Path $script:ProjectsDir "-w/$sid/subagents/agent-a1.jsonl"
+    New-Item -ItemType Directory -Force -Path (Split-Path $agent) | Out-Null
+    [IO.File]::WriteAllText($t, (Reply 'parent done') + "`n")
+    [IO.File]::WriteAllText($agent, (Reply 'one' 1) + "`n")                                  # $1
+    $script:TranscriptIndex = @{ $sid = Get-Item -LiteralPath $t }
+    # the agent writes again after the build has scanned it, before the row is stored: the _LiveKids
+    # Add-Member comes right after the row (and its _AgentCost) is built
+    $script:appended = $false
+    Mock Add-Member -ParameterFilter { $NotePropertyName -eq '_LiveKids' } {
+      if (-not $script:appended) { $script:appended = $true; [IO.File]::AppendAllText($agent, (Reply 'two' 1) + "`n") }   # +$1
+      $InputObject.PSObject.Properties.Add([psnoteproperty]::new('_LiveKids', $NotePropertyValue))
+    }
+    [double](Row)._AgentCost | Should -Be 1 -Because 'built from what was there when it was scanned'
+    $script:appended | Should -BeTrue
+    [double](Row)._AgentCost | Should -Be 2 -Because 'the next check must see the agent file changed since that scan'
+  }
+
+  It 'fills RECACHE where it fills CACHE: the session and its subagent' {
+    Reset-State (Join-Path $TestDrive 'recache')
+    # a live session this time (a gone one lists no subagents), with no process to look up
+    $script:Roster = @([pscustomobject]@{ sessionId = $sid; cwd = '/w'; kind = 'interactive'; name = 'g-one'; startedAt = 1793400000000 })
+    $script:Departed = @{}; $script:KeptGone = @(); $script:ShowSubagents = $true; $script:KeepMin = 15
+    $script:MetaCache = @{}; $script:MetaWrite = @{}; $script:MetaMiss = @{}
+    $script:Pricing = @(@{ Match = '^m$'; In = 5; W5 = 6.25; W1h = 10; Read = 0.5; Out = 25 })
+    $ts = [DateTimeOffset]::UtcNow.AddMinutes(-10).ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
+    function Cached([string]$id, [long]$cr) {   # a call that read $cr tokens from a 1-hour cache and wrote 20,000
+      '{"type":"assistant","sessionId":"' + $sid + '","timestamp":"' + $ts + '","message":{"id":"' + $id + '","model":"m","usage":{"input_tokens":0,' +
+        '"cache_creation_input_tokens":20000,"cache_read_input_tokens":' + $cr + ',"cache_creation":{"ephemeral_1h_input_tokens":20000,"ephemeral_5m_input_tokens":0},"output_tokens":5}}}'
+    }
+    $t = Join-Path $script:ProjectsDir "-w/$sid.jsonl"
+    $agent = Join-Path $script:ProjectsDir "-w/$sid/subagents/agent-a1.jsonl"
+    New-Item -ItemType Directory -Force -Path (Split-Path $agent) | Out-Null
+    [IO.File]::WriteAllText($t, (Cached 'msg_1' 200000) + "`n")       # 220,000 x $10/MTok
+    [IO.File]::WriteAllText($agent, (Cached 'msg_2' 80000) + "`n")    # 100,000 x $10/MTok
+    $script:TranscriptIndex = @{ $sid = Get-Item -LiteralPath $t }
+    $rows = @(Build-Rows)
+    $own = $rows | Where-Object { $_._SessionId -eq $sid -and -not $_._Parent } | Select-Object -First 1
+    $kid = $rows | Where-Object { $_._Parent -eq $sid } | Select-Object -First 1
+    $own.RECACHE | Should -Be '$2.20'
+    $kid | Should -Not -BeNullOrEmpty
+    $kid.RECACHE | Should -Be '$1.00'
+  }
+}
+
+Describe 'the feed list' {
+  It 'polls, builds rows and peeks, and supplies a resume command from one added entry' -Tag 'Step5Witness' {
+    $feeds = Get-Feeds -ErrorAction Stop
+    @($feeds | ForEach-Object { $_.Agent }) | Should -Be @('cline', 'copilot', 'copilot-cli')
+    Mock Start-RosterPoll { }; Mock Read-Roster { }; Mock Read-ProcPoll { }; Mock Write-SwallowedErrors { }; Mock Build-Footer { '' }
+    Mock Update-ClineRoster { }; Mock Update-CopilotRoster { }; Mock Update-CopilotCliRoster { }
+    $now = Get-Date; $RosterInterval = 30
+    $script:RosterAt = $script:Poll = $script:PollAt = $script:PollFail = $null
+    $script:ClinePending = $script:CopilotPending = $script:CopilotCliPending = 0
+    $script:ClineAt = $script:CopilotAt = $script:CopilotCliAt = $now
+    $script:ClineRows = $script:CopilotRows = $script:CopilotCliRows = @()
+    $script:Roster = @(); $script:Departed = @{}; $script:GoneRows = @{}; $script:AgentRows = @{}
+    $script:HistoryAt = $script:GoneCheckedAt = $now; $script:ReadOnly = $true
+    $script:FreshIds = [Collections.Generic.HashSet[string]]::new(); $script:RefreshIds = [Collections.Generic.HashSet[string]]::new()
+    Mock Sort-Rows { $rows }; Mock Render-Table { 'header', 'divider' }
+    $script:FixedSize = @{ W = 100; H = 30 }
+    $script:TestFeedRows = @(); $script:TestFeedAt = $now; $script:TestFeedPending = 0; $script:TestFeedCalls = @()
+    $entry = @{
+      Agent = 'fourth'; Rows = 'TestFeedRows'; At = 'TestFeedAt'; Pending = 'TestFeedPending'
+      Budget = 'TestFeedBuildMs'; PendingFiles = 'fourth feed file(s)'
+      Poll = {
+        $script:TestFeedCalls += $script:TestFeedPending
+        $script:TestFeedAt = Get-Date
+        $script:TestFeedPending = 0
+        $script:TestFeedRows = @(@{ Id = 'a'; M = 'not a Cline manifest' }, @{ Id = 'b' })
+      }
+      Row = { param($entry, $sample) [pscustomobject]@{ _Agent = 'fourth'; _SessionId = $entry.Id; NAME = "built $($entry.Id)"; STATE = 'idle' } }
+      Peek = { param($r) return ,@('fourth feed peek', "id $($r._SessionId)") }
+      Resume = { param($r) "fourth reconnect $($r._SessionId)" }
+    }
+    $feeds.Add($entry)
+    try {
+      $view = New-View
+      $null = Invoke-Frame $view
+      $script:TestFeedCalls.Count | Should -Be 0
+
+      $script:TestFeedPending = 2
+      $null = Invoke-Frame $view
+      $script:TestFeedCalls | Should -Be @(2)
+      $script:TestFeedPending | Should -Be 0
+
+      $script:TestFeedAt = $now.AddSeconds(-31)
+      $null = Invoke-Frame $view
+      $script:TestFeedCalls | Should -Be @(2, 0)
+
+      $view.Actions = @('poll')
+      $null = Invoke-Frame $view
+      $script:TestFeedCalls | Should -Be @(2, 0, 0)
+
+      $rows = @(Build-Rows)
+      $rows.NAME | Should -Be @('built a', 'built b')
+      $rows._Agent | Should -Be @('fourth', 'fourth')
+      (Build-Peek $rows[0]) | Should -Be @('fourth feed peek', 'id a')
+      Get-ResumeCommand $rows[0] | Should -Be 'fourth reconnect a'
+    } finally {
+      [void]$feeds.Remove($entry)
+      $script:FixedSize = $null
+    }
+  }
+}
+
+# A background job's row: Build-Rows with a session that is live (pid = this process) and a job list
+# put in $script:JobMap, as Update-JobMap leaves it. A job shows as a child row only where ctop already
+# says its owner is waiting on its jobs (awaiting job / awaiting N jobs / polling after the turn).
+Describe 'Build-Rows: a background job''s row' {
+  BeforeAll {
+    Mock Get-GitInfo { @{} }
+    # Import-Ctop defines functions only: take the wait-loop pattern from ctop.ps1 as it stands
+    $line = Get-Content (Join-Path (Split-Path $PSScriptRoot) 'ctop.ps1') | Where-Object { $_ -like '$script:PollRx = *' } | Select-Object -First 1
+    . ([scriptblock]::Create($line))
+    $sid = 'j1'
+    $t0 = [DateTimeOffset]::UtcNow.AddMinutes(-20)
+    function At([int]$sec) { $t0.AddSeconds($sec).ToString('yyyy-MM-ddTHH:mm:ss.fffZ') }
+    function Rec($o) { $o | ConvertTo-Json -Compress -Depth 8 }
+    function Say([string]$text, [int]$sec, [string]$who = $sid) {
+      Rec @{ type = 'assistant'; sessionId = $who; timestamp = (At $sec); message = @{ role = 'assistant'; model = 'm'; content = @(@{ type = 'text'; text = $text }) } }
+    }
+    function Bash([string]$cmd, [int]$sec, [string]$id, [string]$who = $sid) {
+      Rec @{ type = 'assistant'; sessionId = $who; timestamp = (At $sec); message = @{ role = 'assistant'; model = 'm'; content = @(@{ type = 'tool_use'; id = $id; name = 'Bash'; input = @{ command = $cmd } }) } }
+    }
+    function Result([string]$id, [int]$sec, [string]$who = $sid) {
+      Rec @{ type = 'user'; sessionId = $who; timestamp = (At $sec); message = @{ role = 'user'; content = @(@{ type = 'tool_result'; tool_use_id = $id; content = 'started' }) } }
+    }
+    function Job([int]$sec, [int]$jobPid, [string]$label) {
+      @{ Label = $label; Since = $t0.AddSeconds($sec).LocalDateTime; Pid = $jobPid; Now = 'python.exe'; Cpu = 1.6; Via = ''; Kind = 'bash' }
+    }
+    function Reset-Live([string]$root, [string[]]$lines, [object[]]$jobs, $status = $null) {
+      $script:ProjectsDir = Join-Path $root 'projects'
+      $t = Join-Path $script:ProjectsDir "-w/$sid.jsonl"
+      New-Item -ItemType Directory -Force -Path (Split-Path $t) | Out-Null
+      [IO.File]::WriteAllText($t, ($lines -join "`n") + "`n")
+      $script:TranscriptIndex = @{ $sid = Get-Item -LiteralPath $t }
+      $entry = [pscustomobject]@{ sessionId = $sid; pid = $PID; cwd = '/w'; kind = 'interactive'; name = 'j-one'; startedAt = $t0.AddMinutes(-60).ToUnixTimeMilliseconds() }
+      if ($status) { $entry | Add-Member -NotePropertyName status -NotePropertyValue $status }
+      $script:Roster = @($entry)
+      $script:Departed = @{}; $script:KeptGone = @(); $script:ShowGone = $true; $script:ShowSubagents = $true; $script:ShowJobs = $true; $script:KeepMin = 15
+      $script:GoneRows = @{}; $script:History = @{}; $script:HistoryAt = Get-Date
+      $script:FreshIds = [Collections.Generic.HashSet[string]]::new(); $script:RefreshIds = [Collections.Generic.HashSet[string]]::new()
+      $script:GoneCheckedAt = Get-Date; $script:GoneBuildMs = 60000
+      $script:AllAgents = @{}; $script:SidecarCache = @{}; $script:RosterAt = Get-Date; $script:SpawnerCache = @{}
+      $script:MetaCache = @{}; $script:MetaWrite = @{}; $script:MetaMiss = @{}
+      $script:ScanCache = @{}; $script:ScanVerified = @{}; $script:TailCache = @{}; $script:PriceVer = 2; $script:ScanVer = 2
+      $script:Pricing = @(@{ Match = '^m$'; In = 1; W5 = 0; W1h = 0; Read = 0; Out = 0 })
+      $script:LaunchedBy = @{}
+      $script:JobMap = @{ ([int]$PID) = @{ Jobs = @($jobs); Helpers = 0; Hooks = @() } }
+      return $t
+    }
+    function JobRows($rows) { @($rows | Where-Object { $_._Job }) }   # call it as @(JobRows …): one row comes back unrolled, and 5.1 gives it no .Count
+    $wait = 'python -c "import time; time.sleep(300)"'
+  }
+
+  It 'lists an idle session''s background job under it, with its label, age and pid' {
+    $null = Reset-Live (Join-Path $TestDrive 'one') @((Bash $wait 0 't1'), (Result 't1' 1), (Say 'started it' 2)) @(Job 1 4242 $wait)
+    $rows = @(Build-Rows)
+    $own = $rows | Where-Object { $_._SessionId -eq $sid } | Select-Object -First 1
+    $own.STATE | Should -Be 'awaiting job'
+    $jr = @(JobRows $rows)
+    $jr.Count | Should -Be 1
+    $jr[0].NAME | Should -Match '^\s*└ bash$'
+    $jr[0].TITLE | Should -Be $wait
+    $jr[0].STATE | Should -Be "running $(Get-Since $t0.AddSeconds(1).LocalDateTime)"   # its age in STATE too: AGE is dropped below about 160 columns and under compact
+    $jr[0].PID | Should -Be 4242
+    $jr[0].AGE | Should -Be (Get-Since $t0.AddSeconds(1).LocalDateTime)
+    $jr[0].TURN | Should -Be ''
+    $jr[0]._Parent | Should -Be $sid
+    $jr[0]._Owner | Should -Be $sid
+    $jr[0].'LAST ACTION' | Should -Be 'python.exe · cpu 2%'
+    @($rows | ForEach-Object { $_._SessionId } | Select-Object -Unique).Count | Should -Be $rows.Count -Because 'selection and peek find a row by its id'
+  }
+
+  It 'lists a job a stopped subagent launched under that subagent' {
+    $t = Reset-Live (Join-Path $TestDrive 'sub') @((Say 'handed off' 0)) @(Job 601 4243 $wait)
+    $agent = Join-Path (Split-Path $t) "$sid/subagents/agent-a1.jsonl"
+    New-Item -ItemType Directory -Force -Path (Split-Path $agent) | Out-Null
+    [IO.File]::WriteAllText($agent, (@((Bash $wait 600 's1'), (Result 's1' 601), (Say 'job is running' 602)) -join "`n") + "`n")
+    $script:SortModes = @('activity', 'roster', 'start', 'cost', 'ctx', 'cache'); $script:SortMode = 0
+    $rows = @(Sort-Rows @(Build-Rows))
+    $kid = $rows | Where-Object { $_._Parent -eq $sid -and -not $_._Job } | Select-Object -First 1
+    $kid.STATE | Should -Be 'awaiting job'
+    $jr = @(JobRows $rows)
+    $jr.Count | Should -Be 1
+    $jr[0]._Owner | Should -Be $kid._SessionId
+    $jr[0]._Spawner | Should -Be $kid._SessionId
+    $jr[0]._Depth | Should -Be ([int]$kid._Depth + 1)
+    [array]::IndexOf($rows, $jr[0]) | Should -Be ([array]::IndexOf($rows, $kid) + 1) -Because 'a job row sits right under its owner'
+  }
+
+  It 'hides job rows with j, and keeps subagent rows' {
+    $t = Reset-Live (Join-Path $TestDrive 'j-off') @((Say 'handed off' 0)) @(Job 601 4243 $wait)
+    $agent = Join-Path (Split-Path $t) "$sid/subagents/agent-a1.jsonl"
+    New-Item -ItemType Directory -Force -Path (Split-Path $agent) | Out-Null
+    [IO.File]::WriteAllText($agent, (@((Bash $wait 600 's1'), (Result 's1' 601), (Say 'job is running' 602)) -join "`n") + "`n")
+    $script:ShowJobs = $false
+    try { $rows = @(Build-Rows) } finally { $script:ShowJobs = $true }
+    @(JobRows $rows).Count | Should -Be 0
+    @($rows | Where-Object { $_._Parent -eq $sid }).Count | Should -Be 1
+  }
+
+  It 'keeps job rows when subagents are hidden, a subagent''s under the session' {
+    $t = Reset-Live (Join-Path $TestDrive 's-off') @((Bash $wait 0 't1'), (Result 't1' 1), (Say 'started it' 2)) @((Job 1 4242 $wait), (Job 601 4243 $wait))
+    $agent = Join-Path (Split-Path $t) "$sid/subagents/agent-a1.jsonl"
+    New-Item -ItemType Directory -Force -Path (Split-Path $agent) | Out-Null
+    [IO.File]::WriteAllText($agent, (@((Bash $wait 600 's1'), (Result 's1' 601), (Say 'job is running' 602)) -join "`n") + "`n")
+    $script:ShowSubagents = $false
+    $script:SortModes = @('activity', 'roster', 'start', 'cost', 'ctx', 'cache'); $script:SortMode = 0
+    $rows = @(Sort-Rows @(Build-Rows))
+    @($rows | Where-Object { $_._Parent -and -not $_._Job }).Count | Should -Be 0 -Because 's hides the subagent row'
+    $jr = @(JobRows $rows)
+    $jr.Count | Should -Be 2
+    foreach ($r in $jr) {
+      $r._Depth | Should -Be 1 -Because 'its nearest visible row is the session'
+      $r._Spawner | Should -BeNullOrEmpty
+      $r.NAME | Should -Match '^  └ bash$'
+      [array]::IndexOf($rows, $r) | Should -BeGreaterThan 0 -Because 'it sits under its session'
+    }
+  }
+
+  It 'drops the row on the next build once the job has left the job list' {
+    $null = Reset-Live (Join-Path $TestDrive 'gone') @((Bash $wait 0 't1'), (Result 't1' 1), (Say 'started it' 2)) @(Job 1 4242 $wait)
+    @(JobRows @(Build-Rows)).Count | Should -Be 1
+    $script:JobMap = @{ ([int]$PID) = @{ Jobs = @(); Helpers = 0; Hooks = @() } }
+    $rows = @(Build-Rows)
+    @(JobRows $rows).Count | Should -Be 0
+    ($rows | Where-Object { $_._SessionId -eq $sid }).STATE | Should -Be 'idle'
+  }
+
+  It 'shows no row for a foreground call the session is working on, and keeps it in the session''s job list' {
+    $null = Reset-Live (Join-Path $TestDrive 'fg') @((Bash 'npm test' 0 't1')) @(Job 1 4242 'npm test')
+    $rows = @(Build-Rows)
+    $own = $rows | Where-Object { $_._SessionId -eq $sid }
+    $own.STATE | Should -Be 'working'
+    @(JobRows $rows).Count | Should -Be 0
+    @($own._Jobs).Count | Should -Be 1
+  }
+
+  It 'shows no row when a stale supervisor says idle while the transcript still has a call open' {
+    $null = Reset-Live (Join-Path $TestDrive 'stale') @((Bash 'npm test' 0 't1')) @(Job 1 4242 'npm test') 'idle'
+    $rows = @(Build-Rows)
+    ($rows | Where-Object { $_._SessionId -eq $sid }).STATE | Should -Be 'awaiting job'
+    @(JobRows $rows).Count | Should -Be 0
+  }
+
+  # seen live (14 Dec 2026): a task notification lands as a user record in an idle session that does not
+  # take it up, so the transcript reads thinking while the supervisor says idle; no call is open
+  It 'lists the job when a task notification left the transcript ending in a user record the idle session did not take up' {
+    $note = Rec @{ type = 'user'; sessionId = $sid; timestamp = (At 30); message = @{ role = 'user'; content = '<task-notification><task-id>b1</task-id></task-notification>' } }
+    $null = Reset-Live (Join-Path $TestDrive 'note') @((Bash $wait 0 't1'), (Result 't1' 1), (Say 'started it' 2), $note) @(Job 1 4242 $wait) 'idle'
+    $rows = @(Build-Rows)
+    ($rows | Where-Object { $_._SessionId -eq $sid }).STATE | Should -Be 'awaiting job'
+    @(JobRows $rows).Count | Should -Be 1
+  }
+
+  # Sol's round 1 on 7b91e58 (HOLD 1): with the supervisor's idle not yet cleared, a session in a later turn
+  # or with a foreground call open reads awaiting; its transcript then reads thinking, and no job row may show
+  It 'shows no row when a supervisor''s idle has not cleared after a new prompt' {
+    $prompt = Rec @{ type = 'user'; sessionId = $sid; timestamp = (At 30); message = @{ role = 'user'; content = 'and now the next thing' } }
+    $null = Reset-Live (Join-Path $TestDrive 'later') @((Bash $wait 0 't1'), (Result 't1' 1), (Say 'started it' 2), $prompt) @(Job 1 4242 $wait) 'idle'
+    @(JobRows @(Build-Rows)).Count | Should -Be 0
+  }
+
+  It 'shows no row when a supervisor''s idle has not cleared and the model is thinking in a new turn' {
+    $think = Rec @{ type = 'assistant'; sessionId = $sid; timestamp = (At 31); message = @{ role = 'assistant'; model = 'm'; content = @(@{ type = 'thinking'; thinking = 'hm' }) } }
+    $null = Reset-Live (Join-Path $TestDrive 'think') @((Bash $wait 0 't1'), (Result 't1' 1), (Say 'started it' 2), $think) @(Job 1 4242 $wait) 'idle'
+    @(JobRows @(Build-Rows)).Count | Should -Be 0
+  }
+
+  It 'shows no row for a foreground call still open when a sibling call''s result is the newest line' {
+    $null = Reset-Live (Join-Path $TestDrive 'sibling') @((Bash 'npm test' 0 't1'), (Bash 'ls' 0 't2'), (Result 't2' 1)) @(Job 0 4242 'npm test') 'idle'
+    @(JobRows @(Build-Rows)).Count | Should -Be 0
+  }
+
+  It 'shows no row for a foreground call still open when a task notification is the newest line' {
+    $note = Rec @{ type = 'user'; sessionId = $sid; timestamp = (At 5); message = @{ role = 'user'; content = '<task-notification><task-id>b1</task-id></task-notification>' } }
+    $null = Reset-Live (Join-Path $TestDrive 'opennote') @((Bash 'npm test' 0 't1'), $note) @(Job 0 4242 'npm test') 'idle'
+    @(JobRows @(Build-Rows)).Count | Should -Be 0
+  }
+
+  It 'lists every job of a session awaiting several, and a wait loop after the turn as polling' {
+    $null = Reset-Live (Join-Path $TestDrive 'many') @((Bash $wait 0 't1'), (Result 't1' 1), (Bash 'sleep 300' 3 't2'), (Result 't2' 4), (Say 'both running' 5)) @((Job 1 4242 $wait), (Job 4 4244 'sleep 300'))
+    $rows = @(Build-Rows)
+    ($rows | Where-Object { $_._SessionId -eq $sid }).STATE | Should -Be 'awaiting 2 jobs'
+    @(JobRows $rows).Count | Should -Be 2
+    $null = Reset-Live (Join-Path $TestDrive 'poll') @((Bash 'sleep 300' 0 't1'), (Result 't1' 1), (Say 'waiting' 2)) @(Job 1 4244 'sleep 300')
+    $rows = @(Build-Rows)
+    ($rows | Where-Object { $_._SessionId -eq $sid }).STATE | Should -Be 'polling'
+    @(JobRows $rows).Count | Should -Be 1
+  }
+}
+
+Describe 'a job row in the title bar and under the keys' {
+  BeforeAll {
+    function Frame-With([object[]]$rows, $view) {
+      Mock Start-RosterPoll { }; Mock Read-Roster { }; Mock Read-ProcPoll { }; Mock Write-SwallowedErrors { }; Mock Build-Footer { '' }
+      Mock Update-ClineRoster { }; Mock Update-CopilotRoster { }; Mock Update-CopilotCliRoster { }
+      Mock Get-GitInfo { @{} }
+      $script:BuiltRows = $rows
+      Mock Build-Rows { $script:BuiltRows }; Mock Sort-Rows { $rows }; Mock Render-Table { 'header', 'divider' }
+      Mock Build-Peek { ,@("peek of $($r._SessionId) owned by $($owner._SessionId)") }
+      $now = Get-Date
+      $script:RosterAt = $now; $script:Poll = $script:PollAt = $script:PollFail = $null
+      $script:ClinePending = $script:CopilotPending = $script:CopilotCliPending = 0
+      $script:ClineAt = $script:CopilotAt = $script:CopilotCliAt = $now
+      $script:Roster = @(); $script:Departed = @{}; $script:GoneRows = @{}; $script:KeptGone = @()
+      $script:HistoryAt = $script:GoneCheckedAt = $now; $script:ReadOnly = $true
+      $script:FreshIds = [Collections.Generic.HashSet[string]]::new(); $script:RefreshIds = [Collections.Generic.HashSet[string]]::new()
+      $script:FixedSize = @{ W = 160; H = 30 }
+      try { Invoke-Frame $view } finally { $script:FixedSize = $null }
+    }
+    function SessionRow([string]$id) {
+      [pscustomobject]@{ NAME = $id; STATE = 'awaiting job'; _SessionId = $id; _Parent = $null; _Gone = $null; _Done = $false; _Jobs = @(); _Act = @{}
+                         _Transcript = "C:/t/$id.jsonl"; _Agent = ''; _Orphaned = $false }
+    }
+    $job = { param([string]$owner, [string]$sess) New-JobRow @{ Label = 'sleep 300'; Since = (Get-Date).AddMinutes(-5); Pid = 77; Kind = 'bash' } $sess $owner $null 1 }
+  }
+
+  It 'counts a job row as neither a session nor a subagent' {
+    $p = Frame-With @((SessionRow 's1'), (& $job 's1' 's1')) (New-View)
+    $first = @($p.Lines)[0]; $title = if ($first -is [hashtable]) { [string]$first.Text } else { [string]$first }
+    $title | Should -Match '\b1 sessions\b'
+    $title | Should -Match '\b1 awaiting\b'
+    $title | Should -Not -Match 'subagents'
+  }
+
+  It 'peeks the job itself when a job row is selected, and copies its PID with d and its owner''s with t, y and n' {
+    $jr = & $job 's1' 's1'
+    $view = New-View; $view.SelectedId = $jr._SessionId; $view.PeekId = $jr._SessionId
+    $p = Frame-With @((SessionRow 's1'), $jr) $view
+    @($p.Lines) | Should -Contain "peek of $($jr._SessionId) owned by s1"
+    $p.PeekId | Should -Be $jr._SessionId
+    $p.Copy.Id | Should -Be $jr._SessionId -Because 'a copy waits for data under the id it asked for'
+    $p.Copy.IdText | Should -Be '77'
+    $p.Copy.IdWhat | Should -Be 'job PID'
+    $p.Copy.Transcript | Should -Be 'C:/t/s1.jsonl'
+    $p.Footer | Should -Match 'd PID'
+    (Get-CellWidth $p.Footer) | Should -BeLessOrEqual 80 -Because 'every key must still show in an 80-column window'
+  }
+
+  It 'says other row in a session''s peek footer, since the arrows can land on a job' {
+    $view = New-View; $view.SelectedId = 's1'; $view.PeekId = 's1'
+    (Frame-With @((SessionRow 's1')) $view).Footer | Should -Match 'other row'
+  }
+
+  It 'keeps the peek open and moves the cursor to the owner when the job row goes' {
+    $jr = & $job 's1' 's1'
+    $view = New-View; $view.SelectedId = $jr._SessionId; $view.PeekId = $jr._SessionId
+    $p = Frame-With @((SessionRow 's0'), (SessionRow 's1')) $view
+    $p.SelectedId | Should -Be 's1'
+    $p.PeekId | Should -Be 's1'
+    @($p.Lines) | Should -Contain 'peek of s1 owned by '
+  }
+
+  It 'closes the peek and puts the cursor on the top row when the job row and its owner are both gone' {
+    $jr = & $job 's1' 's1'
+    $view = New-View; $view.SelectedId = $jr._SessionId; $view.PeekId = $jr._SessionId
+    $p = Frame-With @((SessionRow 's0')) $view
+    $p.SelectedId | Should -Be 's0'
+    $p.PeekId | Should -BeNullOrEmpty
+  }
+
+  It 'sends no PID for a d asked for on a job row that has gone, and still its owner''s path' {
+    $jr = & $job 's1' 's1'
+    $view = New-View; $view.SelectedId = 's1'; $view.CopyFor = $jr._SessionId
+    $p = Frame-With @((SessionRow 's1')) $view
+    $p.Copy.Id | Should -Be $jr._SessionId
+    $p.Copy.IdText | Should -BeNullOrEmpty
+    $p.Copy.Transcript | Should -Be 'C:/t/s1.jsonl'
+  }
+}
+
+Describe 'a job''s peek page' {
+  BeforeAll {
+    $script:FixedSize = @{ W = 80; H = 24 }
+    $owner = [pscustomobject]@{ NAME = 'j-one'; STATE = 'awaiting job'; _SessionId = 's1'; _Parent = $null; _Act = @{} }
+    $kid = [pscustomobject]@{ NAME = '  └ Explore'; STATE = 'awaiting job'; _SessionId = 'a1'; _Parent = 's1'; _Act = @{} }
+    function JobRow([string]$full, [string]$label = 'python worker.py', [string]$via = '', [string]$kind = 'bash') {
+      New-JobRow @{ Label = $label; Full = $full; Since = (Get-Date).AddMinutes(-46); Pid = 4242; Now = 'python.exe'; Cpu = 2.4; Via = $via; Kind = $kind } 's1' 's1' $null 1
+    }
+    function Text($lines) { @($lines | ForEach-Object { if ($_ -is [hashtable]) { [string]$_.Text } else { [string]$_ } }) }
+  }
+  AfterAll { $script:FixedSize = $null }
+
+  It 'shows the job''s whole command, its state, PID, program, CPU, start and its owner with the owner''s state' {
+    $t = Text (Build-Peek (JobRow 'cd /work && python worker.py > run.log 2>&1') $owner)
+    ($t -join "`n") | Should -Match 'COMMAND\s+cd /work && python worker.py > run.log 2>&1'
+    ($t -join "`n") | Should -Match 'STATE\s+running 46m'
+    ($t -join "`n") | Should -Match 'PID\s+4242'
+    ($t -join "`n") | Should -Match 'python\.exe'
+    ($t -join "`n") | Should -Match 'cpu 2%'
+    ($t -join "`n") | Should -Match 'STARTED\s+\d{4}-\d\d-\d\d \d\d:\d\d:\d\d'
+    ($t -join "`n") | Should -Match 'OWNER\s+j-one\s+\(session, awaiting job\)'
+  }
+
+  It 'names a subagent owner as a subagent' {
+    ($(Text (Build-Peek (JobRow 'sleep 300') $kid)) -join "`n") | Should -Match 'OWNER\s+Explore\s+\(subagent, awaiting job\)'
+  }
+
+  It 'gives a long command every line the window has, and says how many more lines a taller window shows' {
+    $long = (1..200 | ForEach-Object { "step$_" }) -join ' && '
+    $t = Text (Build-Peek (JobRow $long) $owner)
+    $t.Count | Should -BeLessOrEqual 23 -Because 'the footer takes the last line'
+    @($t | Where-Object { $_ -match '^\s+(COMMAND\s+)?step|^\s{15}' }).Count | Should -BeGreaterThan 12 -Because 'a peek block stops at 12 lines; the command gets the room the page has'
+    ($t -join "`n") | Should -Match '\d+ more lines?: make the window taller'
+  }
+
+  It 'says when the PowerShell tool''s script cannot be read, and shows the program it runs' {
+    ($(Text (Build-Peek (JobRow '' 'pwsh.exe -File x.ps1' 'PowerShell tool' 'ps') $owner)) -join "`n") | Should -Match 'pwsh\.exe -File x\.ps1[\s\S]*PowerShell tool'
+  }
+
+  # Sol's fresh round on 867c7b7 (HOLD 1): the page showed the command changed, not as written
+  It 'keeps a command''s runs of spaces and its lines as written' {
+    $t = Text (Build-Peek (JobRow "python - <<'EOF'`n    print(`"nightly  run`")`nEOF") $owner)
+    $t | Should -Contain "  COMMAND      python - <<'EOF'"
+    $t | Should -Contain '                   print("nightly  run")'
+    $t | Should -Contain '               EOF'
+  }
+
+  It 'fits the page in a short window, still saying how much is hidden' {
+    $script:FixedSize = @{ W = 80; H = 9 }
+    try { $t = Text (Build-Peek (JobRow ((1..50 | ForEach-Object { "step$_" }) -join ' && ')) $owner) } finally { $script:FixedSize = @{ W = 80; H = 24 } }
+    $t.Count | Should -BeLessOrEqual 8
+    ($t -join "`n") | Should -Match 'more lines?: make the window taller'
+  }
+
+  # Sol's verification round on bc23ec2: with room for two command lines the notice joined the first and was clipped
+  It 'keeps the overflow notice on its own line when the window leaves two lines for the command' {
+    $script:FixedSize = @{ W = 80; H = 10 }
+    try { $t = Text (Build-Peek (JobRow ((1..50 | ForEach-Object { "step$_" }) -join ' && ')) $owner) } finally { $script:FixedSize = @{ W = 80; H = 24 } }
+    $t.Count | Should -BeLessOrEqual 9
+    @($t | Where-Object { $_ -match '^\s+\(\d+ more lines?: make the window taller' }).Count | Should -Be 1
+    @($t | Where-Object { $_ -match '^\s+COMMAND\s+step1 ' }).Count | Should -Be 1
+  }
+
+  It 'keeps a command line''s trailing spaces' {
+    Text (Build-Peek (JobRow "echo done  `nsleep 1") $owner) | Should -Contain '  COMMAND      echo done  '
+  }
+
+  It 'says the owner is not listed when it is not' {
+    ($(Text (Build-Peek (JobRow 'sleep 300') $null)) -join "`n") | Should -Match 'OWNER\s+not listed'
+  }
+}
+
+Describe 'Get-JobCommand: the command a job runs, as written' {
+  # The third argument says where the line came from: $true for Windows' own command line (Win32_Process,
+  # quoted by Windows' argument rules), $false for a POSIX ps line (the arguments as they are).
+  It 'takes the user''s command out of Claude Code''s Bash wrapper without trimming it' {
+    $w = 'bash.exe -c "source /c/u/.claude/shell-snapshots/snapshot-bash-1.sh 2>/dev/null || true && eval ''cd /work && python worker.py > run.log 2>&1'' \< /dev/null && pwd -P >| /tmp/cwd"'
+    Get-JobCommand $w 'bash.exe' $true | Should -BeExactly 'cd /work && python worker.py > run.log 2>&1'
+  }
+  It 'decodes the wrapper''s Windows argument quoting: a backslash before a quote is halved' {
+    $w = 'bash.exe -c "source /c/u/.claude/shell-snapshots/snapshot-bash-1.sh && eval ''printf \"a\\\"b\"'' \\< /dev/null"'
+    Get-JobCommand $w 'bash.exe' $true | Should -BeExactly 'printf "a\"b"'
+  }
+  It 'decodes Windows quoting when the snapshot path has a space and is quoted' {
+    $w = 'bash.exe -c "source ''/c/Users/Ada Lovelace/.claude/shell-snapshots/snapshot-bash-1.sh'' && eval ''printf \"a\\\"b\"'' < /dev/null"'
+    Get-JobCommand $w 'bash.exe' $true | Should -BeExactly 'printf "a\"b"'
+  }
+  It 'decodes Windows quoting when a guard comes before source' {
+    $w = 'bash.exe -c "shopt -u extglob 2>/dev/null || true && source /c/u/.claude/shell-snapshots/snapshot-bash-1.sh && eval ''printf \"a\\\"b\"'' < /dev/null"'
+    Get-JobCommand $w 'bash.exe' $true | Should -BeExactly 'printf "a\"b"'
+  }
+  It 'leaves backslashes alone where the -c string was not quoted for Windows (a POSIX ps line)' {
+    $w = 'bash -c source /home/u/.claude/shell-snapshots/snapshot-bash-1.sh && eval ''printf "a\"b"'' < /dev/null'
+    Get-JobCommand $w 'bash' $false | Should -BeExactly 'printf "a\"b"'
+  }
+  It 'reads the Windows quoting from the wrapper, not from a quoted -c in the job''s own command (POSIX)' {
+    $raw = 'bash -c source /home/u/.claude/shell-snapshots/snapshot-bash-1.sh && eval ''bash -c "printf %s \"a b\"; sleep 300"'' < /dev/null'
+    Get-JobCommand $raw 'bash' $false | Should -BeExactly 'bash -c "printf %s \"a b\"; sleep 300"'
+  }
+  It 'leaves a POSIX job alone even when its own command repeats the wrapper''s source line' {
+    $raw = 'bash -c source /home/u/.claude/shell-snapshots/snapshot-bash-1.sh && eval ''bash -c "source /tmp/shell-snapshots/snapshot-bash-2.sh; printf \"a b\""'' < /dev/null'
+    Get-JobCommand $raw 'bash' $false | Should -BeExactly 'bash -c "source /tmp/shell-snapshots/snapshot-bash-2.sh; printf \"a b\""'
+  }
+  It 'decodes by the platform the process list came from when not told' {
+    $w = 'bash -c "source /x/shell-snapshots/snapshot-bash-1.sh && eval ''printf \\\"a\\\"''"'
+    $want = if ($IsWindows -or $env:OS -eq 'Windows_NT') { 'printf \"a\"' } else { 'printf \\\"a\\\"' }
+    Get-JobCommand $w 'bash' | Should -BeExactly $want
+  }
+  # Claude Code writes a single quote inside the eval as '"'"' (Windows: '\"'\"'); the Windows line is copied
+  # from a real job's Win32_Process command line (Claude Code 2.1.329).
+  It 'keeps a single-quoted argument whole (Windows, as Claude Code wrote it)' {
+    $w = '"C:\Program Files\Git\bin\bash.exe" -c "source /c/u/.claude/shell-snapshots/snapshot-bash-1.sh 2>/dev/null || true && { eval ''python -c ''\"''\"''import time; time.sleep(90)''\"''\"'''' < /dev/null; } && pwd -P >| /tmp/cwd"'
+    Get-JobCommand $w 'bash.exe' $true | Should -BeExactly 'python -c ''import time; time.sleep(90)'''
+    Get-JobLabel $w 'bash.exe' | Should -BeExactly 'python -c ''import time; time.sleep(90)'''
+  }
+  It 'keeps a single-quoted argument whole (POSIX)' {
+    $raw = 'bash -c source /home/u/.claude/shell-snapshots/snapshot-bash-1.sh && eval ''python -c ''"''"''import time; time.sleep(300)''"''"'''' < /dev/null'
+    Get-JobCommand $raw 'bash' $false | Should -BeExactly 'python -c ''import time; time.sleep(300)'''
+    Get-JobLabel $raw 'bash' | Should -BeExactly 'python -c ''import time; time.sleep(300)'''
+  }
+  # Claude Code quotes the command only when it needs to: a command of [A-Za-z0-9_./:=@+,-] alone is left bare.
+  It 'takes a bare one-word command out of the wrapper (<form>)' -ForEach @(
+    @{ form = 'Windows'; win = $true;  w = '"C:\Program Files\Git\bin\bash.exe" -c "source /c/u/.claude/shell-snapshots/snapshot-bash-1.sh 2>/dev/null || true && { eval ./worker.sh < /dev/null; } && pwd -P >| /tmp/cwd"' }
+    @{ form = 'POSIX';   win = $false; w = 'bash -c source /home/u/.claude/shell-snapshots/snapshot-bash-1.sh && { eval ./worker.sh < /dev/null; } && pwd -P >| /tmp/cwd' }
+  ) {
+    Get-JobCommand $w 'bash' $win | Should -BeExactly './worker.sh'
+    Get-JobLabel $w 'bash' | Should -BeExactly (Get-JobLabel ($w -replace 'eval \./worker\.sh', "eval './worker.sh'") 'bash')   # as quoted
+    Get-JobLabel $w 'bash' | Should -BeExactly 'worker.sh'
+  }
+  # eval is the wrapper's command (after { ; & or |), never the letters inside a word of the snapshot path
+  It 'takes the job''s eval, not eval inside a path (<form>, <job>)' -ForEach @(
+    @{ form = 'Windows'; win = $true;  job = './worker.sh';   label = 'worker.sh'; w = 'bash.exe -c "source ''/c/Users/u/retrieval experiments/.claude/shell-snapshots/snapshot-bash-1.sh'' && { eval ./worker.sh < /dev/null; } && pwd -P >| /tmp/cwd"' }
+    @{ form = 'Windows'; win = $true;  job = 'sleep 300';     label = 'sleep 300'; w = 'bash.exe -c "source ''/c/Users/u/retrieval experiments/.claude/shell-snapshots/snapshot-bash-1.sh'' && { eval ''sleep 300'' < /dev/null; } && pwd -P >| /tmp/cwd"' }
+    @{ form = 'POSIX';   win = $false; job = './worker.sh';   label = 'worker.sh'; w = 'bash -c source ''/home/u/retrieval experiments/claude/shell-snapshots/snapshot-bash-1.sh'' && { eval ./worker.sh < /dev/null; } && pwd -P >| /tmp/cwd' }
+    @{ form = 'POSIX';   win = $false; job = 'sleep 300';     label = 'sleep 300'; w = 'bash -c source ''/home/u/retrieval experiments/claude/shell-snapshots/snapshot-bash-1.sh'' && { eval ''sleep 300'' < /dev/null; } && pwd -P >| /tmp/cwd' }
+  ) {
+    Get-JobCommand $w 'bash' $win | Should -BeExactly $job
+    Get-JobLabel $w 'bash' | Should -BeExactly $label
+  }
+  It 'gives any other command line as it is' { Get-JobCommand 'python.exe -u  x.py' 'python.exe' | Should -BeExactly 'python.exe -u  x.py' }
+  It 'gives the program''s name when there is no command line' { Get-JobCommand '' 'node.exe' | Should -BeExactly 'node.exe' }
+}
+
+Describe 'd with no PID to copy' {
+  It 'flashes that the job has ended and copies nothing' {
+    Mock Copy-Text { }
+    $script:Flash = ''
+    Copy-From 'd' @{ IdText = ''; IdWhat = 'job PID' }
+    Should -Invoke Copy-Text -Times 0
+    $script:Flash | Should -Match 'ended'
+  }
+}
+
+Describe 'a job row''s cells' {
+  BeforeAll { $jr = New-JobRow @{ Label = 'sleep 300'; Since = (Get-Date).AddMinutes(-5); Pid = 77; Kind = 'bash' } 's1' 's1' $null 1 }
+  It 'colors its STATE as what its owner is awaiting (cyan)' { Cell-Color 'STATE' $jr | Should -Be 'cyan' }
+  It 'has no context ceiling for CTX''s second line or hover' { Get-RowCeiling $jr | Should -BeNullOrEmpty }
+  It 'reads plain running when the job''s start is not known' { (New-JobRow @{ Label = 'x'; Pid = 78; Kind = 'bash' } 's1' 's1' $null 1).STATE | Should -Be 'running' }
+}
