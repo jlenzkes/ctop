@@ -268,11 +268,14 @@ session without a name has no address; give it one with `/rename`. A subagent's 
 parent session.
 
 A session's name follows its title, so it changes on a rename. Each live session's row therefore ends its
-NAME with its PID, dimmed: `footest  [27556]`. The name is cut short to keep the PID on screen. Tell one
+NAME with its PID, dimmed: `footest  [27556]`. The PID always stays beside the name: when the name's last
+line leaves no room, its last word moves down with the PID, or else the name is cut short. Tell one
 session "lanecheck with peer 27556", and it finds the current name in `~/.claude/sessions/27556.json`
 (under `CLAUDE_CONFIG_DIR` when that is set; the contact gives the path), which Claude Code keeps for each
 running session. A session without a name shows its PID too, but can be messaged only once it has one. The PID stays the same through a rename and a `/clear`;
-the session ID does not survive a `/clear`. Where TITLE would repeat NAME, it shows a dimmed `= NAME`.
+the session ID does not survive a `/clear`. Where TITLE would repeat NAME, it shows a dimmed `= NAME`; where
+that name is too long for NAME, the name runs on across TITLE's space instead, as merged cells do in a
+spreadsheet.
 
 ### Keep window
 

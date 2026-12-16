@@ -450,6 +450,14 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 - **Possible fix:** read the window title's shape from VS Code's `window.title` setting; ask the Claude Code
   extension which session its active tab holds, if it ever says.
 
+### D40. Merged NAME and TITLE: hover still sees two columns
+
+- **Where:** `Format-Row`'s merge (2026.12.15.2) and `Get-ColumnAt`.
+- **What happens:** where TITLE repeats a name too long for NAME, the name runs on across both cells. Hovering
+  the right half of that merged cell opens TITLE's box (showing the same name), and the two cells between them,
+  which now hold name text, open no box. No box shows a wrong value. (A Q3 review of PR #2's prototype, 15 Dec 2026.)
+- **Possible fix:** let `Get-ColumnAt` take the row and answer NAME across a merged row's whole span.
+
 ## Not yet checked (not bugs)
 
 - **Cline's `cost`:** that it is in dollars is inference. Whether it equals the manifest's `metadata.totalCost` is unverified. A run that prints both would settle it.

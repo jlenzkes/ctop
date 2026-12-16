@@ -1,4 +1,5 @@
-﻿# A live session's [pid] after its NAME (the handle another session is given), and TITLE's "= NAME".
+﻿# A live session's [pid] after its NAME (the handle another session is given), TITLE's "= NAME", and NAME and
+# TITLE merged where TITLE repeats a name too long for NAME.
 BeforeAll {
   . (Join-Path $PSScriptRoot 'Import-Ctop.ps1')
   function Session([hashtable]$over) {
@@ -51,14 +52,25 @@ Describe 'NAME with its [pid]' {
     $got[-1] | Should -Match ([regex]::Escape('…  [25728]') + '$')
     foreach ($l in $got) { Get-CellWidth $l | Should -BeLessOrEqual $Width -Because "[$l]" }
   }
-  It 'takes a line of its own when the name fills the last line and the row has another' {
-    $r = Session @{ NAME = 'abcdefghijklmnopqrst' }   # exactly 20
-    (Lines $r 20 2) -join '|' | Should -Be 'abcdefghijklmnopqrst|[27556]'
+  It 'moves the name''s last word down with it when the row has another line and they fit there' {
+    $r = Session @{ NAME = '_peer-review SKILL.md trial revision' }   # 36, so no room for the [pid] at 36
+    (Lines $r 36 2) -join '|' | Should -Be '_peer-review SKILL.md trial|revision  [27556]'
   }
-  It 'keeps a child row''s tree rail, and its [pid] on a line of its own when needed' {
-    $r = Session @{ NAME = '  └ launched-by-it'; _TreeLast = $false; _Src = [pscustomobject]@{ name = 'launched-by-it'; pid = 111 } }
-    (Lines $r 25 2) -join '|' | Should -Be '  ├ launched-by-it  [111]'
-    (Lines $r 20 2) -join '|' | Should -Be '  ├ launched-by-it|  │ [111]'
+  It 'cuts the name rather than give its [pid] a line of its own when <Label>' -ForEach @(
+    @{ Label = 'the name is one word';             Name = 'abcdefghijklmnopqrst'; Width = 20; Max = 2; Want = 'abcdefghij…  [27556]' }
+    @{ Label = 'the name is Chinese, with no space'; Name = '中文名字测试会话名称'; Width = 20; Max = 2; Want = '中文名字测…  [27556]' }
+    @{ Label = 'the last word and the [pid] do not fit together'; Name = 'ab supercalifragilistic'; Width = 24; Max = 2; Want = 'ab supercalifr…  [27556]' }
+  ) {
+    $got = Lines (Session @{ NAME = $Name }) $Width $Max
+    $got -join '|' | Should -Be $Want
+    Get-CellWidth $got[0] | Should -BeLessOrEqual $Width
+  }
+  It 'keeps a child row''s tree rail, moving a word down or cutting the name' {
+    $one = Session @{ NAME = '  └ launched-by-it'; _TreeLast = $false; _Src = [pscustomobject]@{ name = 'launched-by-it'; pid = 111 } }
+    (Lines $one 25 2) -join '|' | Should -Be '  ├ launched-by-it  [111]'
+    (Lines $one 20 2) -join '|' | Should -Be '  ├ launched…  [111]'
+    $words = Session @{ NAME = '  └ launched by it'; _TreeLast = $false; _Src = [pscustomobject]@{ name = 'launched by it'; pid = 111 } }
+    (Lines $words 20 2) -join '|' | Should -Be '  ├ launched by|  │ it  [111]'
   }
   It 'is drawn dimmed, and the name in its own color' {
     $script:Color = $true; $script:Palette = @{ dim = '<d>'; off = '</d>' }
@@ -132,3 +144,39 @@ Describe 'Get-RegistryFile: where the contact says the current name is' {
     Get-RegistryFile '1' | Should -Not -Match '^~'
   }
 }
+
+Describe 'NAME and TITLE merged where TITLE repeats NAME and the name needs the room' {
+  BeforeAll {
+    function Cols([int]$name, [int]$title, [switch]$NoTitle) {
+      $c = @([pscustomobject]@{ Name = 'NAME'; Width = $name; Align = 'L'; Fixed = 0 })
+      if (-not $NoTitle) { $c += [pscustomobject]@{ Name = 'TITLE'; Width = $title; Align = 'L'; Fixed = 0 } }
+      ,@($c + [pscustomobject]@{ Name = 'STATE'; Width = 8; Align = 'L'; Fixed = 0 })
+    }
+    function Row($cols, $r) { ,@(@(Format-Row $cols $r '  ' 2) | ForEach-Object { $_ }) }
+  }
+  BeforeEach { $script:Color = $false }
+  It 'keeps the cells apart, with = NAME, when the name and its [pid] fit NAME' {
+    (Row (Cols 20 12) (Session @{}))[0] | Should -Be ('footest  [27556]'.PadRight(20) + '  ' + '= NAME'.PadRight(12) + '  ' + 'idle'.PadRight(8))
+  }
+  It 'runs the name and its [pid] across both cells when they do not fit NAME' {
+    $r = Session @{ NAME = 'Queue item 423 gate replacement'; TITLE = 'Queue item 423 gate replacement' }
+    $got = Row (Cols 12 12) $r
+    $got[0] | Should -Be ('Queue item 423 gate'.PadRight(26) + '  ' + 'idle'.PadRight(8))
+    $got[1].TrimEnd() | Should -Be 'replacement  [27556]'
+    foreach ($l in $got) { Get-CellWidth $l | Should -Be (12 + 2 + 12 + 2 + 8) -Because "[$l]" }
+  }
+  It 'merges a gone session''s long name too, with no [pid]' {
+    $r = Session @{ NAME = 'Queue item 423 gate replacement'; TITLE = 'Queue item 423 gate replacement'; _Gone = (Get-Date) }
+    (Row (Cols 12 12) $r | ForEach-Object { $_.TrimEnd() }) -join '|' | Should -Be ('Queue item 423 gate'.PadRight(26) + '  idle|replacement')
+  }
+  It 'does not merge when <Label>' -ForEach @(
+    @{ Label = 'TITLE differs';     Over = @{ NAME = 'Queue item 423 gate replacement'; TITLE = 'Something else' }; NoTitle = $false }
+    @{ Label = 'TITLE is hidden';   Over = @{ NAME = 'Queue item 423 gate replacement'; TITLE = 'Queue item 423 gate replacement' }; NoTitle = $true }
+    @{ Label = 'the row is a subagent'; Over = @{ NAME = 'general-purpose agent'; TITLE = 'general-purpose agent'; _Parent = 'p' }; NoTitle = $false }
+  ) {
+    $got = Row (Cols 12 12 -NoTitle:$NoTitle) (Session $Over)
+    (Get-CellWidth ($got[0].Substring(0, 12))) | Should -Be 12
+    $got[0].Substring(12, 2) | Should -Be '  '
+  }
+}
+

@@ -5400,13 +5400,20 @@ function Get-ShownText([string]$col, $r) {
   if ($col -eq 'TITLE' -and (Test-SameTitle $r)) { return '= NAME' }
   [string]$r.$col
 }
-# The name's lines with its [pid] two spaces after the last one; the name gives way, never the PID. $cont starts
-# a line of its own (a child row's indent and tree rail).
+# The name's lines with its [pid] two spaces after the last one; the name gives way, never the PID. When the [pid]
+# does not fit beside the last line, the name's last word goes down with it if the row has a line left and the two
+# fit there; otherwise the name is cut to keep the [pid] beside it, never on a line of its own (the owner: the PID
+# matters more than the name, which hover and peek show whole). $cont starts a new line (a child row's rail).
 function Add-NameTail([string[]]$pieces, [string]$tail, [int]$width, [int]$maxLines, [string]$cont) {
   $last = $pieces[-1]
-  if ((Get-CellWidth $last) + $tail.Length -le $width) { $pieces[-1] = $last + $tail }
-  elseif ($pieces.Count -lt $maxLines) { $pieces += $cont + $tail.TrimStart() }
-  else {
+  if ((Get-CellWidth $last) + $tail.Length -le $width) { $pieces[-1] = $last + $tail; return ,$pieces }
+  $sp = $last.TrimEnd().LastIndexOf(' ')
+  $word = if ($sp -gt 0) { $last.TrimEnd().Substring($sp + 1) } else { '' }
+  $head = if ($sp -gt 0) { $last.Substring(0, $sp).TrimEnd() } else { '' }
+  if ($pieces.Count -lt $maxLines -and $word -and ($head -replace '^[\s└├│]+', '') -and
+      (Get-CellWidth ($cont + $word)) + $tail.Length -le $width) {
+    $pieces[-1] = $head; $pieces += $cont + $word + $tail
+  } else {
     $room = $width - $tail.Length - 1
     $pieces[-1] = if ($room -ge 1) { (Limit-Cells $last $room) + '…' + $tail } else { $tail.TrimStart() }
   }
@@ -5419,7 +5426,15 @@ function Get-StateTail($r) { $(if ($r._LiveKids -gt 0) { " +$($r._LiveKids)" }) 
 function Format-Row([object[]]$cols, $r, [string]$sep, [int]$maxLines) {
   $cells = @{}; $height = 1
   $tail = Get-NameTail $r; $tailAt = -1
+  # NAME and TITLE merge into one cell, as a spreadsheet merges cells, while TITLE only repeats NAME; they split
+  # again when the two differ. Only when TITLE is drawn right after NAME.
+  $ni = -1; for ($k = 0; $k -lt $cols.Count; $k++) { if ($cols[$k].Name -eq 'NAME') { $ni = $k } }
+  $merge = $ni -ge 0 -and $ni + 1 -lt $cols.Count -and $cols[$ni + 1].Name -eq 'TITLE' -and (Test-SameTitle $r) -and
+    (Get-CellWidth (Clean ([string]$r.NAME))) + $tail.Length -gt $cols[$ni].Width   # merged only when the name needs the room
+  $nameW = if ($merge) { $cols[$ni].Width + $sep.Length + $cols[$ni + 1].Width } else { 0 }
   foreach ($c in $cols) {
+    if ($merge -and $c.Name -eq 'TITLE') { $cells['TITLE'] = @(); continue }
+    $cw = if ($merge -and $c.Name -eq 'NAME') { $nameW } else { $c.Width }
     $v = Get-ShownText $c.Name $r
     $cont = ''
     if ($c.Name -eq 'NAME' -and (Get-PlainSessionText $v) -match '^(\s*)[└├] (.*)$') {
@@ -5427,7 +5442,7 @@ function Format-Row([object[]]$cols, $r, [string]$sep, [int]$maxLines) {
       $lead = $Matches[1]; $rest = $Matches[2]
       $glyph = if ($r._TreeLast) { '└ ' } else { '├ ' }
       $cont  = if ($r._TreeLast) { '  ' } else { '│ ' }
-      $inner = [math]::Max(4, $c.Width - $lead.Length - 2)
+      $inner = [math]::Max(4, $cw - $lead.Length - 2)
       $wrapped = Wrap-Cell $rest $inner $maxLines $false   # already an array (Wrap-Cell returns ,$parts)
       $pieces = @(for ($k = 0; $k -lt $wrapped.Count; $k++) { $lead + $(if ($k -eq 0) { $glyph } else { $cont }) + $wrapped[$k] })
       $cont = $lead + $cont
@@ -5452,10 +5467,10 @@ function Format-Row([object[]]$cols, $r, [string]$sep, [int]$maxLines) {
       $pieces = ,@(((Fit "$v$(Get-StateTail $r)" $c.Width $c.Align)).TrimEnd())
     }
     else {
-      $pieces = if ($c.Fixed -eq 0) { Wrap-Cell $v $c.Width $maxLines ($c.Name -eq 'CWD') } else { ,@((Fit $v $c.Width $c.Align).TrimEnd()) }
+      $pieces = if ($c.Fixed -eq 0) { Wrap-Cell $v $cw $maxLines ($c.Name -eq 'CWD') } else { ,@((Fit $v $c.Width $c.Align).TrimEnd()) }
     }
     if ($c.Name -eq 'NAME' -and $tail) {
-      $pieces = Add-NameTail ([string[]]$pieces) $tail $c.Width $maxLines $cont
+      $pieces = Add-NameTail ([string[]]$pieces) $tail $cw $maxLines $cont
       $tailAt = $pieces.Count - 1
     }
     $cells[$c.Name] = $pieces
@@ -5464,8 +5479,10 @@ function Format-Row([object[]]$cols, $r, [string]$sep, [int]$maxLines) {
   $lines = @()
   for ($i = 0; $i -lt $height; $i++) {
     $lines += ($cols | ForEach-Object {
+      if ($merge -and $_.Name -eq 'TITLE') { return }   # drawn inside NAME's merged cell
+      $w = if ($merge -and $_.Name -eq 'NAME') { $nameW } else { $_.Width }
       $piece = if ($i -lt $cells[$_.Name].Count) { $cells[$_.Name][$i] } else { '' }
-      $gap = ' ' * [math]::Max(0, $_.Width - (Get-CellWidth $piece))   # in cells: a CJK name takes two per character
+      $gap = ' ' * [math]::Max(0, $w - (Get-CellWidth $piece))   # in cells: a CJK name takes two per character
       $padded = if ($_.Align -eq 'R') { $gap + $piece } else { $piece + $gap }
       $color = Cell-Color $_.Name $r
       if ($_.Name -eq 'STATE' -and ($r._LiveKids -gt 0 -or $r._Focus) -and $i -eq 0) {
@@ -5749,12 +5766,12 @@ function Get-ColumnDescriptions {
   @{ Source = 'J'; Name = 'NAME'; Meaning = @('session name (/rename or --name); for subagents see SUBAGENT NAMES above.',
       '[27556] (dimmed) = a live session''s PID, the handle to give another session ("peer 27556"):',
       'it finds the current name in ~/.claude/sessions/27556.json (under CLAUDE_CONFIG_DIR when set),',
-      'through renames and /clear') }
+      'through renames and /clear. Where TITLE repeats a name too long for NAME, the name runs on across TITLE') }
   @{ Source = 'T'; Name = 'COST Σ'; Meaning = @('second line of a session''s COST: the whole tree — the session, every subagent it',
       'ran (also those no longer listed), and sessions it launched. Breakdown in peek') }
   @{ Source = 'T'; Name = 'TITLE'; Meaning = @('the VS Code picker''s name: custom-title (rename) > ai-title (generated) > summary',
       'record > summary of its FIRST SendMessage (peer sessions) > first human prompt.',
-      '(untitled) = the picker shows Untitled too. = NAME (dimmed) = the same as NAME.',
+      '(untitled) = the picker shows Untitled too. = NAME (dimmed) = the same as NAME (a longer one runs on into TITLE).',
       'Subagents: their task description') }
   @{ Source = 'T'; Name = 'STATE'; Meaning = @('what the session or agent is doing now: working, thinking, idle, awaiting, polling,',
       'error, waiting, gone, cleared, stopped, running Nm (a job row); from its transcript and the supervisor''s status',
