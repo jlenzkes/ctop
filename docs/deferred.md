@@ -450,6 +450,54 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 - **Possible fix:** read the window title's shape from VS Code's `window.title` setting; ask the Claude Code
   extension which session its active tab holds, if it ever says.
 
+### D40. Merged NAME and TITLE: hover still sees two columns
+
+- **Where:** `Format-Row`'s merge (2026.12.15.2) and `Get-ColumnAt`.
+- **What happens:** where TITLE repeats a name too long for NAME, the name runs on across both cells. Hovering
+  the right half of that merged cell opens TITLE's box (showing the same name), and the two cells between them,
+  which now hold name text, open no box. No box shows a wrong value. (A Q3 review of PR #2's prototype, 15 Dec 2026.)
+- **Possible fix:** let `Get-ColumnAt` take the row and answer NAME across a merged row's whole span.
+
+### D41. A session name that starts with a tree glyph
+
+- **Where:** `Test-SameTitle` and `Format-Row` (2026.12.15.2).
+- **What happens:** a top-level session whose name itself begins with `└ ` or `├ ` is compared with its TITLE as
+  if the glyph were a launched session's tree prefix: a TITLE equal to the whole name stays split, and one equal
+  to the rest shows `= NAME`. Peek shows both whole. (Sol's round 1 of PR #2, `C:/work/jobs/ctop-pr2-round1/final.md`.)
+- **Possible fix:** strip the prefix only from a row that has one (a launched session shown under its launcher).
+
+### D42. The registry path under a home-like folder on a case-sensitive file system
+
+- **Where:** `Get-RegistryFile` (2026.12.15.2).
+- **What happens:** a `CLAUDE_CONFIG_DIR` that differs from the home folder's path only in letter case is written
+  with `~`, which on a case-sensitive file system names a different folder. Measured on Windows (where it is the
+  same folder); the Linux and macOS consequence is inference. (Sol's round 1 of PR #2.)
+- **Possible fix:** compare case-sensitively where the file system is, or write the full path.
+
+### D43. A window narrower than NAME's minimum clips a PID
+
+- **Where:** `Layout-Columns` and the frame's final cut (2026.12.15.2).
+- **What happens:** below about 12 columns, the whole frame is cut at the window's edge and a row's `[pid]` with
+  it. Seen in a snapshot at 11 columns (Sol's round 1 of PR #2), a width at which no other column shows.
+- **Possible fix:** none planned; a window that narrow shows nothing usable.
+
+### D44. The contact's name collapses repeated spaces
+
+- **Where:** `Format-Contact`, its `Clean` of the registry's name; `main` before 2026.12.15.2 did the same.
+- **What happens:** a session named with two spaces in a row (`team  alpha`) is given in the contact as
+  `team alpha`. Whether Claude Code's messaging tool then finds it is untested. The PID and registry file in the
+  same contact lead to the exact name. (Sol's round 1 of PR #2.)
+- **Possible fix:** give the address from the registry's name as written, after removing control characters only.
+
+### D45. A tight NAME cell drops a launched session's tree rail
+
+- **Where:** `Add-NameTail`'s cut (2026.12.15.2).
+- **What happens:** a launched session shown under its launcher, in a 12-cell NAME with a 4-digit PID, has its
+  indent and rail fill the cells left beside the PID, so the cut shows the bare `[1234]` without the rail (a
+  13-cell NAME shows `  ├ f  [1234]`). The whole PID stays; peek shows the name. (Sol's round 2 of PR #2,
+  `C:/work/jobs/ctop-pr2-round1/final2.md`.)
+- **Possible fix:** keep the rail with the PID where there is no room for a letter of the name beyond it.
+
 ## Not yet checked (not bugs)
 
 - **Cline's `cost`:** that it is in dollars is inference. Whether it equals the manifest's `metadata.totalCost` is unverified. A run that prints both would settle it.

@@ -105,7 +105,7 @@
   sees. Width: -MaxWidth, else the window's, else 200 columns.
 
 .NOTES
-  VERSION 2026.12.15.1 — calendar versioning: YYYY.MM.DD of the build, then that day's build
+  VERSION 2026.12.15.2 — calendar versioning: YYYY.MM.DD of the build, then that day's build
   number. Shown as "build …" at the end of the instrument strip (line 2), on the help screen and
   on any crash message; -Version prints it.
   Release notes: CHANGELOG.md, beside this script.
@@ -143,7 +143,7 @@ param(
   [switch]$Version,
   [Parameter(DontShow)][switch]$Worker
 )
-$script:CtopVersion = '2026.12.15.1'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
+$script:CtopVersion = '2026.12.15.2'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
 if ($Version) { "ctop $script:CtopVersion"; return }
 # CTOP_TRACE=<file>: each process appends when it reaches a startup phase (Unix ms, ms since its own start,
 # role, phase), to see where startup time goes. Off unless set; failures to write are ignored.
@@ -2423,8 +2423,13 @@ function Format-Contact($r, [string]$machine = [Environment]::MachineName) {
     if ($r.CWD -and $r.CWD -ne '-') { & $row 'Directory' (& $c $r.CWD) }
     & $row 'Machine' (& $c $machine)
     & $row 'Events' (& $c $r._Transcript)
-    if ($r._Gone) { & $row 'Resume' (& $c (Get-ResumeCommand $r)) }
-    $lines.Add('ctop knows no way to message a Copilot CLI session from outside it.')
+    if ($r._Gone) {
+      & $row 'Resume' (& $c (Get-ResumeCommand $r))
+      $lines.Add('It has stopped: another session can continue it with the resume command above.')
+    } else {
+      # a resume command only once it has stopped, as for every contact
+      $lines.Add('ctop knows no way to message a Copilot CLI session while it runs; once it stops, its contact gives the command that continues it.')
+    }
     return ($lines -join "`n")
   }
   $src = $r._Src
@@ -2432,7 +2437,11 @@ function Format-Contact($r, [string]$machine = [Environment]::MachineName) {
   # (an unnamed background session is shown by its job id), which no one can message
   $name = if ($src -and $src.name) { & $c $src.name } else { '' }
   $lines.Add('Claude Code session')
-  & $row 'Name' $(if ($name -and -not $r._Gone) { "$name   (address: @$name)" } elseif ($name) { $name } else { '(none)' })
+  # the address is the bare name: the messaging tool refuses '@name' (measured on Claude Code 2.1.347)
+  & $row 'Name' $(if ($name -and -not $r._Gone) { "$name   (address: $name)" } elseif ($name) { $name } else { '(none)' })
+  $pidNo = if ($src -and $src.pid -and -not $r._Gone) { [string]$src.pid } else { '' }
+  $regFile = if ($pidNo) { Get-RegistryFile $pidNo } else { '' }
+  if ($pidNo) { & $row 'PID' "$pidNo   (ctop shows it as [$pidNo]; $regFile holds the session's current name while it runs)" }
   & $row 'Session ID' (& $c $r._SessionId)
   & $row 'Kind' (& $c $r.KIND)
   & $row 'State' (& $c $r.STATE)
@@ -2444,10 +2453,20 @@ function Format-Contact($r, [string]$machine = [Environment]::MachineName) {
     $lines.Add('It is not running: messages need it running. Resume it first.')
   } else {
     if ($src -and $src.kind -eq 'background' -and $src.id) { & $row 'Attach' "claude attach $(& $c $src.id)" }
-    if ($name) { $lines.Add("To reach it, ask Claude in another session on $(& $c $machine) to message @$name.") }
+    if ($name) { $lines.Add("To reach it, ask Claude in another session on $(& $c $machine) $(if ($pidNo) { "to read its current name in $regFile and message that name (it was $name when this was copied: a name can change, and another session can take an old one)" } else { "to message $name" }).") }
     else { $lines.Add('It has no name to message it by: give it one with /rename in that session.') }
   }
   return ($lines -join "`n")
+}
+# Where Claude Code keeps a running session's record, named by its PID (its current name is in it): the sessions
+# folder ctop itself reads, under CLAUDE_CONFIG_DIR when that is set. Home is written ~, slashes forward.
+function Get-RegistryFile([string]$pidNo) {
+  $dir = if ($ConfigDir) { Join-Path $ConfigDir 'sessions' } else { Join-Path (Join-Path $HOME '.claude') 'sessions' }
+  $h = ([string]$HOME).TrimEnd('/', '\')
+  if ($h -and $dir.StartsWith($h, [StringComparison]::OrdinalIgnoreCase) -and ($dir.Length -eq $h.Length -or $dir[$h.Length] -in '/', '\')) {
+    $dir = '~' + $dir.Substring($h.Length)
+  }
+  ($dir -replace '\\', '/') + "/$pidNo.json"
 }
 # d: the id to copy: a session's full id, or a subagent's agent id
 function Get-CopyId($r) {
@@ -5131,7 +5150,7 @@ function Cell-Color([string]$col, $r) {
     'MODEL'    { if ($r.MODEL -match $HighlightModel) { 'magenta' } else { '' } }
     'ACTIVITY' { 'spark' }
     'CMP'      { if (-not $r.CMP) { '' } elseif ($r._Act.LastCompactAt -and ((Get-Date) - $r._Act.LastCompactAt).TotalMinutes -lt 10) { 'magenta' } else { 'yellow' } }
-    'TITLE'    { if ($r.TITLE -eq '(untitled)') { 'dim' } else { '' } }
+    'TITLE'    { if ($r.TITLE -eq '(untitled)' -or (Test-SameTitle $r)) { 'dim' } else { '' } }
     'BRANCH'   { if ($r.BRANCH -like 'wt:*') { 'cyan' } else { '' } }
     'KIND'     { if ($r.KIND -like 'subagent*') { 'cyan' } else { '' } }
     'CWD'      { if ($r._LaunchCwd -and -not [string]::Equals($r._LaunchCwd, $r.CWD, [StringComparison]::OrdinalIgnoreCase)) { 'cyan' } else { '' } }
@@ -5167,7 +5186,7 @@ function Paint-Spark([string]$sp) {
 # Priority: lower numbers are hidden first when the window is too narrow. Flex columns
 # share the leftover width in proportion to Flex, never below Min. Max caps an Auto column.
 $script:Columns = @(
-  @{ Name = 'NAME';        Fixed = 0;  Min = 12; Flex = 2; Align = 'L'; Priority = 100 }
+  @{ Name = 'NAME';        Fixed = 0;  Min = 12; Flex = 3; Align = 'L'; Priority = 100 }   # with the [pid] handle (Get-NameTail)
   @{ Name = 'TITLE';       Fixed = 0;  Min = 12; Flex = 3; Align = 'L'; Priority = 95 }   # picker's friendly name
   @{ Name = 'STATE';       Fixed = 8;  Auto = $true; Align = 'L'; Priority = 100 }
   @{ Name = 'CACHE';       Fixed = 5;  Align = 'R'; Priority = 85 }   # prompt cache: minutes left; IDLE is in peek
@@ -5263,9 +5282,10 @@ function Layout-Columns([object[]]$candidates, [object[]]$rows, [int]$avail, [st
     foreach ($r in $rows) {
       $l = $r._Widths[$c.Name]
       if ($null -eq $l) {
-        $text = [string]$r.($c.Name)
+        $text = Get-ShownText $c.Name $r
         if ([regex]::IsMatch($text, '\p{Cc}|\s\s')) { $text = Clean $text }
         $l = Get-CellWidth $text
+        if ($c.Name -eq 'NAME') { $l += (Get-NameTail $r).Length }
         $r._Widths[$c.Name] = $l
       }
       if ($l -gt $seen) { $seen = $l }
@@ -5275,7 +5295,7 @@ function Layout-Columns([object[]]$candidates, [object[]]$rows, [int]$avail, [st
     $wrap = $script:Layouts[$script:LayoutMode] -eq 'wrap'
     # caps are generous: the allocator only reaches them when the window has room
     $cap = switch ($c.Name) {
-      'NAME'  { 24 }
+      'NAME'  { 32 }
       'TITLE' { 80 }
       'CWD'   { 60 }
       default { if ($script:Compact) { 40 } else { 120 } }
@@ -5359,22 +5379,77 @@ function Wrap-Cell([string]$text, [int]$width, [int]$maxLines, [bool]$isPath) {
   return ,$parts
 }
 
+# A live Claude Code session's handle, drawn dimmed after its NAME and never cut off: "  [pid]". A session handed
+# "peer 27556" reads ~/.claude/sessions/27556.json for the current name to message, so the handle outlives a
+# rename and a /clear (the session id does not survive a /clear). An unnamed session shows its PID too (it is still
+# that session; it can be messaged once it has a name). Subagents (reached by their parent alone), jobs, Copilot and
+# Cline rows, and gone sessions get none.
+function Get-NameTail($r) {
+  if ($r._Gone -or $r._Parent -or $r._Job -or [string]$r._Agent) { return '' }
+  $src = $r._Src
+  if (-not $src -or -not $src.pid) { return '' }
+  "  [$($src.pid)]"
+}
+# TITLE repeats NAME for most sessions now that a session's name follows its title: say so, dimmed, rather than
+# repeat it or leave a blank that reads as missing.
+function Test-SameTitle($r) {
+  $t = Clean ([string]$r.TITLE)
+  $t -and -not $r._Parent -and [string]::Equals($t, ((Clean ([string]$r.NAME)) -replace '^\s*[└├] ', ''), [StringComparison]::Ordinal)
+}
+function Get-ShownText([string]$col, $r) {
+  if ($col -eq 'TITLE' -and (Test-SameTitle $r)) { return '= NAME' }
+  [string]$r.$col
+}
+# The name's lines with its [pid] two spaces after the last one; the name gives way, never the PID. When the [pid]
+# does not fit beside the last line, the name's last word goes down with it if the row has a line left and the two
+# fit there; otherwise the name is cut to keep the [pid] beside it, never on a line of its own (the owner: the PID
+# matters more than the name, which hover and peek show whole). $cont starts a new line (a child row's rail).
+function Add-NameTail([string[]]$pieces, [string]$tail, [int]$width, [int]$maxLines, [string]$cont) {
+  $last = $pieces[-1]
+  if ((Get-CellWidth $last) + $tail.Length -le $width) { $pieces[-1] = $last + $tail; return ,$pieces }
+  $sp = $last.TrimEnd().LastIndexOf(' ')
+  $word = if ($sp -gt 0) { $last.TrimEnd().Substring($sp + 1) } else { '' }
+  $head = if ($sp -gt 0) { $last.Substring(0, $sp).TrimEnd() } else { '' }
+  if ($pieces.Count -lt $maxLines -and $word -and ($head -replace '^[\s└├│]+', '') -and
+      (Get-CellWidth ($cont + $word)) + $tail.Length -le $width) {
+    $pieces[-1] = $head; $pieces += $cont + $word + $tail
+  } else {
+    # cut with an ellipsis; where that leaves no letter of the name, a letter without one rather than none
+    $room = $width - $tail.Length
+    $cut = Limit-Cells $last ($room - 1)
+    $bare = Limit-Cells $last $room
+    $pieces[-1] = if ($cut -replace '[\s└├│]', '') { $cut + '…' + $tail }
+                  elseif ($bare -replace '[\s└├│]', '') { $bare + $tail } else { $tail.TrimStart() }
+  }
+  ,$pieces
+}
 # What a session's STATE cell shows after its state, added when drawn and never part of STATE itself: the +N
 # badge (live subagents, while s hides their rows), and VS Code's mark (_Focus): ◆ while the VS Code window used last
 # shows the session (where f goes), ◇ while another window does.
 function Get-StateTail($r) { $(if ($r._LiveKids -gt 0) { " +$($r._LiveKids)" }) + $(if ($r._Focus) { " $($r._Focus)" }) }
 function Format-Row([object[]]$cols, $r, [string]$sep, [int]$maxLines) {
   $cells = @{}; $height = 1
+  $tail = Get-NameTail $r; $tailAt = -1
+  # NAME and TITLE merge into one cell, as a spreadsheet merges cells, while TITLE only repeats NAME; they split
+  # again when the two differ. Only when TITLE is drawn right after NAME.
+  $ni = -1; for ($k = 0; $k -lt $cols.Count; $k++) { if ($cols[$k].Name -eq 'NAME') { $ni = $k } }
+  $merge = $ni -ge 0 -and $ni + 1 -lt $cols.Count -and $cols[$ni + 1].Name -eq 'TITLE' -and (Test-SameTitle $r) -and
+    (Get-CellWidth (Clean ([string]$r.NAME))) + $tail.Length -gt $cols[$ni].Width   # merged only when the name needs the room
+  $nameW = if ($merge) { $cols[$ni].Width + $sep.Length + $cols[$ni + 1].Width } else { 0 }
   foreach ($c in $cols) {
-    $v = [string]$r.($c.Name)
+    if ($merge -and $c.Name -eq 'TITLE') { $cells['TITLE'] = @(); continue }
+    $cw = if ($merge -and $c.Name -eq 'NAME') { $nameW } else { $c.Width }
+    $v = Get-ShownText $c.Name $r
+    $cont = ''
     if ($c.Name -eq 'NAME' -and (Get-PlainSessionText $v) -match '^(\s*)[└├] (.*)$') {
       # a child: wrap the name inside its indent, and carry the tree rail down continuation lines
       $lead = $Matches[1]; $rest = $Matches[2]
       $glyph = if ($r._TreeLast) { '└ ' } else { '├ ' }
       $cont  = if ($r._TreeLast) { '  ' } else { '│ ' }
-      $inner = [math]::Max(4, $c.Width - $lead.Length - 2)
+      $inner = [math]::Max(4, $cw - $lead.Length - 2)
       $wrapped = Wrap-Cell $rest $inner $maxLines $false   # already an array (Wrap-Cell returns ,$parts)
       $pieces = @(for ($k = 0; $k -lt $wrapped.Count; $k++) { $lead + $(if ($k -eq 0) { $glyph } else { $cont }) + $wrapped[$k] })
+      $cont = $lead + $cont
     }
     elseif ($c.Name -eq 'COST' -and $maxLines -gt 1 -and -not $r._Parent -and [double]$r._TreeCost -ge [double]$r._Act.Cost + 0.005) {
       $t = [double]$r._TreeCost
@@ -5396,7 +5471,11 @@ function Format-Row([object[]]$cols, $r, [string]$sep, [int]$maxLines) {
       $pieces = ,@(((Fit "$v$(Get-StateTail $r)" $c.Width $c.Align)).TrimEnd())
     }
     else {
-      $pieces = if ($c.Fixed -eq 0) { Wrap-Cell $v $c.Width $maxLines ($c.Name -eq 'CWD') } else { ,@((Fit $v $c.Width $c.Align).TrimEnd()) }
+      $pieces = if ($c.Fixed -eq 0) { Wrap-Cell $v $cw $maxLines ($c.Name -eq 'CWD') } else { ,@((Fit $v $c.Width $c.Align).TrimEnd()) }
+    }
+    if ($c.Name -eq 'NAME' -and $tail) {
+      $pieces = Add-NameTail ([string[]]$pieces) $tail $cw $maxLines $cont
+      $tailAt = $pieces.Count - 1
     }
     $cells[$c.Name] = $pieces
     if ($pieces.Count -gt $height) { $height = $pieces.Count }
@@ -5404,8 +5483,10 @@ function Format-Row([object[]]$cols, $r, [string]$sep, [int]$maxLines) {
   $lines = @()
   for ($i = 0; $i -lt $height; $i++) {
     $lines += ($cols | ForEach-Object {
+      if ($merge -and $_.Name -eq 'TITLE') { return }   # drawn inside NAME's merged cell
+      $w = if ($merge -and $_.Name -eq 'NAME') { $nameW } else { $_.Width }
       $piece = if ($i -lt $cells[$_.Name].Count) { $cells[$_.Name][$i] } else { '' }
-      $gap = ' ' * [math]::Max(0, $_.Width - (Get-CellWidth $piece))   # in cells: a CJK name takes two per character
+      $gap = ' ' * [math]::Max(0, $w - (Get-CellWidth $piece))   # in cells: a CJK name takes two per character
       $padded = if ($_.Align -eq 'R') { $gap + $piece } else { $piece + $gap }
       $color = Cell-Color $_.Name $r
       if ($_.Name -eq 'STATE' -and ($r._LiveKids -gt 0 -or $r._Focus) -and $i -eq 0) {
@@ -5416,6 +5497,11 @@ function Format-Row([object[]]$cols, $r, [string]$sep, [int]$maxLines) {
         if ($used -le $_.Width) {
           (Paint $own $color) + (Paint $badge 'green') + $mark + (' ' * ($_.Width - $used))
         } else { Paint $padded $color }
+      }
+      elseif ($_.Name -eq 'NAME' -and $i -eq $tailAt) {
+        # the [pid] dimmed; what precedes it in the name's own color
+        $t = if ($piece.EndsWith($tail)) { $tail } else { $tail.TrimStart() }
+        (Paint $piece.Substring(0, $piece.Length - $t.Length) $color) + (Paint $t 'dim') + $gap
       }
       elseif ($color -eq 'spark') { Paint-Spark $padded } else { Paint $padded $color }
     }) -join $sep
@@ -5439,7 +5525,7 @@ function Row-Key([object[]]$cols, $r, [string]$sig) {
   $cmpRecent = $false
   if ($r._Act -and $r._Act.LastCompactAt) { try { $cmpRecent = ((Get-Date) - [datetime]$r._Act.LastCompactAt).TotalMinutes -lt 10 } catch {} }
   # with MODEL, the ids CACHE's cold cost is priced by (Get-PriceModel): two ids of one MODEL can be priced apart
-  [void]$sb.Append([char]30).Append("$([bool]$r._Gone)|$(if ($r._Cache) { "$($r._Cache.Ttl)/$($r._Cache.RecacheTokens)" })|$($r._Act.Model)|$($r._Act.CacheModel)|$($r._Act.CacheSpeed)|$($r._Act.CacheFactor)|$($r._Act.ModelId)|$((Minutes $r.IDLE) -ge 2)|$($r._LaunchCwd)|$cmpRecent|$jc|$($r._LiveKids)|$($r._Focus)|$($r._TreeLast)|$($r._Depth)|$($r._Done)|$($r._Orphaned)|$($r._Parent -ne $null)|$([math]::Round([double]$r._TreeCost, 2))")
+  [void]$sb.Append([char]30).Append("$([bool]$r._Gone)|$(if ($r._Cache) { "$($r._Cache.Ttl)/$($r._Cache.RecacheTokens)" })|$($r._Act.Model)|$($r._Act.CacheModel)|$($r._Act.CacheSpeed)|$($r._Act.CacheFactor)|$($r._Act.ModelId)|$((Minutes $r.IDLE) -ge 2)|$($r._LaunchCwd)|$cmpRecent|$jc|$($r._LiveKids)|$($r._Focus)|$(Get-NameTail $r)|$($r._TreeLast)|$($r._Depth)|$($r._Done)|$($r._Orphaned)|$($r._Parent -ne $null)|$([math]::Round([double]$r._TreeCost, 2))")
   return $sb.ToString()
 }
 function Get-RowLines([object[]]$cols, $r, [string]$sep, [int]$maxLines, [string]$sig) {
@@ -5681,12 +5767,16 @@ function Build-Footer {
 
 # ---- help overlay -------------------------------------------------------------
 function Get-ColumnDescriptions {
-  @{ Source = 'J'; Name = 'NAME'; Meaning = @('session name (/rename or --name); for subagents see SUBAGENT NAMES above') }
+  @{ Source = 'J'; Name = 'NAME'; Meaning = @('session name (/rename or --name); for subagents see SUBAGENT NAMES above.',
+      '[27556] (dimmed) = a live session''s PID, the handle to give another session ("peer 27556"):',
+      'it finds the current name in ~/.claude/sessions/27556.json (under CLAUDE_CONFIG_DIR when set),',
+      'through renames and /clear. Where TITLE repeats a name too long for NAME, the name runs on across TITLE') }
   @{ Source = 'T'; Name = 'COST Σ'; Meaning = @('second line of a session''s COST: the whole tree — the session, every subagent it',
       'ran (also those no longer listed), and sessions it launched. Breakdown in peek') }
   @{ Source = 'T'; Name = 'TITLE'; Meaning = @('the VS Code picker''s name: custom-title (rename) > ai-title (generated) > summary',
       'record > summary of its FIRST SendMessage (peer sessions) > first human prompt.',
-      '(untitled) = the picker shows Untitled too. Subagents: their task description') }
+      '(untitled) = the picker shows Untitled too. = NAME (dimmed) = the same as NAME (a longer one runs on into TITLE).',
+      'Subagents: their task description') }
   @{ Source = 'T'; Name = 'STATE'; Meaning = @('what the session or agent is doing now: working, thinking, idle, awaiting, polling,',
       'error, waiting, gone, cleared, stopped, running Nm (a job row); from its transcript and the supervisor''s status',
       '(J). Each is explained under STATE above') }

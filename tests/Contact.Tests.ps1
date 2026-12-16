@@ -15,14 +15,16 @@ Describe 'Format-Contact' {
   It 'gives a live session''s address, id, place and how to message it' {
     $t = Format-Contact (Row @{}) 'box1'
     $t | Should -Match '(?m)^Claude Code session$'
-    $t | Should -Match '(?m)^Name: +api-worker +\(address: @api-worker\)$'
+    $t | Should -Match '(?m)^Name: +api-worker +\(address: api-worker\)$'
+    $t | Should -Match '(?m)^PID: +4242 +\(ctop shows it as \[4242\]; ~/\.claude/sessions/4242\.json holds the session''s current name while it runs\)$'
     $t | Should -Match "(?m)^Session ID: +$uuid$"
     $t | Should -Match '(?m)^Kind: +interactive$'
     $t | Should -Match '(?m)^State: +idle$'
     $t | Should -Match '(?m)^Directory: +/home/u/proj$'
     $t | Should -Match '(?m)^Machine: +box1$'
     $t | Should -Match '(?m)^Transcript: +/home/u/\.claude/projects/'
-    $t | Should -Match 'message @api-worker'
+    $t | Should -Match 'to read its current name in ~/\.claude/sessions/4242\.json and message that name \(it was api-worker when this was copied'
+    $t | Should -Not -Match '@'                        # the messaging tool refuses @name
     $t | Should -Not -Match 'claude attach'          # an interactive session lives in someone's terminal
   }
   It 'adds the attach command for a background session with a job id' {
@@ -33,7 +35,8 @@ Describe 'Format-Contact' {
     $t = Format-Contact (Row @{ _Gone = (Get-Date).AddMinutes(-5); STATE = 'gone 5m' }) 'box1'
     $t | Should -Match 'not running'
     $t | Should -Match "(?m)^Resume: +claude --resume $uuid$"
-    $t | Should -Not -Match 'message @'
+    $t | Should -Not -Match 'message '
+    $t | Should -Not -Match '(?m)^PID:'                  # its PID ended with it
   }
   It 'has no address line for a session without a name' {
     $t = Format-Contact (Row @{ NAME = '-'; _Src = [pscustomobject]@{ sessionId = $uuid; kind = 'interactive' } }) 'box1'

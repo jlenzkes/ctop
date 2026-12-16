@@ -271,7 +271,7 @@ Describe 'the worker process (ctop.ps1 -Worker)' {
       [int]$packet.Rev | Should -Be 7 -Because 'the frame says which view it drew'
       $packet.SelectedId | Should -Be $sid
       (@($packet.Lines) | ForEach-Object { if ($_ -is [string]) { $_ } else { $_.Text } }) -join "`n" | Should -Match ([regex]::Escape($name)) -Because 'the name crosses the pipe intact, as \u escapes'
-      $packet.Copy.Contact | Should -Match ([regex]::Escape("@$name"))
+      $packet.Copy.Contact | Should -Match ([regex]::Escape("(address: $name)"))
       $p.StandardInput.Close()
       $p.WaitForExit(30000) | Should -BeTrue
       $p.ExitCode | Should -Be 0 -Because $(if ($w.Err.Wait(2000)) { $w.Err.Result })
