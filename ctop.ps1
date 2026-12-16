@@ -2453,7 +2453,7 @@ function Format-Contact($r, [string]$machine = [Environment]::MachineName) {
     $lines.Add('It is not running: messages need it running. Resume it first.')
   } else {
     if ($src -and $src.kind -eq 'background' -and $src.id) { & $row 'Attach' "claude attach $(& $c $src.id)" }
-    if ($name) { $lines.Add("To reach it, ask Claude in another session on $(& $c $machine) to message $name$(if ($pidNo) { " (if that name no longer reaches it, the name in $regFile does)" }).") }
+    if ($name) { $lines.Add("To reach it, ask Claude in another session on $(& $c $machine) $(if ($pidNo) { "to read its current name in $regFile and message that name (it was $name when this was copied: a name can change, and another session can take an old one)" } else { "to message $name" }).") }
     else { $lines.Add('It has no name to message it by: give it one with /rename in that session.') }
   }
   return ($lines -join "`n")
@@ -5414,8 +5414,12 @@ function Add-NameTail([string[]]$pieces, [string]$tail, [int]$width, [int]$maxLi
       (Get-CellWidth ($cont + $word)) + $tail.Length -le $width) {
     $pieces[-1] = $head; $pieces += $cont + $word + $tail
   } else {
-    $room = $width - $tail.Length - 1
-    $pieces[-1] = if ($room -ge 1) { (Limit-Cells $last $room) + '…' + $tail } else { $tail.TrimStart() }
+    # cut with an ellipsis; where that leaves no letter of the name, a letter without one rather than none
+    $room = $width - $tail.Length
+    $cut = Limit-Cells $last ($room - 1)
+    $bare = Limit-Cells $last $room
+    $pieces[-1] = if ($cut -replace '[\s└├│]', '') { $cut + '…' + $tail }
+                  elseif ($bare -replace '[\s└├│]', '') { $bare + $tail } else { $tail.TrimStart() }
   }
   ,$pieces
 }

@@ -23,7 +23,7 @@ Describe 'Format-Contact' {
     $t | Should -Match '(?m)^Directory: +/home/u/proj$'
     $t | Should -Match '(?m)^Machine: +box1$'
     $t | Should -Match '(?m)^Transcript: +/home/u/\.claude/projects/'
-    $t | Should -Match 'message api-worker \(if that name no longer reaches it, the name in ~/\.claude/sessions/4242\.json does\)'
+    $t | Should -Match 'to read its current name in ~/\.claude/sessions/4242\.json and message that name \(it was api-worker when this was copied'
     $t | Should -Not -Match '@'                        # the messaging tool refuses @name
     $t | Should -Not -Match 'claude attach'          # an interactive session lives in someone's terminal
   }

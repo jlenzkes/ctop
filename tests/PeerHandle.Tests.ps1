@@ -60,8 +60,12 @@ Describe 'NAME with its [pid]' {
     @{ Label = 'the name is one word';             Name = 'abcdefghijklmnopqrst'; Width = 20; Max = 2; Want = 'abcdefghij…  [27556]' }
     @{ Label = 'the name is Chinese, with no space'; Name = '中文名字测试会话名称'; Width = 20; Max = 2; Want = '中文名字测…  [27556]' }
     @{ Label = 'the last word and the [pid] do not fit together'; Name = 'ab supercalifragilistic'; Width = 24; Max = 2; Want = 'ab supercalifr…  [27556]' }
+    @{ Label = 'a long PID leaves no room for the ellipsis (a letter, not none)'; Name = 'footest-long'; Width = 12; Max = 1; Handle = 1234567; Want = 'f  [1234567]' }
+    @{ Label = 'a long PID leaves one cell, too narrow for a Chinese letter and its ellipsis'; Name = '中文名字测试'; Width = 12; Max = 1; Handle = 123456; Want = '中  [123456]' }
+    @{ Label = 'there is no room for any letter'; Name = 'footest'; Width = 10; Max = 1; Handle = 1234567; Want = '[1234567]' }
   ) {
-    $got = Lines (Session @{ NAME = $Name }) $Width $Max
+    $pidNo = if ($Handle) { $Handle } else { 27556 }
+    $got = Lines (Session @{ NAME = $Name; _Src = [pscustomobject]@{ name = 'x'; pid = $pidNo } }) $Width $Max
     $got -join '|' | Should -Be $Want
     Get-CellWidth $got[0] | Should -BeLessOrEqual $Width
   }
