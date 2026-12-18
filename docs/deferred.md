@@ -533,7 +533,8 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 - **What happens:** a user meets those on the table and finds them in the reference, not on the first page,
   which has no room left at 80x24. Sol's round 1 on PR #4 (`C:/work/jobs/ctop-pr4-round1/final.md`) found no
   decision that goes wrong for want of them.
-- **Possible fix:** a fifth BUSY/DONE line if the page ever gains room.
+- **Possible fix:** a fifth BUSY/DONE line if the page ever gains room. Cline's `pending` has no entry in the
+  reference either (Sol's round 2).
 
 ## Not yet checked (not bugs)
 

@@ -5849,11 +5849,12 @@ function Get-HelpCheatSheet {
   @(
     (Paint 'NEEDS YOU' 'bold')
     (& $state 'waiting' 'blocked on your answer or a permission prompt')
+    '  asks: in LAST ACTION: a question for you, whatever the row''s color'
     (& $state 'working' 'no write in 2 min, no job seen: check it (often a prompt)' @{ IDLE = '3m' })
     (& $state 'error' 'stopped on an error (a usage limit, an API error)')
     (& $state 'idle' 'its turn is over: your move')
     (Paint 'BUSY' 'bold')
-    (& $pair 'working' 'a call or reply runs' 'thinking' 'the model writes')
+    (& $pair 'working' 'a call or reply open' 'thinking' 'the model writes')
     (& $pair 'awaiting' 'its agent or job runs' 'polling' 'a wait loop')
     ((Paint 'DONE' 'bold') + '  ' + ((& $done 'stopped' $null), (& $done 'gone' $true), (& $done 'cleared' $true) -join ' · ') +
       " ($dim); x: recently closed Claude Code sessions")
@@ -5918,7 +5919,7 @@ function Show-Help {
     '             Red, sorted to the top',
     '  gone <t>   the session left the roster <t> ago (you closed it, or it ended): this run, or an earlier',
     '             one (from the closed log). Listed while inside the keep window (+/-), dimmed; peek gives',
-    '             the resume command, or says its transcript is gone; x lists every closed session',
+    '             the resume command, or says its transcript is gone; x lists recently closed ones',
     '  cleared <t>  a /clear: the same process carries on as a NEW session id (the bright row with the',
     '             same NAME). The pre-clear conversation is still resumable; peek shows how',
     '  anything else  a supervisor status ctop does not recognise, shown verbatim — tell the author',
@@ -6033,8 +6034,9 @@ function Show-Help {
     '         start (never moves) | cost | ctx | cache.   v layout: wrap (long cells continue on the next line',
     '         of their column) | truncate.   c compact (essential columns only)',
     '       s subagent rows   j job rows   g gone/cleared rows   (a toggle that is ON is lit in the footer)',
-    '       x closed-sessions log: everything that left the roster, newest first, with title and resume',
-    '         command; persists across runs (<config>/ctop-closed.jsonl). clr = replaced by /clear',
+    '       x closed-sessions log: the Claude Code sessions that left the roster (the last 200 logged),',
+    '         newest first, with title and resume command; persists across runs (<config>/ctop-closed.jsonl).',
+    '         clr = replaced by /clear',
     '       + / - keep window: how long gone sessions and stopped subagents stay listed. Steps 0 · 15m ·',
     '         30m · 45m · 1h · 2h · 4h · 8h · 12h · 1d · 2d · 3d · 7d · 14d · 30d · ∞ (shown as keep on the strip',
     '         and in the footer). Gone sessions from earlier runs come from the closed log',
@@ -6079,7 +6081,7 @@ function Show-Help {
     '',
     (Paint 'COLORS' 'bold'),
     '  The table''s colors, all in one place.',
-    '  STATE: red waiting, error, and a working call silent 2 min with nothing running behind it ·',
+    '  STATE: red waiting, error, and a working call with no write in 2 min and no job seen ·',
     '         green working · yellow thinking, orphaned · cyan awaiting, polling, a job''s running ·',
     '         dim idle, stopped, gone',
     '  TURN yellow at 10m, red at 30m · COST yellow at $100 · CACHE yellow about to go cold, dim cold ·',

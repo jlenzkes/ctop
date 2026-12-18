@@ -755,7 +755,8 @@ Describe 'help: the first page' {
     $plain = @($sheet | ForEach-Object { Strip-Ansi $_ })
     @($plain | Where-Object { $_ -match '^  working\s+red\s' }).Count | Should -Be 1
     @($plain | Where-Object { $_ -match '^  working\s+green\s' }).Count | Should -Be 1
-    @($plain | Where-Object { $_ -match 'likely a prompt|nothing running|LAST ACTION says|every closed session' }).Count | Should -Be 0 -Because 'the first page says what ctop sees, on every agent''s rows (Sol, PR #4 round 1)'
+    @($plain | Where-Object { $_ -match '^  asks: in LAST ACTION' }).Count | Should -Be 1 -Because 'a question pending under a green working row (Sol, PR #4 round 2)'
+    @($plain | Where-Object { $_ -match 'likely a prompt|nothing running|LAST ACTION says|every closed session|call or reply runs' }).Count | Should -Be 0 -Because 'the first page says what ctop sees, on every agent''s rows (Sol, PR #4 round 1)'
   }
   It 'takes its colors from Cell-Color, so it cannot drift from the table' {
     $script:Color = $true
