@@ -287,15 +287,6 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 - **Possible fix:** one candidate order across products without counting a later product's discovery against
   an earlier product's reads, nor granting extra time when there is one product.
 
-### D33. Help's MOUSE paragraph sits inside its COLUMNS section
-
-- **Where:** `Show-Help`: the MOUSE paragraph comes between the COLUMNS heading (with its source letters) and
-  the column lines (`NAME`, `COST Σ`, ...).
-- **What happens:** the help screen reads COLUMNS and its key to the source letters, then the mouse paragraph,
-  then the columns the key describes. Read, not a user report; the same since the first commit (`0b8a0fd`).
-- **Why kept:** found while briefing refactor step 2 (29 Nov 2026), which promises help's text unchanged.
-- **Possible fix:** move the MOUSE paragraph and its blank line to before the COLUMNS heading.
-
 ### D34. Nothing checks the shape of a column description
 
 - **Where:** `Get-ColumnDescriptions`, the one list help's COLUMNS lines and hover's meanings are read from
@@ -522,6 +513,36 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 - **What happens:** nothing today: every producer gives `Add-Sample`'s glyphs or an empty value. A future
   producer that appends a line feed would skip `Fit`'s cleanup. Sol's round 1 on PR #3 (`C:/work/jobs/ctop-pr3-round1/final.md`).
 - **Possible fix:** anchor with `\z` so every character must be a sample.
+
+### D49. Help's reference lines run past 79 cells
+
+- **Where:** `Show-Help`, below the first page: most of the reference's lines are 80 to 130 cells wide (a Q3
+  reviewer's count on 17 Dec 2026: 180 of 243 lines over 79), and `Write-Frame` cuts a line at the window's width with no mark.
+- **What happens:** in a window under about 130 columns some reference lines lose their ends. The first page
+  fits 80x24, and a test holds it there; the reference is as wide as it was on `main`.
+- **Why kept:** the help rework (2026.12.17.2) reordered the reference and gave each part a takeaway; rewrapping
+  some 240 lines by hand was not part of it.
+- **Possible fix:** wrap reference lines to the window when the page is drawn, continuing under the line's own
+  indent, rather than rewrapping the text by hand. (Sol's round 1 on PR #4: 180 lines over 79 cells at
+  eb9a321, 183 at 3b9856e, the same five over 119 at both.)
+
+### D50. Help's first page leaves out the rarer states and glyphs
+
+- **Where:** `Get-HelpCheatSheet`: the ACTIVITY legend names `░` awaiting only, though polling samples it too;
+  the first page names no job `running`, `orphaned`, Copilot's `stalled` or Cline's `pending`.
+- **What happens:** a user meets those on the table and finds them in the reference, not on the first page,
+  which has no room left at 80x24. Sol's round 1 on PR #4 (`C:/work/jobs/ctop-pr4-round1/final.md`) found no
+  decision that goes wrong for want of them.
+- **Possible fix:** a fifth BUSY/DONE line if the page ever gains room. Cline's `pending` has no entry in the
+  reference either (Sol's round 2).
+
+### D51. Help's asks: cue points at a column a narrow window hides
+
+- **Where:** `Get-HelpCheatSheet`'s NEEDS YOU line "asks: in LAST ACTION"; at 80 columns the table hides LAST
+  ACTION, in the ordinary layout and in compact (as on `main`).
+- **What happens:** at that width the cue's column is not on screen; peek (Enter) shows LAST ACTION and the
+  QUESTION. Sol's round 3 on PR #4 (`C:/work/jobs/ctop-pr4-round1/final3.md`).
+- **Possible fix:** say "(peek shows it)" on the cue when the page gains room, or keep LAST ACTION at 80 columns.
 
 ## Not yet checked (not bugs)
 
