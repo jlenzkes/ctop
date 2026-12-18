@@ -477,6 +477,35 @@ Describe 'BRANCH: at most 14 wide, a longer name on the row''s second line; LAST
   }
 }
 
+# A sparkline shorter than the column (a row that appeared after ctop started) keeps its newest sample at the
+# right edge, as a full one does: drawn from the left, it grew rightward while every full one moved left.
+Describe 'ACTIVITY: the newest sample at the right edge, however short the history' {
+  BeforeAll {
+    $script:Color = $false; $script:SparkLen = 20
+    $spark = @([pscustomobject]@{ Name = 'ACTIVITY'; Width = 20; Align = 'L'; Fixed = 20 })
+  }
+  It 'draws <Hist> flush right' -ForEach @(
+    @{ Hist = '▒█·' }, @{ Hist = '█' }, @{ Hist = ('█' * 20) }
+  ) {
+    $line = Strip-Ansi (@(Format-Row $spark ([pscustomobject]@{ ACTIVITY = $Hist }) '  ' 1)[0])
+    $line | Should -BeExactly ($Hist.PadLeft(20))
+  }
+  It 'keeps the newest samples'' place when they are unknown (blank)' {
+    $line = Strip-Ansi (@(Format-Row $spark ([pscustomobject]@{ ACTIVITY = '█  ' }) '  ' 1)[0])
+    $line.IndexOf('█') | Should -Be 17
+    $line.Length | Should -Be 20
+  }
+  It 'keeps every blank sample in place: <Hist>' -ForEach @(
+    @{ Hist = '█  ·' }, @{ Hist = ('█' * 17 + '  ·') }, @{ Hist = '▒   █ ·' }
+  ) {
+    $line = Strip-Ansi (@(Format-Row $spark ([pscustomobject]@{ ACTIVITY = $Hist }) '  ' 1)[0])
+    $line | Should -BeExactly ($Hist.PadLeft(20))
+  }
+  It 'leaves an empty history blank' {
+    (Strip-Ansi (@(Format-Row $spark ([pscustomobject]@{ ACTIVITY = '' }) '  ' 1)[0])).Trim() | Should -BeExactly ''
+  }
+}
+
 # Text from sessions reaches peek and the closed-sessions list as it was written; an escape sequence in it
 # (here ESC[5;8m, blink and hide, which ctop never paints with) must not reach the terminal.
 Describe 'session text cannot paint the terminal' {

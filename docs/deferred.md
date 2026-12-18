@@ -259,18 +259,21 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 - **What happens:** each leaves a duplicated decision in place. Three are reached by ordinary use: after a resize
   that changes which columns fit, the strip's `hidden N cols` is one frame stale; a click on `↑↓ select` or
   `PgUp/PgDn` in the footer does nothing; a bad `-Keep` or `-PricingFile` starts a worker before it is rejected (D30).
-  The other three (turn boundaries, the main path, the pagers' input) no real input is known to reach:
+  The other three (turn boundaries, the main path, the pager's input) no real input is known to reach:
   - footer clicks are rebuilt from the footer's text by regex (`Resolve-Mouse`), so `↑↓ select` is not clickable (D30);
   - the status strip reads the hidden-column count a frame behind, which `-Snapshot` works around by drawing twice;
   - a bad `-Keep` or `-PricingFile` starts a worker before it is rejected (D30);
   - `Get-LastAction` finds turn boundaries by substring (D16);
   - the main checkout's path comes from a `.git/worktrees/` path pattern, not from `commondir`;
-  - help and the closed-sessions list each drain and block on console input, outside the input queue.
+  - help and the closed-sessions list share one pager (`Show-Pager`, 2026.12.17.1) that reads the input queue
+    (`Next-Input`, so the wheel reaches it), but it still drains the queue on opening and blocks the display loop
+    while open, its line offset outside the view. So a `q` typed right behind `h` or `x` is dropped and takes a
+    second press, and no frame is asked for while a page is open (Sol's skim of PR #3).
 - **Why kept:** the owner chose five steps first (29 Nov 2026).
 - **Possible fix:** the review's steps 9, 7, 6, 5, 10 and 12, in that order, each with the conditions the review gives
   it (`docs/design-review.md`), not only this summary: return action spans with the footer; return one layout result per frame;
   validate options before starting the worker; classify turn boundaries by parsed fields; read the main path
-  from `commondir`; one queue-driven pager.
+  from `commondir`; keep the pager's offset in the view and draw it from the frame loop (step 12's other half).
 
 ### D32. VS Code and VS Code Insiders: two chat orders under one budget
 
@@ -497,6 +500,28 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
   13-cell NAME shows `  ├ f  [1234]`). The whole PID stays; peek shows the name. (Sol's round 2 of PR #2,
   `C:/work/jobs/ctop-pr2-round1/final2.md`.)
 - **Possible fix:** keep the rail with the PID where there is no room for a letter of the name beyond it.
+
+### D46. The pager's range and page step assume more rows than a tiny window has
+
+- **Where:** `Show-Pager` (`$per` is the window's height less 3); `Write-Frame` draws at most height less 1 lines.
+- **What happens:** in a window of four rows or fewer, the footer names more lines than show (`lines 11-14` with
+  three drawn) and PgDn skips the hidden one. Found by Sol's round 1 on PR #3, measured at a simulated height
+  of 4 (`C:/work/jobs/ctop-pr3-round1/final.md`). `main` clips the body at that size too; the range text is new. Enlarging the window recovers.
+- **Possible fix:** take the page size from the rows `Write-Frame` will draw.
+
+### D47. A page that fits in one screen says "any key to close", but the scroll keys keep it open
+
+- **Where:** `Show-Pager`'s footer, and `Step-Pager`, where the wheel, the arrows and PgUp/PgDn never close.
+- **What happens:** with everything on one page (an empty closed log, say), the footer says `any key to close`;
+  ↓, PgDn and the wheel do nothing, and space, `q` or Esc closes it. Sol's round 1 on PR #3 (`C:/work/jobs/ctop-pr3-round1/final.md`).
+- **Possible fix:** name a closing key the page accepts (`q or space to close`).
+
+### D48. An ACTIVITY value ending in a line feed takes the sparkline path
+
+- **Where:** `Format-Row`'s ACTIVITY branch: the regex `^[...]+$` accepts a value that ends in one line feed.
+- **What happens:** nothing today: every producer gives `Add-Sample`'s glyphs or an empty value. A future
+  producer that appends a line feed would skip `Fit`'s cleanup. Sol's round 1 on PR #3 (`C:/work/jobs/ctop-pr3-round1/final.md`).
+- **Possible fix:** anchor with `\z` so every character must be a sample.
 
 ## Not yet checked (not bugs)
 

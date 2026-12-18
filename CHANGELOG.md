@@ -2,6 +2,20 @@
 
 Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build number. Newest first.
 
+## 2026.12.17.1 — the wheel scrolls help and the closed log; job rows start hidden
+
+- Help (`h`) and the closed-sessions log (`x`) scroll: the wheel (Windows, mouse on) moves 3 lines a notch,
+  `↑` `↓` a line and `PgUp` `PgDn` a page, and none of them closes the page. Where the mouse is off, a
+  terminal that sends the wheel as `↑` `↓` scrolls them too. Any other key still pages on and closes on the
+  last page; `q` and `Esc` close. The footer says which lines show (`lines 41-80 of 212`). Until now the
+  mouse did nothing there, and `↑` paged forward like any key.
+- Job rows start hidden: `j` shows them, or `-Jobs` at start. A waiting session's STATE (`awaiting job`) and
+  its peek name its jobs as before. `-NoJobs` is still accepted; given with `-Jobs`, it wins.
+- ACTIVITY: a sparkline shorter than the column (a session that appeared after ctop started) is drawn flush
+  right, its newest sample at the right edge as on a full one. Drawn from the left, it grew rightward while
+  every full one moved left, so it looked to run backwards. A blank sample (a state with no glyph) keeps its
+  place too: two or more in a row used to be drawn as one, which moved the samples after them.
+
 ## 2026.12.15.2 — a handle for each peer session
 
 - Each live Claude Code session shows its PID after its name, dimmed: `footest  [27556]`. The PID always
