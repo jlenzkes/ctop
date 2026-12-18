@@ -287,15 +287,6 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 - **Possible fix:** one candidate order across products without counting a later product's discovery against
   an earlier product's reads, nor granting extra time when there is one product.
 
-### D33. Help's MOUSE paragraph sits inside its COLUMNS section
-
-- **Where:** `Show-Help`: the MOUSE paragraph comes between the COLUMNS heading (with its source letters) and
-  the column lines (`NAME`, `COST Σ`, ...).
-- **What happens:** the help screen reads COLUMNS and its key to the source letters, then the mouse paragraph,
-  then the columns the key describes. Read, not a user report; the same since the first commit (`0b8a0fd`).
-- **Why kept:** found while briefing refactor step 2 (29 Nov 2026), which promises help's text unchanged.
-- **Possible fix:** move the MOUSE paragraph and its blank line to before the COLUMNS heading.
-
 ### D34. Nothing checks the shape of a column description
 
 - **Where:** `Get-ColumnDescriptions`, the one list help's COLUMNS lines and hover's meanings are read from
@@ -500,6 +491,17 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
   13-cell NAME shows `  ├ f  [1234]`). The whole PID stays; peek shows the name. (Sol's round 2 of PR #2,
   `C:/work/jobs/ctop-pr2-round1/final2.md`.)
 - **Possible fix:** keep the rail with the PID where there is no room for a letter of the name beyond it.
+
+### D46. Help's reference lines run past 79 cells
+
+- **Where:** `Show-Help`, below the first page: most of the reference's lines are 80 to 130 cells wide (a Q3
+  reviewer's count on 17 Dec 2026: 180 of 243 lines over 79), and `Write-Frame` cuts a line at the window's width with no mark.
+- **What happens:** in a window under about 130 columns some reference lines lose their ends. The first page
+  fits 80x24, and a test holds it there; the reference is as wide as it was on `main`.
+- **Why kept:** the help rework (2026.12.17.2) reordered the reference and gave each part a takeaway; rewrapping
+  some 240 lines by hand was not part of it.
+- **Possible fix:** wrap reference lines to the window when the page is drawn, continuing under the line's own
+  indent, rather than rewrapping the text by hand.
 
 ## Not yet checked (not bugs)
 

@@ -713,3 +713,62 @@ Describe 'session text cannot paint the terminal' {
   }
 
 }
+
+# Help's first page: who needs you, what the bar means, the keys, in one 80x24 screen. Its STATE words are
+# painted by the table's own Cell-Color, and named in words, so -NoColor still tells red working from green.
+Describe 'help: the first page' {
+  BeforeAll {
+    $script:Palette = @{ green = "$([char]27)[32m"; yellow = "$([char]27)[33m"; red = "$([char]27)[31m"; magenta = "$([char]27)[35m"
+                         cyan = "$([char]27)[36m"; dim = "$([char]27)[90m"; bold = "$([char]27)[1m"; off = "$([char]27)[0m" }
+    $script:PriceFrom = 'test'
+    function First-Page([int]$w, [int]$h) {
+      Mock Get-WindowWidth { $w }.GetNewClosure()
+      Mock Get-WindowHeight { $h }.GetNewClosure()
+      Mock Clear-PendingInput { }
+      Mock Write-Frame { $script:Page = @($lines); throw 'first page captured' }
+      { Show-Help } | Should -Throw 'first page captured'
+      $script:Page
+    }
+  }
+  AfterEach { $script:Color = $false; $script:Mouse = $false }
+  It 'fits 80x24 whole, with the keys on it (color <Color>, mouse <Mouse>)' -ForEach @(
+    @{ Color = $true; Mouse = $true }, @{ Color = $false; Mouse = $true }, @{ Color = $true; Mouse = $false }
+  ) {
+    $script:Color = $Color; $script:Mouse = $Mouse
+    $sheet = @(Get-HelpCheatSheet)
+    $sheet.Count | Should -BeLessOrEqual 19 -Because 'the title, the sheet and the reference''s heading in 21 lines'
+    foreach ($l in $sheet) { Get-CellWidth (Strip-Ansi $l) | Should -BeLessOrEqual 79 -Because (Strip-Ansi $l) }
+    $page = @(First-Page 80 24 | ForEach-Object { Strip-Ansi $(if ($_ -is [string]) { $_ } else { $_.Text }) })
+    $page.Count | Should -BeLessOrEqual 21
+    $page[1] | Should -BeExactly 'NEEDS YOU' -Because 'one line each, right under the title (not one nested element)'
+    foreach ($want in 'NEEDS YOU', 'BUSY', 'ACTIVITY', 'MOVE ', 'COPY ', 'VIEW ', 'MORE ', 'the full reference') {
+      @($page | Where-Object { $_ -match [regex]::Escape($want) }).Count | Should -BeGreaterThan 0 -Because "$want on the first page"
+    }
+  }
+  It 'paints each state as the table does, and names the color in words' {
+    $script:Color = $true
+    $sheet = @(Get-HelpCheatSheet)
+    $red = $script:Palette.red; $green = $script:Palette.green
+    @($sheet | Where-Object { $_ -match [regex]::Escape("${red}waiting") }).Count | Should -Be 1
+    @($sheet | Where-Object { $_ -match [regex]::Escape("${red}working") }).Count | Should -Be 1 -Because 'silent 2 min with nothing behind it'
+    @($sheet | Where-Object { $_ -match [regex]::Escape("${green}working") }).Count | Should -Be 1
+    $plain = @($sheet | ForEach-Object { Strip-Ansi $_ })
+    @($plain | Where-Object { $_ -match '^  working\s+red\s' }).Count | Should -Be 1
+    @($plain | Where-Object { $_ -match '^  working\s+green\s' }).Count | Should -Be 1
+  }
+  It 'takes its colors from Cell-Color, so it cannot drift from the table' {
+    $script:Color = $true
+    Mock Cell-Color { 'magenta' }
+    $sheet = @(Get-HelpCheatSheet)
+    $m = [regex]::Escape($script:Palette.magenta)
+    foreach ($state in 'waiting', 'error', 'idle', 'thinking', 'awaiting', 'polling') {
+      @($sheet | Where-Object { $_ -match "$m$state" }).Count | Should -BeGreaterThan 0 -Because $state
+    }
+  }
+  It 'offers the pointer tip only where the mouse is on' {
+    $script:Mouse = $false
+    @(Get-HelpCheatSheet | Where-Object { (Strip-Ansi $_) -match '^TIP' }).Count | Should -Be 0
+    $script:Mouse = $true
+    @(Get-HelpCheatSheet | Where-Object { (Strip-Ansi $_) -match '^TIP' }).Count | Should -Be 1
+  }
+}

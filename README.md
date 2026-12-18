@@ -218,7 +218,7 @@ once, with the script line it happened on, so a column stuck at `-` can be trace
 | `r`                  | Poll the roster now |
 | `+` / `-`            | Widen / narrow the keep window |
 | `[` / `]`            | Slower / faster refresh |
-| `h`                  | Help: every column, every STATE, the colors, and how to read them |
+| `h`                  | Help: first a one-screen summary (who needs you, the colors, the ACTIVITY bar, the keys), then every column and every STATE in full |
 | `q`                  | Quit (or close peek) |
 
 ### Mouse

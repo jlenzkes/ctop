@@ -2,6 +2,18 @@
 
 Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build number. Newest first.
 
+## 2026.12.17.2 — help opens with a one-screen summary
+
+- `h` opens on one screen (it fits 80x24) that says who needs you: `waiting`, a red `working`, `error` and
+  `idle` first, then the busy states, then the done ones, each painted in the table's own color and named in
+  words (so `-NoColor` still tells a red `working` from a green one); the ACTIVITY glyphs; and the keys in
+  four rows. With the mouse on, a tip to rest the pointer on a cell.
+- The full reference follows, reordered by what you look up: STATE, patterns to read, columns, rows, the
+  other agents, keys, mouse, the header, layout, colors. Each part opens with one line saying what matters.
+- Fixed: `n`'s contact was described with an `@address` (it gives the bare name, and the PID); the columns'
+  note pointed to a CLINE part "below" that was above; the mouse paragraph split COLUMNS from its list. The
+  column meanings, which the hover box shows too, no longer say "above".
+
 ## 2026.12.17.1 — the wheel scrolls help and the closed log; job rows start hidden
 
 - Help (`h`) and the closed-sessions log (`x`) scroll: the wheel (Windows, mouse on) moves 3 lines a notch,
