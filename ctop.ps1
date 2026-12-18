@@ -5849,22 +5849,22 @@ function Get-HelpCheatSheet {
   @(
     (Paint 'NEEDS YOU' 'bold')
     (& $state 'waiting' 'blocked on your answer or a permission prompt')
-    (& $state 'working' 'silent 2 min with nothing running: often a prompt' @{ IDLE = '3m' })
-    (& $state 'error' 'stopped on a usage limit or API error (LAST ACTION says)')
+    (& $state 'working' 'no write in 2 min, no job seen: check it (often a prompt)' @{ IDLE = '3m' })
+    (& $state 'error' 'stopped on an error (a usage limit, an API error)')
     (& $state 'idle' 'its turn is over: your move')
     (Paint 'BUSY' 'bold')
     (& $pair 'working' 'a call or reply runs' 'thinking' 'the model writes')
     (& $pair 'awaiting' 'its agent or job runs' 'polling' 'a wait loop')
     ((Paint 'DONE' 'bold') + '  ' + ((& $done 'stopped' $null), (& $done 'gone' $true), (& $done 'cleared' $true) -join ' · ') +
-      " ($dim); x lists every closed session")
+      " ($dim); x: recently closed Claude Code sessions")
     ((Paint 'ACTIVITY' 'bold') + '  ' + ((& $glyph '█' 'working'), (& $glyph '▒' 'thinking'), (& $glyph '·' 'idle'),
       (& $glyph '▁' 'waiting'), (& $glyph '░' 'awaiting'), (& $glyph '▼' 'compaction') -join '  '))
     '          one character = 2 s, newest on the right'
     ''
     ((Paint 'MOVE' 'bold') + '  ↑↓ PgUp PgDn Home End · Enter peek (Esc back)')
-    ((Paint 'COPY' 'bold') + '  t transcript · y resume command · n contact · d id (session, agent, PID)')
+    ((Paint 'COPY' 'bold') + '  t transcript · y resume (Claude, Copilot CLI) · n contact · d id or PID')
     ((Paint 'VIEW' 'bold') + '  o sort · v wrap · c compact · s subagents · j jobs · g gone · +/- keep')
-    ((Paint 'MORE' 'bold') + '  x closed log · f VS Code''s tab (Windows) · r poll · [ ] tick · q quit')
+    ((Paint 'MORE' 'bold') + '  x closed log · f the Claude tab in VS Code (Windows) · r poll · q quit')
     $(if ($script:Mouse) { (Paint 'MOUSE' 'bold') + ' click a row to select it; rest the pointer on a cell to see it explained' })
   )
 }
@@ -5876,7 +5876,7 @@ function Show-Help {
     @{ Text = '  the full reference: each part opens with what matters most'; Inverse = $true },
     '',
     (Paint 'STATE — session rows' 'bold'),
-    '  Red needs you now. Green, yellow and cyan are busy. Dim is your move (idle) or history (gone).',
+    '  Red: look at it. Green, yellow and cyan: busy. Dim: your move (idle) or history (gone).',
     '  +N  (as in thinking +1, working +3, idle +2)  shown only while s hides the subagent rows: the',
     '             green +N counts the session''s subagents that are live right now (working or thinking);',
     '             stopped ones are not counted. "idle +2" means the session itself is waiting on you while',

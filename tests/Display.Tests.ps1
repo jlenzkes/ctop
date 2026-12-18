@@ -755,7 +755,7 @@ Describe 'help: the first page' {
     $plain = @($sheet | ForEach-Object { Strip-Ansi $_ })
     @($plain | Where-Object { $_ -match '^  working\s+red\s' }).Count | Should -Be 1
     @($plain | Where-Object { $_ -match '^  working\s+green\s' }).Count | Should -Be 1
-    @($plain | Where-Object { $_ -match 'likely a prompt' }).Count | Should -Be 0 -Because 'red working on a Copilot chat is a slow reply, not always a prompt'
+    @($plain | Where-Object { $_ -match 'likely a prompt|nothing running|LAST ACTION says|every closed session' }).Count | Should -Be 0 -Because 'the first page says what ctop sees, on every agent''s rows (Sol, PR #4 round 1)'
   }
   It 'takes its colors from Cell-Color, so it cannot drift from the table' {
     $script:Color = $true

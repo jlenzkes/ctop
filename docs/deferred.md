@@ -523,7 +523,17 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 - **Why kept:** the help rework (2026.12.17.2) reordered the reference and gave each part a takeaway; rewrapping
   some 240 lines by hand was not part of it.
 - **Possible fix:** wrap reference lines to the window when the page is drawn, continuing under the line's own
-  indent, rather than rewrapping the text by hand.
+  indent, rather than rewrapping the text by hand. (Sol's round 1 on PR #4: 180 lines over 79 cells at
+  eb9a321, 183 at 3b9856e, the same five over 119 at both.)
+
+### D50. Help's first page leaves out the rarer states and glyphs
+
+- **Where:** `Get-HelpCheatSheet`: the ACTIVITY legend names `░` awaiting only, though polling samples it too;
+  the first page names no job `running`, `orphaned`, Copilot's `stalled` or Cline's `pending`.
+- **What happens:** a user meets those on the table and finds them in the reference, not on the first page,
+  which has no room left at 80x24. Sol's round 1 on PR #4 (`C:/work/jobs/ctop-pr4-round1/final.md`) found no
+  decision that goes wrong for want of them.
+- **Possible fix:** a fifth BUSY/DONE line if the page ever gains room.
 
 ## Not yet checked (not bugs)
 
