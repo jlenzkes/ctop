@@ -5433,9 +5433,6 @@ function Format-Row([object[]]$cols, $r, [string]$sep, [int]$maxLines) {
     if ($merge -and $c.Name -eq 'TITLE') { $cells['TITLE'] = @(); continue }
     $cw = if ($merge -and $c.Name -eq 'NAME') { $nameW } else { $c.Width }
     $v = Get-ShownText $c.Name $r
-    # a history shorter than the column (a row newer than ctop's run) is drawn flush right: newest sample at
-    # the right edge, as on a full one. Drawn from the left it grew rightward while the full ones moved left.
-    if ($c.Name -eq 'ACTIVITY' -and $v -match '^[█▒·▁░▼ ]+$') { $v = $v.PadLeft($script:SparkLen) }
     $cont = ''
     if ($c.Name -eq 'NAME' -and (Get-PlainSessionText $v) -match '^(\s*)[└├] (.*)$') {
       # a child: wrap the name inside its indent, and carry the tree rail down continuation lines
@@ -5454,6 +5451,12 @@ function Format-Row([object[]]$cols, $r, [string]$sep, [int]$maxLines) {
     }
     elseif ($c.Name -eq 'CTX' -and $maxLines -gt 1 -and ($ceil = Get-RowCeiling $r)) {
       $pieces = @(((Fit $v $c.Width $c.Align)).TrimEnd(), ((Fit (Format-Ceiling $ceil.Tokens) $c.Width $c.Align)).TrimEnd())
+    }
+    elseif ($c.Name -eq 'ACTIVITY' -and $v -match '^[█▒·▁░▼ ]+$') {
+      # samples, not text: each blank is a 2 s sample, so none is collapsed (Fit's Clean would), and a history
+      # shorter than the column (a row newer than ctop's run) is drawn flush right, newest sample at the right
+      # edge as on a full one. Drawn from the left it grew rightward while the full ones moved left.
+      $pieces = ,@($v.Substring([math]::Max(0, $v.Length - $c.Width)).PadLeft($c.Width))
     }
     elseif ($c.Name -eq 'BRANCH') {
       # a longer name continues on the next line; past the row's lines, or in one line, it keeps its end

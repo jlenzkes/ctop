@@ -13,7 +13,8 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
   its peek name its jobs as before. `-NoJobs` is still accepted; given with `-Jobs`, it wins.
 - ACTIVITY: a sparkline shorter than the column (a session that appeared after ctop started) is drawn flush
   right, its newest sample at the right edge as on a full one. Drawn from the left, it grew rightward while
-  every full one moved left, so it looked to run backwards.
+  every full one moved left, so it looked to run backwards. A blank sample (a state with no glyph) keeps its
+  place too: two or more in a row used to be drawn as one, which moved the samples after them.
 
 ## 2026.12.15.2 — a handle for each peer session
 

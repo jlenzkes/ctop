@@ -495,6 +495,12 @@ Describe 'ACTIVITY: the newest sample at the right edge, however short the histo
     $line.IndexOf('█') | Should -Be 17
     $line.Length | Should -Be 20
   }
+  It 'keeps every blank sample in place: <Hist>' -ForEach @(
+    @{ Hist = '█  ·' }, @{ Hist = ('█' * 17 + '  ·') }, @{ Hist = '▒   █ ·' }
+  ) {
+    $line = Strip-Ansi (@(Format-Row $spark ([pscustomobject]@{ ACTIVITY = $Hist }) '  ' 1)[0])
+    $line | Should -BeExactly ($Hist.PadLeft(20))
+  }
   It 'leaves an empty history blank' {
     (Strip-Ansi (@(Format-Row $spark ([pscustomobject]@{ ACTIVITY = '' }) '  ' 1)[0])).Trim() | Should -BeExactly ''
   }

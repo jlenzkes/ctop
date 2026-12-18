@@ -267,7 +267,8 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
   - the main checkout's path comes from a `.git/worktrees/` path pattern, not from `commondir`;
   - help and the closed-sessions list share one pager (`Show-Pager`, 2026.12.17.1) that reads the input queue
     (`Next-Input`, so the wheel reaches it), but it still drains the queue on opening and blocks the display loop
-    while open, its line offset outside the view.
+    while open, its line offset outside the view. So a `q` typed right behind `h` or `x` is dropped and takes a
+    second press, and no frame is asked for while a page is open (Sol's skim of PR #3).
 - **Why kept:** the owner chose five steps first (29 Nov 2026).
 - **Possible fix:** the review's steps 9, 7, 6, 5, 10 and 12, in that order, each with the conditions the review gives
   it (`docs/design-review.md`), not only this summary: return action spans with the footer; return one layout result per frame;
