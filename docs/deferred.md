@@ -536,6 +536,14 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 - **Possible fix:** a fifth BUSY/DONE line if the page ever gains room. Cline's `pending` has no entry in the
   reference either (Sol's round 2).
 
+### D51. Help's asks: cue points at a column a narrow window hides
+
+- **Where:** `Get-HelpCheatSheet`'s NEEDS YOU line "asks: in LAST ACTION"; at 80 columns the table hides LAST
+  ACTION, in the ordinary layout and in compact (as on `main`).
+- **What happens:** at that width the cue's column is not on screen; peek (Enter) shows LAST ACTION and the
+  QUESTION. Sol's round 3 on PR #4 (`C:/work/jobs/ctop-pr4-round1/final3.md`).
+- **Possible fix:** say "(peek shows it)" on the cue when the page gains room, or keep LAST ACTION at 80 columns.
+
 ## Not yet checked (not bugs)
 
 - **Cline's `cost`:** that it is in dollars is inference. Whether it equals the manifest's `metadata.totalCost` is unverified. A run that prints both would settle it.
