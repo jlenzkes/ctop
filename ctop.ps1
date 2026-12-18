@@ -5843,27 +5843,29 @@ function Get-HelpCheatSheet {
     '  ' + (Paint $a.PadRight(9) $ca) + ' ' + $ca.PadRight(7) + ' ' + $aw.PadRight(23) +
       (Paint $b.PadRight(9) $cb) + ' ' + $cb.PadRight(7) + ' ' + $bw
   }
-  $done = Cell-Color 'STATE' ([pscustomobject]@{ STATE = 'stopped'; IDLE = '0s'; _Jobs = @(); _Gone = $null })
+  $done = { param([string]$word, $gone) Paint $word (Cell-Color 'STATE' ([pscustomobject]@{ STATE = $word; IDLE = '0s'; _Jobs = @(); _Gone = $gone })) }
+  $dim = Cell-Color 'STATE' ([pscustomobject]@{ STATE = 'stopped'; IDLE = '0s'; _Jobs = @(); _Gone = $null })
   $glyph = { param([string]$g, [string]$w) (Paint-Spark $g) + ' ' + $w }
   @(
     (Paint 'NEEDS YOU' 'bold')
     (& $state 'waiting' 'blocked on your answer or a permission prompt')
-    (& $state 'working' 'silent 2 min, nothing running behind it: likely a prompt' @{ IDLE = '3m' })
+    (& $state 'working' 'silent 2 min with nothing running: often a prompt' @{ IDLE = '3m' })
     (& $state 'error' 'stopped on a usage limit or API error (LAST ACTION says)')
     (& $state 'idle' 'its turn is over: your move')
     (Paint 'BUSY' 'bold')
-    (& $pair 'working' 'a tool call runs' 'thinking' 'the model writes')
+    (& $pair 'working' 'a call or reply runs' 'thinking' 'the model writes')
     (& $pair 'awaiting' 'its agent or job runs' 'polling' 'a wait loop')
-    ((Paint 'DONE' 'bold') + '  ' + (Paint 'stopped · gone · cleared' $done) + " ($done); x lists every closed session")
+    ((Paint 'DONE' 'bold') + '  ' + ((& $done 'stopped' $null), (& $done 'gone' $true), (& $done 'cleared' $true) -join ' · ') +
+      " ($dim); x lists every closed session")
     ((Paint 'ACTIVITY' 'bold') + '  ' + ((& $glyph '█' 'working'), (& $glyph '▒' 'thinking'), (& $glyph '·' 'idle'),
       (& $glyph '▁' 'waiting'), (& $glyph '░' 'awaiting'), (& $glyph '▼' 'compaction') -join '  '))
     '          one character = 2 s, newest on the right'
     ''
-    ((Paint 'MOVE' 'bold') + '  ↑↓ PgUp PgDn Home End · Enter peek (Esc back) · click select · wheel')
-    ((Paint 'COPY' 'bold') + '  t transcript path · y resume command · n contact · d session id')
+    ((Paint 'MOVE' 'bold') + '  ↑↓ PgUp PgDn Home End · Enter peek (Esc back)')
+    ((Paint 'COPY' 'bold') + '  t transcript · y resume command · n contact · d id (session, agent, PID)')
     ((Paint 'VIEW' 'bold') + '  o sort · v wrap · c compact · s subagents · j jobs · g gone · +/- keep')
-    ((Paint 'MORE' 'bold') + '  x closed log · f VS Code''s session · r poll now · [ ] tick · q quit')
-    $(if ($script:Mouse) { (Paint 'TIP' 'bold') + '   rest the pointer on any cell: it shows the cell whole, and explains it' })
+    ((Paint 'MORE' 'bold') + '  x closed log · f VS Code''s tab (Windows) · r poll · [ ] tick · q quit')
+    $(if ($script:Mouse) { (Paint 'MOUSE' 'bold') + ' click a row to select it; rest the pointer on a cell to see it explained' })
   )
 }
 function Show-Help {
@@ -6023,7 +6025,8 @@ function Show-Help {
     '       Enter or Space toggle peek (a live detail screen; ↑/↓ inside it switch',
     '         row; Esc/Enter/q close)   t copy the row''s transcript path   y copy its resume command',
     '       n copy its contact: its name (the address to message it by) and PID, session ID, kind, state,',
-    '         directory, machine, transcript, and how to reach it. Paste it into another Claude session on this machine and ask it to message',
+    '         directory, machine, transcript, and how to reach it. Paste it into another Claude session',
+    '         on this machine and ask it to message',
     '         that session (Claude Code''s own messaging, by name; ctop sends nothing). A subagent''s contact',
     '         points at its parent session.   d copy the session ID (a subagent: its agent ID; a job: its PID)',
     '       o sort: activity (active above idle, oldest first) | roster (as claude agents lists them) |',
@@ -6042,8 +6045,9 @@ function Show-Help {
     '',
     (Paint 'MOUSE' 'bold'),
     '  Windows only; -NoMouse turns it off.',
-    '  Click a row to select it, click it again or double-click to peek, wheel to move (in this help and in x, to scroll), click a footer item for its key, click in',
-    '  peek to close it. To select text in the terminal while ctop runs, hold Shift while dragging. Rest the',
+    '  Click a row to select it, click it again or double-click to peek, wheel to move (in this help',
+    '  and in x, to scroll), click a footer item for its key, click in peek to close it. To select',
+    '  text in the terminal while ctop runs, hold Shift while dragging. Rest the',
     '  pointer on a cell and a box under it shows the cell whole, with what its column means; a key or moving',
     '  off the cell closes it.',
     '',

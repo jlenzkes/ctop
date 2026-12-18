@@ -755,6 +755,7 @@ Describe 'help: the first page' {
     $plain = @($sheet | ForEach-Object { Strip-Ansi $_ })
     @($plain | Where-Object { $_ -match '^  working\s+red\s' }).Count | Should -Be 1
     @($plain | Where-Object { $_ -match '^  working\s+green\s' }).Count | Should -Be 1
+    @($plain | Where-Object { $_ -match 'likely a prompt' }).Count | Should -Be 0 -Because 'red working on a Copilot chat is a slow reply, not always a prompt'
   }
   It 'takes its colors from Cell-Color, so it cannot drift from the table' {
     $script:Color = $true
@@ -765,10 +766,10 @@ Describe 'help: the first page' {
       @($sheet | Where-Object { $_ -match "$m$state" }).Count | Should -BeGreaterThan 0 -Because $state
     }
   }
-  It 'offers the pointer tip only where the mouse is on' {
+  It 'offers the mouse line only where the mouse is on' {
     $script:Mouse = $false
-    @(Get-HelpCheatSheet | Where-Object { (Strip-Ansi $_) -match '^TIP' }).Count | Should -Be 0
+    @(Get-HelpCheatSheet | Where-Object { (Strip-Ansi $_) -match '^MOUSE' }).Count | Should -Be 0
     $script:Mouse = $true
-    @(Get-HelpCheatSheet | Where-Object { (Strip-Ansi $_) -match '^TIP' }).Count | Should -Be 1
+    @(Get-HelpCheatSheet | Where-Object { (Strip-Ansi $_) -match '^MOUSE' }).Count | Should -Be 1
   }
 }
