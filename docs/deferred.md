@@ -501,6 +501,28 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
   `C:/work/jobs/ctop-pr2-round1/final2.md`.)
 - **Possible fix:** keep the rail with the PID where there is no room for a letter of the name beyond it.
 
+### D46. The pager's range and page step assume more rows than a tiny window has
+
+- **Where:** `Show-Pager` (`$per` is the window's height less 3); `Write-Frame` draws at most height less 1 lines.
+- **What happens:** in a window of four rows or fewer, the footer names more lines than show (`lines 11-14` with
+  three drawn) and PgDn skips the hidden one. Found by Sol's round 1 on PR #3, measured at a simulated height
+  of 4 (`C:/work/jobs/ctop-pr3-round1/final.md`). `main` clips the body at that size too; the range text is new. Enlarging the window recovers.
+- **Possible fix:** take the page size from the rows `Write-Frame` will draw.
+
+### D47. A page that fits in one screen says "any key to close", but the scroll keys keep it open
+
+- **Where:** `Show-Pager`'s footer, and `Step-Pager`, where the wheel, the arrows and PgUp/PgDn never close.
+- **What happens:** with everything on one page (an empty closed log, say), the footer says `any key to close`;
+  ↓, PgDn and the wheel do nothing, and space, `q` or Esc closes it. Sol's round 1 on PR #3 (`C:/work/jobs/ctop-pr3-round1/final.md`).
+- **Possible fix:** name a closing key the page accepts (`q or space to close`).
+
+### D48. An ACTIVITY value ending in a line feed takes the sparkline path
+
+- **Where:** `Format-Row`'s ACTIVITY branch: the regex `^[...]+$` accepts a value that ends in one line feed.
+- **What happens:** nothing today: every producer gives `Add-Sample`'s glyphs or an empty value. A future
+  producer that appends a line feed would skip `Fit`'s cleanup. Sol's round 1 on PR #3 (`C:/work/jobs/ctop-pr3-round1/final.md`).
+- **Possible fix:** anchor with `\z` so every character must be a sample.
+
 ## Not yet checked (not bugs)
 
 - **Cline's `cost`:** that it is in dollars is inference. Whether it equals the manifest's `metadata.totalCost` is unverified. A run that prints both would settle it.
