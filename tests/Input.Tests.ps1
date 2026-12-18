@@ -146,3 +146,90 @@ Describe 'Copy-From y' {
     $script:Flash | Should -Match 'no resume command'
   }
 }
+
+# The help screen and the closed-sessions log page through lines longer than the window. The wheel (Windows,
+# mouse on) and the arrows scroll; PgUp/PgDn move a page; any other key pages forward and closes on the last
+# page; q and Esc close. Clicks and pointer moves do nothing there.
+Describe 'paging help and the closed-sessions log' {
+  BeforeAll {
+    function Key([ConsoleKey]$k, [char]$ch = [char]0) { [ConsoleKeyInfo]::new($ch, $k, $false, $false, $false) }
+    function Wheel([int]$delta) { [pscustomobject]@{ Kind = 2; X = 5; Y = 5; Buttons = [uint32]([long]($delta -band 0xFFFF) -shl 16); Flags = [uint32]4 } }
+    $script:WheelLines = 3
+  }
+  It 'reads a wheel notch <Delta> as <Want>' -ForEach @(@{ Delta = 120; Want = 1 }, @{ Delta = -120; Want = -1 }, @{ Delta = 240; Want = 2 }, @{ Delta = -360; Want = -3 }, @{ Delta = 30; Want = 1 }, @{ Delta = -15; Want = -1 }) {
+    Get-WheelNotches (Wheel $Delta) | Should -Be $Want
+  }
+  It 'reads no notch from a click or a pointer move' {
+    Get-WheelNotches ([pscustomobject]@{ Kind = 2; X = 1; Y = 1; Buttons = [uint32]1; Flags = [uint32]0 }) | Should -Be 0
+    Get-WheelNotches ([pscustomobject]@{ Kind = 2; X = 1; Y = 1; Buttons = [uint32]0; Flags = [uint32]1 }) | Should -Be 0
+  }
+  It 'still moves the cursor one row per wheel event in the table' {
+    (Resolve-Mouse (Wheel -120) '' $false 0).Key.Key | Should -Be ([ConsoleKey]::DownArrow)
+    (Resolve-Mouse (Wheel 120) '' $false 0).Key.Key | Should -Be ([ConsoleKey]::UpArrow)
+  }
+  It 'steps <What> from line <Top> to <Want>' -ForEach @(
+    @{ What = 'wheel down';  Top = 0;  Inp = { Wheel -120 };                         Want = 3;  Close = $false }
+    @{ What = 'wheel down, near the end'; Top = 19; Inp = { Wheel -120 };            Want = 20; Close = $false }
+    @{ What = 'wheel down, at the end'; Top = 20; Inp = { Wheel -120 };              Want = 20; Close = $false }
+    @{ What = 'wheel up';    Top = 10; Inp = { Wheel 120 };                          Want = 7;  Close = $false }
+    @{ What = 'wheel up, at the top'; Top = 1; Inp = { Wheel 240 };                  Want = 0;  Close = $false }
+    @{ What = 'Down';        Top = 4;  Inp = { Key DownArrow };                      Want = 5;  Close = $false }
+    @{ What = 'Up';          Top = 4;  Inp = { Key UpArrow };                        Want = 3;  Close = $false }
+    @{ What = 'PageDown';    Top = 4;  Inp = { Key PageDown };                       Want = 14; Close = $false }
+    @{ What = 'PageUp';      Top = 4;  Inp = { Key PageUp };                         Want = 0;  Close = $false }
+    @{ What = 'space';       Top = 0;  Inp = { Key Spacebar ' ' };                   Want = 10; Close = $false }
+    @{ What = 'space, before the last page'; Top = 15; Inp = { Key Spacebar ' ' };   Want = 20; Close = $false }
+    @{ What = 'space, on the last page'; Top = 20; Inp = { Key Spacebar ' ' };       Want = 20; Close = $true }
+    @{ What = 'q';           Top = 3;  Inp = { Key Q 'q' };                          Want = 3;  Close = $true }
+    @{ What = 'Esc';         Top = 3;  Inp = { Key Escape ([char]27) };              Want = 3;  Close = $true }
+  ) {
+    $s = Step-Pager $Top 10 30 (& $Inp)   # 30 lines, 10 a page: the last page starts at line 20
+    $s.Top | Should -Be $Want
+    $s.Close | Should -Be $Close
+  }
+  It 'ignores a click and a pointer move' {
+    Step-Pager 4 10 30 ([pscustomobject]@{ Kind = 2; X = 1; Y = 1; Buttons = [uint32]1; Flags = [uint32]0 }) | Should -BeNullOrEmpty
+    Step-Pager 4 10 30 ([pscustomobject]@{ Kind = 2; X = 1; Y = 1; Buttons = [uint32]0; Flags = [uint32]1 }) | Should -BeNullOrEmpty
+  }
+  It 'closes on any key when everything fits on one page' {
+    (Step-Pager 0 10 4 (Key Spacebar ' ')).Close | Should -BeTrue
+    (Step-Pager 0 10 4 (Wheel -120)).Close | Should -BeFalse
+  }
+  It 'drops input queued before the page opened (a held key''s repeats)' {
+    $script:InQ = [System.Collections.Generic.Queue[object]]::new()
+    $script:InQ.Enqueue((Key X 'x')); $script:InQ.Enqueue((Key X 'x'))
+    $script:Console = [Collections.Generic.Queue[object]]::new(); $script:Console.Enqueue((Key Spacebar ' '))
+    Mock Next-Input { if ($script:InQ.Count) { $script:InQ.Dequeue() } elseif ($script:Console.Count) { $script:Console.Dequeue() } else { $null } }
+    Clear-PendingInput
+    $script:InQ.Count | Should -Be 0
+    $script:Console.Count | Should -Be 0 -Because 'what the console still held is drained too'
+  }
+  It 'redraws the page at the new height after a resize' {
+    $script:Frames = [Collections.Generic.List[object]]::new()
+    $script:H = 13; $script:Polls = 0
+    Mock Get-WindowHeight { $script:H }
+    Mock Get-WindowWidth { 80 }
+    Mock Clear-PendingInput { }
+    Mock Clear-Screen { }
+    Mock Start-Sleep { }
+    Mock Next-Input { $script:Polls++; if ($script:Polls -eq 1) { $script:H = 23; $null } else { Key Q 'q' } }
+    Mock Write-Frame { $script:Frames.Add(@{ Lines = @($lines); Footer = $Footer }) }
+    Show-Pager @(1..30 | ForEach-Object { "line $_" })
+    @($script:Frames | ForEach-Object { $_.Lines.Count }) | Should -Be @(10, 20)
+    Should -Invoke Clear-Screen -Times 1 -Exactly
+  }
+  It 'draws the lines the wheel scrolls to, and closes on q' {
+    $script:Frames = [Collections.Generic.List[object]]::new()
+    $script:Feed = [Collections.Generic.Queue[object]]::new()
+    foreach ($e in @((Wheel -120), (Wheel -120), ([pscustomobject]@{ Kind = 2; X = 1; Y = 1; Buttons = [uint32]1; Flags = [uint32]0 }), (Wheel 120), (Key Q 'q'))) { $script:Feed.Enqueue($e) }
+    Mock Get-WindowHeight { 13 }   # 10 lines a page
+    Mock Clear-PendingInput { }
+    Mock Next-Input { if ($script:Feed.Count) { $script:Feed.Dequeue() } else { throw 'the pager read past its input' } }
+    Mock Write-Frame { $script:Frames.Add(@{ Lines = @($lines); Footer = $Footer }) }
+    Mock Get-WindowWidth { 80 }
+    Show-Pager @(1..30 | ForEach-Object { "line $_" })
+    @($script:Frames | ForEach-Object { $_.Lines[0] }) | Should -Be @('line 1', 'line 4', 'line 7', 'line 4')
+    $script:Frames[0].Lines.Count | Should -Be 10
+    $script:Frames[1].Footer | Should -Match 'lines 4-13 of 30'
+  }
+}

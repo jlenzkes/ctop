@@ -259,18 +259,20 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 - **What happens:** each leaves a duplicated decision in place. Three are reached by ordinary use: after a resize
   that changes which columns fit, the strip's `hidden N cols` is one frame stale; a click on `↑↓ select` or
   `PgUp/PgDn` in the footer does nothing; a bad `-Keep` or `-PricingFile` starts a worker before it is rejected (D30).
-  The other three (turn boundaries, the main path, the pagers' input) no real input is known to reach:
+  The other three (turn boundaries, the main path, the pager's input) no real input is known to reach:
   - footer clicks are rebuilt from the footer's text by regex (`Resolve-Mouse`), so `↑↓ select` is not clickable (D30);
   - the status strip reads the hidden-column count a frame behind, which `-Snapshot` works around by drawing twice;
   - a bad `-Keep` or `-PricingFile` starts a worker before it is rejected (D30);
   - `Get-LastAction` finds turn boundaries by substring (D16);
   - the main checkout's path comes from a `.git/worktrees/` path pattern, not from `commondir`;
-  - help and the closed-sessions list each drain and block on console input, outside the input queue.
+  - help and the closed-sessions list share one pager (`Show-Pager`, 2026.12.17.1) that reads the input queue
+    (`Next-Input`, so the wheel reaches it), but it still drains the queue on opening and blocks the display loop
+    while open, its line offset outside the view.
 - **Why kept:** the owner chose five steps first (29 Nov 2026).
 - **Possible fix:** the review's steps 9, 7, 6, 5, 10 and 12, in that order, each with the conditions the review gives
   it (`docs/design-review.md`), not only this summary: return action spans with the footer; return one layout result per frame;
   validate options before starting the worker; classify turn boundaries by parsed fields; read the main path
-  from `commondir`; one queue-driven pager.
+  from `commondir`; keep the pager's offset in the view and draw it from the frame loop (step 12's other half).
 
 ### D32. VS Code and VS Code Insiders: two chat orders under one budget
 

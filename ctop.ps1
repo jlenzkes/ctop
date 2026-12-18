@@ -61,8 +61,12 @@
 .PARAMETER NoSubagents
   Don't scan for or show subagent rows. Toggle at runtime with 's'.
 
+.PARAMETER Jobs
+  Show background job rows at start (a waiting session's jobs, listed under it). They start hidden; the
+  session's STATE and peek name its jobs either way. Toggle at runtime with 'j'.
+
 .PARAMETER NoJobs
-  Don't show background job rows (a waiting session's jobs, listed under it). Toggle at runtime with 'j'.
+  Start with background job rows hidden: the default now, kept so command lines that pass it still run.
 
 .PARAMETER Tick
   Display refresh period in milliseconds. Default 250. Each tick re-reads transcript tails
@@ -105,7 +109,7 @@
   sees. Width: -MaxWidth, else the window's, else 200 columns.
 
 .NOTES
-  VERSION 2026.12.15.2 — calendar versioning: YYYY.MM.DD of the build, then that day's build
+  VERSION 2026.12.17.1 — calendar versioning: YYYY.MM.DD of the build, then that day's build
   number. Shown as "build …" at the end of the instrument strip (line 2), on the help screen and
   on any crash message; -Version prints it.
   Release notes: CHANGELOG.md, beside this script.
@@ -124,6 +128,7 @@ param(
   [Alias('Linger')][string]$Keep = '',
   [int]$SubagentWindow = 0,
   [switch]$NoSubagents,
+  [switch]$Jobs,
   [switch]$NoJobs,
   [switch]$Compact,
   [ValidateSet('activity','roster','start','cost','ctx','cache')][string]$Sort = 'activity',
@@ -143,7 +148,7 @@ param(
   [switch]$Version,
   [Parameter(DontShow)][switch]$Worker
 )
-$script:CtopVersion = '2026.12.15.2'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
+$script:CtopVersion = '2026.12.17.1'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
 if ($Version) { "ctop $script:CtopVersion"; return }
 # CTOP_TRACE=<file>: each process appends when it reaches a startup phase (Unix ms, ms since its own start,
 # role, phase), to see where startup time goes. Off unless set; failures to write are ignored.
@@ -2672,19 +2677,7 @@ function Get-ClosedLines([object[]]$recs) {
   }
   return $lines   # one line each, unrolled: Show-Closed pages them
 }
-function Show-Closed {
-  $lines = @(Get-ClosedLines @(Read-ClosedLog))
-  $per = [math]::Max(4, (Get-WindowHeight) - 3)
-  $pages = [math]::Max(1, [math]::Ceiling($lines.Count / $per))
-  for ($pg = 0; $pg -lt $pages; $pg++) {
-    $chunk = @($lines[($pg * $per)..([math]::Min($lines.Count, ($pg + 1) * $per) - 1)])
-    $foot = if ($pg -lt $pages - 1) { "  page $($pg + 1)/$pages   any key: next   q: close" } else { "  page $($pg + 1)/$pages   any key to close" }
-    Write-Frame $chunk $foot
-    while ([Console]::KeyAvailable) { $null = [Console]::ReadKey($true) }
-    $k = [Console]::ReadKey($true)
-    if ($k.KeyChar -eq 'q' -or $k.Key -eq 'Escape') { break }
-  }
-}
+function Show-Closed { Show-Pager @(Get-ClosedLines @(Read-ClosedLog)) }
 
 # ---- Claude Code's live-session registry --------------------------------------
 # Every running Claude Code session keeps <config>/sessions/<pid>.json: pid, sessionId, name, kind, cwd,
@@ -5440,6 +5433,9 @@ function Format-Row([object[]]$cols, $r, [string]$sep, [int]$maxLines) {
     if ($merge -and $c.Name -eq 'TITLE') { $cells['TITLE'] = @(); continue }
     $cw = if ($merge -and $c.Name -eq 'NAME') { $nameW } else { $c.Width }
     $v = Get-ShownText $c.Name $r
+    # a history shorter than the column (a row newer than ctop's run) is drawn flush right: newest sample at
+    # the right edge, as on a full one. Drawn from the left it grew rightward while the full ones moved left.
+    if ($c.Name -eq 'ACTIVITY' -and $v -match '^[█▒·▁░▼ ]+$') { $v = $v.PadLeft($script:SparkLen) }
     $cont = ''
     if ($c.Name -eq 'NAME' -and (Get-PlainSessionText $v) -match '^(\s*)[└├] (.*)$') {
       # a child: wrap the name inside its indent, and carry the tree rail down continuation lines
@@ -5930,11 +5926,11 @@ function Show-Help {
     '             spawned in the background (the spawner kept working instead of waiting for it)',
     '',
     'JOB ROWS   "└ bash" / "└ ps"',
-    '  A session or subagent that reads awaiting job (or polling after its turn) lists each job it is',
-    '  waiting on as a row under it: TITLE the command, STATE running and how long it has run (running',
-    '  46m, cyan; AGE the same where the window has room), LAST ACTION the program using the CPU and',
-    '  the job''s CPU rate, PID its process. COST, CTX and CACHE',
-    '  stay blank (a job spends no tokens). A job row leaves when its process ends, and while its owner',
+    '  Shown with j (or -Jobs at start); they start hidden. A session or subagent that reads awaiting',
+    '  job (or polling after its turn) then lists each job it is waiting on as a row under it: TITLE',
+    '  the command, STATE running and how long it has run (running 46m, cyan; AGE the same where the',
+    '  window has room), LAST ACTION the program using the CPU and the job''s CPU rate, PID its process.',
+    '  COST, CTX and CACHE stay blank (a job spends no tokens). A job row leaves when its process ends, and while its owner',
     '  is in a turn (its foreground call is in the same process list, so peek lists jobs then). On a',
     '  job row, Enter peeks the job (its whole command, PID, CPU, start and owner) and d copies its PID;',
     '  t, y and n copy the owner''s: the row it is listed under (with s off, a subagent''s job is listed',
@@ -5966,9 +5962,10 @@ function Show-Help {
     '           O = OS, T = transcript file — heuristic. Without the claude command, J comes from R too.',
     '           A Cline session (VIA cline) is read from Cline''s own files instead: see CLINE below)',
     'MOUSE   (Windows; -NoMouse turns it off)  click a row to select it, click it again or double-click',
-    '  to peek, wheel to move, click a footer item for its key, click in peek to close it. To select',
-    '  text in the terminal while ctop runs, hold Shift while dragging. Rest the pointer on a cell and a box',
-    '  under it shows the cell whole, with what its column means; a key or moving off the cell closes it.',
+    '  to peek, wheel to move (in this help and in x, to scroll), click a footer item for its key, click in',
+    '  peek to close it. To select text in the terminal while ctop runs, hold Shift while dragging. Rest the',
+    '  pointer on a cell and a box under it shows the cell whole, with what its column means; a key or moving',
+    '  off the cell closes it.',
     ''
     foreach ($column in (Get-ColumnDescriptions)) {
       '  {0,-11} {1}  {2}' -f $column.Name, $column.Source, $column.Meaning[0]
@@ -6017,17 +6014,7 @@ function Show-Help {
     'All data is local (supervisor socket, OS, files under ~/.claude). No model calls, no tokens.',
     'T-columns depend on the undocumented transcript JSONL shape and may break on updates.'
   )
-  # paginate to the window height; any key pages forward, q/Esc closes
-  $per = [math]::Max(5, (Get-WindowHeight) - 3)
-  $pages = [math]::Ceiling($help.Count / $per)
-  for ($pg = 0; $pg -lt $pages; $pg++) {
-    $chunk = @($help[($pg * $per)..([math]::Min($help.Count, ($pg + 1) * $per) - 1)])
-    $foot = if ($pg -lt $pages - 1) { "  page $($pg + 1)/$pages   any key: next page   q: close" } else { "  page $($pg + 1)/$pages   any key to close" }
-    Write-Frame $chunk $foot
-    while ([Console]::KeyAvailable) { $null = [Console]::ReadKey($true) }   # drain
-    $k = [Console]::ReadKey($true)
-    if ($k.KeyChar -eq 'q' -or $k.Key -eq 'Escape') { break }
-  }
+  Show-Pager $help
 }
 
 # ---- main loop ----------------------------------------------------------------
@@ -6062,7 +6049,7 @@ $script:ScrollTop = 0     # first visible body line when the list is taller than
 $script:PageRows = 10     # rows per screenful, for PgUp / PgDn
 $script:PeekId = $null    # when set, the peek screen for this session is drawn live instead of the table
 $script:ShowSubagents = -not $NoSubagents
-$script:ShowJobs = -not $NoJobs
+$script:ShowJobs = $Jobs -and -not $NoJobs   # job rows start hidden (the owner's choice, 17 Dec 2026)
 $script:Compact = [bool]$Compact
 $sorted     = @()
 $origTitle = $Host.UI.RawUI.WindowTitle
@@ -6434,15 +6421,76 @@ function Key-Of([string]$what) {
     default  { [ConsoleKeyInfo]::new([char]$what, [ConsoleKey]([int][char]$what.ToUpper()), $false, $false, $false) }
   }
 }
+# A wheel event's notches, up positive (MOUSE_WHEELED: the high word of the button state is the signed delta,
+# 120 a notch); a part of a notch (a touchpad) counts as one. 0 for any other mouse event.
+function Get-WheelNotches($e) {
+  if (-not ($e.Flags -band 4)) { return 0 }
+  $hw = [int](($e.Buttons -shr 16) -band 0xFFFF); $delta = if ($hw -ge 0x8000) { $hw - 0x10000 } else { $hw }   # [int16]65416 throws in PowerShell
+  if ($delta -eq 0) { return 0 }
+  $n = [math]::Max(1, [math]::Floor([math]::Abs($delta) / 120))
+  return [int]$(if ($delta -gt 0) { $n } else { -$n })
+}
+# ---- pages: help (h) and the closed-sessions log (x) -------------------------------------
+# Both are longer than a window. Any key pages forward, and closes on the last page; q and Esc close. The wheel
+# (Windows, mouse on) moves $WheelLines lines a notch, ↑/↓ a line, PgUp/PgDn a page, and none of them closes:
+# where the mouse is off, a terminal sends the wheel as ↑/↓. Clicks and pointer moves do nothing here.
+$script:WheelLines = 3
+# One input against a page showing $per of $count lines from line $top (0-based): @{ Top; Close }, or $null
+# for an input that changes nothing.
+function Step-Pager([int]$top, [int]$per, [int]$count, $inp) {
+  $last = [math]::Max(0, $count - $per)   # the top line of the last page
+  $to = { param([int]$t) @{ Top = [math]::Min($last, [math]::Max(0, $t)); Close = $false } }
+  if ($inp -isnot [ConsoleKeyInfo]) {
+    $n = Get-WheelNotches $inp
+    if (-not $n) { return $null }
+    return & $to ($top - $n * $script:WheelLines)
+  }
+  if ($inp.KeyChar -eq 'q' -or $inp.Key -eq [ConsoleKey]::Escape) { return @{ Top = $top; Close = $true } }
+  switch ($inp.Key) {
+    ([ConsoleKey]::UpArrow)   { return & $to ($top - 1) }
+    ([ConsoleKey]::DownArrow) { return & $to ($top + 1) }
+    ([ConsoleKey]::PageUp)    { return & $to ($top - $per) }
+    ([ConsoleKey]::PageDown)  { return & $to ($top + $per) }
+  }
+  if ($top -ge $last) { return @{ Top = $top; Close = $true } }
+  return & $to ($top + $per)
+}
+# Whatever was typed or scrolled before the page opened (a held key's repeats) is not for the page.
+function Clear-PendingInput { if ($script:InQ) { $script:InQ.Clear() }; try { while ($null -ne (Next-Input)) { } } catch { } }
+# Shows $lines a window at a time (three rows kept for the footer and a margin) until closed.
+function Show-Pager([object[]]$lines) {
+  Clear-PendingInput
+  $top = 0; $drawn = $null; $size = $null
+  while ($true) {
+    $now = "$(try { Get-WindowWidth } catch { 0 })x$(Get-WindowHeight)"
+    if ($size -and $now -ne $size) { Clear-Screen; $drawn = $null }   # the terminal reflowed the old lines
+    $size = $now
+    $per = [math]::Max(4, (Get-WindowHeight) - 3)
+    $top = [math]::Min($top, [math]::Max(0, $lines.Count - $per))   # the window grew
+    if ($drawn -ne "$top/$per") {
+      $end = [math]::Min($lines.Count, $top + $per)
+      $chunk = @(if ($end -gt $top) { $lines[$top..($end - 1)] })
+      $more = if ($end -lt $lines.Count) { 'any key: next page   q: close' } else { 'any key to close' }
+      $scroll = if ($lines.Count -gt $per) { 'wheel ↑/↓ PgUp/PgDn: scroll   ' } else { '' }
+      Write-Frame $chunk "  lines $($top + 1)-$end of $($lines.Count)   $scroll$more"
+      $drawn = "$top/$per"
+    }
+    $inp = Next-Input
+    if ($null -eq $inp) { Start-Sleep -Milliseconds 30; continue }   # a resize redraws on the next pass
+    $s = Step-Pager $top $per $lines.Count $inp
+    if (-not $s) { continue }
+    if ($s.Close) { return }
+    $top = $s.Top
+  }
+}
 # A mouse event, as what it means here: @{ Select = <row ordinal> } or @{ Key = ConsoleKeyInfo } or $null.
 #   left click on a row: select it (on the already selected row: open its peek); double-click: peek
 #   wheel: one row per notch; click a footer item: that item's key; in peek, a click closes it
 function Resolve-Mouse($e, [string]$footer, [bool]$inPeek, [int]$selOrd) {
   $y = $e.Y - $(try { [Console]::WindowTop } catch { 0 })
-  if ($e.Flags -band 4) {   # MOUSE_WHEELED: the high word of the button state is the signed delta
-    $hw = [int](($e.Buttons -shr 16) -band 0xFFFF); $delta = if ($hw -ge 0x8000) { $hw - 0x10000 } else { $hw }   # [int16]65416 throws in PowerShell
-    return @{ Key = (Key-Of $(if ($delta -gt 0) { 'Up' } else { 'Down' })) }
-  }
+  $n = Get-WheelNotches $e
+  if ($n) { return @{ Key = (Key-Of $(if ($n -gt 0) { 'Up' } else { 'Down' })) } }
+  if ($e.Flags -band 4) { return $null }   # a wheel event with no delta
   $left = ($e.Buttons -band 1) -ne 0
   $dbl  = ($e.Flags -band 2) -ne 0
   if (-not $left -or ($e.Flags -band 1)) { return $null }   # release, other buttons, plain moves

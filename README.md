@@ -102,8 +102,9 @@ The columns that matter most:
 | **COST** | Spend at API list price, per session; `Σ` sums the session with its subagents and the sessions it launched. Yellow at $100. |
 
 Subagents are listed under the session that started them (`└ Explore`), with their own STATE and COST.
-A background job a session (or subagent) is waiting on is listed under it too (`└ bash`): its command,
-STATE `running` with how long it has run (`running 46m`), and its CPU in LAST ACTION.
+With `j` (or `-Jobs` at start), a background job a session (or subagent) is waiting on is listed under it
+too (`└ bash`): its command, STATE `running` with how long it has run (`running 46m`), and its CPU in LAST
+ACTION. Job rows start hidden; the session's STATE (`awaiting job`) and peek name its jobs either way.
 A narrow window hides the least important columns (the strip says how many); peek always shows
 everything. The rest (BRANCH, CWD, AGE, PID, CPU, MEM, TURNS, TOOLS, KIND, VIA, RATE, the ACTIVITY
 sparkline) are described under `h`, and in the box the mouse shows over each cell.
@@ -169,7 +170,7 @@ Everything below is reference.
 | `-Tick`           | `250`              | Display refresh period in ms. Adjust at runtime with `[` / `]`. |
 | `-RosterInterval` | `2`                | Seconds between `claude agents --json` polls. The poll is asynchronous and never blocks the display. A poll still running after max(5 s, 5 × this) is stopped and counted as failed; the last roster stays on screen. |
 | `-NoSubagents`    |                    | Start with subagent rows hidden (their transcripts are still read, for STATE and the tree's cost). Toggle with `s`. |
-| `-NoJobs`         |                    | Start with background job rows hidden (a waiting session's jobs stay in its STATE and peek). Toggle with `j`. |
+| `-Jobs`           |                    | Start with background job rows shown (they start hidden; a waiting session's jobs are in its STATE and peek either way). Toggle with `j`. `-NoJobs`, the old way to hide them, is still accepted. |
 | `-Compact`        |                    | Essential columns only, whatever the window width. Toggle with `c`. |
 | `-Sort`           | `activity`         | `activity`, `roster`, `start`, `cost`, `ctx` or `cache` (soonest to go cold first). Cycle with `o`. |
 | `-Layout`         | `wrap`             | `wrap` (long cells wrap inside their column) or `truncate`. Toggle with `v`. |
@@ -212,7 +213,7 @@ once, with the script line it happened on, so a column stuck at `-` can be trace
 | `s`                  | Toggle subagent rows |
 | `j`                  | Toggle background job rows |
 | `g`                  | Toggle gone / cleared rows |
-| `x`                  | Closed-sessions log, newest first, with resume commands |
+| `x`                  | Closed-sessions log, newest first, with resume commands. Here and in help: any key pages on, `↑` `↓` `PgUp` `PgDn` and the wheel scroll, `q` closes |
 | `f`                  | Windows: go to the session the VS Code window you used last shows (see [VS Code's session](#vs-codes-session)) |
 | `r`                  | Poll the roster now |
 | `+` / `-`            | Widen / narrow the keep window |
@@ -223,7 +224,7 @@ once, with the script line it happened on, so a column stuck at `-` can be trace
 ### Mouse
 
 On Windows, ctop turns on console mouse input while it runs: click a row to select it, click it again or
-double-click to peek, scroll with the wheel, and click footer items. Rest the pointer on a cell and a
+double-click to peek, move the cursor with the wheel (in help and in `x`, scroll), and click footer items. Rest the pointer on a cell and a
 box opens under it with the cell's whole value and what the column means; it closes when the pointer
 leaves the cell or a key is pressed; over MODEL it also shows the thinking level the session ran at, where
 the agent records one. QuickEdit is switched off for the duration, so hold **Shift** while

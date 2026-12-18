@@ -581,3 +581,19 @@ Describe 'a job row''s cells' {
   It 'has no context ceiling for CTX''s second line or hover' { Get-RowCeiling $jr | Should -BeNullOrEmpty }
   It 'reads plain running when the job''s start is not known' { (New-JobRow @{ Label = 'x'; Pid = 78; Kind = 'bash' } 's1' 's1' $null 1).STATE | Should -Be 'running' }
 }
+
+# Job rows start hidden (the owner's choice, 17 Dec 2026): -Jobs shows them at start, j toggles them.
+Describe 'job rows at start' {
+  BeforeAll {
+    $ast = [scriptblock]::Create((Get-Content -Raw -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) 'ctop.ps1'))).Ast
+    $script:JobsAt = $ast.Find({ param($n) $n.GetType().Name -eq 'AssignmentStatementAst' -and $n.Left.Extent.Text -eq '$script:ShowJobs' -and $n.Parent -eq $ast.EndBlock }, $true).Right.Extent.Text
+  }
+  It 'shows job rows at start only with -Jobs (Jobs <Jobs>, NoJobs <NoJobs>: <Want>)' -ForEach @(
+    @{ Jobs = $false; NoJobs = $false; Want = $false }, @{ Jobs = $true; NoJobs = $false; Want = $true }, @{ Jobs = $false; NoJobs = $true; Want = $false }
+    @{ Jobs = $true; NoJobs = $true; Want = $false }
+  ) {
+    $script:JobsAt | Should -Not -BeNullOrEmpty
+    $at = [scriptblock]::Create("param(`$Jobs, `$NoJobs) $script:JobsAt")
+    [bool](& $at $Jobs $NoJobs) | Should -Be $Want
+  }
+}
