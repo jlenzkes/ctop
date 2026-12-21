@@ -1,5 +1,6 @@
-﻿# A live session's [pid] after its NAME (the handle another session is given), TITLE's "= NAME", and NAME and
-# TITLE merged where TITLE repeats a name too long for NAME.
+﻿# A live session's [peer ID] after its NAME, TITLE's "= NAME", and NAME and TITLE merged where TITLE repeats a name
+# too long for NAME. How an ID is computed is PeerId.Tests.ps1's: here it is stood in for by the fixture's pid, whose
+# width a test can choose.
 BeforeAll {
   . (Join-Path $PSScriptRoot 'Import-Ctop.ps1')
   function Session([hashtable]$over) {
@@ -8,15 +9,16 @@ BeforeAll {
     foreach ($k in $over.Keys) { $r[$k] = $over[$k] }
     [pscustomobject]$r
   }
+  Mock Get-PeerId { [string]$src.pid }
   function NameCol([int]$w) { ,@([pscustomobject]@{ Name = 'NAME'; Width = $w; Align = 'L'; Fixed = 0 }) }
   function Lines($r, [int]$w, [int]$max) { ,@(@(Format-Row (NameCol $w) $r '  ' $max) | ForEach-Object { $_.TrimEnd() }) }
 }
 
 Describe 'Get-NameTail' {
-  It 'gives a live, named Claude Code session its PID' {
+  It 'gives a live, named Claude Code session its peer ID' {
     Get-NameTail (Session @{}) | Should -Be '  [27556]'
   }
-  It 'gives an unnamed live session its PID too (it is still that session)' {
+  It 'gives an unnamed live session its peer ID too (it is still that session)' {
     Get-NameTail (Session @{ NAME = '-'; _Src = [pscustomobject]@{ pid = 27556 } }) | Should -Be '  [27556]'
   }
   It 'gives none to <Label>' -ForEach @(
@@ -26,13 +28,13 @@ Describe 'Get-NameTail' {
     @{ Label = 'a Copilot CLI session'; Over = @{ _Agent = 'copilot-cli' } }
     @{ Label = 'a Cline task';          Over = @{ _Agent = 'cline' } }
     @{ Label = 'a gone session';        Over = @{ _Gone = (Get-Date) } }
-    @{ Label = 'a session with no PID'; Over = @{ _Src = [pscustomobject]@{ name = 'footest' } } }
+    @{ Label = 'a session with no peer ID'; Over = @{ _Src = [pscustomobject]@{ name = 'footest' } } }
   ) {
     Get-NameTail (Session $Over) | Should -Be ''
   }
 }
 
-Describe 'NAME with its [pid]' {
+Describe 'NAME with its peer ID' {
   BeforeEach { $script:Color = $false }
   It 'follows a short name two spaces after it' {
     (Lines (Session @{}) 20 2)[0] | Should -Be 'footest  [27556]'
@@ -41,7 +43,7 @@ Describe 'NAME with its [pid]' {
     $r = Session @{ NAME = 'Queue item 423 gate replacement'; _Src = [pscustomobject]@{ name = 'x'; pid = 22512 } }
     (Lines $r 22 2) -join '|' | Should -Be 'Queue item 423 gate|replacement  [22512]'
   }
-  It 'cuts the name, never the PID, in <Max> line(s) of <Width>' -ForEach @(
+  It 'cuts the name, never the ID, in <Max> line(s) of <Width>' -ForEach @(
     @{ Width = 22; Max = 2 }
     @{ Width = 22; Max = 1 }
     @{ Width = 18; Max = 2 }
@@ -53,15 +55,15 @@ Describe 'NAME with its [pid]' {
     foreach ($l in $got) { Get-CellWidth $l | Should -BeLessOrEqual $Width -Because "[$l]" }
   }
   It 'moves the name''s last word down with it when the row has another line and they fit there' {
-    $r = Session @{ NAME = '_peer-review SKILL.md trial revision' }   # 36, so no room for the [pid] at 36
+    $r = Session @{ NAME = '_peer-review SKILL.md trial revision' }   # 36, so no room for the peer ID at 36
     (Lines $r 36 2) -join '|' | Should -Be '_peer-review SKILL.md trial|revision  [27556]'
   }
-  It 'cuts the name rather than give its [pid] a line of its own when <Label>' -ForEach @(
+  It 'cuts the name rather than give its peer ID a line of its own when <Label>' -ForEach @(
     @{ Label = 'the name is one word';             Name = 'abcdefghijklmnopqrst'; Width = 20; Max = 2; Want = 'abcdefghij…  [27556]' }
     @{ Label = 'the name is Chinese, with no space'; Name = '中文名字测试会话名称'; Width = 20; Max = 2; Want = '中文名字测…  [27556]' }
-    @{ Label = 'the last word and the [pid] do not fit together'; Name = 'ab supercalifragilistic'; Width = 24; Max = 2; Want = 'ab supercalifr…  [27556]' }
-    @{ Label = 'a long PID leaves no room for the ellipsis (a letter, not none)'; Name = 'footest-long'; Width = 12; Max = 1; Handle = 1234567; Want = 'f  [1234567]' }
-    @{ Label = 'a long PID leaves one cell, too narrow for a Chinese letter and its ellipsis'; Name = '中文名字测试'; Width = 12; Max = 1; Handle = 123456; Want = '中  [123456]' }
+    @{ Label = 'the last word and the peer ID do not fit together'; Name = 'ab supercalifragilistic'; Width = 24; Max = 2; Want = 'ab supercalifr…  [27556]' }
+    @{ Label = 'a long ID leaves no room for the ellipsis (a letter, not none)'; Name = 'footest-long'; Width = 12; Max = 1; Handle = 1234567; Want = 'f  [1234567]' }
+    @{ Label = 'a long ID leaves one cell, too narrow for a Chinese letter and its ellipsis'; Name = '中文名字测试'; Width = 12; Max = 1; Handle = 123456; Want = '中  [123456]' }
     @{ Label = 'there is no room for any letter'; Name = 'footest'; Width = 10; Max = 1; Handle = 1234567; Want = '[1234567]' }
   ) {
     $pidNo = if ($Handle) { $Handle } else { 27556 }
@@ -76,9 +78,9 @@ Describe 'NAME with its [pid]' {
     $words = Session @{ NAME = '  └ launched by it'; _TreeLast = $false; _Src = [pscustomobject]@{ name = 'launched by it'; pid = 111 } }
     (Lines $words 20 2) -join '|' | Should -Be '  ├ launched by|  │ it  [111]'
   }
-  It 'is drawn dimmed, and the name in its own color' {
-    $script:Color = $true; $script:Palette = @{ dim = '<d>'; off = '</d>' }
-    (Lines (Session @{}) 20 1)[0] | Should -Be 'footest<d>  [27556]</d>'
+  It 'is drawn in cyan, and the name in its own color' {
+    $script:Color = $true; $script:Palette = @{ cyan = '<c>'; off = '</c>' }
+    (Lines (Session @{}) 20 1)[0] | Should -Be 'footest<c>  [27556]</c>'
   }
   It 'pads the cell to its column, so the next column lines up' {
     $cols = @([pscustomobject]@{ Name = 'NAME'; Width = 20; Align = 'L'; Fixed = 0 }, [pscustomobject]@{ Name = 'STATE'; Width = 6; Align = 'L'; Fixed = 6 })
@@ -92,7 +94,7 @@ Describe 'NAME with its [pid]' {
     $null = Layout-Columns @($c) @($r) 200 '  '
     $c.Natural | Should -Be ('footest  [27556]'.Length)
   }
-  It 'redraws when the PID changes (the row cache keys on it)' {
+  It 'redraws when the peer ID changes (the row cache keys on it)' {
     $cols = @(@{ Name = 'NAME' })
     $r = Session @{}; $r | Add-Member _Jobs @(); $r | Add-Member _Act @{}
     $k1 = Row-Key $cols $r 'sig'
@@ -159,17 +161,17 @@ Describe 'NAME and TITLE merged where TITLE repeats NAME and the name needs the 
     function Row($cols, $r) { ,@(@(Format-Row $cols $r '  ' 2) | ForEach-Object { $_ }) }
   }
   BeforeEach { $script:Color = $false }
-  It 'keeps the cells apart, with = NAME, when the name and its [pid] fit NAME' {
+  It 'keeps the cells apart, with = NAME, when the name and its peer ID fit NAME' {
     (Row (Cols 20 12) (Session @{}))[0] | Should -Be ('footest  [27556]'.PadRight(20) + '  ' + '= NAME'.PadRight(12) + '  ' + 'idle'.PadRight(8))
   }
-  It 'runs the name and its [pid] across both cells when they do not fit NAME' {
+  It 'runs the name and its peer ID across both cells when they do not fit NAME' {
     $r = Session @{ NAME = 'Queue item 423 gate replacement'; TITLE = 'Queue item 423 gate replacement' }
     $got = Row (Cols 12 12) $r
     $got[0] | Should -Be ('Queue item 423 gate'.PadRight(26) + '  ' + 'idle'.PadRight(8))
     $got[1].TrimEnd() | Should -Be 'replacement  [27556]'
     foreach ($l in $got) { Get-CellWidth $l | Should -Be (12 + 2 + 12 + 2 + 8) -Because "[$l]" }
   }
-  It 'merges a gone session''s long name too, with no [pid]' {
+  It 'merges a gone session''s long name too, with no peer ID' {
     $r = Session @{ NAME = 'Queue item 423 gate replacement'; TITLE = 'Queue item 423 gate replacement'; _Gone = (Get-Date) }
     (Row (Cols 12 12) $r | ForEach-Object { $_.TrimEnd() }) -join '|' | Should -Be ('Queue item 423 gate'.PadRight(26) + '  idle|replacement')
   }

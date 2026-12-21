@@ -109,7 +109,7 @@
   sees. Width: -MaxWidth, else the window's, else 200 columns.
 
 .NOTES
-  VERSION 2026.12.17.2 — calendar versioning: YYYY.MM.DD of the build, then that day's build
+  VERSION 2026.12.21.1 — calendar versioning: YYYY.MM.DD of the build, then that day's build
   number. Shown as "build …" at the end of the instrument strip (line 2), on the help screen and
   on any crash message; -Version prints it.
   Release notes: CHANGELOG.md, beside this script.
@@ -148,7 +148,7 @@ param(
   [switch]$Version,
   [Parameter(DontShow)][switch]$Worker
 )
-$script:CtopVersion = '2026.12.17.2'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
+$script:CtopVersion = '2026.12.21.1'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
 if ($Version) { "ctop $script:CtopVersion"; return }
 # CTOP_TRACE=<file>: each process appends when it reaches a startup phase (Unix ms, ms since its own start,
 # role, phase), to see where startup time goes. Off unless set; failures to write are ignored.
@@ -693,23 +693,21 @@ function Find-Subagents([System.IO.FileInfo]$parent, [string]$sessionId) {
 }
 
 # ---- pricing (USD per million tokens) --------------------------------------------
-# Source: platform.claude.com/docs/en/about-claude/pricing, read 2026-10-20; the fable-5-2 / mythos-5-2 row
-# from the claude-api skill's model table (cached 2026-11-03), read 2026-11-22. The -fast rows: Microsoft Foundry's
-# fast mode deployments (claude-fable-5-2-fast, claude-mythos-5-2-fast, claude-opus-5-5-fast), at the fast mode prices
-# of platform.claude.com/docs/en/build-with-claude/fast-mode ($16/$80 and $8/$40), with the pricing page's cache
-# multipliers on top, as that page says they stack (writes 1.25x and 2x; reads 0.025x on 5.2, 0.05x on Opus 5.5),
-# read 2026-11-23. Elsewhere fast mode is speed: "fast" on the standard id: such a call is priced as <id>-fast
+# Source: platform.claude.com/docs/en/about-claude/pricing, read 2026-12-21, every row (Haiku 3.5's, since dropped
+# from that page, on 2026-10-20). The -fast rows: that page's fast mode prices ($16/$80 Fable / Mythos 5.2, $8/$40
+# Opus 5.6 and 5.5, $10/$50 Opus 5), with its cache multipliers on top, as it says they stack (writes 1.25x and 2x;
+# reads 0.025x on 5.2, 0.05x on Opus 5.6 and 5.5). Microsoft Foundry has them as deployments of their own
+# (claude-opus-5-5-fast). Elsewhere fast mode is speed: "fast" on the standard id: such a call is priced as <id>-fast
 # (Get-Price), so the -fast rows price it too (a dated id's date comes before -fast); the opus-5 / opus-4-8 one is there for that alone ($10/$50; Opus 4.8's
 # fast mode ended on 2026-11-30, and older transcripts can hold such calls). US-only inference and the Batch API
-# multiply a call's price (Get-PriceFactor). Every row checked again against the pricing page (pricing.md) and
-# the fast mode page on 2026-11-30: unchanged. List price —
+# multiply a call's price (Get-PriceFactor). List price —
 # the same basis Claude Code's own /usage figures use; does not reflect subscription plans
 # or contracted rates. For a session billed to an API key, list price is roughly the real charge.
 # Order matters: first regex match wins. MaxPrompt: the row applies only to requests whose prompt
 # (input + cache reads + cache writes) is at most that many tokens (Haiku 5.5 is tiered at 100k).
 # Bump PriceVer whenever this table changes: cached cost totals from an older table are recomputed.
-$script:PriceVer = 5   # the price table's version: raise it with any change to the table
-$script:PriceFrom = 'the built-in table, read 2026-10-20, Fable 5.2 2026-11-22, fast mode, US-only and batch 2026-11-30 (-PricingFile for your own)'   # the date in the Source line above; peek and help show it
+$script:PriceVer = 6   # the price table's version: raise it with any change to the table
+$script:PriceFrom = 'the built-in table, read 2026-12-21 (-PricingFile for your own)'   # the date in the Source line above; peek and help show it
 # ScanVer: the version of what a scan extracts. Raise it whenever that changes: cached scan state saved under
 # another version is redone once.
 $script:ScanVer = 16
@@ -718,12 +716,12 @@ $script:Pricing = @(
   @{ Match = 'fable-5-2|mythos-5-2'; In = 8;   W5 = 10;    W1h = 16;  Read = 0.2;  Out = 40 }
   @{ Match = 'fable-5-1|mythos-5-1'; In = 10;  W5 = 12.5;  W1h = 20;  Read = 0.25; Out = 50 }
   @{ Match = 'fable-5|mythos-5';     In = 10;  W5 = 12.5;  W1h = 20;  Read = 1;    Out = 50 }
-  @{ Match = 'opus-5-5(-\d{8})?-fast'; In = 8;   W5 = 10;    W1h = 16;  Read = 0.4;  Out = 40 }   # fast mode: the same two
-  @{ Match = 'opus-5-5';             In = 4;   W5 = 5;     W1h = 8;   Read = 0.2;  Out = 20 }
+  @{ Match = 'opus-5-[56](-\d{8})?-fast'; In = 8;   W5 = 10;    W1h = 16;  Read = 0.4;  Out = 40 }   # fast mode: the same two
+  @{ Match = 'opus-5-[56]';          In = 4;   W5 = 5;     W1h = 8;   Read = 0.2;  Out = 20 }
   @{ Match = 'opus-4-1|opus-4-2025|opus-4$'; In = 15; W5 = 18.75; W1h = 30; Read = 1.5; Out = 75 }
   @{ Match = 'opus-(5|4-8)(-\d{8})?-fast'; In = 10;  W5 = 12.5;  W1h = 20;  Read = 1;    Out = 50 }   # fast mode: speed: "fast" on Opus 5, and on Opus 4.8 before 2026-11-30
   @{ Match = 'opus-';                In = 5;   W5 = 6.25;  W1h = 10;  Read = 0.5;  Out = 25 }   # Opus 5, 4.5-4.8
-  @{ Match = 'sonnet-5-5';           In = 2;   W5 = 2.5;   W1h = 4;   Read = 0.1;  Out = 10 }
+  @{ Match = 'sonnet-5-[56]';        In = 2;   W5 = 2.5;   W1h = 4;   Read = 0.1;  Out = 10 }
   @{ Match = 'sonnet-5';             In = 2;   W5 = 2.5;   W1h = 4;   Read = 0.2;  Out = 10 }
   @{ Match = 'sonnet-';              In = 3;   W5 = 3.75;  W1h = 6;   Read = 0.3;  Out = 15 }
   @{ Match = 'haiku-5-5'; MaxPrompt = 100000; In = 0.1; W5 = 0.125; W1h = 0.2; Read = 0.01; Out = 0.5 }
@@ -2446,7 +2444,9 @@ function Format-Contact($r, [string]$machine = [Environment]::MachineName) {
   & $row 'Name' $(if ($name -and -not $r._Gone) { "$name   (address: $name)" } elseif ($name) { $name } else { '(none)' })
   $pidNo = if ($src -and $src.pid -and -not $r._Gone) { [string]$src.pid } else { '' }
   $regFile = if ($pidNo) { Get-RegistryFile $pidNo } else { '' }
-  if ($pidNo) { & $row 'PID' "$pidNo   (ctop shows it as [$pidNo]; $regFile holds the session's current name while it runs)" }
+  $peer = Get-RowPeerId $r
+  if ($peer) { & $row 'Peer ID' "$peer   (listed peers show it after the name: [$peer])" }
+  if ($pidNo) { & $row 'PID' "$pidNo   ($regFile holds the session's current name while it runs)" }
   & $row 'Session ID' (& $c $r._SessionId)
   & $row 'Kind' (& $c $r.KIND)
   & $row 'State' (& $c $r.STATE)
@@ -2458,7 +2458,7 @@ function Format-Contact($r, [string]$machine = [Environment]::MachineName) {
     $lines.Add('It is not running: messages need it running. Resume it first.')
   } else {
     if ($src -and $src.kind -eq 'background' -and $src.id) { & $row 'Attach' "claude attach $(& $c $src.id)" }
-    if ($name) { $lines.Add("To reach it, ask Claude in another session on $(& $c $machine) $(if ($pidNo) { "to read its current name in $regFile and message that name (it was $name when this was copied: a name can change, and another session can take an old one)" } else { "to message $name" }).") }
+    if ($name) { $lines.Add("To reach it, ask Claude in another session on $(& $c $machine) $(if ($peer) { "to list its peers and message the one marked [$peer] (it was named $name when this was copied)" } elseif ($pidNo) { "to read its current name in $regFile and message that name (it was $name when this was copied: a name can change, and another session can take an old one)" } else { "to message $name" }).") }
     else { $lines.Add('It has no name to message it by: give it one with /rename in that session.') }
   }
   return ($lines -join "`n")
@@ -4459,11 +4459,14 @@ function Read-Roster {
     $p.Proc.Dispose()
     $res = ConvertFrom-RosterPoll -ExitCode $exit -Stdout $raw -Stderr $(if ($p.Err.IsCompleted) { $p.Err.Result } else { '' })
     if (-not $res.Ok) { $script:PollFail = $res.Why; $script:PollFails++; return $false }
-    # `claude agents --json` does not say what a session runs in; its registry entry does (entrypoint)
+    # `claude agents --json` does not say what a session runs in, nor the path its peer ID comes from; its registry
+    # entry does (entrypoint, messagingSocketPath). While an entry is caught half-written, the last path stands.
     $reg = @{}; foreach ($e in @(Read-SessionRegistry (Join-Path $ConfigDir 'sessions'))) { $reg[[string]$e.pid] = $e }
     foreach ($x in @($res.Sessions)) {
       $e = $reg[[string]$x.pid]
       if ($e -and $e.entrypoint -and -not $x.entrypoint) { $x | Add-Member -NotePropertyName entrypoint -NotePropertyValue ([string]$e.entrypoint) -Force }
+      $path = if ($e) { $e.messagingSocketPath } else { @($script:Roster | Where-Object { $_ -and [string]$_.pid -eq [string]$x.pid })[0].messagingSocketPath }
+      if ($path) { $x | Add-Member -NotePropertyName messagingSocketPath -NotePropertyValue ([string]$path) -Force }
     }
   }
   if (-not $script:TracedRoster) { $script:TracedRoster = $true; Write-Trace "first roster in (poll $($script:PollMs) ms)" }
@@ -5179,7 +5182,7 @@ function Paint-Spark([string]$sp) {
 # Priority: lower numbers are hidden first when the window is too narrow. Flex columns
 # share the leftover width in proportion to Flex, never below Min. Max caps an Auto column.
 $script:Columns = @(
-  @{ Name = 'NAME';        Fixed = 0;  Min = 12; Flex = 3; Align = 'L'; Priority = 100 }   # with the [pid] handle (Get-NameTail)
+  @{ Name = 'NAME';        Fixed = 0;  Min = 12; Flex = 3; Align = 'L'; Priority = 100 }   # with the [peer ID] (Get-NameTail)
   @{ Name = 'TITLE';       Fixed = 0;  Min = 12; Flex = 3; Align = 'L'; Priority = 95 }   # picker's friendly name
   @{ Name = 'STATE';       Fixed = 8;  Auto = $true; Align = 'L'; Priority = 100 }
   @{ Name = 'CACHE';       Fixed = 5;  Align = 'R'; Priority = 85 }   # prompt cache: minutes left; IDLE is in peek
@@ -5372,17 +5375,26 @@ function Wrap-Cell([string]$text, [int]$width, [int]$maxLines, [bool]$isPath) {
   return ,$parts
 }
 
-# A live Claude Code session's handle, drawn dimmed after its NAME and never cut off: "  [pid]". A session handed
-# "peer 27556" reads ~/.claude/sessions/27556.json for the current name to message, so the handle outlives a
-# rename and a /clear (the session id does not survive a /clear). An unnamed session shows its PID too (it is still
-# that session; it can be messaged once it has a name). Subagents (reached by their parent alone), jobs, Copilot and
-# Cline rows, and gone sessions get none.
-function Get-NameTail($r) {
-  if ($r._Gone -or $r._Parent -or $r._Job -or [string]$r._Agent) { return '' }
-  $src = $r._Src
-  if (-not $src -or -not $src.pid) { return '' }
-  "  [$($src.pid)]"
+# A session's peer ID: the [9ace4c] Claude Code prints after its name when another session lists its peers (the
+# ListAgents tool, whose own word for it is ref). The first 6 hex digits of the SHA-256 of "session:" and the
+# session's messagingSocketPath. Claude Code documents no formula: this one was worked out from 2.1.354 on Windows, where it
+# gave the ID of each of the 5 sessions listed. '' for a session with no such path: no other session can message it.
+function Get-PeerId($src) {
+  $path = if ($src) { [string]$src.messagingSocketPath } else { '' }
+  if (-not $path) { return '' }
+  $b = [Text.Encoding]::UTF8.GetBytes("session:$path")
+  $h = Get-BytesHash $b $b.Length
+  if (-not $h) { return '' }
+  ([BitConverter]::ToString([Convert]::FromBase64String($h), 0, 3) -replace '-').ToLowerInvariant()
 }
+# The peer ID of a row: a live Claude Code session's. Subagents (reached by their parent alone), jobs, Copilot and
+# Cline rows, and gone sessions have none.
+function Get-RowPeerId($r) {
+  if ($r._Gone -or $r._Parent -or $r._Job -or [string]$r._Agent) { return '' }
+  Get-PeerId $r._Src
+}
+# The peer ID as drawn after its session's NAME, never cut off: "  [9ace4c]".
+function Get-NameTail($r) { $id = Get-RowPeerId $r; if ($id) { "  [$id]" } else { '' } }
 # TITLE repeats NAME for most sessions now that a session's name follows its title: say so, dimmed, rather than
 # repeat it or leave a blank that reads as missing.
 function Test-SameTitle($r) {
@@ -5393,9 +5405,9 @@ function Get-ShownText([string]$col, $r) {
   if ($col -eq 'TITLE' -and (Test-SameTitle $r)) { return '= NAME' }
   [string]$r.$col
 }
-# The name's lines with its [pid] two spaces after the last one; the name gives way, never the PID. When the [pid]
+# The name's lines with its [peer ID] two spaces after the last one; the name gives way, never the ID. When the ID
 # does not fit beside the last line, the name's last word goes down with it if the row has a line left and the two
-# fit there; otherwise the name is cut to keep the [pid] beside it, never on a line of its own (the owner: the PID
+# fit there; otherwise the name is cut to keep the ID beside it, never on a line of its own (the owner: the ID
 # matters more than the name, which hover and peek show whole). $cont starts a new line (a child row's rail).
 function Add-NameTail([string[]]$pieces, [string]$tail, [int]$width, [int]$maxLines, [string]$cont) {
   $last = $pieces[-1]
@@ -5498,9 +5510,9 @@ function Format-Row([object[]]$cols, $r, [string]$sep, [int]$maxLines) {
         } else { Paint $padded $color }
       }
       elseif ($_.Name -eq 'NAME' -and $i -eq $tailAt) {
-        # the [pid] dimmed; what precedes it in the name's own color
+        # the [peer ID] in cyan, to stand out and still be read; what precedes it in the name's own color
         $t = if ($piece.EndsWith($tail)) { $tail } else { $tail.TrimStart() }
-        (Paint $piece.Substring(0, $piece.Length - $t.Length) $color) + (Paint $t 'dim') + $gap
+        (Paint $piece.Substring(0, $piece.Length - $t.Length) $color) + (Paint $t 'cyan') + $gap
       }
       elseif ($color -eq 'spark') { Paint-Spark $padded } else { Paint $padded $color }
     }) -join $sep
@@ -5639,7 +5651,7 @@ function Build-JobPeek([object]$r, [object]$owner) {
     ('  ' + ($bits -join '      ')),
     "  STARTED      $(if ($jb.Since) { ([datetime]$jb.Since).ToString('yyyy-MM-dd HH:mm:ss') } else { '-' })   (age $(Get-PlainSessionText $r.AGE))",
     $ownerLine,
-    "  KEYS         d copies the job's PID; t, y and n copy its owner's"
+    "  KEYS         d copies the job's PID; p, t, y and n copy its owner's"
   )
   if ($jb.Full) { $cmd = [string]$jb.Full; $note = $null }
   else { $cmd = [string]$jb.Label; $note = $(if ($jb.Via -eq 'PowerShell tool') { "               (the PowerShell tool's script can't be read from outside: this is the program it runs)" }) }
@@ -5676,6 +5688,7 @@ function Build-Peek([object]$r, [object]$owner = $null) {
     @{ Text = "  ctop — $name   (live)"; Inverse = $true },   # keeps the └: says "subagent" at a glance
     '',
     "  NAME         $name",
+    $(if ($peer = Get-RowPeerId $r) { "  PEER ID      $(Paint $peer 'cyan')      what other Claude sessions see after its name when they list their peers" } else { $null }),
     $(if ($r.TITLE) { Peek-Block 'TITLE' $r.TITLE $pw } else { $null }),
     $(if ($r._Gone) { Format-GoneNote -Ago (Get-Since $r._Gone) -Cleared ([bool]$r._Cleared) -Successor (Get-PlainSessionText $r._Successor) -HasTranscript ($r._Transcript -and $r._Transcript -ne '-') } else { $null }),
     "  KIND         $(Get-PlainSessionText $r.KIND)",
@@ -5751,7 +5764,7 @@ function Build-Footer {
     @((Lamp 's' 'subagents' $script:ShowSubagents), 0),
     @((Lamp 'j' 'jobs'      $script:ShowJobs), 0),
     @((Lamp 'g' 'gone'      $script:ShowGone), 0),
-    @(' x closed ', 7), @(' t/y/n/d copy ', 8), $(if ($IsWindows -or $env:OS -eq 'Windows_NT') { ,@(' f vscode ', 10) }), @(' r poll ', 9), @((Mode '+/-' "keep $(Format-Keep $script:KeepMin)"), 2), @(' h help ', 0), @(' q quit ', 0)
+    @(' p peer ID ', 1), @(' x closed ', 7), @(' t/y/n/d copy ', 8), $(if ($IsWindows -or $env:OS -eq 'Windows_NT') { ,@(' f vscode ', 10) }), @(' r poll ', 9), @((Mode '+/-' "keep $(Format-Keep $script:KeepMin)"), 2), @(' h help ', 0), @(' q quit ', 0)
   )
   $limit = (Get-WindowWidth) - 1
   $keep = @($items | Where-Object { $_ })   # f vscode is left out (a null) but on Windows
@@ -5767,9 +5780,9 @@ function Build-Footer {
 # ---- help overlay -------------------------------------------------------------
 function Get-ColumnDescriptions {
   @{ Source = 'J'; Name = 'NAME'; Meaning = @('session name (/rename or --name); for subagents see SUBAGENT NAMES in help (h).',
-      '[27556] (dimmed) = a live session''s PID, the handle to give another session ("peer 27556"):',
-      'it finds the current name in ~/.claude/sessions/27556.json (under CLAUDE_CONFIG_DIR when set),',
-      'through renames and /clear. Where TITLE repeats a name too long for NAME, the name runs on across TITLE') }
+      '[9ace4c] (cyan) = its peer ID, the one Claude Code itself shows beside that name when a session',
+      'lists its peers. p copies it: tell another session "ask peer 9ace4c ...". A rename keeps it, a restart',
+      'can change it. Where TITLE repeats a name too long for NAME, the name runs on across TITLE') }
   @{ Source = 'T'; Name = 'COST Σ'; Meaning = @('second line of a session''s COST: the whole tree — the session, every subagent it',
       'ran (also those no longer listed), and sessions it launched. Breakdown in peek') }
   @{ Source = 'T'; Name = 'TITLE'; Meaning = @('the VS Code picker''s name: custom-title (rename) > ai-title (generated) > summary',
@@ -5863,7 +5876,7 @@ function Get-HelpCheatSheet {
     '          one character = 2 s, newest on the right'
     ''
     ((Paint 'MOVE' 'bold') + '  ↑↓ PgUp PgDn Home End · Enter peek (Esc back)')
-    ((Paint 'COPY' 'bold') + '  t transcript · y resume (Claude, Copilot CLI) · n contact · d id or PID')
+    ((Paint 'COPY' 'bold') + '  p peer ID · n contact · t transcript · y resume · d id or PID')
     ((Paint 'VIEW' 'bold') + '  o sort · v wrap · c compact · s subagents · j jobs · g gone · +/- keep')
     ((Paint 'MORE' 'bold') + '  x closed log · f the Claude tab in VS Code (Windows) · r poll · q quit')
     $(if ($script:Mouse) { (Paint 'MOUSE' 'bold') + ' click a row to select it; rest the pointer on a cell to see it explained' })
@@ -5992,7 +6005,7 @@ function Show-Help {
     '  and while its owner is in a turn (its foreground call is in the same process list, so peek lists',
     '  jobs then). On a',
     '  job row, Enter peeks the job (its whole command, PID, CPU, start and owner) and d copies its PID;',
-    '  t, y and n copy the owner''s: the row it is listed under (with s off, a subagent''s job is listed',
+    '  p, t, y and n copy the owner''s: the row it is listed under (with s off, a subagent''s job is listed',
     '  under its session). When a peeked job row goes, the peek moves to its owner',
     '',
     (Paint 'OTHER AGENTS' 'bold'),
@@ -6024,8 +6037,12 @@ function Show-Help {
     '       ↑/↓ select row (the list scrolls to keep it in view; the strip shows "rows 12–30 of 45" when it',
     '         does not all fit)   PgUp/PgDn a screenful   Home/End first / last row',
     '       Enter or Space toggle peek (a live detail screen; ↑/↓ inside it switch',
-    '         row; Esc/Enter/q close)   t copy the row''s transcript path   y copy its resume command',
-    '       n copy its contact: its name (the address to message it by) and PID, session ID, kind, state,',
+    '         row; Esc/Enter/q close)',
+    '       p copy the row''s peer ID: the [9ace4c] after its name, which Claude Code shows beside that session',
+    '         when another one lists its peers. Tell a session on this machine "ask peer 9ace4c ..."; it lists',
+    '         its peers and messages that one. Running Claude Code sessions only',
+    '       t copy its transcript path   y copy its resume command (Claude Code, Copilot CLI)',
+    '       n copy its contact: its name (the address to message it by), peer ID, PID, session ID, kind, state,',
     '         directory, machine, transcript, and how to reach it. Paste it into another Claude session',
     '         on this machine and ask it to message',
     '         that session (Claude Code''s own messaging, by name; ctop sends nothing). A subagent''s contact',
@@ -7045,13 +7062,13 @@ function Invoke-Frame($view) {
       $owner = $sorted | Where-Object _SessionId -eq (Get-JobOwnerId $pr._SessionId) | Select-Object -First 1
       $lines = Build-Peek $pr $owner; $footer = "  job peek   ↑↓ other row   esc close   t/y/n its owner's   d PID   h help"
     }
-    elseif ($pr) { $lines = Fit-PeekThinking (Build-Peek $pr) ((Get-WindowHeight) - 1) (Get-WindowWidth); $footer = "  live peek   ↑↓ other row   esc/enter close   t path   y resume   n contact   d ID   h help" }
+    elseif ($pr) { $lines = Fit-PeekThinking (Build-Peek $pr) ((Get-WindowHeight) - 1) (Get-WindowWidth); $footer = "  live peek   ↑↓ other row   esc/enter close   p peer ID   t path   y resume   n contact   d ID   h help" }
     else { $script:PeekId = $null }
   }
-  # what t / y / n / d copy: for the session a waiting copy asked for (CopyFor), else the selected row
+  # what p / t / y / n / d copy: for the session a waiting copy asked for (CopyFor), else the selected row
   # (the display process has no rows of its own)
   $copyId = if ($view.CopyFor) { [string]$view.CopyFor } else { $selectedId }
-  # a job row copies its owner's transcript, resume command and contact, and its own PID for d, under the id it
+  # a job row copies its owner's peer ID, transcript, resume command and contact, and its own PID for d, under the id it
   # was asked for; a job row that has gone has no PID left to copy (d says so), while its owner's still copy
   $job = if ($copyId -and $copyId.StartsWith('job|')) { $sorted | Where-Object _SessionId -eq $copyId | Select-Object -First 1 }
   $sel = if ($copyId) { $sorted | Where-Object _SessionId -eq (Get-JobOwnerId $copyId) | Select-Object -First 1 }
@@ -7059,7 +7076,7 @@ function Invoke-Frame($view) {
   if ($sel) {
     $cid = if ($job) { @{ Text = [string]$job._JobRec.Pid; What = 'job PID' } } elseif ($copyId -ne (Get-JobOwnerId $copyId)) { @{ Text = ''; What = 'job PID' } } else { Get-CopyId $sel }
     $copy = @{ Id = [string]$copyId; Transcript = $(if ($sel._Transcript -and $sel._Transcript -ne '-') { [string]$sel._Transcript } else { '' })
-               Resume = (Get-ResumeCommand $sel); Contact = (Format-Contact $sel); IdText = $cid.Text; IdWhat = $cid.What }
+               Resume = (Get-ResumeCommand $sel); Contact = (Format-Contact $sel); PeerId = (Get-RowPeerId $sel); IdText = $cid.Text; IdWhat = $cid.What }
   }
   if ($script:Roster.Count -and @($sorted).Count) { $script:LiveShown = $true }
   $script:LastFrameMs = [int]$frameSw.ElapsedMilliseconds
@@ -7081,7 +7098,7 @@ function New-View {
                      Hover = $null }   # the pointer, in window cells (the hover line); not a reason to redraw at once
 }
 # One key against the view and the last frame drawn (its row ids, page size). Returns what the loop must
-# do beyond redrawing: quit, help, closed (the log), poll, or copy-<t|y|n|d>; $null for nothing more.
+# do beyond redrawing: quit, help, closed (the log), poll, or copy-<p|t|y|n|d>; $null for nothing more.
 function Apply-Key($view, $k, $packet) {
   # Commands are plain keys (Shift only picks punctuation). An Alt or Ctrl chord belongs to the terminal or
   # the OS: Alt+q must not quit. AltGr (reported as Alt+Ctrl) types a character, such as ] on a German
@@ -7127,13 +7144,13 @@ function Apply-Key($view, $k, $packet) {
     'h' { return 'help' }
     'x' { return 'closed' }
     'f' { $view.FrontFor = [int]$view.Rev + 1 }   # taken from the frame drawn for this key (Complete-Front): it reads VS Code's windows anew
-    { $_ -in 't', 'y', 'n', 'd' } { return "copy-$c" }
+    { $_ -in 'p', 't', 'y', 'n', 'd' } { return "copy-$c" }
     default { return $null }
   }
   $view.Rev++
   return $null
 }
-# t / y / n / d copy what belongs to the session selected when the key was pressed. The frame on screen
+# p / t / y / n / d copy what belongs to the session selected when the key was pressed. The frame on screen
 # carries copy data for one session (Copy); when that is not the one, the request waits in order, with its
 # session, and the next frame is asked for that session's data (CopyFor). The selection moving on in the
 # meantime does not change what is copied; a session that is no longer listed is not copied at all.
@@ -7189,6 +7206,7 @@ function Get-ResumeCommand($r) {
 }
 function Copy-From([string]$what, $c) {
   switch ($what) {
+    'p' { if ($c.PeerId) { Copy-Text $c.PeerId "peer ID $($c.PeerId)" } else { $script:Flash = 'no peer ID: only a running Claude Code session that other sessions can message has one'; $script:FlashUntil = (Get-Date).AddSeconds(3) } }
     't' { if ($c.Transcript) { Copy-Text $c.Transcript 'transcript path' } }
     'y' { if ($c.Resume) { Copy-Text $c.Resume 'resume command' } else { $script:Flash = 'no resume command for this session (Cline and Copilot chats have none)'; $script:FlashUntil = (Get-Date).AddSeconds(3) } }
     'n' { Copy-Text $c.Contact 'contact' }

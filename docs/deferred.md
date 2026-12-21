@@ -468,10 +468,10 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
   same folder); the Linux and macOS consequence is inference. (Sol's round 1 of PR #2.)
 - **Possible fix:** compare case-sensitively where the file system is, or write the full path.
 
-### D43. A window narrower than NAME's minimum clips a PID
+### D43. A window narrower than NAME's minimum clips a peer ID
 
 - **Where:** `Layout-Columns` and the frame's final cut (2026.12.15.2).
-- **What happens:** below about 12 columns, the whole frame is cut at the window's edge and a row's `[pid]` with
+- **What happens:** below about 12 columns, the whole frame is cut at the window's edge and a row's `[peer ID]` with
   it. Seen in a snapshot at 11 columns (Sol's round 1 of PR #2), a width at which no other column shows.
 - **Possible fix:** none planned; a window that narrow shows nothing usable.
 
@@ -486,11 +486,11 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 ### D45. A tight NAME cell drops a launched session's tree rail
 
 - **Where:** `Add-NameTail`'s cut (2026.12.15.2).
-- **What happens:** a launched session shown under its launcher, in a 12-cell NAME with a 4-digit PID, has its
-  indent and rail fill the cells left beside the PID, so the cut shows the bare `[1234]` without the rail (a
-  13-cell NAME shows `  ├ f  [1234]`). The whole PID stays; peek shows the name. (Sol's round 2 of PR #2,
+- **What happens:** a launched session shown under its launcher, in a 12-cell NAME, has its
+  indent and rail fill the cells left beside the peer ID, so the cut shows the bare `[9ace4c]` without the rail (a
+  15-cell NAME shows `  ├ f  [9ace4c]`). The whole ID stays; peek shows the name. (Sol's round 2 of PR #2,
   `C:/work/jobs/ctop-pr2-round1/final2.md`.)
-- **Possible fix:** keep the rail with the PID where there is no room for a letter of the name beyond it.
+- **Possible fix:** keep the rail with the ID where there is no room for a letter of the name beyond it.
 
 ### D46. The pager's range and page step assume more rows than a tiny window has
 

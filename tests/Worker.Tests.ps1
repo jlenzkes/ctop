@@ -42,7 +42,7 @@ Describe 'Apply-Key' {
   }
   It 'hands <Ch> to the loop as <Want>' -ForEach @(
     @{ Ch = 'h'; Want = 'help' }, @{ Ch = 'x'; Want = 'closed' }, @{ Ch = 'r'; Want = 'poll' }
-    @{ Ch = 't'; Want = 'copy-t' }, @{ Ch = 'y'; Want = 'copy-y' }, @{ Ch = 'n'; Want = 'copy-n' }, @{ Ch = 'd'; Want = 'copy-d' }
+    @{ Ch = 'p'; Want = 'copy-p' }, @{ Ch = 't'; Want = 'copy-t' }, @{ Ch = 'y'; Want = 'copy-y' }, @{ Ch = 'n'; Want = 'copy-n' }, @{ Ch = 'd'; Want = 'copy-d' }
   ) {
     Apply-Key (View) (Char $Ch) $packet | Should -Be $Want
   }

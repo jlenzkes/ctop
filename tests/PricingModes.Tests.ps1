@@ -40,6 +40,8 @@ Describe 'fast mode on a standard id, US-only inference and the Batch API' {
     # dollars for 1M tokens of each kind: input + 5-minute write + 1-hour write + cache read + output
     $totals = @(
       @{ Model = 'claude-opus-5-5';   Case = 'fast';                      Modes = $fast;        Total = 74.4 }     # 8 + 10 + 16 + 0.40 + 40
+      @{ Model = 'claude-opus-5-6';   Case = 'fast';                      Modes = $fast;        Total = 74.4 }     # as Opus 5.5
+      @{ Model = 'claude-opus-5-6';   Case = 'standard speed';            Modes = '"speed":"standard"'; Total = 37.2 }    # 4 + 5 + 8 + 0.20 + 20
       @{ Model = 'claude-fable-5-2';  Case = 'fast';                      Modes = $fast;        Total = 148.4 }    # 16 + 20 + 32 + 0.40 + 80
       @{ Model = 'claude-mythos-5-2'; Case = 'fast';                      Modes = $fast;        Total = 148.4 }
       @{ Model = 'claude-opus-5';     Case = 'fast';                      Modes = $fast;        Total = 93.5 }     # 10 + 12.50 + 20 + 1 + 50

@@ -10,12 +10,12 @@ how long before its prompt cache goes cold. (Claude Code's background sessions s
 
 NAME                  TITLE              STATE     CACHE  RECACHE  TURN    CTX  CMP  LAST ACTION                MODEL          COST
 --------------------  -----------------  --------  -----  -------  ----  -----  ---  -------------------------  ----------  -------
-billing  [21876]      Migrate to the v2  waiting      3m      $10   57m   640K    3  asks: Drop the old         fable-5-2    $48.75
+billing  [3f9a1c]     Migrate to the v2  waiting      3m      $10   57m   640K    3  asks: Drop the old         fable-5-2    $48.75
                       API                                                /967K       invoices table?                         Σ$51.00
   └ Explore           Find every caller  thinking    55m    $0.31    1m    78K       Grep "chargeCustomer"      sonnet-5-5    $2.25
-api-server  [30412]   Fix flaky auth     working     52m    $1.84    4m   230K    1  Bash npm test -- auth      opus-5-5     $12.40
+api-server  [b27e04]  Fix flaky auth     working     52m    $1.84    4m   230K    1  Bash npm test -- auth      opus-5-5     $12.40
 cpcli-3f2a91c0        Review prompt.md   working       -        -    2m    96K       view prompt.md             fable-5-2     $3.20
-docs-site  [9184]     Rewrite the intro  idle       cold    $2.10         262K       text: Here's the new …     opus-5-5      $6.20
+docs-site  [61d8c5]   Rewrite the intro  idle       cold    $2.10         262K       text: Here's the new …     opus-5-5      $6.20
 ```
 
 *An illustration: your sessions, and which columns fit your window, will differ.* Read it in five
@@ -43,6 +43,7 @@ lose track of. ctop puts them all on one screen and points at the ones that need
 - **See compaction coming.** CTX is the context size; the figure under it (`/967K`) is about where
   Claude Code will compact it, from the model and the settings ctop can see. CMP counts compactions.
 - **Find any session again.** Closed sessions are logged with their titles and resume commands (`x`).
+  `p` copies a running session's peer ID, so you can tell another one which session to message;
   `y` copies a session's resume command (`claude --resume`, or `copilot --resume`); `n` copies a contact you can paste into another
   Claude session, so that one can message it.
 - **It costs nothing to watch.** ctop reads files on your computer and makes no model calls, so it uses
@@ -203,6 +204,7 @@ once, with the script line it happened on, so a column stuck at `-` can be trace
 |----------------------|--------|
 | `↑` `↓` `PgUp` `PgDn` `Home` `End` | Move the selection |
 | `Enter` / `Space`    | Peek: a live detail screen for the selected row (`↑` `↓` switch row, `Esc` closes) |
+| `p`                  | Copy the selected session's peer ID, the `[9ace4c]` after its name (see [Peer IDs](#peer-ids)) |
 | `t`                  | Copy the selected row's transcript path (see [Copying](#copying)) |
 | `y`                  | Copy its resume command (`claude --resume <id>`, `copilot --resume <id>`) |
 | `n`                  | Copy its contact, to reach it from another Claude session (see [Contacts](#contacts)) |
@@ -251,7 +253,7 @@ not matched; `f` then says why in the footer. Tested on Windows 11 with VS Code'
 
 ### Copying
 
-On Windows, `t`, `y`, `n` and `d` use the system clipboard. On Linux they send the text to your terminal
+On Windows, `p`, `t`, `y`, `n` and `d` use the system clipboard. On Linux they send the text to your terminal
 with the OSC 52 escape sequence, which copies it on the machine you are looking at, over SSH too. Most
 modern terminals accept it; inside tmux it needs `set -g set-clipboard on` (tmux's default, `external`,
 ignores it from applications). With a display and `xclip` installed, the system clipboard is set as
@@ -261,20 +263,30 @@ PowerShell process and still reports success, so ctop doesn't rely on it.)
 ### Contacts
 
 `n` copies the selected session's contact: its name and address (the name itself: Claude Code's messaging
-refuses `@name`), PID, session ID, kind, state, working directory, machine, transcript path, and its
+refuses `@name`), peer ID, PID, session ID, kind, state, working directory, machine, transcript path, and its
 `claude attach` command (background sessions) or `claude --resume` command (sessions that are gone). Paste it into another Claude Code session on the
 same machine and ask it to message that session: Claude Code's own cross-session messaging delivers it,
 by name ([docs](https://code.claude.com/docs/en/cross-session-messaging)). ctop itself sends nothing. A
 session without a name has no address; give it one with `/rename`. A subagent's contact points at its
 parent session.
 
-A session's name follows its title, so it changes on a rename. Each live session's row therefore ends its
-NAME with its PID, dimmed: `footest  [27556]`. The PID always stays beside the name: when the name's last
-line leaves no room, its last word moves down with the PID, or else the name is cut short. Tell one
-session "lanecheck with peer 27556", and it finds the current name in `~/.claude/sessions/27556.json`
-(under `CLAUDE_CONFIG_DIR` when that is set; the contact gives the path), which Claude Code keeps for each
-running session. A session without a name shows its PID too, but can be messaged only once it has one. The PID stays the same through a rename and a `/clear`;
-the session ID does not survive a `/clear`. Where TITLE would repeat NAME, it shows a dimmed `= NAME`; where
+### Peer IDs
+
+When a Claude Code session lists its peers, Claude Code shows a short ID after each name. ctop shows the same
+ID, in cyan, after each live session's NAME: `footest  [9ace4c]`. Press `p` to copy it, and tell another
+session on the same machine "ask peer 9ace4c what it is working on": it lists its peers, sees that ID, and
+messages that session.
+
+- A session's name follows its title, so it changes on a rename; the peer ID does not. Restarting a session
+  can change its peer ID.
+- The ID always stays beside the name: when the name's last line leaves no room, its last word moves down
+  with the ID, or else the name is cut short.
+- Rows that no other session can message have none: subagents, jobs, Copilot, Cline and gone sessions.
+- Claude Code documents no formula for the ID. ctop computes it from the session's record in
+  `~/.claude/sessions`, checked against Claude Code 2.1.354 on Windows. If a peer list ever shows other IDs
+  than ctop does, a Claude Code update has changed the formula.
+
+Where TITLE would repeat NAME, it shows a dimmed `= NAME`; where
 that name is too long for NAME, the name runs on across TITLE's space instead, as merged cells do in a
 spreadsheet.
 
@@ -308,8 +320,8 @@ of rates in dollars per million tokens:
 
 ```json
 [
-  { "Match": "opus-5-5",   "In": 4, "W5": 5,   "W1h": 8, "Read": 0.2, "Out": 20 },
-  { "Match": "sonnet-5-5", "In": 2, "W5": 2.5, "W1h": 4, "Read": 0.1, "Out": 10 },
+  { "Match": "opus-5-6",   "In": 4, "W5": 5,   "W1h": 8, "Read": 0.2, "Out": 20 },
+  { "Match": "sonnet-5-6", "In": 2, "W5": 2.5, "W1h": 4, "Read": 0.1, "Out": 10 },
   { "Match": "haiku-5-5",  "MaxPrompt": 100000, "In": 0.1, "W5": 0.125, "W1h": 0.2, "Read": 0.01, "Out": 0.5 }
 ]
 ```
