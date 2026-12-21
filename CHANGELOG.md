@@ -12,7 +12,7 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
 - Purple is lighter (a highlighted MODEL, a CMP in the last 10 min, `▼` in ACTIVITY): on the selected row it was
   nearly unreadable.
 - Opus 5.6 is priced at its own rates ($4 in, $20 out, $0.20 cache reads). It had been priced as Opus 5
-  ($5, $25, $0.50), so its COST, RATE and RECACHE read too high. Sonnet 5.6's cache reads are now $0.10, not
+  ($5, $25, $0.50), so at standard speed its COST, RATE and RECACHE read too high. Sonnet 5.6's cache reads are now $0.10, not
   $0.20. Totals saved at the old rates are recomputed. Every other price on the page was checked again and is unchanged.
 
 ## 2026.12.17.2 — help opens with a one-screen summary

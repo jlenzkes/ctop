@@ -283,8 +283,8 @@ messages that session.
   with the ID, or else the name is cut short.
 - Rows that no other session can message have none: subagents, jobs, Copilot, Cline and gone sessions.
 - Claude Code documents no formula for the ID. ctop computes it from the session's record in
-  `~/.claude/sessions`, checked against Claude Code 2.1.354 on Windows. If a peer list ever shows other IDs
-  than ctop does, a Claude Code update has changed the formula.
+  `~/.claude/sessions`, checked against Claude Code 2.1.354 on Windows. If a peer list keeps showing other IDs
+  than ctop does, a Claude Code update has probably changed the formula.
 
 Where TITLE would repeat NAME, it shows a dimmed `= NAME`; where
 that name is too long for NAME, the name runs on across TITLE's space instead, as merged cells do in a

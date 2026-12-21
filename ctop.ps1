@@ -6596,7 +6596,7 @@ function Resolve-Mouse($e, [string]$footer, [bool]$inPeek, [int]$selOrd) {
   if ($y -eq $h - 1) {   # footer: "<key> <label>" items
     $plain = Strip-Ansi $footer
     # any "<key> <label>": the key, wherever in the item; "t/y/n/d copy", "+/- keep": the key clicked
-    foreach ($m in [regex]::Matches($plain, '(?<![\w/])([a-z])\s+[\w:]+')) {
+    foreach ($m in [regex]::Matches($plain, '(?<![\w/])([a-z])\s+[\w:]+(?: ID)?')) {
       if ($e.X -ge $m.Index -and $e.X -lt $m.Index + $m.Length) { return @{ Key = (Key-Of $m.Groups[1].Value) } }
     }
     foreach ($m in [regex]::Matches($plain, '(?<![\w/])[a-z+-](?:/[a-z+-])+(?=\s)')) {

@@ -544,6 +544,34 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
   QUESTION. Sol's round 3 on PR #4 (`C:/work/jobs/ctop-pr4-round1/final3.md`).
 - **Possible fix:** say "(peek shows it)" on the cue when the page gains room, or keep LAST ACTION at 80 columns.
 
+### D52. A reused PID can carry the last session's peer ID
+
+- **Where:** `Read-Roster`'s registry lookup by PID, on the `claude agents --json` path.
+- **What happens:** a new session given an ended session's PID shows that session's ID until its own record is
+  read. Both states Sol constructed failed; the next good poll corrects it. The ended session is gone, so a
+  message to that ID finds no one rather than the wrong one.
+- **Possible fix:** match the record's start time as well as its PID.
+
+### D53. Narrow windows drop the peer ID key, or the keep item, from a footer
+
+- **Where:** `Build-Footer` and the peek footers.
+- **What happens:** at 80 columns `p peer ID` pushes `+/- keep` out of the table's footer, and at 60 it goes itself;
+  a live peek's later hints are clipped at 80; a job's peek names `p` in its body, not its footer. Every key works.
+- **Possible fix:** shorter hints, or whole items dropped by priority in the peek footers too.
+
+### D54. A dated Fable 5 or Mythos 5 id would match the 5.2 price
+
+- **Where:** `$script:Pricing`'s `fable-5-2|mythos-5-2` row; the same before 2026.12.21.1.
+- **What happens:** `claude-fable-5-20251221` fits `fable-5-2`. No such id has been seen.
+- **Possible fix:** end each version in the table at a word boundary.
+
+### D55. A session with a peer ID but no name
+
+- **Where:** `Get-RowPeerId`, `Format-Contact`.
+- **What happens:** ctop shows its ID, and the contact says to name it first. Whether Claude Code lists such a
+  session, and can message it, is untested.
+- **Possible fix:** try it with a live unnamed session, then make the two agree.
+
 ## Not yet checked (not bugs)
 
 - **Cline's `cost`:** that it is in dollars is inference. Whether it equals the manifest's `metadata.totalCost` is unverified. A run that prints both would settle it.

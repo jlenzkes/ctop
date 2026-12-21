@@ -122,7 +122,7 @@ Describe 'Resolve-Mouse on the footer' {
   }
   It 'presses <Key> for a click on "<Item>"' -ForEach @(
     @{ Layout = 0; Item = 'v wrap'; Key = 'v' }, @{ Layout = 1; Item = 'v truncate'; Key = 'v' },
-    @{ Layout = 0; Item = 'o sort:activity'; Key = 'o' }, @{ Layout = 0; Item = 'p peer'; Key = 'p' }, @{ Layout = 0; Item = 'x closed'; Key = 'x' }, @{ Layout = 0; Item = 'j jobs'; Key = 'j' }, @{ Layout = 0; Item = 'q quit'; Key = 'q' }
+    @{ Layout = 0; Item = 'o sort:activity'; Key = 'o' }, @{ Layout = 0; Item = 'p peer ID'; Key = 'p' }, @{ Layout = 0; Item = 'x closed'; Key = 'x' }, @{ Layout = 0; Item = 'j jobs'; Key = 'j' }, @{ Layout = 0; Item = 'q quit'; Key = 'q' }
   ) {
     Mock Get-WindowWidth { 300 }
     $script:LayoutMode = $Layout
