@@ -180,7 +180,8 @@ Everything below is reference.
 | `-Keep`           | `15m`              | How long gone sessions and stopped subagents stay listed (see [Keep window](#keep-window)). Minutes, or `45m`, `2h`, `1d12h`, `1w`; `0` = drop at once; `inf` = forever. Adjust at runtime with `+` / `-`. Alias: `-Linger`. |
 | `-HighlightModel` | `fable\|mythos`    | Regex. Matching MODEL cells are shown in purple, so a session on an unintended model stands out. |
 | `-ClosedLog`      | `<config>/ctop-closed.jsonl` | Where sessions that leave the roster are logged. View with `x`. |
-| `-SelectBg`       | `48;5;238`         | ANSI SGR parameters for the selected row's background. Try `48;5;254` on a light theme, or `7` for inverse video. |
+| `-Theme`          | `auto`             | Colors for a `dark` or a `light` background. `auto` asks the terminal for its background color as ctop starts, and takes dark if it does not say. Set it if your terminal is not recognized. |
+| `-SelectBg`       | by theme           | ANSI SGR parameters for the selected row's background: `48;5;238` on dark, `48;5;254` on light. Try `7` for inverse video. |
 | `-NoColor`        |                    | Disable ANSI colors. |
 | `-All`            |                    | Include background sessions (`kind == "background"`). |
 | `-NoMouse`        |                    | Windows: leave the mouse to the terminal (see [Mouse](#mouse)). |
@@ -188,6 +189,10 @@ Everything below is reference.
 | `-InProcess`      |                    | Run as one process instead of a display process plus a worker (see [Two processes](#two-processes)). |
 | `-Snapshot`       |                    | Print one frame as plain text and exit: every session listed, no colors. It saves no scan cache, closed-log entries or helper DLLs (it may clear stale cache temp files, and `CTOP_TRACE` still writes). Width: `-MaxWidth`, else the window's, else 200. |
 | `-Version`        |                    | Print the version and exit. |
+
+**Light backgrounds:** ctop picks its colors by itself. Windows Terminal's "One Half Light" was detected as light, but
+nobody has yet looked over the light colors on a real screen; they were chosen by computed contrast. If your terminal
+is taken for the wrong one, set `-Theme light` or `-Theme dark`.
 
 An unknown or misspelled flag, or a value with no flag (`./ctop.ps1 500`), is an error that names it.
 ctop does not start.
@@ -273,7 +278,7 @@ parent session.
 ### Peer IDs
 
 When a Claude Code session lists its peers, Claude Code shows a short ID after each name. ctop shows the same
-ID, in bright white, after each live session's NAME: `footest  [9ace4c]`. Press `p` to copy it, and tell another
+ID, in bold, after each live session's NAME: `footest  [9ace4c]`. Press `p` to copy it, and tell another
 session on the same machine "ask peer 9ace4c what it is working on": it lists its peers, sees that ID, and
 messages that session.
 

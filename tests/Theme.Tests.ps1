@@ -1,0 +1,108 @@
+﻿# The terminal's background color: asked for with OSC 11, answered as typed keys.
+BeforeAll {
+  . (Join-Path $PSScriptRoot 'Import-Ctop.ps1')
+  $script:Esc = [string][char]27; $script:Bel = [string][char]7
+  # the palettes and the timings, as ctop.ps1 sets them
+  $names = 'Palette', 'DarkPalette', 'LightPalette', 'ThemeWaitMs', 'ThemeListenMs' | ForEach-Object { "`$script:$_" }
+  foreach ($s in $ctopAst.EndBlock.Statements) {
+    if ($s.GetType().Name -eq 'AssignmentStatementAst' -and $s.Left.Extent.Text -in $names) { . ([scriptblock]::Create($s.Extent.Text)) }
+  }
+  function Key([char]$c, [bool]$alt = $false) {
+    $key = if ($c -eq [char]27) { [ConsoleKey]::Escape } else { [Enum]::ToObject([ConsoleKey], 0) }
+    [ConsoleKeyInfo]::new($c, $key, $false, $alt, $false)
+  }
+  # what the console hands over: one key a character (Windows), or ESC and the next as one Alt key (Linux, macOS)
+  function Send-Text([string]$text, [switch]$Unix) {
+    for ($i = 0; $i -lt $text.Length; $i++) {
+      if ($Unix -and $text[$i] -eq [char]27 -and $i + 1 -lt $text.Length) { $i++; $script:InQ.Enqueue((Key $text[$i] $true)) }
+      else { $script:InQ.Enqueue((Key $text[$i])) }
+    }
+  }
+  function Ask { $script:ThemeAsk = @{ Sw = [Diagnostics.Stopwatch]::StartNew(); Color = $false; Da = $false; Held = ''; HeldSw = $null } }
+  function Drain { -join @(while ($null -ne ($k = Next-Input)) { if ($k -is [ConsoleKeyInfo]) { $k.KeyChar } else { 'M' } }) }
+  function Add-WaitingInput { }   # no console here: Send-Text fills the queue
+  function Reset-Theme {
+    $script:InQ = [Collections.Generic.Queue[object]]::new(); $script:Mouse = $false; $script:Color = $true
+    $script:BoundParams = @{}; $script:SelectBg = '48;5;238'; $script:ThemeNow = 'dark'; $script:Palette = $script:DarkPalette
+    Ask
+  }
+}
+Describe 'Get-BackgroundTheme' {
+  It '<Spec> is <Want>' -ForEach @(
+    @{ Spec = 'rgb:ffff/ffff/ffff'; Want = 'light' }, @{ Spec = 'rgb:fdfd/f6f6/e3e3'; Want = 'light' }   # Solarized Light
+    @{ Spec = 'rgb:fa/fa/fa'; Want = 'light' }, @{ Spec = 'rgba:ffff/ffff/ffff/8000'; Want = 'light' }, @{ Spec = 'rgb:f/f/f'; Want = 'light' }
+    @{ Spec = 'rgb:0c0c/0c0c/0c0c'; Want = 'dark' }, @{ Spec = 'rgb:0000/2b2b/3636'; Want = 'dark' }     # Campbell, Solarized Dark
+    @{ Spec = 'rgb:0000/0000/ffff'; Want = 'dark' }, @{ Spec = 'nonsense'; Want = $null }, @{ Spec = ''; Want = $null }) {
+    Get-BackgroundTheme $Spec | Should -Be $Want
+  }
+}
+Describe 'an answer in the key queue' {
+  BeforeEach { Reset-Theme }
+  It 'sets the light theme and leaves no key behind (<Name>)' -ForEach @(
+    @{ Name = 'Windows, ST'; Unix = $false; End = 'ST' }, @{ Name = 'Windows, BEL'; Unix = $false; End = 'BEL' }
+    @{ Name = 'Unix, ST'; Unix = $true; End = 'ST' }, @{ Name = 'Unix, BEL'; Unix = $true; End = 'BEL' }) {
+    $e = if ($End -eq 'ST') { "$Esc\" } else { $Bel }
+    Send-Text "$Esc]11;rgb:fafa/fafa/fafa$e$Esc[?61;4c" -Unix:$Unix
+    Drain | Should -BeExactly ''
+    $script:ThemeNow | Should -Be 'light'; $script:SelectBg | Should -Be '48;5;254'; $script:Palette.white | Should -Be "$Esc[1;38;5;16m"
+    $script:ThemeAsk | Should -BeNullOrEmpty -Because 'both answers are in: keys pass straight through again'
+  }
+  It 'keeps the keys typed around it, in order, and mouse events' {
+    $script:InQ.Enqueue([pscustomobject]@{ Kind = 2 }); Send-Text "j$Esc]11;rgb:ffff/ffff/ffff${Bel}p$Esc[?1;2ck"
+    Drain | Should -BeExactly 'Mjpk'
+    $script:ThemeNow | Should -Be 'light'
+  }
+  It 'takes it when the second answer comes first' {
+    Send-Text "$Esc[?1;2c"; Drain | Should -BeExactly ''
+    $script:ThemeAsk | Should -Not -BeNullOrEmpty
+    Send-Text "$Esc]11;rgb:ffff/ffff/ffff$Esc\"; Drain | Should -BeExactly ''
+    $script:ThemeNow | Should -Be 'light'
+  }
+  It 'takes it cut in two at any place, with no letter let through as a key' {
+    $whole = "$Esc]11;rgb:fcfc/fdfd/fcfc$Esc\$Esc[?61;4c"
+    for ($cut = 1; $cut -lt $whole.Length; $cut++) {
+      $script:InQ.Clear(); $script:ThemeNow = 'dark'; Ask
+      Send-Text $whole.Substring(0, $cut); $first = Drain
+      Send-Text $whole.Substring($cut); $first + (Drain) | Should -BeExactly '' -Because "cut after $cut"
+      $script:ThemeNow | Should -Be 'light' -Because "cut after $cut"
+    }
+  }
+  It 'takes it when the ESC of its last two characters is lost (.NET on Linux, with nothing after it)' {
+    Send-Text "$Esc[?1;2c"; Drain | Should -BeExactly ''
+    Send-Text "$Esc]11;rgb:ffff/ffff/ffff\"; Drain | Should -BeExactly ''
+    $script:ThemeNow | Should -Be 'light'
+  }
+  It 'stays dark when only the second question is answered' {
+    Send-Text "$Esc[?1;2c"; Drain | Should -BeExactly ''
+    $script:ThemeNow | Should -Be 'dark'; $script:SelectBg | Should -Be '48;5;238'
+  }
+  It 'gives a real Esc back after 100 ms, and at once when no answer is awaited' {
+    Send-Text $Esc; Drain | Should -BeExactly ''
+    Start-Sleep -Milliseconds 130; Drain | Should -BeExactly $Esc
+    $script:ThemeAsk = $null; Send-Text $Esc; Drain | Should -BeExactly $Esc
+  }
+  It 'stops listening after ten seconds' {
+    $script:ThemeListenMs = 0; Start-Sleep -Milliseconds 5
+    try { Send-Text 'j'; Drain | Should -BeExactly 'j'; $script:ThemeAsk | Should -BeNullOrEmpty } finally { $script:ThemeListenMs = 10000 }
+  }
+}
+Describe 'Set-Theme' {
+  BeforeEach { Reset-Theme }
+  It 'keeps a -SelectBg that was given' {
+    $script:BoundParams = @{ SelectBg = '7' }; $script:SelectBg = '7'
+    Set-Theme 'light'; $script:SelectBg | Should -Be '7'; $script:Palette.green | Should -Be "$Esc[38;5;22m"
+  }
+  It 'has every color of the dark palette in the light one' {
+    @($script:LightPalette.Keys | Sort-Object) | Should -Be @($script:DarkPalette.Keys | Sort-Object)
+  }
+  It 'has light colors of at least 4.5:1 on white and on the selected row' {
+    $lum = { param($n)
+      $rgb = if ($n -ge 232) { ,(8 + 10 * ($n - 232)) * 3 } elseif ($n -eq 16) { 0, 0, 0 } else { $m = $n - 16; foreach ($k in [math]::Floor($m / 36), ([math]::Floor($m / 6) % 6), ($m % 6)) { if ($k) { 55 + 40 * $k } else { 0 } } }
+      $l = foreach ($v in $rgb) { $c = $v / 255; if ($c -le 0.03928) { $c / 12.92 } else { [math]::Pow(($c + 0.055) / 1.055, 2.4) } }
+      0.2126 * $l[0] + 0.7152 * $l[1] + 0.0722 * $l[2] }
+    foreach ($name in 'green', 'yellow', 'red', 'magenta', 'white', 'cyan', 'dim') {
+      $n = [int][regex]::Match($script:LightPalette[$name], '38;5;(\d+)').Groups[1].Value
+      foreach ($bg in 1.0, (& $lum 254)) { ($bg + 0.05) / ((& $lum $n) + 0.05) | Should -BeGreaterOrEqual 4.45 -Because $name }
+    }
+  }
+}

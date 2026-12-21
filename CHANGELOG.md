@@ -6,11 +6,15 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
 
 - After a live session's NAME, ctop now shows its peer ID (`[9ace4c]`) in place of its PID: the ID Claude Code
   itself shows beside that session when another session lists its peers. Say "ask peer 9ace4c" and the other
-  session finds it in its own list, with nothing to look up. In bright white, no longer dimmed.
+  session finds it in its own list, with nothing to look up. In bold bright white (black on a light background),
+  no longer dimmed.
 - New key `p` copies the selected session's peer ID, from the table or from peek. Peek has a PEER ID line, and
   `n`'s contact gives the ID. A session no other session can message shows none (it showed its PID).
 - Purple is lighter (a highlighted MODEL, a CMP in the last 10 min, `▼` in ACTIVITY): on the selected row it was
   nearly unreadable.
+- ctop reads well on a light background too. As it starts it asks the terminal for its background color, and on a
+  light one uses darker colors and a light selected row. A terminal that does not answer gets the dark colors, as
+  before; `-Theme light` or `-Theme dark` decides it. `-SelectBg` still wins for the selected row.
 - Opus 5.6 is priced at its own rates ($4 in, $20 out, $0.20 cache reads). It had been priced as Opus 5
   ($5, $25, $0.50), so at standard speed its COST, RATE and RECACHE read too high. Sonnet 5.6's cache reads are now $0.10, not
   $0.20. Totals saved at the old rates are recomputed. Every other price on the page was checked again and is unchanged.

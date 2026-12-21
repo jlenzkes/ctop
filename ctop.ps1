@@ -46,10 +46,13 @@
   Path of the closed-sessions log (JSONL). Default <config dir>/ctop-closed.jsonl. Every
   session that leaves the roster is appended with its name, title, id and cwd; 'x' shows it.
 
+.PARAMETER Theme
+  Colors for a dark or a light background: 'auto' (default) asks the terminal for its background
+  color and takes dark when it does not say; 'dark' or 'light' decides it for a terminal that is wrong.
+
 .PARAMETER SelectBg
-  ANSI SGR parameters for the selected row's background (default '48;5;238', a dark gray that
-  keeps cell colors readable on dark themes). Use e.g. '48;5;254' on a light theme, or '7' for
-  plain inverse video.
+  ANSI SGR parameters for the selected row's background (default '48;5;238', a dark gray, or
+  '48;5;254', a light one, by -Theme). Use '7' for plain inverse video.
 
 .PARAMETER NoColor
   Disable ANSI colors (STATE, TURN, MODEL, sparkline, COST).
@@ -137,6 +140,7 @@ param(
   [int]$MaxWidth = 0,
   [ValidateScript({ try { $null = [regex]::new($_); $true } catch { throw "not a valid regular expression: $($_.Exception.Message)" } })]
   [string]$HighlightModel = 'fable|mythos',
+  [ValidateSet('auto','dark','light')][string]$Theme = 'auto',
   [ValidatePattern('^[0-9;]*$')][string]$SelectBg = '48;5;238',
   [string]$ClosedLog = '',
   [switch]$NoColor,
@@ -490,7 +494,7 @@ function Write-Frame([object[]]$lines, [string]$Footer = '') {
           # every cell reset (ESC[0m) would drop the background: re-apply it after each one
           $text = $text -replace '\x1b\[0m', "$E[0m$E[${SelectBg}m"
         }
-        if ($item.Fg -eq 'DarkGray') { $pre += "$E[90m" } elseif ($item.Fg) { $pre += "$E[3$([array]::IndexOf(@('Black','DarkRed','DarkGreen','DarkYellow','DarkBlue','DarkMagenta','DarkCyan','Gray'), [string]$item.Fg))m" }
+        if ($item.Fg -eq 'DarkGray') { $pre += $script:Palette.dim } elseif ($item.Fg) { $pre += "$E[3$([array]::IndexOf(@('Black','DarkRed','DarkGreen','DarkYellow','DarkBlue','DarkMagenta','DarkCyan','Gray'), [string]$item.Fg))m" }
         [Console]::Write($pre + $text + "$E[0m")
       } else {
         if ($item.Inverse -or $item.Select) { [Console]::ForegroundColor = $bg0; [Console]::BackgroundColor = $fg0 }
@@ -514,11 +518,11 @@ function Write-Frame([object[]]$lines, [string]$Footer = '') {
   if (-not $script:Color) { $f = Strip-Ansi $f }
   $fv = Get-CellWidth (Strip-Ansi $f)
   if ($fv -gt $w - 1) {
-    $f = if ($script:Color) { (Truncate-Ansi $f ($w - 1)) + "$E[90m" } else { Limit-Cells (Strip-Ansi $f) ($w - 1) }
+    $f = if ($script:Color) { (Truncate-Ansi $f ($w - 1)) + $script:Palette.dim } else { Limit-Cells (Strip-Ansi $f) ($w - 1) }
     $fv = Get-CellWidth (Strip-Ansi $f)
   }
   $pad = ' ' * ($w - 1 - $fv)
-  if ($script:Color) { [Console]::Write("$E[90m" + $f + $pad + "$E[0m") }
+  if ($script:Color) { [Console]::Write($script:Palette.dim + $f + $pad + "$E[0m") }
   else { [Console]::ForegroundColor = 'DarkGray'; [Console]::Write($f + $pad); [Console]::ForegroundColor = $fg0 }
   [Console]::SetCursorPosition(0, 0)
 }
@@ -5126,6 +5130,19 @@ $script:Color = -not $NoColor
 # magenta is 256-color: a terminal's own magenta (35, 95) is nearly unreadable on the selected row's gray
 $script:Palette = @{ green = "$([char]27)[32m"; yellow = "$([char]27)[33m"; red = "$([char]27)[31m"
                magenta = "$([char]27)[38;5;177m"; white = "$([char]27)[1;97m"; cyan = "$([char]27)[36m"; dim = "$([char]27)[90m"; bold = "$([char]27)[1m"; off = "$([char]27)[0m" }
+$script:DarkPalette = $script:Palette
+# On a light background: each at least 4.5:1 on white and on the selected row's 254 (computed). The terminal's own
+# yellow is 2.6:1 there, and its bright white cannot be seen at all, so a peer ID is bold black.
+$script:LightPalette = @{ green = "$([char]27)[38;5;22m"; yellow = "$([char]27)[38;5;94m"; red = "$([char]27)[38;5;124m"
+               magenta = "$([char]27)[38;5;91m"; white = "$([char]27)[1;38;5;16m"; cyan = "$([char]27)[38;5;24m"; dim = "$([char]27)[38;5;241m"; bold = "$([char]27)[1m"; off = "$([char]27)[0m" }
+$script:ThemeNow = 'dark'
+function Set-Theme([string]$name) {
+  if ($name -notin 'dark', 'light' -or $name -eq $script:ThemeNow) { return }
+  $script:ThemeNow = $name
+  $script:Palette = if ($name -eq 'light') { $script:LightPalette } else { $script:DarkPalette }
+  if (-not $script:BoundParams.ContainsKey('SelectBg')) { $script:SelectBg = if ($name -eq 'light') { '48;5;254' } else { '48;5;238' } }
+}
+Set-Theme $Theme   # 'auto' changes nothing here: Find-Theme asks, once the window is ctop's
 function Paint([string]$text, [string]$color) {
   if (-not $script:Color -or -not $color -or -not $text.Trim()) { return $text }
   $script:Palette[$color] + $text + $script:Palette.off
@@ -5590,7 +5607,7 @@ function Render-Table([object[]]$rows, [string]$selectedId) {
   $grouped = @($rows | Where-Object { $_._Parent -or $_._Depth }).Count -gt 0
   $ruleW = ($cols | ForEach-Object Width | Measure-Object -Sum).Sum + $sep.Length * ($cols.Count - 1)
   $first = $true
-  $sig = ((@(foreach ($c in $cols) { "$($c.Name)=$($c.Width)" })) -join ',') + "|$maxLines|$($script:Color)"
+  $sig = ((@(foreach ($c in $cols) { "$($c.Name)=$($c.Width)" })) -join ',') + "|$maxLines|$($script:Color)|$($script:ThemeNow)"
   # a changed settings file or variable can move every row's ceiling (CTX's second line): redraw them all
   if ($maxLines -gt 1 -and @($cols | Where-Object Name -eq 'CTX').Count) { $sig += "|$(Sync-SettingsFiles)|$env:CLAUDE_CODE_AUTO_COMPACT_WINDOW|$env:CLAUDE_CODE_DISABLE_1M_CONTEXT" }
   # for scrolling: which body lines belong to the selected row, and which row each line belongs to
@@ -5781,7 +5798,7 @@ function Build-Footer {
 # ---- help overlay -------------------------------------------------------------
 function Get-ColumnDescriptions {
   @{ Source = 'J'; Name = 'NAME'; Meaning = @('session name (/rename or --name); for subagents see SUBAGENT NAMES in help (h).',
-      '[9ace4c] (bright white) = its peer ID, the one Claude Code itself shows beside that name when a session',
+      '[9ace4c] (bold) = its peer ID, the one Claude Code itself shows beside that name when a session',
       'lists its peers. p copies it: tell another session "ask peer 9ace4c ...". A rename keeps it, a restart',
       'can change it. Where TITLE repeats a name too long for NAME, the name runs on across TITLE') }
   @{ Source = 'T'; Name = 'COST Σ'; Meaning = @('second line of a session''s COST: the whole tree — the session, every subagent it',
@@ -6098,13 +6115,13 @@ function Show-Help {
     '  /clear the old id may linger in the roster, ctop keeps the entry with the freshest transcript.',
     '',
     (Paint 'COLORS' 'bold'),
-    '  The table''s colors, all in one place.',
+    '  The table''s colors, all in one place. On a light background they are darker ones.',
     '  STATE: red waiting, error, and a working call with no write in 2 min and no job seen ·',
     '         green working · yellow thinking, orphaned · cyan awaiting, polling, a job''s running ·',
     '         dim idle, stopped, gone',
     '  TURN yellow at 10m, red at 30m · COST yellow at $100 · CACHE yellow about to go cold, dim cold ·',
     '  IDLE dim after 30 min idle · cyan a worktree BRANCH (wt:), a moved CWD, a subagent KIND ·',
-    '  bright white a session''s peer ID (after NAME) · purple a highlighted MODEL,',
+    '  bold a session''s peer ID (after NAME) · purple a highlighted MODEL,',
     '  a CMP within 10 min (yellow after), ▼ in ACTIVITY ·',
     '  dim TITLE (untitled), or = NAME',
     '',
@@ -6502,12 +6519,77 @@ function Add-ConsoleInputEvents($events) {
   }
 }
 function Next-Input {
-  if ($script:InQ.Count -eq 0) {
-    if ($script:Mouse) { Add-ConsoleInputEvents ([CtopCon.Con]::Read()) }
-    elseif ([Console]::KeyAvailable) { $script:InQ.Enqueue([Console]::ReadKey($true)) }
-  }
-  if ($script:InQ.Count) { return $script:InQ.Dequeue() }
+  $held = 0
+  if ($script:ThemeAsk) { Add-WaitingInput; $held = Read-TerminalReply }
+  elseif ($script:InQ.Count -eq 0) { Add-WaitingInput }
+  if ($script:InQ.Count -gt $held) { return $script:InQ.Dequeue() }
   return $null
+}
+function Add-WaitingInput {
+  if ($script:Mouse) { Add-ConsoleInputEvents ([CtopCon.Con]::Read()); return }
+  while ([Console]::KeyAvailable) { $script:InQ.Enqueue([Console]::ReadKey($true)) }
+}
+# ---- dark or light: the terminal's background color ---------------------------------------
+# OSC 11 with a ? asks for it, and a terminal that knows answers "ESC ] 11 ; rgb:RRRR/GGGG/BBBB" and BEL or ESC \.
+# "ESC [ c" (DA1), asked right after, is one nearly every terminal answers, so one that ignores the first question
+# does not cost the whole wait. Both answers arrive as typed keys, and c, d and f in them are ctop's own keys:
+# while an answer may still come, Read-TerminalReply takes it out of the queue, however late or in whatever order.
+$script:ThemeAsk = $null   # while an answer may come: @{ Sw; Color; Da; Held; HeldSw }
+$script:ThemeWaitMs = 300; $script:ThemeListenMs = 10000
+function Get-BackgroundTheme([string]$spec) {
+  if ($spec -notmatch '^rgba?:([0-9a-fA-F]{1,4})/([0-9a-fA-F]{1,4})/([0-9a-fA-F]{1,4})(/|$)') { return $null }
+  $v = foreach ($hex in $Matches[1], $Matches[2], $Matches[3]) { [Convert]::ToInt32($hex, 16) / ([math]::Pow(16, $hex.Length) - 1) }
+  if (0.299 * $v[0] + 0.587 * $v[1] + 0.114 * $v[2] -gt 0.5) { 'light' } else { 'dark' }
+}
+# Takes the terminal's answers out of the queue and applies the theme. Returns how many keys at the queue's end
+# may be the start of an answer still arriving: a lone Esc is held 100 ms, more of an answer 1 s.
+function Read-TerminalReply {
+  $ask = $script:ThemeAsk
+  $items = $script:InQ.ToArray(); $text = [Text.StringBuilder]::new(); $owner = [Collections.Generic.List[int]]::new()
+  for ($i = 0; $i -lt $items.Count; $i++) {
+    $k = $items[$i]
+    if ($k -isnot [ConsoleKeyInfo]) { continue }
+    # on Linux and macOS .NET reads ESC and the character after it as one key, Alt with that character
+    if ($k.Modifiers -eq [ConsoleModifiers]::Alt -and $k.KeyChar -ne [char]27) { $null = $text.Append([char]27); $owner.Add($i) }
+    $null = $text.Append($k.KeyChar); $owner.Add($i)
+  }
+  $t = $text.ToString(); $drop = @{}; $hold = @{}
+  # the \ that ends an answer can come without its ESC: .NET on Linux drops it when nothing follows
+  foreach ($m in [regex]::Matches($t, '\x1b\]11;([^\x07\x1b\\]*)(?:\x07|\x1b?\\)|\x1b\[\?[0-9;]*c')) {
+    for ($j = $m.Index; $j -lt $m.Index + $m.Length; $j++) { $drop[$owner[$j]] = $true }
+    if ($m.Groups[1].Success) { $ask.Color = $true; Set-Theme (Get-BackgroundTheme $m.Groups[1].Value) } else { $ask.Da = $true }
+  }
+  $part = [regex]::Match($t, '\x1b(?:\](?:1(?:1(?:;[^\x07\x1b\\]*\x1b?)?)?)?|\[(?:\?[0-9;]*)?)?$')
+  $over = ($ask.Color -and $ask.Da) -or $ask.Sw.ElapsedMilliseconds -gt $script:ThemeListenMs
+  if ($over) { $script:ThemeAsk = $null }
+  elseif ($part.Success) {
+    if ($part.Value -cne $ask.Held) { $ask.Held = $part.Value; $ask.HeldSw = [Diagnostics.Stopwatch]::StartNew() }
+    if ($ask.HeldSw.ElapsedMilliseconds -le $(if ($part.Length -eq 1) { 100 } else { 1000 })) {
+      for ($j = $part.Index; $j -lt $t.Length; $j++) { $hold[$owner[$j]] = $true }
+    }
+  } else { $ask.Held = '' }
+  if ($drop.Count -or $hold.Count) {
+    $script:InQ.Clear()
+    for ($i = 0; $i -lt $items.Count; $i++) { if (-not $drop[$i] -and -not $hold[$i]) { $script:InQ.Enqueue($items[$i]) } }
+    for ($i = 0; $i -lt $items.Count; $i++) { if ($hold[$i]) { $script:InQ.Enqueue($items[$i]) } }
+  }
+  return $hold.Count
+}
+function Find-Theme {
+  if ($Theme -ne 'auto' -or -not $script:Color -or $env:TERM -in 'linux', 'dumb') { return }
+  try {
+    if ([Console]::IsInputRedirected -or [Console]::IsOutputRedirected) { return }
+    $null = [Console]::KeyAvailable   # .NET readies the terminal for keys first, so the answer is not echoed
+    $script:ThemeAsk = @{ Sw = [Diagnostics.Stopwatch]::StartNew(); Color = $false; Da = $false; Held = ''; HeldSw = $null }
+    $e = [char]27
+    [Console]::Write("$e]11;?$e\$e[c"); [Console]::Out.Flush()
+    while ($script:ThemeAsk -and -not $script:ThemeAsk.Color -and -not $script:ThemeAsk.Da -and $script:ThemeAsk.Sw.ElapsedMilliseconds -lt $script:ThemeWaitMs) {
+      Start-Sleep -Milliseconds 10
+      Add-WaitingInput
+      $null = Read-TerminalReply
+    }
+  } catch { Write-SwallowedErrors }
+  Write-Trace "theme: $($script:ThemeNow)"
 }
 function Key-Of([string]$what) {
   switch ($what) {
@@ -6921,6 +7003,7 @@ function Invoke-Frame($view) {
   $selectedId = $view.SelectedId; $script:PeekId = $view.PeekId; $tick = [int]$view.Tick; $lastFrameMs = $script:LastFrameMs
   $script:KeepMin = [int]$view.KeepMin; $script:ShowSubagents = [bool]$view.ShowSubagents; $script:ShowJobs = [bool]$view.ShowJobs; $script:Compact = [bool]$view.Compact
   $script:SortMode = [int]$view.SortMode; $script:LayoutMode = [int]$view.LayoutMode; $script:ShowGone = [bool]$view.ShowGone
+  Set-Theme $view.Theme   # the display process asked the terminal; a worker has none to ask
   if (@($view.Actions) -contains 'poll' -and -not $script:Poll) { Start-RosterPoll }   # r
   $sorted = @()
   if (-not $script:ReadOnly -and ((Get-Date) - $script:LastSave).TotalSeconds -ge 60) { Save-ScanCache; $script:LastSave = Get-Date }
@@ -7092,7 +7175,7 @@ function Invoke-Frame($view) {
 # A view is what the user controls: selection, peek, toggles, keep window, tick. Keys change it;
 # Invoke-Frame draws it. Rev counts changes, so a worker's frame can be matched to the view it drew.
 function New-View {
-  [pscustomobject]@{ Rev = 0; SelectedId = $null; PeekId = $null; Tick = [math]::Max(50, $Tick); KeepMin = $script:KeepMin
+  [pscustomobject]@{ Rev = 0; Theme = $script:ThemeNow; SelectedId = $null; PeekId = $null; Tick = [math]::Max(50, $Tick); KeepMin = $script:KeepMin
                      ShowSubagents = [bool]$script:ShowSubagents; ShowJobs = [bool]$script:ShowJobs; Compact = [bool]$script:Compact; SortMode = [int]$script:SortMode
                      LayoutMode = [int]$script:LayoutMode; ShowGone = [bool]$script:ShowGone; Actions = @(); PendingCopies = @(); CopyFor = $null
                      FrontFor = $null     # f pressed: the Rev of the frame that answers it (Complete-Front)
@@ -7253,6 +7336,7 @@ function Read-Keys($view, $packet) {
       'copy-*' { Invoke-CopyKey $what.Substring(5) $packet $view }
     }
   }
+  if ($script:ThemeNow -and $view.Theme -ne $script:ThemeNow) { $view.Theme = $script:ThemeNow; $view.Rev++; $any = $true }   # a late answer
   if ($any) { return 'keys' }
   return $null
 }
@@ -7482,6 +7566,7 @@ try {
     Clear-Screen
     $Host.UI.RawUI.WindowTitle = 'ctop'
     Enable-Mouse
+    Find-Theme
     if ($script:Mode -eq 'InProcess') { Initialize-Feed; Invoke-InProcessLoop (New-View) }
     else { Invoke-FrontendLoop }
   }
