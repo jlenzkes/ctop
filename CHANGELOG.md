@@ -6,7 +6,7 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
 
 - After a live session's NAME, ctop now shows its peer ID (`[9ace4c]`) in place of its PID: the ID Claude Code
   itself shows beside that session when another session lists its peers. Say "ask peer 9ace4c" and the other
-  session finds it in its own list, with nothing to look up. In orange, no longer dimmed.
+  session finds it in its own list, with nothing to look up. In bright white, no longer dimmed.
 - New key `p` copies the selected session's peer ID, from the table or from peek. Peek has a PEER ID line, and
   `n`'s contact gives the ID. A session no other session can message shows none (it showed its PID).
 - Purple is lighter (a highlighted MODEL, a CMP in the last 10 min, `▼` in ACTIVITY): on the selected row it was

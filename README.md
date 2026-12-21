@@ -273,7 +273,7 @@ parent session.
 ### Peer IDs
 
 When a Claude Code session lists its peers, Claude Code shows a short ID after each name. ctop shows the same
-ID, in orange, after each live session's NAME: `footest  [9ace4c]`. Press `p` to copy it, and tell another
+ID, in bright white, after each live session's NAME: `footest  [9ace4c]`. Press `p` to copy it, and tell another
 session on the same machine "ask peer 9ace4c what it is working on": it lists its peers, sees that ID, and
 messages that session.
 

@@ -5123,9 +5123,9 @@ function Sort-Rows([object[]]$rows) {
 # ---- color -----------------------------------------------------------------------
 # ANSI SGR, honored by Windows Terminal / VS Code terminal / PowerShell 7. -NoColor disables.
 $script:Color = -not $NoColor
-# magenta and orange are 256-color: a terminal's own magenta (35, 95) is nearly unreadable on the selected row's gray
+# magenta is 256-color: a terminal's own magenta (35, 95) is nearly unreadable on the selected row's gray
 $script:Palette = @{ green = "$([char]27)[32m"; yellow = "$([char]27)[33m"; red = "$([char]27)[31m"
-               magenta = "$([char]27)[38;5;177m"; orange = "$([char]27)[38;5;208m"; cyan = "$([char]27)[36m"; dim = "$([char]27)[90m"; bold = "$([char]27)[1m"; off = "$([char]27)[0m" }
+               magenta = "$([char]27)[38;5;177m"; white = "$([char]27)[1;97m"; cyan = "$([char]27)[36m"; dim = "$([char]27)[90m"; bold = "$([char]27)[1m"; off = "$([char]27)[0m" }
 function Paint([string]$text, [string]$color) {
   if (-not $script:Color -or -not $color -or -not $text.Trim()) { return $text }
   $script:Palette[$color] + $text + $script:Palette.off
@@ -5511,9 +5511,9 @@ function Format-Row([object[]]$cols, $r, [string]$sep, [int]$maxLines) {
         } else { Paint $padded $color }
       }
       elseif ($_.Name -eq 'NAME' -and $i -eq $tailAt) {
-        # the [peer ID] in orange, which nothing else in the table is; what precedes it in the name's own color
+        # the [peer ID] in bright white, which nothing else in the table is; what precedes it in the name's own color
         $t = if ($piece.EndsWith($tail)) { $tail } else { $tail.TrimStart() }
-        (Paint $piece.Substring(0, $piece.Length - $t.Length) $color) + (Paint $t 'orange') + $gap
+        (Paint $piece.Substring(0, $piece.Length - $t.Length) $color) + (Paint $t 'white') + $gap
       }
       elseif ($color -eq 'spark') { Paint-Spark $padded } else { Paint $padded $color }
     }) -join $sep
@@ -5689,7 +5689,7 @@ function Build-Peek([object]$r, [object]$owner = $null) {
     @{ Text = "  ctop — $name   (live)"; Inverse = $true },   # keeps the └: says "subagent" at a glance
     '',
     "  NAME         $name",
-    $(if ($peer = Get-RowPeerId $r) { "  PEER ID      $(Paint $peer 'orange')      what other Claude sessions see after its name when they list their peers" } else { $null }),
+    $(if ($peer = Get-RowPeerId $r) { "  PEER ID      $(Paint $peer 'white')      what other Claude sessions see after its name when they list their peers" } else { $null }),
     $(if ($r.TITLE) { Peek-Block 'TITLE' $r.TITLE $pw } else { $null }),
     $(if ($r._Gone) { Format-GoneNote -Ago (Get-Since $r._Gone) -Cleared ([bool]$r._Cleared) -Successor (Get-PlainSessionText $r._Successor) -HasTranscript ($r._Transcript -and $r._Transcript -ne '-') } else { $null }),
     "  KIND         $(Get-PlainSessionText $r.KIND)",
@@ -5781,7 +5781,7 @@ function Build-Footer {
 # ---- help overlay -------------------------------------------------------------
 function Get-ColumnDescriptions {
   @{ Source = 'J'; Name = 'NAME'; Meaning = @('session name (/rename or --name); for subagents see SUBAGENT NAMES in help (h).',
-      '[9ace4c] (orange) = its peer ID, the one Claude Code itself shows beside that name when a session',
+      '[9ace4c] (bright white) = its peer ID, the one Claude Code itself shows beside that name when a session',
       'lists its peers. p copies it: tell another session "ask peer 9ace4c ...". A rename keeps it, a restart',
       'can change it. Where TITLE repeats a name too long for NAME, the name runs on across TITLE') }
   @{ Source = 'T'; Name = 'COST Σ'; Meaning = @('second line of a session''s COST: the whole tree — the session, every subagent it',
@@ -6104,8 +6104,8 @@ function Show-Help {
     '         dim idle, stopped, gone',
     '  TURN yellow at 10m, red at 30m · COST yellow at $100 · CACHE yellow about to go cold, dim cold ·',
     '  IDLE dim after 30 min idle · cyan a worktree BRANCH (wt:), a moved CWD, a subagent KIND ·',
-    '  orange a session''s peer ID, after its NAME · purple a highlighted MODEL, a CMP within',
-    '  10 min (yellow after), ▼ in ACTIVITY ·',
+    '  bright white a session''s peer ID (after NAME) · purple a highlighted MODEL,',
+    '  a CMP within 10 min (yellow after), ▼ in ACTIVITY ·',
     '  dim TITLE (untitled), or = NAME',
     '',
     'All data is local (supervisor socket, OS, files under ~/.claude). No model calls, no tokens.',
