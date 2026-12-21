@@ -178,7 +178,7 @@ Everything below is reference.
 | `-WrapLines`      | `2`                | Maximum lines a wrapped cell may use. |
 | `-MaxWidth`       | `0`                | Cap the table width in columns. `0` = the whole window. |
 | `-Keep`           | `15m`              | How long gone sessions and stopped subagents stay listed (see [Keep window](#keep-window)). Minutes, or `45m`, `2h`, `1d12h`, `1w`; `0` = drop at once; `inf` = forever. Adjust at runtime with `+` / `-`. Alias: `-Linger`. |
-| `-HighlightModel` | `fable\|mythos`    | Regex. Matching MODEL cells are shown in magenta, so a session on an unintended model stands out. |
+| `-HighlightModel` | `fable\|mythos`    | Regex. Matching MODEL cells are shown in purple, so a session on an unintended model stands out. |
 | `-ClosedLog`      | `<config>/ctop-closed.jsonl` | Where sessions that leave the roster are logged. View with `x`. |
 | `-SelectBg`       | `48;5;238`         | ANSI SGR parameters for the selected row's background. Try `48;5;254` on a light theme, or `7` for inverse video. |
 | `-NoColor`        |                    | Disable ANSI colors. |
@@ -273,7 +273,7 @@ parent session.
 ### Peer IDs
 
 When a Claude Code session lists its peers, Claude Code shows a short ID after each name. ctop shows the same
-ID, in cyan, after each live session's NAME: `footest  [9ace4c]`. Press `p` to copy it, and tell another
+ID, in orange, after each live session's NAME: `footest  [9ace4c]`. Press `p` to copy it, and tell another
 session on the same machine "ask peer 9ace4c what it is working on": it lists its peers, sees that ID, and
 messages that session.
 

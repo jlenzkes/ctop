@@ -39,7 +39,7 @@
   window is wider than the monitor, so columns don't extend past the visible edge.
 
 .PARAMETER HighlightModel
-  Regex; MODEL cells matching it are shown in magenta so an unintended model stands out.
+  Regex; MODEL cells matching it are shown in purple so an unintended model stands out.
   Default 'fable|mythos'.
 
 .PARAMETER ClosedLog
@@ -5123,8 +5123,9 @@ function Sort-Rows([object[]]$rows) {
 # ---- color -----------------------------------------------------------------------
 # ANSI SGR, honored by Windows Terminal / VS Code terminal / PowerShell 7. -NoColor disables.
 $script:Color = -not $NoColor
+# magenta and orange are 256-color: a terminal's own magenta (35, 95) is nearly unreadable on the selected row's gray
 $script:Palette = @{ green = "$([char]27)[32m"; yellow = "$([char]27)[33m"; red = "$([char]27)[31m"
-               magenta = "$([char]27)[35m"; cyan = "$([char]27)[36m"; dim = "$([char]27)[90m"; bold = "$([char]27)[1m"; off = "$([char]27)[0m" }
+               magenta = "$([char]27)[38;5;177m"; orange = "$([char]27)[38;5;208m"; cyan = "$([char]27)[36m"; dim = "$([char]27)[90m"; bold = "$([char]27)[1m"; off = "$([char]27)[0m" }
 function Paint([string]$text, [string]$color) {
   if (-not $script:Color -or -not $color -or -not $text.Trim()) { return $text }
   $script:Palette[$color] + $text + $script:Palette.off
@@ -5510,9 +5511,9 @@ function Format-Row([object[]]$cols, $r, [string]$sep, [int]$maxLines) {
         } else { Paint $padded $color }
       }
       elseif ($_.Name -eq 'NAME' -and $i -eq $tailAt) {
-        # the [peer ID] in cyan, to stand out and still be read; what precedes it in the name's own color
+        # the [peer ID] in orange, which nothing else in the table is; what precedes it in the name's own color
         $t = if ($piece.EndsWith($tail)) { $tail } else { $tail.TrimStart() }
-        (Paint $piece.Substring(0, $piece.Length - $t.Length) $color) + (Paint $t 'cyan') + $gap
+        (Paint $piece.Substring(0, $piece.Length - $t.Length) $color) + (Paint $t 'orange') + $gap
       }
       elseif ($color -eq 'spark') { Paint-Spark $padded } else { Paint $padded $color }
     }) -join $sep
@@ -5688,7 +5689,7 @@ function Build-Peek([object]$r, [object]$owner = $null) {
     @{ Text = "  ctop — $name   (live)"; Inverse = $true },   # keeps the └: says "subagent" at a glance
     '',
     "  NAME         $name",
-    $(if ($peer = Get-RowPeerId $r) { "  PEER ID      $(Paint $peer 'cyan')      what other Claude sessions see after its name when they list their peers" } else { $null }),
+    $(if ($peer = Get-RowPeerId $r) { "  PEER ID      $(Paint $peer 'orange')      what other Claude sessions see after its name when they list their peers" } else { $null }),
     $(if ($r.TITLE) { Peek-Block 'TITLE' $r.TITLE $pw } else { $null }),
     $(if ($r._Gone) { Format-GoneNote -Ago (Get-Since $r._Gone) -Cleared ([bool]$r._Cleared) -Successor (Get-PlainSessionText $r._Successor) -HasTranscript ($r._Transcript -and $r._Transcript -ne '-') } else { $null }),
     "  KIND         $(Get-PlainSessionText $r.KIND)",
@@ -5780,7 +5781,7 @@ function Build-Footer {
 # ---- help overlay -------------------------------------------------------------
 function Get-ColumnDescriptions {
   @{ Source = 'J'; Name = 'NAME'; Meaning = @('session name (/rename or --name); for subagents see SUBAGENT NAMES in help (h).',
-      '[9ace4c] (cyan) = its peer ID, the one Claude Code itself shows beside that name when a session',
+      '[9ace4c] (orange) = its peer ID, the one Claude Code itself shows beside that name when a session',
       'lists its peers. p copies it: tell another session "ask peer 9ace4c ...". A rename keeps it, a restart',
       'can change it. Where TITLE repeats a name too long for NAME, the name runs on across TITLE') }
   @{ Source = 'T'; Name = 'COST Σ'; Meaning = @('second line of a session''s COST: the whole tree — the session, every subagent it',
@@ -5807,7 +5808,7 @@ function Get-ColumnDescriptions {
   @{ Source = 'T'; Name = 'IDLE'; Meaning = @('(peek) time since the transcript was last written to') }
   @{ Source = 'T'; Name = 'CTX'; Meaning = @('context size in K tokens (input + cache tokens on the newest assistant entry); under it,',
       '/967K: where Claude Code compacts (its documented default, or the window you set)') }
-  @{ Source = 'T'; Name = 'CMP'; Meaning = @('compactions so far. Magenta = one in the last 10 min, yellow = older. Each replaces',
+  @{ Source = 'T'; Name = 'CMP'; Meaning = @('compactions so far. Purple = one in the last 10 min, yellow = older. Each replaces',
       'the history with a summary; peek shows when / why / how big') }
   @{ Source = 'T'; Name = 'LAST ACTION'; Meaning = @('newest tool call (name + main argument), the start of Claude''s last text (text:),',
       'a subagent''s report (handback:), or a question for you (asks: while it waits for your',
@@ -5827,7 +5828,7 @@ function Get-ColumnDescriptions {
   @{ Source = 'T'; Name = 'TURNS'; Meaning = @('your prompts so far (compaction summaries excluded)') }
   @{ Source = 'T'; Name = 'TOOLS'; Meaning = @('tool calls so far; peek lists them by tool') }
   @{ Source = 'T'; Name = 'MODEL'; Meaning = @('model on the newest assistant entry that came from the API (a <synthetic> entry, which',
-      'Claude Code writes itself for limits / errors, is skipped). Magenta when it matches -HighlightModel',
+      'Claude Code writes itself for limits / errors, is skipped). Purple when it matches -HighlightModel',
       '(default fable|mythos): catches a session on a model you did not intend. Peek and the hover box add the',
       'thinking level (effort) the session ran at, where the agent records it: Claude Code, Copilot chats, Copilot',
       'CLI (Cline records none)') }
@@ -6103,7 +6104,8 @@ function Show-Help {
     '         dim idle, stopped, gone',
     '  TURN yellow at 10m, red at 30m · COST yellow at $100 · CACHE yellow about to go cold, dim cold ·',
     '  IDLE dim after 30 min idle · cyan a worktree BRANCH (wt:), a moved CWD, a subagent KIND ·',
-    '  magenta a highlighted MODEL, a CMP within 10 min (yellow after), ▼ in ACTIVITY ·',
+    '  orange a session''s peer ID, after its NAME · purple a highlighted MODEL, a CMP within',
+    '  10 min (yellow after), ▼ in ACTIVITY ·',
     '  dim TITLE (untitled), or = NAME',
     '',
     'All data is local (supervisor socket, OS, files under ~/.claude). No model calls, no tokens.',

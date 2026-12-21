@@ -78,9 +78,9 @@ Describe 'NAME with its peer ID' {
     $words = Session @{ NAME = '  └ launched by it'; _TreeLast = $false; _Src = [pscustomobject]@{ name = 'launched by it'; pid = 111 } }
     (Lines $words 20 2) -join '|' | Should -Be '  ├ launched by|  │ it  [111]'
   }
-  It 'is drawn in cyan, and the name in its own color' {
-    $script:Color = $true; $script:Palette = @{ cyan = '<c>'; off = '</c>' }
-    (Lines (Session @{}) 20 1)[0] | Should -Be 'footest<c>  [27556]</c>'
+  It 'is drawn in orange, and the name in its own color' {
+    $script:Color = $true; $script:Palette = @{ orange = '<o>'; off = '</o>' }
+    (Lines (Session @{}) 20 1)[0] | Should -Be 'footest<o>  [27556]</o>'
   }
   It 'pads the cell to its column, so the next column lines up' {
     $cols = @([pscustomobject]@{ Name = 'NAME'; Width = 20; Align = 'L'; Fixed = 0 }, [pscustomobject]@{ Name = 'STATE'; Width = 6; Align = 'L'; Fixed = 6 })
