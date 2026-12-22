@@ -102,7 +102,7 @@ The columns that matter most:
 | **TURN** | How long the current turn has run. Yellow at 10 minutes, red at 30. |
 | **CTX** / **CMP** | Context size in thousands of tokens, and under it the latest point at which Claude Code compacts it (Claude Code rows; by default a 1M model is compacted sooner, at about 367K); compactions so far. |
 | **LAST ACTION** | The newest tool call and its main argument, the start of the last reply (`text:`), a question for you (`asks:`), or a subagent's report (`handback:`). |
-| **COST** | Spend at API list price, per session; `Σ` sums the session with its subagents and the sessions it launched. Yellow at $100. |
+| **COST** | Spend at API list price, per session; `Σ` sums the session with its subagents and the sessions its jobs launched, ended ones too; ctop knows of a launch only while it runs, so after a restart it leaves out those that ended before. Yellow at $100. |
 
 Subagents are listed under the session that started them (`└ Explore`), with their own STATE and COST.
 A job is a background command; Claude Code lists it under background tasks, as "shell".
@@ -210,7 +210,7 @@ once, with the script line it happened on, so a column stuck at `-` can be trace
 
 | Key                  | Action |
 |----------------------|--------|
-| `↑` `↓` `PgUp` `PgDn` `Home` `End` | Move the selection |
+| `↑` `↓` `PgUp` `PgDn` `Home` `End` | Move the selection. In peek, `PgUp` `PgDn` scroll a page longer than the window |
 | `Enter` / `Space`    | Peek: a live detail screen for the selected row (`↑` `↓` switch row, `Esc` closes) |
 | `p`                  | Copy the selected session's peer ID, the `[9ace4c]` after its name (see [Peer IDs](#peer-ids)) |
 | `t`                  | Copy the selected row's transcript path (see [Copying](#copying)) |

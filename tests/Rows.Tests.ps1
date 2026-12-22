@@ -93,6 +93,46 @@ Describe 'Build-Rows: a gone row''s cache' {
   }
 }
 
+# A frame builds gone rows for GoneBuildMs, live work included. Where the live sessions alone took that long, no gone
+# row was built, on any frame. Here the time is spent before the first one (GoneBuildMs 0).
+Describe 'Build-Rows: a gone row is built on every frame, however long the frame has taken' {
+  BeforeAll {
+    Mock Get-GitInfo { @{} }
+    function Reset-Gone([int]$n) {
+      $script:ProjectsDir = Join-Path $TestDrive 'none'
+      $script:KeptGone = @(for ($i = 1; $i -le $n; $i++) { @{ Session = [pscustomobject]@{ sessionId = "g$i"; pid = $i; cwd = '/w'; kind = 'interactive'; name = "gone $i"; startedAt = 1793400000000 }; GoneAt = (Get-Date).AddMinutes(-$i); Cleared = $false; Successor = '' } })
+      $script:Departed = @{}; foreach ($k in $script:KeptGone) { $script:Departed[$k.Session.sessionId] = $k }
+      $script:Roster = @(); $script:ShowGone = $true; $script:ShowSubagents = $false; $script:LiveShown = $true
+      $script:GoneRows = @{}; $script:AgentRows = @{}; $script:History = @{}; $script:HistoryAt = $script:GoneCheckedAt = $script:RosterAt = Get-Date
+      $script:FreshIds = [Collections.Generic.HashSet[string]]::new(); $script:RefreshIds = [Collections.Generic.HashSet[string]]::new()
+      $script:TranscriptIndex = @{}; $script:AllAgents = @{}; $script:SidecarCache = @{}; $script:LaunchedBy = @{}; $script:JobMap = @{}; $script:SpawnerCache = @{}
+      $script:ScanCache = @{}; $script:ScanVerified = @{}; $script:TailCache = @{}; $script:Pricing = @()
+      $script:ClineRows = $script:CopilotRows = $script:CopilotCliRows = @()
+      $script:GoneBuildMs = 0
+    }
+  }
+  It 'builds one Claude Code row a frame, newest first, until all are in' {
+    Reset-Gone 3
+    @(foreach ($r in @(Build-Rows)) { $r._SessionId }) | Should -Be @('g1')
+    $script:GonePending | Should -Be 2
+    @(foreach ($r in @(Build-Rows)) { $r._SessionId }) | Should -Be @('g1', 'g2')
+    @(foreach ($r in @(Build-Rows)) { $r._SessionId }) | Should -Be @('g1', 'g2', 'g3')
+    $script:GonePending | Should -Be 0
+  }
+  It 'still shows live sessions alone on the first frame that has them' {
+    Reset-Gone 2
+    $script:Roster = @([pscustomobject]@{ sessionId = 'l1'; cwd = '/w'; kind = 'interactive'; name = 'live'; startedAt = 1793400000000 }); $script:LiveShown = $false
+    @(foreach ($r in @(Build-Rows)) { $r._SessionId }) | Should -Be @('l1')
+  }
+  It 'builds one row a frame of the other agents'' too, though a Claude Code one was built' {
+    Reset-Gone 1
+    $script:CopilotRows = @(foreach ($id in 'c1', 'c2') { @{ Act = @{ SessionId = $id }; GoneAt = Get-Date; Written = Get-Date; Running = $false; Cwd = ''; File = [IO.FileInfo]"$id.json" } })
+    Mock New-CopilotRow { [pscustomobject]@{ _SessionId = $e.Act.SessionId; _Agent = 'copilot' } }
+    @(foreach ($r in @(Build-Rows)) { $r._SessionId }) | Should -Be @('g1', 'c1')
+    @(foreach ($r in @(Build-Rows)) { $r._SessionId }) | Should -Be @('g1', 'c1', 'c2')
+  }
+}
+
 Describe 'the feed list' {
   It 'polls, builds rows and peeks, and supplies a resume command from one added entry' -Tag 'Step5Witness' {
     $feeds = Get-Feeds -ErrorAction Stop
@@ -344,13 +384,14 @@ Describe 'Build-Rows: a background job''s row' {
 
 Describe 'a job row in the title bar and under the keys' {
   BeforeAll {
-    function Frame-With([object[]]$rows, $view) {
+    function Frame-With([object[]]$rows, $view, [object[]]$PeekLines = $null) {
+      $script:PeekLines = $PeekLines
       Mock Start-RosterPoll { }; Mock Read-Roster { }; Mock Read-ProcPoll { }; Mock Write-SwallowedErrors { }; Mock Build-Footer { '' }
       Mock Update-ClineRoster { }; Mock Update-CopilotRoster { }; Mock Update-CopilotCliRoster { }
       Mock Get-GitInfo { @{} }
       $script:BuiltRows = $rows
       Mock Build-Rows { $script:BuiltRows }; Mock Sort-Rows { $rows }; Mock Render-Table { 'header', 'divider' }
-      Mock Build-Peek { ,@("peek of $($r._SessionId) owned by $($owner._SessionId)") }
+      Mock Build-Peek { if ($script:PeekLines) { return ,$script:PeekLines }; ,@("peek of $($r._SessionId) owned by $($owner._SessionId)") }
       $now = Get-Date
       $script:RosterAt = $now; $script:Poll = $script:PollAt = $script:PollFail = $null
       $script:ClinePending = $script:CopilotPending = $script:CopilotCliPending = 0
@@ -393,6 +434,30 @@ Describe 'a job row in the title bar and under the keys' {
   It 'says other row in a session''s peek footer, since the arrows can land on a job' {
     $view = New-View; $view.SelectedId = 's1'; $view.PeekId = 's1'
     (Frame-With @((SessionRow 's1')) $view).Footer | Should -Match 'other row'
+  }
+
+  # a peek longer than the window: 41 lines (a title, then 1 to 40) in 30 rows, one of them the footer
+  It 'shows a long peek from the line it is scrolled to, under its title (<Case>)' -ForEach @(
+    @{ Case = 'at the top';       Top = 0;   Want = 0;  First = 'line 1';  Last = 'line 28'; Foot = 'lines 1–29 of 41' }
+    @{ Case = 'a page down';      Top = 5;   Want = 5;  First = 'line 6';  Last = 'line 33'; Foot = 'lines 7–34 of 41' }
+    @{ Case = 'past the end';     Top = 500; Want = 12; First = 'line 13'; Last = 'line 40'; Foot = 'lines 14–41 of 41' }
+  ) {
+    $view = New-View; $view.SelectedId = 's1'; $view.PeekId = 's1'; $view.PeekTopId = 's1'; $view.PeekTop = $Top
+    $p = Frame-With @((SessionRow 's1')) $view -PeekLines @(@('title') + @(1..40 | ForEach-Object { "line $_" }))
+    $p.PeekTop | Should -Be $Want
+    @($p.Lines).Count | Should -Be 29
+    @($p.Lines)[0, 1, 28] | Should -Be @('title', $First, $Last)
+    $p.Footer | Should -Match ([regex]::Escape($Foot))
+    $p.Footer | Should -Match 'PgUp/PgDn'
+    (Limit-Cells $p.Footer 79) | Should -Match 'close' -Because 'the way out must show in an 80-column window'
+  }
+  It 'leaves a peek that fits as it is, with no word of scrolling' {
+    $view = New-View; $view.SelectedId = 's1'; $view.PeekId = 's1'; $view.PeekTopId = 's1'; $view.PeekTop = 5
+    $lines = @(@('title') + @(1..28 | ForEach-Object { "line $_" }))
+    $p = Frame-With @((SessionRow 's1')) $view -PeekLines $lines
+    @($p.Lines) | Should -Be $lines
+    $p.PeekTop | Should -Be 0
+    $p.Footer | Should -Not -Match 'PgDn'
   }
 
   It 'keeps the peek open and moves the cursor to the owner when the job row goes' {

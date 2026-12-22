@@ -152,10 +152,10 @@ Describe 'Update-Scan reads what JSON.parse reads' {
     $st.InTok | Should -Be 3
     $st.RecacheTok | Should -Be 1203
   }
-  # A count is a whole number of tokens. A plain integer: its exact value (Get-JsonLong). Any other
+  # A count is a whole number of tokens. A plain integer: its exact value. Any other
   # number: its value as JSON.parse reads it, a double (1.00000000000000000001 is 1; 9.223372036854775807e18 is
   # 2^63, past a long). 0 when that is not whole or not within a long: JSON.parse keeps 3.5 as 3.5, which no
-  # transcript holds, and Get-JsonLong reads it as 0.
+  # transcript holds, and both readers read it as 0.
   It 'a token count of <Text> as <Want>' -ForEach @(
     @{ Text = '3.5'; Want = 0 }, @{ Text = '1e400'; Want = 0 }, @{ Text = '1e-400'; Want = 0 }, @{ Text = '-0'; Want = 0 }, @{ Text = '0.0e5'; Want = 0 },
     @{ Text = '12345678901234567890'; Want = 0 }, @{ Text = '9223372036854775808'; Want = 0 }, @{ Text = '"3"'; Want = 0 }, @{ Text = 'true'; Want = 0 },

@@ -2,6 +2,24 @@
 
 Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build number. Newest first.
 
+## 2026.12.21.3 — figures that were wrong, and all of a long peek
+
+- **TURNS counts what you sent:** typed prompts and slash commands. It also counted task notifications, messages from
+  other sessions, slash commands' output and interruptions: over 1,046 sessions on one machine, 37,186 for about 10,100. TURN
+  is unchanged: a notification still starts a turn. Every transcript is read again once.
+- **Peek scrolls:** `PgUp` and `PgDn` in peek move through one longer than the window, whose footer says which lines
+  it shows. In a 24-line window a second question's choices could not be seen at all. The keys used to move to another
+  session; `↑` and `↓` still do.
+- **`Σ` under COST keeps what ended:** the cost of a session that another one's job launched (a script running
+  `claude -p`, say) stays in the launcher's `Σ` after it ends. It used to drop out. ctop knows of a launch only while it
+  runs, so after a restart `Σ` leaves out those that ended before.
+- **A job's CPU on Linux** no longer jumps to many times what it uses (195% to 1883% in 6 of 54 readings of jobs
+  using one core), or goes missing for a poll.
+- Also fixed: `-Sort Cost` and `-Layout Wrap`, with a capital, gave the cache order and the truncated layout; on
+  Windows PowerShell 5.1 a `-Snapshot` listed no jobs and showed a session waiting on one as `idle`; one session listed
+  without an ID stopped ctop; gone sessions never appeared while live ones took a whole frame's time; a STATE in
+  Chinese, Japanese or Korean was cut with room to spare; `Get-Help` said `-NoSubagents` skips reading subagents.
+
 ## 2026.12.21.2 — which kind of compaction, and why
 
 - Peek's COMPACTIONS line, and the hover box on CMP, say what the last compaction was: `full`, `while you were

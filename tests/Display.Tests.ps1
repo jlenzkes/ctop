@@ -88,6 +88,64 @@ Describe 'Sort-Rows: subagent placement (characterization: must not change when 
   }
 }
 
+# A session's Σ holds what the sessions its jobs launched cost, after they end too (it dropped by $1.00 when a
+# launched session worth $1.00 ended).
+Describe 'Sort-Rows: a session''s tree cost keeps what the sessions it launched cost' {
+  BeforeAll {
+    $script:SortModes = @('activity', 'roster', 'start', 'cost', 'ctx'); $script:SortMode = 0
+    $t0 = [datetime]'2026-10-31T12:00:00'
+    # $by: the PID of the session whose job launched it
+    function Live([string]$id, [int]$procId, [double]$cost, $by = $null, [double]$agents = 0) {
+      [pscustomobject]@{ _SessionId = $id; _Gone = $null; _StartedAt = $t0; STATE = 'idle'; NAME = $id; PID = $procId; _Parent = $null
+                         _LaunchedBy = $(if ($by) { @{ SessPid = $by; JobPid = 9; Label = 'claude -p' } }); _Spawner = ''; _Order = 0; _Depth = 0
+                         _Act = @{ Cost = $cost; Ctx = '-' }; _AgentCost = $agents }
+    }
+    function Gone([string]$id, [int]$procId, [double]$cost) { $r = Live $id $procId $cost; $r._Gone = $t0; $r.STATE = 'gone 1m'; $r }
+    function Tree([object[]]$rows, [string]$id = 'P') { $r = @(Sort-Rows $rows) | Where-Object { $_._SessionId -eq $id }; $r._TreeCost, $r._LaunchCost, $r._LaunchN }
+  }
+  BeforeEach { $script:Launched = $null }
+  It 'sums a running launched session, with its agents' {
+    Tree @((Live 'P' 1 1.0), (Live 'C' 2 1.0 1 0.5)) | Should -Be @(2.5, 1.5, 1)
+  }
+  It 'keeps the cost of one that ended, at the final cost its gone row shows' {
+    $null = Tree @((Live 'P' 1 1.0), (Live 'C' 2 1.0 1))
+    Tree @((Live 'P' 1 1.0), (Gone 'C' 2 1.25)) | Should -Be @(2.25, 1.25, 1)
+  }
+  It 'keeps it once the ended session is no longer listed (past the keep window, or g off)' {
+    $null = Tree @((Live 'P' 1 1.0), (Live 'C' 2 1.0 1))
+    Tree @(Live 'P' 1 3.0) | Should -Be @(4.0, 1.0, 1)
+  }
+  It 'adds up several, ended and running' {
+    $null = Tree @((Live 'P' 1 1.0), (Live 'C' 2 1.0 1))
+    Tree @((Live 'P' 1 1.0), (Live 'D' 3 2.0 1)) | Should -Be @(4.0, 3.0, 2)
+  }
+  It 'keeps it when the launching session is resumed under another PID, and when it ends itself' {
+    $null = Tree @((Live 'P' 1 1.0), (Live 'C' 2 1.0 1))
+    Tree @(Live 'P' 7 1.0) | Should -Be @(2.0, 1.0, 1)
+    Tree @(Gone 'P' 7 1.0) | Should -Be @(2.0, 1.0, 1)
+  }
+  It 'does not add what a launched session costs once you resume it yourself (another process)' {
+    $null = Tree @((Live 'P' 1 1.0), (Live 'C' 2 1.0 1))
+    $rows = @((Live 'P' 1 1.0), (Live 'C' 8 5.0))
+    Tree $rows | Should -Be @(2.0, 1.0, 1)
+    Tree $rows 'C' | Should -Be @(5.0, 0.0, 0)
+  }
+  It 'keeps what a launched session launched in its turn' {
+    $null = Tree @((Live 'P' 1 1.0), (Live 'C' 2 1.0 1), (Live 'G' 3 4.0 2))
+    Tree @((Live 'P' 1 1.0), (Live 'C' 2 1.0 1)) | Should -Be @(6.0, 5.0, 1)
+    Tree @(Live 'P' 1 1.0) | Should -Be @(6.0, 5.0, 1)
+  }
+  It 'counts each once when two sessions launched each other' {
+    $null = Tree @((Live 'P' 1 1.0), (Live 'C' 2 2.0 1))
+    $rows = @((Live 'C' 5 2.0), (Live 'P' 6 1.0 5))
+    Tree $rows | Should -Be @(3.0, 2.0, 1)
+    Tree $rows 'C' | Should -Be @(3.0, 1.0, 1)
+  }
+  It 'leaves a session that launched nothing at its own cost and its agents''' {
+    Tree @((Live 'P' 1 1.0 $null 0.5), (Gone 'X' 2 9.0)) | Should -Be @(1.5, 0.0, 0)
+  }
+}
+
 Describe 'Test-SampleActivity (which rows get a sparkline sample)' {
   It 'samples a live row' { Test-SampleActivity -Gone $false -History '' | Should -BeTrue }
   It 'samples a gone row while its last activity is still scrolling off' { Test-SampleActivity -Gone $true -History '██·  ' | Should -BeTrue }
@@ -418,6 +476,21 @@ Describe 'BRANCH: at most 14 wide, a longer name on the row''s second line; LAST
   ) {
     $rows = @($Names | ForEach-Object { [pscustomobject]@{ NAME = 'n'; BRANCH = $_ } })
     (Lay $rows 400)['BRANCH'] | Should -Be $Want
+  }
+  It 'sizes a column to the cells its text takes, not to its characters (a STATE in Chinese was cut)' {
+    $script:AutoWidth = @{}
+    Auto-Width 'STATE' 1 @([pscustomobject]@{ STATE = 'waiting: 需要你的批准'; _LiveKids = 0; _Focus = '' }) | Should -Be 21
+  }
+  It 'takes -Sort and -Layout whatever their case (<Sort>, <Layout>)' -ForEach @(@{ Sort = 'Cost'; Layout = 'Truncate' }, @{ Sort = 'cost'; Layout = 'truncate' }) {
+    $modes = $script:SortModes, $script:SortMode, $script:Layouts, $script:LayoutMode
+    try {   # the main script's own lines, which Import-Ctop does not run
+      foreach ($name in 'SortModes', 'SortMode', 'Layouts', 'LayoutMode') {
+        $a = $ctopAst.Find({ param($n) $n.GetType().Name -eq 'AssignmentStatementAst' -and $n.Left.Extent.Text -eq "`$script:$name" }, $false)
+        . ([scriptblock]::Create($a.Extent.Text))
+      }
+      $script:SortModes[$script:SortMode] | Should -Be 'cost'      # -1 is the last mode: cache
+      $script:SortMode, $script:LayoutMode | Should -Be @(3, 1)
+    } finally { $script:SortModes, $script:SortMode, $script:Layouts, $script:LayoutMode = $modes }
   }
   It 'keeps plain auto and flex widths until the row is dirty' {
     $csi = "$([char]27)[35m"

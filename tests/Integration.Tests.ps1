@@ -622,6 +622,26 @@ Describe 'a session waiting on a question for you' -Tag Integration -Skip:$scrip
       $screen | Should -Match 'waiting for your answer in that session'
     } finally { Stop-Ctop $s }
   }
+  It 'reaches the last choice of a second question in a 24-line window with PgDn' {
+    $fx = New-Fixture (Join-Path $TestDrive 'ask2') @() -Turns 2
+    $sid = '11111111-1111-4111-8111-111111111111'
+    $qs = @(foreach ($q in 'database', 'runner') { @{ question = "Which $q should the tests use?"; header = $q; multiSelect = $false; options = @(1..4 | ForEach-Object { @{ label = "$q $_"; description = 'x' } }) } })
+    $ask = @{ type = 'assistant'; sessionId = $sid; timestamp = [DateTime]::UtcNow.ToString('o'); cwd = '/w'
+              message = @{ role = 'assistant'; model = 'claude-sonnet-5-5'; content = @(@{ type = 'tool_use'; id = 'toolu_ask2'; name = 'AskUserQuestion'; input = @{ questions = $qs } }) } }
+    [IO.File]::AppendAllText((Join-Path $fx.Cfg "projects/-w/$sid.jsonl"), ($ask | ConvertTo-Json -Compress -Depth 12) + "`n")
+    $s = Start-Ctop $fx '' 24
+    try {
+      Wait-Screen $s '(?m)^live-one ' 30 | Should -Not -BeNullOrEmpty
+      & tmux send-keys -t $s Home Enter
+      Wait-Screen $s 'lines 1.23 of \d+ +PgUp/PgDn scroll' 5 | Should -Not -BeNullOrEmpty
+      Get-Screen $s | Should -Not -Match '4\. runner 4' -Because 'it is below the window, or this test shows nothing'
+      & tmux send-keys -t $s PageDown
+      Wait-Screen $s '4\. runner 4: x' 5 | Should -Not -BeNullOrEmpty
+      Get-Screen $s | Should -Match '(?m)^ +ctop . live-one ' -Because 'the peek''s title stays, and so does the session'
+      & tmux send-keys -t $s PageUp
+      Wait-Screen $s 'lines 1.23 of ' 5 | Should -Not -BeNullOrEmpty
+    } finally { Stop-Ctop $s }
+  }
 }
 
 Describe 'the thinking level in a terminal' -Tag Integration -Skip:$script:noTmux {

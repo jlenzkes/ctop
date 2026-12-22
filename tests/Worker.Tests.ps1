@@ -7,7 +7,7 @@ Describe 'Apply-Key' {
     $script:SortModes = @('activity', 'roster', 'start', 'cost', 'ctx'); $script:Layouts = @('wrap', 'truncate')
     function Key([string]$name, [char]$ch = [char]0) { [ConsoleKeyInfo]::new($ch, [ConsoleKey]$name, $false, $false, $false) }
     function Char([char]$ch) { [ConsoleKeyInfo]::new($ch, [ConsoleKey]::A, $false, $false, $false) }
-    function View { [pscustomobject]@{ Rev = 0; SelectedId = 'b'; PeekId = $null; Tick = 250; KeepMin = 15; ShowSubagents = $true; ShowJobs = $true; Compact = $false
+    function View { [pscustomobject]@{ Rev = 0; SelectedId = 'b'; PeekId = $null; PeekTop = 0; PeekTopId = $null; Tick = 250; KeepMin = 15; ShowSubagents = $true; ShowJobs = $true; Compact = $false
                                         SortMode = 0; LayoutMode = 0; ShowGone = $true; Actions = @(); PendingCopy = $null } }
     $packet = @{ Ids = @('a', 'b', 'c', 'd', 'e'); PageRows = 2 }
   }
@@ -29,6 +29,30 @@ Describe 'Apply-Key' {
     Apply-Key $v (Char 'q') $packet | Should -BeNullOrEmpty
     $v.PeekId | Should -BeNullOrEmpty
     Apply-Key $v (Char 'q') $packet | Should -Be 'quit'
+  }
+  It 'scrolls an open peek with PgDn and PgUp instead of moving to another session' {
+    Mock Get-WindowHeight { 24 }   # 22 lines a page: the footer and the title stay
+    $v = View; $v.PeekId = 'b'
+    Apply-Key $v (Key 'PageDown') $packet | Should -BeNullOrEmpty
+    $v.PeekId, $v.SelectedId, (Get-PeekTop $v), $v.Rev | Should -Be @('b', 'b', 22, 1)
+    Apply-Key $v (Key 'PageDown') $packet | Out-Null
+    Get-PeekTop $v | Should -Be 44
+    Apply-Key $v (Key 'PageUp') $packet | Out-Null
+    Apply-Key $v (Key 'PageUp') $packet | Out-Null
+    Apply-Key $v (Key 'PageUp') $packet | Out-Null
+    Get-PeekTop $v | Should -Be 0
+  }
+  It 'starts another session''s peek, and a peek opened again, at the top' {
+    Mock Get-WindowHeight { 24 }
+    $v = View; $v.PeekId = 'b'
+    Apply-Key $v (Key 'PageDown') $packet | Out-Null
+    Apply-Key $v (Key 'DownArrow') $packet | Out-Null
+    $v.PeekId, (Get-PeekTop $v) | Should -Be @('c', 0)
+    Apply-Key $v (Key 'PageDown') $packet | Out-Null
+    Get-PeekTop $v | Should -Be 22
+    Apply-Key $v (Key 'Escape') $packet | Out-Null
+    Apply-Key $v (Key 'Enter' "`r") $packet | Out-Null
+    $v.PeekId, (Get-PeekTop $v) | Should -Be @('c', 0)
   }
   It 'changes the view for <Ch>' -ForEach @(
     @{ Ch = '+'; Prop = 'KeepMin'; Want = 30 }, @{ Ch = '-'; Prop = 'KeepMin'; Want = 0 }, @{ Ch = 's'; Prop = 'ShowSubagents'; Want = $false }, @{ Ch = 'j'; Prop = 'ShowJobs'; Want = $false }
@@ -112,7 +136,7 @@ Describe 'Invoke-InProcessLoop (one process)' {
     Mock Read-Keys { if ($script:starts.Count -ge 8) { 'quit' } else { $null } }
     Mock Get-WindowWidth { 120 }; Mock Get-WindowHeight { 40 }
     $script:Poll = $null
-    Invoke-InProcessLoop ([pscustomobject]@{ Tick = 250; Actions = @(); SelectedId = $null; PeekId = $null; PendingCopies = @(); CopyFor = $null })
+    Invoke-InProcessLoop ([pscustomobject]@{ Tick = 250; Actions = @(); SelectedId = $null; PeekId = $null; PeekTop = 0; PendingCopies = @(); CopyFor = $null })
     $gaps = @(for ($i = 1; $i -lt $script:starts.Count; $i++) { $script:starts[$i] - $script:starts[$i - 1] })
     Write-Host ("    frame starts every: {0} ms" -f (($gaps | ForEach-Object { [int]$_ }) -join ' '))
     # The median of 7 gaps: one slow scheduling slot on a shared CI runner (a 354 ms gap has been seen on

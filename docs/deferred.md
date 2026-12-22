@@ -70,12 +70,6 @@ Flaky tests are listed in `CLAUDE.md`.
 - **Why kept:** the session is gone, so there is little activity to show.
 - **Possible fix:** add a sample for reused rows, as Claude's gone rows do (`Add-Sample`).
 
-### D10. New gone agent rows have no minimum build per frame
-
-- **Where:** `Build-Rows`, `GoneBuildMs`.
-- **What happens:** rows not yet built wait while the frame's build budget is spent. A row whose content changed shows its old version until a frame has time; a new one isn't shown until then. Under budget pressure that never eases, a row could wait indefinitely. Checks with up to 4,000 cached rows made progress; no permanent drop has been reproduced.
-- **Possible fix:** build at least one row per frame, as the roster readers read at least one file per call.
-
 ### D11. Fedora 45 is untested: PowerShell 7.6.9 cannot install Pester there
 
 - **Where:** not in ctop: PowerShell itself. CI's Fedora job is pinned to `fedora:44`.
@@ -121,11 +115,15 @@ Flaky tests are listed in `CLAUDE.md`.
 - **Why kept:** CtopJson compiles wherever PowerShell 7 runs (Roslyn ships with it) and on Windows PowerShell 5.1 (the .NET Framework's `csc`); the fallback is for a machine where even that is blocked. A transcript Claude Code writes holds none of the lines above.
 - **Possible fix:** none planned; `CTOP_TRACE` says which reader a process uses.
 
-### D16. A tool input holding `"type":"user"` can hide a pending question from LAST ACTION
+### D16. A pending question can be hidden from LAST ACTION and peek
 
 - **Where:** `Get-LastAction`'s backward search for where the current turn starts: it tests whole lines with `Contains`, not the entry's own `type`.
 - **What happens:** an unanswered AskUserQuestion is shown, but if a later tool call in the same message has `"type":"user"` anywhere in its input, the search takes that line for a user turn and the question disappears from LAST ACTION. The CACHE column is not affected.
-- **Why kept:** no real transcript has been seen to hit it.
+  Two more ways, both reproduced: a user entry that answers nothing (a task notification, say) written while the
+  question is open makes it read `asked`, with STATE still `waiting`; and more than 256 KB of results from calls made
+  beside the question push it out of the part of the file that is read (LAST ACTION and CTX then read `-`).
+- **Why kept:** no real transcript has been seen to hit it: of 104 questions in 5,735 transcripts on one machine, none
+  had a user entry before its answer, and none was over 256 KB from the end.
 - **Possible fix:** classify turn boundaries by the entry's own fields, e.g. with CtopJson (`[CtopJson.Reader]::Read`).
 
 ### D17. The hover box stays up when the pointer leaves the window
@@ -612,6 +610,38 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 - **What happens:** `LastCompactPreTokens` and `LastCompactAt` keep the last value read, so a boundary without one shows the
   previous compaction's. The same before 2026.12.21.2; no current transcript lacks them.
 - **Possible fix:** clear both at each boundary.
+
+### D61. A Copilot chat on a model priced by prompt size can be priced at the higher tier
+
+- **Where:** `Get-ChatSummary`, `Get-Price`.
+- **What happens:** VS Code records a turn's tokens as one sum over its model calls. Haiku 5.5 costs more for a prompt over
+  100k tokens, so a turn of two 60,000-token calls is priced as one of 120,000: $0.06 where it cost $0.012. Only a chat
+  with no credits recorded is priced from its tokens. Haiku 5.5 is the only model in the table priced this way.
+- **Why kept:** the sum alone cannot say how many calls it was.
+- **Possible fix:** a word on peek's COST line when the two tiers would give different prices.
+
+### D62. In a very short window the selected row can be blank
+
+- **Where:** `Invoke-Frame`, where a wrapped row cut by the window's edge is left out whole.
+- **What happens:** when the selected row takes more lines than the table has, it is left out: at 100x10 with
+  `-WrapLines 6`, one session with a 150-character title shows blank lines under a header that counts it. At 12 rows it
+  shows.
+- **Possible fix:** wrap a row to no more lines than the table has.
+
+### D63. Two live copies of one Copilot chat count as two sessions in the title bar
+
+- **Where:** `Invoke-Frame`'s counts, taken before `Sort-Rows` keeps the newest copy.
+- **What happens:** the header says one session more than the table shows. From reading the code; no such pair has been
+  seen on a real machine.
+- **Possible fix:** count after the copies are dropped.
+
+### D64. A config folder with brackets in its path finds no transcripts
+
+- **Where:** `Update-TranscriptIndex` and `Get-AgentFiles`, which pass folders to `Get-ChildItem -Path`, where `[lab]` is a
+  pattern.
+- **What happens:** with `CLAUDE_CONFIG_DIR` set to `C:\work\[lab]`, say, sessions are listed with no title, cost or
+  subagents. From reading the code, not run.
+- **Possible fix:** `-LiteralPath` for the folders.
 
 ## Not yet checked (not bugs)
 
