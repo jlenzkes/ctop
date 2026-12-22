@@ -131,9 +131,9 @@ Flaky tests are listed in `CLAUDE.md`.
 ### D17. A hover box can stay up when the pointer leaves the table without going to another window
 
 - **Where:** `Read-Keys` keeps the last pointer position in `$view.Hover`; `Get-HoverBox` draws from it.
-- **Was:** the console sends a mouse record only while the pointer is inside its window (learn.microsoft.com, MOUSE_EVENT_RECORD), so ctop sees no departure, and the box stayed until the pointer came back or a key was pressed. The owner met it daily. Since 2026.12.22.4 `Read-Keys` asks Windows, while a box is up, which window is under the pointer (`Test-PointerOver`), and closes the box when it is not the terminal's. The owner chose this over a time limit (ledger 1222-UM 6, 22 Dec 2026): a limit would also close a box while it is read, and LAST ACTION's holds the whole last reply.
-- **What is left:** the box stays when the pointer jumps from a cell to another part of the terminal's own window with no cell between (Windows Terminal's tabs or scroll bar, VS Code's editor beside its terminal), and while the pointer is parked on a cell. In a terminal Windows names no window for (a bare pseudoconsole), it closes as before. The box over a key of the bottom line also closes after 10 s (2026.12.22.2). A drag with a button held keeps the old position too, and a busy worker takes a box away only with its next frame; a frame drawn again as a message ends can bring its box back for a moment (Sol's rounds 1 and 2 on PR #11).
-- **Checked:** in the owner's Windows Terminal and in VS Code's terminal, a program is told the terminal's own window, and 81 of 81 points inside it read as over it. Not checked: a tab dragged out into a window of its own, and the classic console window.
+- **Was:** the console sends a mouse record only while the pointer is inside its window (learn.microsoft.com, MOUSE_EVENT_RECORD), so ctop sees no departure, and the box stayed until the pointer came back or a key was pressed. The owner met it daily. Since 2026.12.22.4 `Read-Keys` asks Windows, while a box is up, which window is under the pointer (`Get-PointerOver`), and closes the box when it is not the terminal's. The owner chose this over a time limit (ledger 1222-UM 6, 22 Dec 2026): a limit would also close a box while it is read, and LAST ACTION's holds the whole last reply.
+- **What is left:** the box stays when the pointer jumps from a cell to another part of the terminal's own window with no cell between (Windows Terminal's tabs or scroll bar, VS Code's editor beside its terminal), and while the pointer is parked on a cell. Where Windows cannot tell which window is the terminal's (a bare pseudoconsole, a hidden console), or a call fails, it closes as before. A frame already on its way when the pointer leaves is drawn with the box, and the next, about a tick later, without it. After a click on a key of the bottom line with no pointer move before it, a cell's box stays. The box over a key of the bottom line also closes after 10 s (2026.12.22.2). A drag with a button held keeps the old position too, and a busy worker takes a box away only when it answers; a frame drawn again as a message ends can bring its box back for a moment (Sol's rounds 1 and 2 on PR #11).
+- **Checked:** in the owner's Windows Terminal and in the terminals of two VS Code windows, a program is told its own terminal's window, 81 of 81 points inside it read as over it, and the live pointer read as over the one it was on and as elsewhere for the others. Not checked: a tab dragged out into a window of its own, and the classic console window.
 - **Possible fix:** compare the pointer with the rectangle of the text area. Not worth it unless the rest turns out to be common.
 
 ### D18. A Copilot CLI log rewritten with the same start, or appended to with no lock held, is missed
@@ -798,6 +798,28 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
   nothing for over 15 minutes goes at `keep 0` too, though it does not read stopped; that rule is meant (it is a transcript
   ctop misreads), and the boxes do not say it (Sol's round 2 on PR #12).
 - **Possible fix:** none planned.
+
+### D80. A change of the computer's clock moves the moment a column narrows
+
+- **Where:** `Auto-Width`, which counts its 5 minutes on the wall clock (UTC).
+- **Problem:** set forward, the clock ends the 5 minutes early; set back, it makes them longer by as much (Sol's round 1 on
+  PR #13, by an injected clock). The column is a few cells too narrow or too wide until then. Time zones do not matter.
+- **Possible fix:** count on a monotonic clock (`Stopwatch`), here and wherever ctop measures a wait.
+
+### D81. On Linux, a process that has just started can be missed by one poll
+
+- **Where:** `$script:ProcScript`, the `ps` branch: `[int]$Matches[3]`, a process's age in seconds (`etimes`).
+- **Problem:** `ps` printed 4123168608 for one on debian:12 (CI run 51190256589, 22 Dec 2026), too large for an Int32. By
+  the code (inference), ctop then lists the process before it twice and leaves this one out, until the next poll, about 2 s
+  later. Inference: `ps` subtracts a start a moment after its own reading of the clock, and the result wraps.
+- **Possible fix:** read the age as a double and take one above `[int]::MaxValue` as 0.
+
+### D82. At 80 columns, over half of help's reference lines lose their end
+
+- **Where:** `Show-Help`'s lines after the first page.
+- **Problem:** 169 of 313 lines are longer than an 80-column window shows (counted by Sol, round 1 on PR #13; the same on
+  `main`). The first page and the passages changed since PR #4 fit.
+- **Possible fix:** wrap help's lines to the window when they are drawn, rather than rewrite them one by one.
 
 ## Not yet checked (not bugs)
 

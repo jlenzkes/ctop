@@ -300,7 +300,8 @@ Describe 'the window reader (C#, compiled from ctop.ps1)' -Skip:(-not ($IsWindow
     @([CtopConFocus.Win]::Titles('no-such-program.exe')).Count | Should -Be 0
   }
   It 'says whether the pointer is over the terminal''s window' {
-    [CtopConFocus.Win]::PointerOver() | Should -BeOfType [bool]
+    $over = [CtopConFocus.Win]::PointerOver()
+    $over | Should -BeOfType [int]; $over | Should -BeIn 1, 0, -1   # over it, elsewhere, cannot tell
   }
 }
 

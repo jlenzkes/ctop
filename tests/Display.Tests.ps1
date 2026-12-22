@@ -492,6 +492,13 @@ Describe 'BRANCH: at most 14 wide, a longer name on the row''s second line; LAST
     & $later 4.9; & $wide 'thinking' | Should -Be 15
     & $later 0.2; & $wide 'thinking' | Should -Be 8
   }
+  It 'keeps BRANCH at its most cells for 5 minutes after a branch last filled them, however long an earlier one was' {
+    $lay = { param($b) (Lay @([pscustomobject]@{ NAME = 'n'; BRANCH = $b }) 400)['BRANCH'] }
+    $later = { param($m) $script:AutoWidth['BRANCH'].At = $script:AutoWidth['BRANCH'].At.AddMinutes(-$m) }
+    & $lay 'claude/display-polish' | Should -Be 14   # 21, cut to 14
+    & $later 4.9; & $lay 'feature/fourte' | Should -Be 14
+    & $later 0.2; & $lay 'main' | Should -Be 14
+  }
   It 'takes -Sort and -Layout whatever their case (<Sort>, <Layout>)' -ForEach @(@{ Sort = 'Cost'; Layout = 'Truncate' }, @{ Sort = 'cost'; Layout = 'truncate' }) {
     $modes = $script:SortModes, $script:SortMode, $script:Layouts, $script:LayoutMode
     try {   # the main script's own lines, which Import-Ctop does not run

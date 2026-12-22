@@ -434,15 +434,21 @@ Describe 'Read-Keys and Show-Packet with a hover' {
   }
   # the console reports no pointer that left the window, so Windows is asked what it is over (D17)
   It 'closes a box once the pointer is over another window, over a cell and over a key (line <Y>)' -ForEach @(@{ Y = 20 }, @{ Y = 39 }) {
-    Mock Get-WindowHeight { 40 }; Mock Next-Input { $null }; Mock Test-PointerOver { $script:Over }
-    $script:Mouse = $true; $script:PointerSeen = $false; $script:HoverAt = [datetime]::UtcNow; $script:ShownItems = ' h help '
+    Mock Get-WindowHeight { 40 }; Mock Next-Input { $null }; Mock Get-PointerOver { $script:Over }
+    $script:Mouse = $true; $script:HoverAt = [datetime]::UtcNow; $script:ShownItems = ' h help '
     $view = New-View; $view.Hover = [pscustomobject]@{ X = 4; Y = $Y }; $packet = @{ Ids = @('a'); PageRows = 1 }
     try {
-      $script:Over = $false; Read-Keys $view $packet | Out-Null
-      $view.Hover | Should -Not -BeNullOrEmpty -Because 'a terminal whose window Windows cannot name never reads as over it'
-      $script:Over = $true; Read-Keys $view $packet | Out-Null
-      $view.Hover | Should -Not -BeNullOrEmpty
-      $script:Over = $false; Read-Keys $view $packet | Out-Null
+      foreach ($script:Over in -1, 1, -1) {   # cannot tell, over it, cannot tell
+        Read-Keys $view $packet | Out-Null
+        $view.Hover | Should -Not -BeNullOrEmpty -Because "the answer was $script:Over"
+      }
+      $script:Over = 0; Read-Keys $view $packet | Out-Null
+      $view.Hover | Should -BeNullOrEmpty
+      # gone before the first look at it: the move is still waiting when the pointer is already elsewhere
+      $top = try { [Console]::WindowTop } catch { 0 }
+      $script:InQ.Enqueue([pscustomobject]@{ Kind = 2; X = 4; Y = $Y + $top; Buttons = [uint32]0; Flags = [uint32]1 })
+      Mock Next-Input { if ($script:InQ.Count) { $script:InQ.Dequeue() } else { $null } }
+      Read-Keys $view $packet | Out-Null
       $view.Hover | Should -BeNullOrEmpty
     } finally { $script:Mouse = $false }
   }

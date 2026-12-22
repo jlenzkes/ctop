@@ -237,7 +237,7 @@ once, with the script line it happened on, so a column stuck at `-` can be trace
 On Windows, ctop turns on console mouse input while it runs: click a row to select it, click it again or
 double-click to peek, move the cursor with the wheel (in help and in `x`, scroll), and click footer items. Rest the pointer on a cell and a
 box opens under it with the cell's whole value and what the column means; it closes when the pointer
-leaves the cell or ctop's window, or a key is pressed; over MODEL it also shows the thinking level the session ran at, where
+leaves the cell, or goes to another window (where Windows can tell: in Windows Terminal and VS Code it can), or a key is pressed; over MODEL it also shows the thinking level the session ran at, where
 the agent records one. Over a key of the bottom line, a box above it says what the key does and, for a toggle,
 whether it is on. QuickEdit is switched off for the duration, so hold **Shift** while
 dragging to select text. The console mode is restored on exit. Use `-NoMouse` to keep the terminal's

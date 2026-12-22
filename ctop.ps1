@@ -5384,7 +5384,7 @@ function Fit([string]$text, [int]$width, [string]$align) {
 # Auto columns (MODEL, BRANCH, VIA, KIND, STATE) size to their content: grow at once, shrink only 5 minutes after the
 # content last needed the width, so the columns do not move back and forth as the longest STATE comes and goes.
 $script:AutoWidth = @{}
-function Auto-Width([string]$name, [int]$floor, [object[]]$rows) {
+function Auto-Width([string]$name, [int]$floor, [object[]]$rows, [int]$max = 0) {
   $need = $floor
   $showBadge = $name -eq 'STATE'
   foreach ($r in $rows) {
@@ -5400,7 +5400,7 @@ function Auto-Width([string]$name, [int]$floor, [object[]]$rows) {
     if ($showBadge -and ($r._LiveKids -gt 0 -or $r._Focus)) { $l += (Get-StateTail $r).Length }   # rollup badge, VS Code's mark
     if ($l -gt $need) { $need = $l }
   }
-  $need = [math]::Max($need, $name.Length)
+  $need = [math]::Max($need, $name.Length); if ($max) { $need = [math]::Min($need, $max) }
   $st = $script:AutoWidth[$name]; $now = [datetime]::UtcNow
   if (-not $st -or $need -ge $st.Width -or ($now - $st.At).TotalMinutes -ge 5) { $st = @{ Width = $need; At = $now }; $script:AutoWidth[$name] = $st }
   return $st.Width
@@ -5415,7 +5415,7 @@ function Layout-Columns([object[]]$candidates, [object[]]$rows, [int]$avail, [st
       foreach ($r in $rows) { if ($r._Dirty -or $null -eq $r._Widths) { $r._Widths = @{} } }
       $widthsReady = $true
     }
-    if ($c.Auto) { $c.Fixed = Auto-Width $c.Name $c.Floor $rows; if ($c.Max) { $c.Fixed = [math]::Min($c.Fixed, $c.Max) }; $c.Natural = $c.Fixed; continue }
+    if ($c.Auto) { $c.Fixed = Auto-Width $c.Name $c.Floor $rows $c.Max; $c.Natural = $c.Fixed; continue }
     $seen = $c.Min
     foreach ($r in $rows) {
       $l = $r._Widths[$c.Name]
@@ -6287,8 +6287,8 @@ function Show-Help {
     '  Rest the pointer on a cell, and a box under it shows the cell whole, with',
     '  what its column means. Rest it on a key of the bottom line, and a box above',
     '  it says what the key does. Either box closes at a key press, or when the',
-    '  pointer moves off, to another window too; a key''s box also at a click that',
-    '  presses the key, or after 10 s.',
+    '  pointer moves off, or (where Windows can tell) to another window; a key''s',
+    '  box also at a click that presses the key, or after 10 s.',
     '',
     (Paint 'HEADER (the title bar and the strip under it)' 'bold'),
     '  The title bar counts sessions; the strip measures ctop itself: how fresh the data is, how long a frame takes.',
@@ -6311,8 +6311,8 @@ function Show-Help {
     (Paint 'LAYOUT' 'bold'),
     '  The table fills the window; widths stay put so nothing jitters.',
     '  Cap the width with -MaxWidth. Extra width widens LAST ACTION first, then',
-    '  TITLE / CWD, toward their full text; MODEL / BRANCH (up to 14) / KIND / STATE size to content',
-    '  (shrink is delayed ~5 s).',
+    '  TITLE / CWD, toward their full text. MODEL, BRANCH (up to 14), VIA, KIND and',
+    '  STATE fit their content: they widen at once, and narrow after 5 minutes.',
     '  Column widths are sticky within a run so nothing jitters. Rows: one process = one row; after',
     '  /clear the old id may linger in the roster, ctop keeps the entry with the freshest transcript.',
     '',
@@ -6424,16 +6424,19 @@ namespace CtopCon {
       GC.KeepAlive(f);
       return list.ToArray();
     }
-    // Is the pointer over the terminal's window? A program in Windows Terminal or in VS Code's terminal has a hidden
-    // console window that the terminal's window owns; one nothing owns is never under the pointer.
+    // Is the pointer over the terminal's window? 1 yes, 0 no, -1 cannot tell. A program in Windows Terminal or in VS
+    // Code's terminal has a stand-in console window that the terminal's window owns; in a terminal that set no owner, or
+    // hides its console, nothing says which window it is.
     [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X; public int Y; }
     [DllImport("kernel32.dll")] static extern IntPtr GetConsoleWindow();
     [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint flags);
     [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT p);
     [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT p);
-    public static bool PointerOver() {
-      IntPtr own = GetAncestor(GetConsoleWindow(), 3u); POINT p;   // 3 GA_ROOTOWNER, 2 GA_ROOT
-      return own != IntPtr.Zero && GetCursorPos(out p) && GetAncestor(WindowFromPoint(p), 2u) == own;
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "GetClassNameW")] static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
+    public static int PointerOver() {
+      IntPtr own = GetAncestor(GetConsoleWindow(), 3u); POINT p; var name = new System.Text.StringBuilder(64);   // 3 GA_ROOTOWNER, 2 GA_ROOT
+      if (!IsWindowVisible(own) || GetClassName(own, name, name.Capacity) == 0 || name.ToString() == "PseudoConsoleWindow" || !GetCursorPos(out p)) return -1;
+      return GetAncestor(WindowFromPoint(p), 2u) == own ? 1 : 0;
     }
   }
   public static class Con {
@@ -7555,7 +7558,7 @@ function Show-Packet($packet, [string]$note = '') {
   $script:BodyMap = @($packet.BodyMap); $script:BodyY0 = [int]$packet.BodyY0
   Write-Frame @($packet.Lines) $foot
 }
-function Test-PointerOver { try { [CtopCon.Win]::PointerOver() } catch { $false } }
+function Get-PointerOver { try { [CtopCon.Win]::PointerOver() } catch { -1 } }
 function Test-HoverOnKeys($view) { $view.Hover -and [int]$view.Hover.Y -eq $(try { Get-WindowHeight } catch { 0 }) - 1 }   # the bottom line
 # Keys and mouse waiting now, against the view; returns 'quit' or $null. Shared by both loops.
 function Read-Keys($view, $packet) {
@@ -7588,11 +7591,10 @@ function Read-Keys($view, $packet) {
       'copy-*' { Invoke-CopyKey $what.Substring(5) $packet $view }
     }
   }
-  # a box closes once the pointer is over another window: the console does not report that it left, so Windows is asked.
-  # Believed only after it was seen over this one: in a terminal whose window Windows cannot name, it never is
-  if ($view.Hover -and $script:Mouse) { if (Test-PointerOver) { $script:PointerSeen = $true } elseif ($script:PointerSeen) { $view.Hover = $null } }
-  # a key's box closes by itself, for such a terminal: the pointer leaves the window by this line. And it closes while
-  # the line shows a message in place of the keys
+  # a box closes once the pointer is over another window: the console does not report that it left, so Windows is asked
+  if ($view.Hover -and $script:Mouse -and (Get-PointerOver) -eq 0) { $view.Hover = $null }
+  # a key's box closes after 10 s too: where Windows cannot tell, the pointer still leaves the window by this line. And
+  # it closes while the line shows a message in place of the keys
   if ((Test-HoverOnKeys $view) -and (-not $script:ShownItems -or ([datetime]::UtcNow - $script:HoverAt).TotalSeconds -gt 10)) { $view.Hover = $null }
   if ($script:ThemeNow -and $view.Theme -ne $script:ThemeNow) { $view.Theme = $script:ThemeNow; $view.Rev++; $any = $true }   # a late answer
   if ($any) { return 'keys' }
