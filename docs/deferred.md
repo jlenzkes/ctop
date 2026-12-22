@@ -695,7 +695,9 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
   line's own time is inside it. Two copies of ctop that log at the same moment can also write in the wrong order. And
   if the clock is set back while ctop runs, sessions that come back inside the window are not looked for until it is
   widened further. None of the 8,586 lines of one log was out of order.
-- **Possible fix:** compare every line's time, without building the records of those outside the window.
+- **Possible fix:** two, one for each cause. For lines out of order: compare every line's time, without building the
+  records of those outside the window. For a clock set back: read again when the window's start moves back in time
+  (`Import-ClosedHistory` remembers the window's length, not where it started).
 
 ### D71. A launched session whose transcript is gone or emptied loses its cost from the launcher's `Σ`
 
