@@ -782,6 +782,22 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 - **Possible fix:** let a line without color be drawn in parts, each with its own console color. Not worth it unless someone
   uses `-NoColor` with the mouse.
 
+### D78. A broken escape sequence in a folder's name can cut the end of a message
+
+- **Where:** `Show-Packet`, which cleans a message whole, names from outside included.
+- **Problem:** when `f` cannot choose between two windows, its message names their folders. A name that holds the start of a
+  terminal title sequence with no end takes the rest of the message with it, the reason included (Sol's round 2 on PR #12,
+  reproduced with made-up names on both PowerShells). Nothing reaches the terminal.
+- **Possible fix:** clean each name before it goes into the message.
+
+### D79. Two limits of the tooltips on hiding stopped subagents
+
+- **Where:** the boxes over `s subagents` and `+/- keep` (`Get-FooterItems`), `Test-SubagentListed`.
+- **Problem:** in a window 6 lines high the `s` box is cut before `keep 0`. And a subagent shown as thinking that has written
+  nothing for over 15 minutes goes at `keep 0` too, though it does not read stopped; that rule is meant (it is a transcript
+  ctop misreads), and the boxes do not say it (Sol's round 2 on PR #12).
+- **Possible fix:** none planned.
+
 ## Not yet checked (not bugs)
 
 - **Cline's `cost`:** that it is in dollars is inference. Whether it equals the manifest's `metadata.totalCost` is unverified. A run that prints both would settle it.

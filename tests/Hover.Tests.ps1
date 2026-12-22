@@ -311,8 +311,8 @@ Describe 'Get-HoverBox over the bottom line' {
     $off | Should -Match '^Off: .* Press '
   }
   It 'names what + and - make of a keep window of <Now>' -ForEach @(
-    @{ Now = '15m'; Min = 15; Says = 'stay listed for 15m. Press + for 30m, - to hide them.' }, @{ Now = '20m'; Min = 20; Says = 'stay listed for 20m. Press + for 30m, - for 15m.' }
-    @{ Now = '0'; Min = 0; Says = 'leave the list at once. Press + to keep them for 15m.' }, @{ Now = '∞'; Min = -1; Says = 'stay listed for good. Press - for 30d.' }
+    @{ Now = '15m'; Min = 15; Says = 'stay listed for 15m. Press + for 30m, - to hide them.' }, @{ Now = '20m'; Min = 20; Says = 'stay listed for 20m. Press + for 30m, - for 15m; - until keep 0 hides them.' }
+    @{ Now = '0'; Min = 0; Says = 'leave the list at once. Press + to keep them for 15m.' }, @{ Now = '∞'; Min = -1; Says = 'stay listed for good. Press - for 30d; - until keep 0 hides them.' }
   ) {
     $script:KeepMin = $Min
     Words (Tip "+/- keep $Now") | Should -BeLike "Ended sessions and stopped subagents $Says*"

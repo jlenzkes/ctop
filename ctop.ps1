@@ -5938,6 +5938,7 @@ function Get-FooterItems {
   $kept = if ($keep -lt 0) { 'stay listed for good' } elseif ($keep -eq 0) { 'leave the list at once' } else { "stay listed for $(Format-Keep $keep)" }
   $steps = @(if ($up -ne $keep) { "+ $(if ($keep) { 'for' } else { 'to keep them for' }) $(Format-Keep $up)" }
              if ($down -ne $keep) { "- $(if ($down) { "for $(Format-Keep $down)" } else { 'to hide them' })" }) -join ', '
+  if ($down) { $steps += '; - until keep 0 hides them' }
   @{ Text = (Hint '↑↓' 'select'); Drop = 5; Tip = 'Moves the cursor from row to row.'; More = 'Home and End go to the first and the last row. Mouse: click a row, or turn the wheel.' }
   @{ Text = (Hint 'enter' 'peek'); Drop = 4; Tip = 'Opens peek: everything about the row under the cursor, live.'; More = 'Enter or Esc closes it. Mouse: double-click a row.' }
   @{ Text = (Hint 'PgUp/PgDn'); Drop = 11; Tip = 'Moves the cursor a screenful of rows at a time.' }
