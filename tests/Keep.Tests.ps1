@@ -2,7 +2,14 @@
 # adjusted at runtime with + / -, seeded at startup from the closed-sessions log.
 #   0  = keep nothing (rows go the moment they stop / leave)
 #   -1 = keep forever (shown as ∞)
-BeforeAll { . (Join-Path $PSScriptRoot 'Import-Ctop.ps1') }
+BeforeAll {
+  . (Join-Path $PSScriptRoot 'Import-Ctop.ps1')
+  $script:RealRead = ${function:Read-ClosedHistory}
+  # a closed-sessions log: session id -> minutes since it ended, oldest first, as ctop appends them
+  function Set-ClosedLog([string]$Path, $Ages) {
+    [IO.File]::WriteAllLines($Path, [string[]]@(foreach ($id in $Ages.Keys) { '{"closedAt":"' + (Get-Date).AddMinutes(-$Ages[$id]).ToString('o') + '","why":"closed","sessionId":"' + $id + '"}' }))
+  }
+}
 
 Describe 'ConvertTo-KeepMinutes' {
   It 'reads <Text> as <Minutes> minutes' -ForEach @(
@@ -256,6 +263,13 @@ Describe 'Read-ClosedHistory (seeding gone rows from the closed-sessions log)' {
     )
     (Read-ClosedHistory -Path $log)['s1'].Session.name | Should -Be 'new'
   }
+  It 'keeps the first of two entries for one session at the same time' {
+    Set-Content -LiteralPath $log -Value @(
+      '{"closedAt":"2026-10-30T12:00:00+00:00","why":"closed","name":"first","sessionId":"s1"}'
+      '{"closedAt":"2026-10-30T12:00:00+00:00","why":"closed","name":"second","sessionId":"s1"}'
+    )
+    (Read-ClosedHistory -Path $log)['s1'].Session.name | Should -Be 'first'
+  }
   It 'marks a /clear as cleared and keeps its successor' {
     Set-Content -LiteralPath $log -Value '{"closedAt":"2026-10-30T10:00:00+00:00","why":"cleared","sessionId":"s1","successor":"s2"}'
     $e = (Read-ClosedHistory -Path $log)['s1']
@@ -302,6 +316,67 @@ Describe 'Read-ClosedHistory (seeding gone rows from the closed-sessions log)' {
     $body = [Text.Encoding]::UTF8.GetBytes('{"closedAt":"2026-10-30T10:00:00+00:00","why":"closed","sessionId":"s1"}' + "`n")
     [IO.File]::WriteAllBytes($log, $bom + $body)
     (Read-ClosedHistory -Path $log).ContainsKey('s1') | Should -BeTrue
+  }
+  It 'works back through the lines to the keep window (<Keep> min) and no further' -ForEach @(
+    @{ Keep = 15; Ids = @('m5'); Read = 2 }, @{ Keep = 60; Ids = @('m5', 'm50'); Read = 3 }
+    @{ Keep = 0; Ids = @(); Read = 1 }, @{ Keep = -1; Ids = @('m5', 'm50', 'h5', 'd9'); Read = 4 }
+  ) {
+    # parsing every line of a long log takes seconds (8,586 lines: 1 s on PowerShell 7, 4 s on 5.1), so the lines
+    # before the first one outside the window are not parsed (the file itself is loaded whole)
+    Set-ClosedLog $log ([ordered]@{ d9 = 12960; h5 = 300; m50 = 50; m5 = 5 })
+    Mock ConvertFrom-ClosedAt { [DateTimeOffset]::Parse([string]$value, [Globalization.CultureInfo]::InvariantCulture).LocalDateTime }
+    @((Read-ClosedHistory $log $Keep).Keys | Sort-Object) | Should -Be @($Ids | Sort-Object)
+    Should -Invoke ConvertFrom-ClosedAt -Times $Read -Exactly
+  }
+}
+
+Describe 'Import-ClosedHistory (the closed-sessions log, as far back as the keep window)' {
+  BeforeEach {
+    $script:ClosedLogPath = Join-Path $TestDrive "closed-$([guid]::NewGuid()).jsonl"
+    Set-ClosedLog $script:ClosedLogPath ([ordered]@{ d9 = 12960; h5 = 300; m50 = 50; m5 = 5 })
+    $script:Departed = @{}; $script:Roster = @(); $script:HistoryKeep = 0; $All = $false
+  }
+  It 'reads the rest when the window is widened, and nothing again when it is narrowed' {
+    Mock Read-ClosedHistory { & $script:RealRead $Path $KeepMin }
+    Import-ClosedHistory 15; @($script:Departed.Keys) | Should -Be @('m5')
+    Import-ClosedHistory 60; @($script:Departed.Keys | Sort-Object) | Should -Be @('m5', 'm50')
+    Import-ClosedHistory 30; Import-ClosedHistory 0; Import-ClosedHistory 60
+    Should -Invoke Read-ClosedHistory -Times 2 -Exactly
+    Import-ClosedHistory -1; $script:Departed.Count | Should -Be 4
+    Import-ClosedHistory 43200; Import-ClosedHistory -1
+    Should -Invoke Read-ClosedHistory -Times 3 -Exactly -Because 'after ∞ there is nothing more to read'
+  }
+  It 'leaves out a session that is live again' {
+    $script:Roster = @([pscustomobject]@{ sessionId = 'm50' })
+    Import-ClosedHistory -1
+    @($script:Departed.Keys | Sort-Object) | Should -Be @('d9', 'h5', 'm5')
+  }
+  It 'keeps what this run saw of a session: it ended again later than the log line read now' {
+    $mine = @{ Session = [pscustomobject]@{ sessionId = 'h5' }; GoneAt = Get-Date; Cleared = $false; Successor = '' }
+    $script:Departed['h5'] = $mine
+    Import-ClosedHistory -1
+    $script:Departed['h5'] | Should -Be $mine
+  }
+  It 'takes background sessions only with -All' {
+    Add-Content -LiteralPath $script:ClosedLogPath -Value ('{"closedAt":"' + (Get-Date).AddMinutes(-1).ToString('o') + '","sessionId":"bg","kind":"background"}')
+    Import-ClosedHistory 15
+    @($script:Departed.Keys) | Should -Be @('m5')
+    $script:HistoryKeep = 0; $All = $true
+    Import-ClosedHistory 15
+    @($script:Departed.Keys | Sort-Object) | Should -Be @('bg', 'm5')
+  }
+}
+
+Describe 'Initialize-Feed' {
+  It 'starts the roster poll before it reads the history, so the two overlap' {
+    $order = [Collections.Generic.List[string]]::new()
+    Mock Start-RosterPoll { $order.Add('poll') }; Mock Import-ClosedHistory { $order.Add("history $KeepMin") }
+    Mock Update-TranscriptIndex { $order.Add('index') }; Mock Load-ScanCache { $order.Add('cache') }
+    $script:KeepMin = 15
+    Initialize-Feed
+    $order[0] | Should -Be 'poll'
+    $order | Should -Contain 'history 15'
+    $order.Count | Should -Be 4
   }
 }
 

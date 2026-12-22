@@ -2,6 +2,15 @@
 
 Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build number. Newest first.
 
+## 2026.12.21.4 — a faster start
+
+- Live sessions show sooner when ctop starts, most of all with many ended sessions in the closed-sessions log: with
+  8,586 of them, on a busy machine, after 6.2 s instead of 8.7 s on PowerShell 7, and 8.2 s instead of 12.6 s on
+  Windows PowerShell 5.1. ctop asks for the live sessions first, and works back through the log's lines only to the start
+  of the keep window, not through all of them.
+- `+` goes further back through the log when it widens the window: the first time `∞` is reached, a log that long takes a
+  second or so (4 s on Windows PowerShell 5.1). It used to take that at every start.
+
 ## 2026.12.21.3 — figures that were wrong, and all of a long peek
 
 - **TURNS counts what you sent:** typed prompts and slash commands. It also counted task notifications, messages from
