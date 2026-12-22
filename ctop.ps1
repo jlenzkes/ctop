@@ -6543,8 +6543,8 @@ function Get-BackgroundTheme([string]$spec) {
 }
 # Takes the terminal's answers out of the queue and applies the theme. Returns how many keys at the queue's end
 # may be the start of an answer still arriving. A lone Esc is held 100 ms: it may be the key. More of an answer is held
-# until its end comes, or dropped when ctop stops listening; a key typed inside one is lost with it. The ESC is optional,
-# so an answer whose ESC was already let go as the key is still known.
+# until its end comes, or dropped when ctop stops listening; a key typed inside one is lost with it. Once a
+# lone Esc was let go, an answer is known without it; until then [ and ] alone are ctop's keys.
 function Read-TerminalReply {
   $ask = $script:ThemeAsk
   $items = $script:InQ.ToArray(); $text = [Text.StringBuilder]::new(); $owner = [Collections.Generic.List[int]]::new()
@@ -6556,12 +6556,13 @@ function Read-TerminalReply {
     $null = $text.Append($k.KeyChar); $owner.Add($i)
   }
   $t = $text.ToString(); $drop = @{}; $hold = @{}
+  $esc = if ($ask.EscOut) { '\x1b?' } else { '\x1b' }
   # the \ that ends an answer can come without its ESC: .NET on Linux drops it when nothing follows
-  foreach ($m in [regex]::Matches($t, '\x1b?\]11;([^\x07\x1b\\]*)(?:\x07|\x1b?\\)|\x1b?\[\?[^c\x1b]*c')) {
+  foreach ($m in [regex]::Matches($t, "$esc\]11;([^\x07\x1b\\]*)(?:\x07|\x1b?\\)|$esc\[\?[^c\x1b]*c")) {
     for ($j = $m.Index; $j -lt $m.Index + $m.Length; $j++) { $drop[$owner[$j]] = $true }
     if ($m.Groups[1].Success) { $ask.Color = $true; Set-Theme (Get-BackgroundTheme $m.Groups[1].Value) } else { $ask.Da = $true }
   }
-  $part = [regex]::Match($t, '(?:\x1b|\x1b?\](?:1(?:1(?:;[^\x07\x1b\\]*\x1b?)?)?)?|\x1b?\[(?:\?[^c\x1b]*)?)$')
+  $part = [regex]::Match($t, "(?:\x1b|$esc\](?:1(?:1(?:;[^\x07\x1b\\]*\x1b?)?)?)?|$esc\[(?:\?[^c\x1b]*)?)`$")
   $over = ($ask.Color -and $ask.Da) -or $ask.Sw.ElapsedMilliseconds -gt $script:ThemeListenMs
   $lone = $part.Value -ceq "$([char]27)"
   if ($over) {
@@ -6572,7 +6573,7 @@ function Read-TerminalReply {
     if ($part.Value -cne $ask.Held) { $ask.Held = $part.Value; $ask.HeldSw = [Diagnostics.Stopwatch]::StartNew() }
     if (-not $lone -or $ask.HeldSw.ElapsedMilliseconds -le 100) {
       for ($j = $part.Index; $j -lt $t.Length; $j++) { $hold[$owner[$j]] = $true }
-    }
+    } else { $ask.EscOut = $true }
   } else { $ask.Held = '' }
   if ($drop.Count -or $hold.Count) {
     $script:InQ.Clear()

@@ -586,6 +586,15 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
   terminal has been seen to do either.
 - **Possible fix:** on quitting, wait briefly for an answer still owed.
 
+### D58. A key typed in the middle of a terminal's answer can let its rest act as keys
+
+- **Where:** `Read-TerminalReply`.
+- **What happens:** the answer and your keys come the same way, so a key that lands inside the answer's first characters
+  hides it, and a `c` or `\` inside it ends it early; the rest is read as keys, and `d` copies an ID. It needs an answer
+  (about 24 characters) that arrives in pieces, and a key pressed between them, in ctop's first ten seconds. Seen only
+  in a test that puts the key there.
+- **Possible fix:** take no command until the queue has been quiet for a moment after part of an answer was seen.
+
 ## Not yet checked (not bugs)
 
 - **Cline's `cost`:** that it is in dollars is inference. Whether it equals the manifest's `metadata.totalCost` is unverified. A run that prints both would settle it.
