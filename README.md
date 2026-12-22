@@ -102,7 +102,7 @@ The columns that matter most:
 | **TURN** | How long the current turn has run. Yellow at 10 minutes, red at 30. |
 | **CTX** / **CMP** | Context size in thousands of tokens, and under it the latest point at which Claude Code compacts it (Claude Code rows; by default a 1M model is compacted sooner, at about 367K); compactions so far. |
 | **LAST ACTION** | The newest tool call and its main argument, the start of the last reply (`text:`), a question for you (`asks:`), or a subagent's report (`handback:`). |
-| **COST** | Spend at API list price, per session; `Σ` sums the session with its subagents and the sessions its jobs launched, ended ones too; ctop knows of a launch only while it runs, so after a restart it leaves out those that ended before. Yellow at $100. |
+| **COST** | Spend at API list price, per session; `Σ` sums the session with its subagents and the sessions it launched. Yellow at $100. |
 
 Subagents are listed under the session that started them (`└ Explore`), with their own STATE and COST.
 A job is a background command; Claude Code lists it under background tasks, as "shell".
@@ -210,7 +210,7 @@ once, with the script line it happened on, so a column stuck at `-` can be trace
 
 | Key                  | Action |
 |----------------------|--------|
-| `↑` `↓` `PgUp` `PgDn` `Home` `End` | Move the selection. In peek, `PgUp` `PgDn` scroll a page longer than the window |
+| `↑` `↓` `PgUp` `PgDn` `Home` `End` | Move the selection |
 | `Enter` / `Space`    | Peek: a live detail screen for the selected row (`↑` `↓` switch row, `Esc` closes) |
 | `p`                  | Copy the selected session's peer ID, the `[9ace4c]` after its name (see [Peer IDs](#peer-ids)) |
 | `t`                  | Copy the selected row's transcript path (see [Copying](#copying)) |
@@ -244,12 +244,12 @@ own mouse behavior.
 ### VS Code's session
 
 On Windows, ctop marks the row of each Claude Code session that a VS Code window has open in its active
-editor tab, after its STATE, in the table and in peek: `◆` for the window you used last (`idle ◆`), `◇` for the
-others. `f` puts the cursor on the session the window you used last shows, the one `◆` marks; when that window
-shows a file, no row has `◆`, and `f` says why (unless the file is named exactly as a session in that folder is
-titled: that session is taken for it). When that window comes to show another session (you switch tabs or windows there), the cursor
+editor tab, after its STATE: `◆` for the window you used last (`idle ◆`), `◇` for the others. `f` puts the
+cursor on the session the window you used last shows, the one `◆` marks; when that window shows a file, no row has
+`◆`, and `f` says why (unless the file is named exactly as a session in that folder is titled: that session is
+taken for it). When that window comes to show another session (you switch tabs or windows there), the cursor
 moves to it once by itself; then you move freely, and nothing moves it back. A file tab in between, a rename,
-another VS Code window, or an open peek does not move it.
+another VS Code window, or an open peek does not move it. Peek shows the mark too, on its VS CODE line.
 
 ctop reads the titles of VS Code's windows with every frame: VS Code names a window after its active tab
 (`<tab> - <folder> - Visual Studio Code`), and a Claude Code tab is labeled with the session's title, cut to 24
@@ -310,10 +310,10 @@ One setting decides how long rows that are no longer live stay on screen: gone s
 and the current value is shown as `keep` on the status strip and in the footer. `0` drops them at once;
 `∞` keeps everything. A working subagent is always listed, and a thinking one for at least 15 minutes.
 
-Gone sessions from earlier runs are read from the closed-sessions log, as far back as the window reaches,
-so a window of a day or more shows yesterday's sessions too, most recently gone first. Claude Code deletes
-transcripts older than `cleanupPeriodDays` (30 by default); peek says so for a session whose transcript is
-gone, since it can no longer be resumed. A long history loads in slices, newest first, so live sessions show at once;
+Gone sessions from earlier runs are read from the closed-sessions log at startup, so a window of a day
+or more shows yesterday's sessions too, most recently gone first. Claude Code deletes transcripts older
+than `cleanupPeriodDays` (30 by default); peek says so for a session whose transcript is gone, since it
+can no longer be resumed. A long history loads in slices, newest first, so live sessions show at once;
 the strip reads `gone 120/300` until it is all in. Only the rows on screen are refreshed each frame, so
 a long history costs about what one screenful does.
 

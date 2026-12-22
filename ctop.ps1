@@ -5789,8 +5789,8 @@ function Build-Peek([object]$r, [object]$owner = $null) {
     $(if ($r._Gone) { Format-GoneNote -Ago (Get-Since $r._Gone) -Cleared ([bool]$r._Cleared) -Successor (Get-PlainSessionText $r._Successor) -HasTranscript ($r._Transcript -and $r._Transcript -ne '-') } else { $null }),
     "  KIND         $(Get-PlainSessionText $r.KIND)",
     $(if ($r.VIA -and $r.VIA -ne '-') { "  VIA          $(Get-PlainSessionText $r.VIA)" } else { $null }),
-    "  STATE        $(Paint (Get-PlainSessionText $r.STATE) (Cell-Color 'STATE' $r))$(if ($r._Focus) { " $($r._Focus)" })$(if ($r._SupStatus) { "      supervisor says: $(Get-PlainSessionText $r._SupStatus)" })",
-    $(if ($r._Focus) { "  VS CODE      open in $(if ($r._Focus -eq [string][char]0x25C6) { 'the window you used last' } else { 'a window, not the one you used last' })" } else { $null }),
+    "  STATE        $(Paint (Get-PlainSessionText $r.STATE) (Cell-Color 'STATE' $r))$(if ($r._SupStatus) { "      supervisor says: $(Get-PlainSessionText $r._SupStatus)" })",
+    $(if ($r._Focus) { "  VS CODE      $($r._Focus) open in $(if ($r._Focus -eq [string][char]0x25C6) { 'the window you used last' } else { 'a window, not the one you used last' })" } else { $null }),
     $(if ($r.STATE -eq 'polling') { "  POLLING      a wait loop: idle until something external changes (a file, a log marker, another process)" } else { $null }),
     $(if (@($r._Jobs | Where-Object { $_ }).Count) { @(@($r._Jobs | Where-Object { $_ }) | ForEach-Object {   # @($null).Count is 1: filter first (subagent rows have no job list)
         $bits = @(); if ($_.Via) { $bits += "via $($_.Via)" }; if ($_.Now) { $bits += "now in $($_.Now)" }

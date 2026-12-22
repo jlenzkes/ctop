@@ -714,6 +714,13 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
   is enough. Seen only with a file held open on purpose.
 - **Possible fix:** read it through `Open-Shared`, as transcripts are, and set `HistoryKeep` only after a read that worked.
 
+### D73. Peek can lose THINKING when it is one line too long for the window
+
+- **Where:** `Fit-PeekThinking`, which moves the thinking level into the CTX / MODEL line when peek does not fit.
+- **What happens:** if that line has no room for it either, the level is not shown, though peek now scrolls. The VS CODE
+  line (2026.12.21.5) can be the line too many. A taller window shows it.
+- **Possible fix:** keep the THINKING line when it cannot move, and let peek scroll to it.
+
 ## Not yet checked (not bugs)
 
 - **Cline's `cost`:** that it is in dollars is inference. Whether it equals the manifest's `metadata.totalCost` is unverified. A run that prints both would settle it.
