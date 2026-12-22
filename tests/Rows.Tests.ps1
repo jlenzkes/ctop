@@ -307,6 +307,23 @@ Describe 'Build-Rows: a background job''s row' {
     [array]::IndexOf($rows, $jr[0]) | Should -Be ([array]::IndexOf($rows, $kid) + 1) -Because 'a job row sits right under its owner'
   }
 
+  # seen live (22 Dec 2026): a session's running command went to a subagent that made a call nearer to its start
+  It 'gives a running command to the <Who> whose open call it is, though another made a call nearer to its start' -ForEach @(
+    @{ Who = 'session';  Own = 'npm test'; OwnAt = 600; Other = 'ls'; OtherAt = 603; Here = 1; There = 0 }
+    @{ Who = 'subagent'; Own = 'ls'; OwnAt = 603; Other = 'npm test'; OtherAt = 600; Here = 0; There = 1 }
+  ) {
+    # npm test runs, made 4 s before its process started; ls, made 1 s before it, has its result
+    $lines = { param($cmd, $at, $id) if ($cmd -eq 'ls') { (Bash $cmd $at $id), (Result $id ($at + 1)) } else { Bash $cmd $at $id } }
+    $jb = Job 604 4242 'npm test'; $jb.Full = 'npm test'
+    $t = Reset-Live (Join-Path $TestDrive "open-$Who") @(& $lines $Own $OwnAt 't1') @($jb)
+    $agent = Join-Path (Split-Path $t) "$sid/subagents/agent-a1.jsonl"
+    New-Item -ItemType Directory -Force -Path (Split-Path $agent) | Out-Null
+    [IO.File]::WriteAllText($agent, (@(& $lines $Other $OtherAt 's1') -join "`n") + "`n")
+    $rows = @(Build-Rows)
+    @(($rows | Where-Object { $_._SessionId -eq $sid })._Jobs | Where-Object { $_ }).Count | Should -Be $Here
+    @(($rows | Where-Object { $_._Parent -eq $sid -and -not $_._Job })._Jobs | Where-Object { $_ }).Count | Should -Be $There
+  }
+
   It 'hides job rows with j, and keeps subagent rows' {
     $t = Reset-Live (Join-Path $TestDrive 'j-off') @((Say 'handed off' 0)) @(Job 601 4243 $wait)
     $agent = Join-Path (Split-Path $t) "$sid/subagents/agent-a1.jsonl"

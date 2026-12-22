@@ -4893,17 +4893,20 @@ function Build-Rows {
         }
       }
     }
-    # Give each job to the agent that launched it: the Bash / PowerShell call (in the session's own
-    # transcript or a subagent's) closest in time to the job's start, within 15 s. Subagents run inside
-    # the session's process, so the process tree alone can't say whose job it is.
+    # Give each job to the agent that launched it. Subagents run inside the session's process, so the process
+    # tree alone can't say whose job it is: the session's or subagent's open call that runs the job's command
+    # does (Get-RunningCalls), else the Bash / PowerShell call closest in time to the job's start, within 15 s.
     $mine = @()
     foreach ($jb in $jobs) {
       $tool = switch ($jb.Kind) { 'bash' { 'Bash' } 'ps' { 'PowerShell' } default { $null } }
       $owner = $null; $bestGap = 15.0
       if ($tool -and $jb.Since) {
-        $cands = @(@{ Row = $null; Log = $act.ToolLog }) + @($kids | ForEach-Object { @{ Row = $_; Log = $_._Act.ToolLog } })
+        $cands = @(@{ Row = $null; Act = $act }) + @($kids | ForEach-Object { @{ Row = $_; Act = $_._Act } })
+        # not for the PowerShell tool: its command can't be read, so any open call of it would do
+        $sure = if ($tool -eq 'Bash') { @($cands | Where-Object { $_.Act.OpenCalls.Count -and @(Get-RunningCalls $_.Act @($jb)).Count })[0] }
+        if ($sure) { $owner = $sure.Row; $cands = @() }
         foreach ($cd in $cands) {
-          foreach ($t in @($cd.Log)) {
+          foreach ($t in @($cd.Act.ToolLog)) {
             if (-not $t -or $t.Tool -ne $tool) { continue }
             # compare in UTC: a call time read live is a "…Z" string ([datetime] makes it Local), but one
             # restored from the scan cache comes back as a Utc DateTime (ConvertFrom-Json parses ISO

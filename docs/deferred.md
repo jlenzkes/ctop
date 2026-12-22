@@ -361,10 +361,12 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
     while that session is in a turn.
   - At 80 columns a job row shows no CPU: it is in LAST ACTION, which that width drops for every row, as on `main`.
     Its age is in STATE (`running 46m`) at every width.
-  - Attribution is `main`'s: the nearest Bash or PowerShell call within 15 s. A wrong match can give a stopped
-    subagent a foreground call's process, which then shows as a job row; a finished sidecar can mark a subagent
-    stopped while its transcript still has a call open. Measured with fixtures; and of 68 real process starts
-    (22 Dec 2026), 3 were nearest in time to a call in another transcript of the same session.
+  - A process that no open call's command claims (2026.12.22.1), such as a background job whose call has its result, goes
+    to the nearest Bash or PowerShell call within 15 s. A wrong match can give a stopped subagent a foreground call's
+    process, which then shows as a job row; a finished sidecar can mark a subagent stopped while its transcript still
+    has a call open. Measured with fixtures. An estimate from 14 days of one machine's transcripts (22 Dec 2026), with a process starting 1.85 s after its call, the
+    median of 157: the nearest call is another transcript's for 802 of 19,859 calls of sessions, and for 9,793 of 23,110
+    of subagents. Possible fix: keep each call's command in the scan (`ToolLog`), and match by it.
   - A job whose PID is reused by another job of the same owner, with no frame between, keeps the old row's id, so
     the cursor stays on the new job.
   - A copy key pressed on a job row as it leaves, while an older worker reply is in flight, can be dropped (about
@@ -748,12 +750,16 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
     call in another field, would be misread. Neither was seen.
   - `ps` on macOS prints a command of several lines as several lines (inference, not run): such a running command would
     stay under JOBS.
-  - A process given to the wrong transcript of a session (D38: 3 of 68 real ones were nearest in time to another
-    transcript's call) stays under JOBS there.
-- **Possible fix:** decide once, in `Build-Rows`, which call each process belongs to: the open call, the session's or a
-  subagent's, whose command it runs, before the nearest in time; let peek, STATE and its color read that. And take STATE
-  as `working` while any call of the newest reply is open, unless a prompt came after it (a session ended during a call
+- **Possible fix:** let `Build-Rows`, which gives a process to the open call whose command it runs, keep that pairing on
+  the row, for peek, STATE and its color to read instead of asking again. And take STATE as `working` while any call of the newest reply is open, unless a prompt came after it (a session ended during a call
   and resumed).
+
+### D75. In a very small window, JOBS and the marks' hover box lose their text
+
+- **Where:** `Get-JobLines` and `Get-HoverParts` / `Get-HoverBox` (2026.12.22.1).
+- **What happens:** at about 18 columns the label and the tree line take all of a JOBS line. Where the hover box has room
+  for only a few lines, a long STATE can push out the words that explain `◆` or `◇`. From Sol's round 1 on PR #10.
+- **Possible fix:** put the mark's words first in the box; peek's other lines are no better at that width.
 
 ## Not yet checked (not bugs)
 
