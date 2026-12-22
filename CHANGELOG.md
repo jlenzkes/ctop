@@ -7,8 +7,9 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
 - Peek lists a session's background jobs together under JOBS, with the table's `├` and `└`; one job alone is drawn the
   same way. The command the session is running right now is no longer among them: LAST ACTION says how long it has run,
   its CPU and its PID. Of several commands running at once, it shows the newest.
-- `working` turns red while a background job runs, if the session's newest call has started no process for 2 minutes:
-  it may be waiting for your approval. It used to stay green (or read `polling`) as long as any job ran.
+- `working` turns red while a background job runs, if no process has started in the 2 minutes since the session's newest
+  call: it may be waiting for your approval. It used to stay green (or read `polling`) as long as any job ran. It still
+  does not turn red when the same reply started the job.
 - The hover box on a STATE marked `◆` or `◇` says what the mark means.
 - A job's command with two backslashes in a row (`\\`) is shown whole. It was cut at the first of them, in 4 of 43 real
   commands.

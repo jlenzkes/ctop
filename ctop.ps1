@@ -2150,7 +2150,8 @@ function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
         if (-not $lb.Contains($idText)) { break }   # another reply (checked as text: no parse of other lines)
         $ob = $null; try { $ob = $lb | ConvertFrom-Json } catch { continue }
         if ([string]$ob.message.id -ne [string]$msg.id) { break }
-        foreach ($c in @($ob.message.content)) { if ($c.type -eq 'tool_use') { $calls.Add(@{ Call = $c; At = $b; Time = $ob.timestamp }) } }
+        $n = $calls.Count
+        foreach ($c in @($ob.message.content)) { if ($c.type -eq 'tool_use') { $calls.Insert($n, @{ Call = $c; At = $b; Time = $ob.timestamp }) } }
       }
     }
     $askAt = $i
@@ -2160,7 +2161,7 @@ function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
     if (-not $interrupted) {
       $out.OpenCalls = @(foreach ($a in $calls) {
         $has = '"tool_use_id":"' + [string]$a.Call.id + '"'; $open = $true
-        for ($k = $a.At + 1; $k -lt $lines.Count; $k++) { if ($lines[$k].Contains($has)) { $open = $false; break } }
+        for ($k = $a.At + 1; $k -lt $lines.Count; $k++) { if ($lines[$k].Contains($has) -and $lines[$k].Contains('"type":"user"')) { $open = $false; break } }
         if ($open) { @{ Tool = [string]$a.Call.name; Cmd = [string]$a.Call.input.command; At = $(try { ([datetime]$a.Time).ToUniversalTime() } catch { $null }) } }
       })
     }
@@ -4306,16 +4307,16 @@ function Test-CallStarted($act, $jobs) {
   return $false
 }
 # The jobs that are not background ones but an open call's own process, newest call first: @{ Job; Text }. A Bash
-# call's runs the call's command: compared by its letters and digits, as ps replaces newlines and tabs. Not the
-# job nearest in time: of 68 real ones that was the wrong call for 40. The PowerShell tool's command can't be
-# read, so its newest process since the call is taken.
+# call's runs the call's command: compared without blanks, ? and non-ASCII characters, as ps can print a blank or ?
+# for a newline, a tab or a letter. Not the job nearest in time: of 68 real ones that was the wrong call for 40.
+# The PowerShell tool's command can't be read, so its newest process since the call is taken.
 function Get-RunningCalls($act, [object[]]$jobs) {
-  $plain = { param($s) ([string]$s) -creplace '[^A-Za-z0-9]', '' }
+  $plain = { param($s) ([string]$s) -creplace '[\s?]|[^\x21-\x7E]', '' }
   $left = @($jobs | Where-Object { $_ })
   foreach ($c in @($act.OpenCalls | Where-Object { $_ -and $_.Tool -in 'Bash', 'PowerShell' })) {
     $kind = if ($c.Tool -eq 'Bash') { 'bash' } else { 'ps' }; $want = & $plain $c.Cmd
     $hit = $left | Where-Object { $_.Kind -eq $kind -and (Test-StartedSince $_ $c.At) -and ($kind -eq 'ps' -or (& $plain $_.Full) -ceq $want) } |
-      Sort-Object { [datetime]$_.Since } -Descending | Select-Object -First 1
+      Sort-Object { $_.Since } -Descending | Select-Object -First 1
     if (-not $hit) { continue }
     @{ Job = $hit; Text = "$($c.Tool) $($c.Cmd)" }
     $left = @($left | Where-Object { $_.Pid -ne $hit.Pid })
@@ -5841,8 +5842,7 @@ function Build-Peek([object]$r, [object]$owner = $null) {
   $pw = (Get-WindowWidth) - 2
   $name = (Get-PlainSessionText $r.NAME).Trim(); $cwd = Get-PlainSessionText $r.CWD; $launchCwd = Get-PlainSessionText $r._LaunchCwd
   $spawner = if ($r._Parent -and $r._Spawner) { (Split-Path (Get-PlainSessionText $r._Spawner) -Leaf) -replace '^agent-|\.jsonl$', '' }
-  # the command it is running goes on LAST ACTION (the newest, of several); a question for you keeps that line
-  $running = @(if (-not @($r._Act.Questions | Where-Object { $_ }).Count) { Get-RunningCalls $r._Act $r._Jobs })
+  $running = @(Get-RunningCalls $r._Act $r._Jobs)   # goes on LAST ACTION (the newest, of several), not under JOBS
   $jobs = @($r._Jobs | Where-Object { $_ -and $_.Pid -notin @($running | ForEach-Object { $_.Job.Pid }) })
   $lines = @(
     @{ Text = "  ctop — $name   (live)"; Inverse = $true },   # keeps the └: says "subagent" at a glance
@@ -6071,7 +6071,8 @@ function Show-Help {
     '             written, or a call waiting for your approval. Green. Turns RED after 2 min with nothing',
     '             written only if no process has started since the call: a long command keeps green, and peek''s',
     '             LAST ACTION says how long it has run; a call with no process is the one likely waiting on a',
-    '             prompt (a background job from before the call does not count as its process)',
+    '             prompt. A background job from before the call does not count as its process; one the same',
+    '             reply started may, and keeps it from turning red',
     '  thinking   the model is generating: your prompt or a tool result landed and nothing has come back,',
     '             or the supervisor says busy while the transcript ends in text (mid-answer). Yellow',
     '  idle       the turn ended in text and the supervisor agrees: waiting on you. Dim',

@@ -46,6 +46,15 @@ Describe 'Get-LastAction: the newest reply''s open calls' {
   It 'has every open call of the reply, the newest first' {
     @((Act @((Call 'git log' 0 't1' 'one'), (Call 'tail x' 1 't2' 'one'))).OpenCalls | ForEach-Object { $_.Cmd }) | Should -Be @('tail x', 'git log')
   }
+  It 'has them newest first when one line holds two' {
+    $two = Rec @{ type = 'assistant'; sessionId = 's'; timestamp = (At 0); message = @{ id = 'one'; role = 'assistant'; model = 'm'; content = @(
+      @{ type = 'tool_use'; id = 't1'; name = 'Bash'; input = @{ command = 'first' } }, @{ type = 'tool_use'; id = 't2'; name = 'Bash'; input = @{ command = 'second' } }) } }
+    @((Act @($two, (Call 'third' 1 't3' 'one'))).OpenCalls | ForEach-Object { $_.Cmd }) | Should -Be @('third', 'second', 'first')
+  }
+  It 'takes only a result for one, not another record that names the call' {
+    $other = Rec @{ type = 'attachment'; sessionId = 's'; timestamp = (At 2); attachment = @{ tool_use_id = 't1' } }
+    @((Act @((Call 'npm test' 0 't1'), $other)).OpenCalls).Count | Should -Be 1
+  }
   It 'keeps a call open when a task notification lands while it runs' {
     @((Act @((Call 'npm test' 0 't1'), (Prompt '<task-notification><task-id>b1</task-id></task-notification>' 5))).OpenCalls).Count | Should -Be 1
   }
@@ -66,6 +75,11 @@ Describe 'Get-RunningCalls: which process is an open call''s' {
     $act = Act @((Call 'sleep 300' 0 't1'), (Result 't1' 1), (Call 'sleep 300' 60 't2'))
     @(Get-RunningCalls $act @(Job 'sleep 300' 1 11)).Count | Should -Be 0
     @(Get-RunningCalls $act @((Job 'sleep 300' 1 11), (Job 'sleep 300' 61 12)))[0].Job.Pid | Should -Be 12
+  }
+  # Sol's round 1 on 28f0f97 (H1): the job's time, CPU and PID were shown on a call that had not started
+  It 'does not take a job whose command differs by punctuation alone' {
+    $act = Act @((Call 'py worker.py --dir a/b' 0 't1'), (Result 't1' 1), (Call 'py worker.py --dir ab' 1 't2'))
+    @(Get-RunningCalls $act @(Job 'py worker.py --dir a/b' 1 11)).Count | Should -Be 0
   }
   It 'finds a command of several lines as ps prints it, its newline and tab replaced' {
     $act = Act @(Call "echo a`n`tsleep 5" 0 't1')
@@ -132,11 +146,12 @@ Describe 'peek: jobs, and the command that is running' {
     $act = Act @((Call 'npm test' 0 't1' 'one'), (Call 'git status' 1 't2' 'one'))
     (Peek 'working' $act @(Job 'npm test' 1 11)) -join "`n" | Should -Match '(?m)^  LAST ACTION  running \S+ \(cpu 0%, pid 11\) Bash npm test$'
   }
-  It 'keeps a question for you on LAST ACTION, and the command that runs beside it under JOBS' {
-    $act = Act @(Call 'npm test' 0 't1'); $act.LastFull = 'asks: Which one?'; $act.Questions = @(@{ Text = 'Which one?'; Options = @() })
-    $lines = @(Peek 'working' $act @(Job 'npm test' 1 11))
-    $lines | Should -Contain '  LAST ACTION  asks: Which one?'
-    ($lines -join "`n") | Should -Match '(?m)^  JOBS         └ running .*npm test$'
+  It 'keeps the command on LAST ACTION beside a question for you, which has its own lines' {
+    $ask = Rec @{ type = 'assistant'; sessionId = 's'; timestamp = (At 1); message = @{ id = 'one'; role = 'assistant'; model = 'm'; content = @(
+      @{ type = 'tool_use'; id = 'q1'; name = 'AskUserQuestion'; input = @{ questions = @(@{ question = 'Which one?'; options = @(@{ label = 'This' }) }) } }) } }
+    $text = (Peek 'working' (Act @((Call 'npm test' 0 't1' 'one'), $ask)) @(Job 'npm test' 1 11)) -join "`n"
+    $text | Should -Match '(?m)^  LAST ACTION  running \S+ \(cpu 0%, pid 11\) Bash npm test\n  QUESTION     Which one\?\n +1\. This$'
+    $text | Should -Not -Match '(?m)^  JOBS'
   }
 }
 

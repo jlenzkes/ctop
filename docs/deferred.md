@@ -731,17 +731,26 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
   - The PowerShell tool's command can't be read from outside, so its newest process since the call is taken. If one
     reply starts a PowerShell job in the background and then makes a PowerShell call that waits for your approval, peek
     shows the job's time on that call. Of 40,222 shell calls on one machine in 14 days, none was the PowerShell tool's.
-  - A `working` row stays green, as before, when the background job was started by the same reply as the call that waits
-    for your approval: that job may have started after the call was written.
-  - When one of a reply's calls has its result and another still runs, STATE reads `thinking`, as before, while LAST
-    ACTION says `running`.
+  - STATE does not turn red, as before, for a call that waits for your approval when the same reply started a background
+    job. It reads `thinking` from that job's own result on; until then `working` stays green, and a wait loop reads
+    `polling`. In 14 days on one machine, 411 of 33,508 replies with a shell call made both kinds; in 10 the other call
+    was open for 2 minutes or more.
+  - STATE reads `thinking`, as before, whenever one of a reply's calls has its result and another still runs, while LAST
+    ACTION says `running`; or if a task notification lands meanwhile (none did in those 14 days).
+  - A call that starts no process and takes over 2 minutes with nothing wrong (a slow MCP tool) turns red while an older
+    job runs, as it already did with no job. In those 14 days no such call was open beside an older job.
+  - Two commands that differ only in blanks, `?` or non-ASCII characters count as the same, as do two identical ones: a
+    background job that started less than 2 s before the call, or after it, is then taken for the call's.
+  - A call of the newest reply is missed when the reply's earlier lines are outside the tail that is read (256 KB), or
+    when a prompt or notification lies between its lines; its process then stays under JOBS.
   - `ps` on macOS prints a command of several lines as several lines (inference, not run): such a running command would
     stay under JOBS.
-  - With a question for you open, a command running beside it stays under JOBS.
   - A process given to the wrong transcript of a session (D38: 3 of 68 real ones were nearest in time to another
     transcript's call) stays under JOBS there.
-- **Possible fix:** give a process to the open call, the session's or a subagent's, whose command it runs, before the
-  nearest in time; and take STATE as `working` while any call of the newest reply is open.
+- **Possible fix:** decide once, in `Build-Rows`, which call each process belongs to: the open call, the session's or a
+  subagent's, whose command it runs, before the nearest in time; let peek, STATE and its color read that. And take STATE
+  as `working` while any call of the newest reply is open, unless a prompt came after it (a session ended during a call
+  and resumed).
 
 ## Not yet checked (not bugs)
 
