@@ -190,9 +190,9 @@ Everything below is reference.
 | `-Snapshot`       |                    | Print one frame as plain text and exit: every session listed, no colors. It saves no scan cache, closed-log entries or helper DLLs (it may clear stale cache temp files, and `CTOP_TRACE` still writes). Width: `-MaxWidth`, else the window's, else 200. |
 | `-Version`        |                    | Print the version and exit. |
 
-**Light backgrounds:** ctop picks its colors by itself. Windows Terminal's "One Half Light" was detected as light, but
-nobody has yet looked over the light colors on a real screen; they were chosen by computed contrast. If your terminal
-is taken for the wrong one, set `-Theme light` or `-Theme dark`.
+**Light backgrounds:** ctop picks its colors by itself. Seen on a real screen in Windows Terminal ("One Half Light");
+other light terminals have not been tried, but should work if they tell a program their background color. If yours is
+taken for the wrong one, set `-Theme light` or `-Theme dark`.
 
 An unknown or misspelled flag, or a value with no flag (`./ctop.ps1 500`), is an error that names it.
 ctop does not start.
