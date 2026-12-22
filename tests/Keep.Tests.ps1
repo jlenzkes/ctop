@@ -263,6 +263,13 @@ Describe 'Read-ClosedHistory (seeding gone rows from the closed-sessions log)' {
     )
     (Read-ClosedHistory -Path $log)['s1'].Session.name | Should -Be 'new'
   }
+  It 'keeps the first of two entries for one session at the same time' {
+    Set-Content -LiteralPath $log -Value @(
+      '{"closedAt":"2026-10-30T12:00:00+00:00","why":"closed","name":"first","sessionId":"s1"}'
+      '{"closedAt":"2026-10-30T12:00:00+00:00","why":"closed","name":"second","sessionId":"s1"}'
+    )
+    (Read-ClosedHistory -Path $log)['s1'].Session.name | Should -Be 'first'
+  }
   It 'marks a /clear as cleared and keeps its successor' {
     Set-Content -LiteralPath $log -Value '{"closedAt":"2026-10-30T10:00:00+00:00","why":"cleared","sessionId":"s1","successor":"s2"}'
     $e = (Read-ClosedHistory -Path $log)['s1']
@@ -310,12 +317,12 @@ Describe 'Read-ClosedHistory (seeding gone rows from the closed-sessions log)' {
     [IO.File]::WriteAllBytes($log, $bom + $body)
     (Read-ClosedHistory -Path $log).ContainsKey('s1') | Should -BeTrue
   }
-  It 'reads back to the keep window (<Keep> min) and no further' -ForEach @(
+  It 'works back through the lines to the keep window (<Keep> min) and no further' -ForEach @(
     @{ Keep = 15; Ids = @('m5'); Read = 2 }, @{ Keep = 60; Ids = @('m5', 'm50'); Read = 3 }
     @{ Keep = 0; Ids = @(); Read = 1 }, @{ Keep = -1; Ids = @('m5', 'm50', 'h5', 'd9'); Read = 4 }
   ) {
-    # a long log takes seconds to read whole (8,586 lines: 1 s on PowerShell 7, 4 s on 5.1), so the lines
-    # before the first one outside the window are not read at all
+    # parsing every line of a long log takes seconds (8,586 lines: 1 s on PowerShell 7, 4 s on 5.1), so the lines
+    # before the first one outside the window are not parsed (the file itself is loaded whole)
     Set-ClosedLog $log ([ordered]@{ d9 = 12960; h5 = 300; m50 = 50; m5 = 5 })
     Mock ConvertFrom-ClosedAt { [DateTimeOffset]::Parse([string]$value, [Globalization.CultureInfo]::InvariantCulture).LocalDateTime }
     @((Read-ClosedHistory $log $Keep).Keys | Sort-Object) | Should -Be @($Ids | Sort-Object)

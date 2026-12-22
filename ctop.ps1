@@ -2620,7 +2620,7 @@ function ConvertFrom-ClosedAt($value) {
 }
 # The closed-sessions log as Departed entries (newest line per session id), so gone rows from
 # earlier runs can be shown. Unreadable lines are skipped. The log is appended to as sessions end, so it is
-# read from its end, back to the first line outside the keep window: a long one takes seconds to read whole.
+# gone through from its end, back to the first line outside the keep window: parsing all of a long one takes seconds.
 function Read-ClosedHistory([string]$Path, [int]$KeepMin = -1) {
   $h = @{}; $now = Get-Date
   if (-not $Path -or -not (Test-Path -LiteralPath $Path)) { return $h }
@@ -2635,7 +2635,7 @@ function Read-ClosedHistory([string]$Path, [int]$KeepMin = -1) {
     if ($null -eq $at) { continue }
     if ($at.Kind -eq [DateTimeKind]::Utc) { $at = $at.ToLocalTime() }
     if (-not (Test-KeepWindow $at $now $KeepMin)) { break }
-    if ($h.ContainsKey($id) -and $h[$id].GoneAt -ge $at) { continue }
+    if ($h.ContainsKey($id) -and $h[$id].GoneAt -gt $at) { continue }   # at the same time, the first in the file
     $sess = [pscustomobject]@{ sessionId = $id; name = $r.name; title = $r.title; cwd = $r.cwd; pid = $r.pid; startedAt = $r.startedAt
                                kind = $(if ($r.kind) { [string]$r.kind } else { 'interactive' }); entrypoint = $r.entrypoint }   # entrypoint: VIA
     $h[$id] = @{ Session = $sess; GoneAt = $at; Cleared = ($r.why -eq 'cleared'); Successor = $(if ($r.successor) { [string]$r.successor } else { '' }) }

@@ -686,12 +686,14 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 - **What happens:** `PgDn` cannot reach the rest; a taller window shows it, as before 2026.12.21.3.
 - **Possible fix:** give peek the whole command, now that it scrolls.
 
-### D70. A line out of order in the closed-sessions log hides older ones until `∞`
+### D70. A line out of order in the closed-sessions log hides older ones
 
 - **Where:** `Read-ClosedHistory`, which reads the log from its end and stops at the first line outside the keep window.
 - **What happens:** the log is written in the order sessions end. A line written while the computer's clock was far
   behind has a time long past: gone sessions logged before it are not listed until the window is `∞`, or until that
-  line's own time is inside it. None of the 8,586 lines of one log was out of order.
+  line's own time is inside it. Two copies of ctop that log at the same moment can also write in the wrong order. And
+  if the clock is set back while ctop runs, sessions that come back inside the window are not looked for until it is
+  widened further. None of the 8,586 lines of one log was out of order.
 - **Possible fix:** compare every line's time, without building the records of those outside the window.
 
 ### D71. A launched session whose transcript is gone or emptied loses its cost from the launcher's `Σ`
@@ -701,6 +703,15 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 - **What happens:** if the transcript was deleted or emptied by the time the session ends, that read gives $0, and the
   cost seen until then leaves the launcher's `Σ`. Before 2026.12.21.3 it always left when the session ended.
 - **Possible fix:** keep the cost seen last when the transcript is missing or shorter than what was read.
+
+### D72. `+` can end the worker if another program holds the closed-sessions log open at that moment
+
+- **Where:** `Read-ClosedHistory`, whose `ReadAllLines` does not share the file with a writer; `Import-ClosedHistory`
+  calls it when the keep window is widened. Before 2026.12.21.4 the log was read only at the start.
+- **What happens:** on Windows, a second ctop that is writing a line at that moment (a few milliseconds) makes the read
+  fail; the worker ends, and ctop goes on in one process, or ends if it cannot read the file either. Starting it again
+  is enough. Seen only with a file held open on purpose.
+- **Possible fix:** read it through `Open-Shared`, as transcripts are, and set `HistoryKeep` only after a read that worked.
 
 ## Not yet checked (not bugs)
 
