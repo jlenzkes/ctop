@@ -109,7 +109,7 @@
   sees. Width: -MaxWidth, else the window's, else 200 columns.
 
 .NOTES
-  VERSION 2026.12.17.1 — calendar versioning: YYYY.MM.DD of the build, then that day's build
+  VERSION 2026.12.17.2 — calendar versioning: YYYY.MM.DD of the build, then that day's build
   number. Shown as "build …" at the end of the instrument strip (line 2), on the help screen and
   on any crash message; -Version prints it.
   Release notes: CHANGELOG.md, beside this script.
@@ -148,7 +148,7 @@ param(
   [switch]$Version,
   [Parameter(DontShow)][switch]$Worker
 )
-$script:CtopVersion = '2026.12.17.1'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
+$script:CtopVersion = '2026.12.17.2'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
 if ($Version) { "ctop $script:CtopVersion"; return }
 # CTOP_TRACE=<file>: each process appends when it reaches a startup phase (Unix ms, ms since its own start,
 # role, phase), to see where startup time goes. Off unless set; failures to write are ignored.
@@ -5121,7 +5121,7 @@ function Sort-Rows([object[]]$rows) {
 # ANSI SGR, honored by Windows Terminal / VS Code terminal / PowerShell 7. -NoColor disables.
 $script:Color = -not $NoColor
 $script:Palette = @{ green = "$([char]27)[32m"; yellow = "$([char]27)[33m"; red = "$([char]27)[31m"
-               magenta = "$([char]27)[35m"; cyan = "$([char]27)[36m"; dim = "$([char]27)[90m"; off = "$([char]27)[0m" }
+               magenta = "$([char]27)[35m"; cyan = "$([char]27)[36m"; dim = "$([char]27)[90m"; bold = "$([char]27)[1m"; off = "$([char]27)[0m" }
 function Paint([string]$text, [string]$color) {
   if (-not $script:Color -or -not $color -or -not $text.Trim()) { return $text }
   $script:Palette[$color] + $text + $script:Palette.off
@@ -5766,7 +5766,7 @@ function Build-Footer {
 
 # ---- help overlay -------------------------------------------------------------
 function Get-ColumnDescriptions {
-  @{ Source = 'J'; Name = 'NAME'; Meaning = @('session name (/rename or --name); for subagents see SUBAGENT NAMES above.',
+  @{ Source = 'J'; Name = 'NAME'; Meaning = @('session name (/rename or --name); for subagents see SUBAGENT NAMES in help (h).',
       '[27556] (dimmed) = a live session''s PID, the handle to give another session ("peer 27556"):',
       'it finds the current name in ~/.claude/sessions/27556.json (under CLAUDE_CONFIG_DIR when set),',
       'through renames and /clear. Where TITLE repeats a name too long for NAME, the name runs on across TITLE') }
@@ -5778,8 +5778,8 @@ function Get-ColumnDescriptions {
       'Subagents: their task description') }
   @{ Source = 'T'; Name = 'STATE'; Meaning = @('what the session or agent is doing now: working, thinking, idle, awaiting, polling,',
       'error, waiting, gone, cleared, stopped, running Nm (a job row); from its transcript and the supervisor''s status',
-      '(J). Each is explained under STATE above') }
-  @{ Source = 'J'; Name = 'KIND'; Meaning = @('interactive (terminal / VS Code), background (agent view), subagent, subagent·bg; job for', 'a background job''s row (see JOB ROWS above)') }
+      '(J). Each is explained under STATE in help (h)') }
+  @{ Source = 'J'; Name = 'KIND'; Meaning = @('interactive (terminal / VS Code), background (agent view), subagent, subagent·bg; job for', 'a background job''s row (see JOB ROWS in help)') }
   @{ Source = 'R'; Name = 'VIA'; Meaning = @('what the session runs in: cli, vscode (the Claude Code extension), sdk (the Claude',
       'Agent SDK: VS Code''s own Claude agent, or another program built on it), remote,',
       'cline (a Cline session), copilot (a GitHub Copilot chat in VS Code), copilot-cli',
@@ -5824,36 +5824,60 @@ function Get-ColumnDescriptions {
   @{ Source = 'T'; Name = 'RATE'; Meaning = @('COST / session age, $ per hour') }
 }
 
+# The first page of help: who needs you, what the bar means, the keys. It fits 80x24: at most 21 lines of
+# at most 79 cells (a test holds it there). Each STATE word is painted by Cell-Color itself, so it cannot
+# drift from the table, and its color is named in words too, so -NoColor still tells them apart.
+function Get-HelpCheatSheet {
+  $state = {
+    param([string]$word, [string]$what, $over = @{})
+    $r = [pscustomobject]@{ STATE = $word; IDLE = '0s'; _Jobs = @(); _Gone = $null }
+    foreach ($k in $over.Keys) { $r.$k = $over[$k] }
+    $color = Cell-Color 'STATE' $r
+    $name = if ($color) { $color } else { 'plain' }
+    '  ' + (Paint $word.PadRight(9) $color) + ' ' + $name.PadRight(7) + ' ' + $what
+  }
+  $pair = {
+    param([string]$a, [string]$aw, [string]$b, [string]$bw)
+    $ca = Cell-Color 'STATE' ([pscustomobject]@{ STATE = $a; IDLE = '0s'; _Jobs = @(); _Gone = $null })
+    $cb = Cell-Color 'STATE' ([pscustomobject]@{ STATE = $b; IDLE = '0s'; _Jobs = @(); _Gone = $null })
+    '  ' + (Paint $a.PadRight(9) $ca) + ' ' + $ca.PadRight(7) + ' ' + $aw.PadRight(23) +
+      (Paint $b.PadRight(9) $cb) + ' ' + $cb.PadRight(7) + ' ' + $bw
+  }
+  $done = { param([string]$word, $gone) Paint $word (Cell-Color 'STATE' ([pscustomobject]@{ STATE = $word; IDLE = '0s'; _Jobs = @(); _Gone = $gone })) }
+  $dim = Cell-Color 'STATE' ([pscustomobject]@{ STATE = 'stopped'; IDLE = '0s'; _Jobs = @(); _Gone = $null })
+  $glyph = { param([string]$g, [string]$w) (Paint-Spark $g) + ' ' + $w }
+  @(
+    (Paint 'NEEDS YOU' 'bold')
+    (& $state 'waiting' 'blocked on your answer or a permission prompt')
+    '  asks: in LAST ACTION: a question for you, whatever the row''s color'
+    (& $state 'working' 'no write in 2 min, no job seen: check it (often a prompt)' @{ IDLE = '3m' })
+    (& $state 'error' 'stopped on an error (a usage limit, an API error)')
+    (& $state 'idle' 'its turn is over: your move')
+    (Paint 'BUSY' 'bold')
+    (& $pair 'working' 'a call or reply open' 'thinking' 'the model writes')
+    (& $pair 'awaiting' 'its agent or job runs' 'polling' 'a wait loop')
+    ((Paint 'DONE' 'bold') + '  ' + ((& $done 'stopped' $null), (& $done 'gone' $true), (& $done 'cleared' $true) -join ' · ') +
+      " ($dim); x: recently closed Claude Code sessions")
+    ((Paint 'ACTIVITY' 'bold') + '  ' + ((& $glyph '█' 'working'), (& $glyph '▒' 'thinking'), (& $glyph '·' 'idle'),
+      (& $glyph '▁' 'waiting'), (& $glyph '░' 'awaiting'), (& $glyph '▼' 'compaction') -join '  '))
+    '          one character = 2 s, newest on the right'
+    ''
+    ((Paint 'MOVE' 'bold') + '  ↑↓ PgUp PgDn Home End · Enter peek (Esc back)')
+    ((Paint 'COPY' 'bold') + '  t transcript · y resume (Claude, Copilot CLI) · n contact · d id or PID')
+    ((Paint 'VIEW' 'bold') + '  o sort · v wrap · c compact · s subagents · j jobs · g gone · +/- keep')
+    ((Paint 'MORE' 'bold') + '  x closed log · f the Claude tab in VS Code (Windows) · r poll · q quit')
+    $(if ($script:Mouse) { (Paint 'MOUSE' 'bold') + ' click a row to select it; rest the pointer on a cell to see it explained' })
+  )
+}
 function Show-Help {
   $help = @(
-    @{ Text = "  ctop $script:CtopVersion — help"; Inverse = $true },
+    @{ Text = "  ctop $script:CtopVersion — help"; Inverse = $true }
+    Get-HelpCheatSheet   # its own statement: after a comma it would be one nested element
     '',
-    'HEADER',
-    '  title bar   clock; live sessions / working / idle; live subagents (stopped, orphaned); gone sessions',
-    '  tick        display refresh period (ms). [ / ] adjust by 50ms; floor 50',
-    '  frame       measured ms to build the last frame: roster / process harvest, cache save, rows, table.',
-    '              Building only: not drawing it, nor (with the worker) sending it to the display.',
-    '              ctop runs as two processes: this one reads keys and draws, a worker builds frames, so a',
-    '              slow frame never holds up keys (q quits at once; "updating…" means the worker is busy)',
-    '  roster age  time since the last good `claude agents --json` result (or registry read, without the',
-    '              claude command); * = poll in flight',
-    '  last poll   measured ms that call took (runs async; display never waits on it). FAILED×N: the',
-    '              last N polls failed (non-zero exit, no output, not a JSON array, or no answer within',
-    '              5 s / 5 roster intervals, after which it is stopped and tried again); the previous',
-    '              roster stays on screen unchanged and nothing is marked gone until a poll succeeds',
-    '  keep        the keep window (+/-): how long gone sessions and stopped subagents stay listed',
-    '  gone N      gone sessions inside the keep window (hidden: g has them switched off)',
-    '  hidden N cols  columns the window is too narrow for (low priority first). Peek shows everything.',
+    @{ Text = '  the full reference: each part opens with what matters most'; Inverse = $true },
     '',
-    'ROWS',
-    '  A bright top-level row is a live session (one per claude process). Indented rows beginning with',
-    '  ├ / └ are its subagents (└ marks the last); a deeper one is an agent spawned by the agent above it.',
-    '  A whole session drawn under another was launched by it: its process runs inside one of that',
-    '  session''s jobs (a script running claude -p, say). Peek shows LAUNCHED BY / LAUNCHED.',
-    '  A faint ╌╌╌ rule separates session groups while subagent rows are shown. Dimmed rows are history',
-    '  (gone / cleared sessions, stopped subagents). The tinted row is the cursor (↑/↓, Enter to peek).',
-    '',
-    'STATE — session rows',
+    (Paint 'STATE — session rows' 'bold'),
+    '  Red: look at it. Green, yellow and cyan: busy. Dim: your move (idle) or history (gone).',
     '  +N  (as in thinking +1, working +3, idle +2)  shown only while s hides the subagent rows: the',
     '             green +N counts the session''s subagents that are live right now (working or thinking);',
     '             stopped ones are not counted. "idle +2" means the session itself is waiting on you while',
@@ -5895,12 +5919,13 @@ function Show-Help {
     '             Red, sorted to the top',
     '  gone <t>   the session left the roster <t> ago (you closed it, or it ended): this run, or an earlier',
     '             one (from the closed log). Listed while inside the keep window (+/-), dimmed; peek gives',
-    '             the resume command, or says its transcript is gone; x lists every closed session',
+    '             the resume command, or says its transcript is gone; x lists recently closed ones',
     '  cleared <t>  a /clear: the same process carries on as a NEW session id (the bright row with the',
     '             same NAME). The pre-clear conversation is still resumable; peek shows how',
     '  anything else  a supervisor status ctop does not recognise, shown verbatim — tell the author',
     '',
-    'STATE — subagent rows',
+    (Paint 'STATE — subagent rows' 'bold'),
+    '  A subagent never waits on you: stopped means it returned its result.',
     '  working / thinking  as above. A subagent on a long tool call (working) is always listed, however',
     '             old; a thinking one that writes nothing for the keep window (at least 15 min) drops off',
     '  stopped    it returned its result: its transcript ends in text, or (Claude Code 2.1.271+) in a',
@@ -5917,7 +5942,36 @@ function Show-Help {
     '             reached no reader (typical of a background child whose parent did not wait). Yellow,',
     '             not dimmed: tokens spent for nothing unless you resume the spawner',
     '',
-    'SUBAGENT NAMES   "└ <type> (<id>)"',
+    (Paint 'READING IT' 'bold'),
+    '  Patterns worth a second look.',
+    '  working + IDLE climbing (STATE turns red)   a permission prompt, or a very long command',
+    '  thinking + TURN climbing + solid yellow bar  one long generation; minutes are normal, tens are not',
+    '  █▒█▒▒█ alternating                          a healthy loop: tool, think, tool, think',
+    '  CTX drops sharply and CMP ticks up          a compaction just happened',
+    '  many └ rows under one session               fan-out; the title bar count is your gauge',
+    '',
+    (Paint 'COLUMNS' 'bold'),
+    '  Rest the pointer on a cell (Windows) for the same words, beside its value.',
+    '  Source: J = claude agents --json, R = Claude Code''s session registry (~/.claude/sessions),',
+    '  O = OS, T = transcript file (heuristic). Without the claude command, J comes from R too.',
+    '  Cline, Copilot and the Copilot CLI are read from their own files instead: see OTHER AGENTS.',
+    ''
+    foreach ($column in (Get-ColumnDescriptions)) {
+      '  {0,-11} {1}  {2}' -f $column.Name, $column.Source, $column.Meaning[0]
+      foreach ($line in ($column.Meaning | Select-Object -Skip 1)) { '                 ' + $line }
+    }
+    '',
+    (Paint 'ROWS' 'bold'),
+    '  One bright row per session; its agents and jobs are indented under it.',
+    '  A bright top-level row is a live session (one per claude process). Indented rows beginning with',
+    '  ├ / └ are its subagents (└ marks the last); a deeper one is an agent spawned by the agent above it.',
+    '  A whole session drawn under another was launched by it: its process runs inside one of that',
+    '  session''s jobs (a script running claude -p, say). Peek shows LAUNCHED BY / LAUNCHED.',
+    '  A faint ╌╌╌ rule separates session groups while subagent rows are shown. Dimmed rows are history',
+    '  (gone / cleared sessions, stopped subagents). The tinted row is the cursor (↑/↓, Enter to peek).',
+    '',
+    (Paint 'SUBAGENT NAMES' 'bold'),
+    '  "└ <type> (<id>)": what kind of agent it is, and which transcript is its.',
     '  <type>     the agent type Claude Code launched, from the sidecar .meta.json:',
     '               general-purpose  full tool set; the only built-in that can spawn agents of its own',
     '               Explore          read-only research agent (cannot spawn)',
@@ -5928,17 +5982,21 @@ function Show-Help {
     '  TITLE      the task description the spawner gave it. KIND reads subagent, or subagent·bg for one',
     '             spawned in the background (the spawner kept working instead of waiting for it)',
     '',
-    'JOB ROWS   "└ bash" / "└ ps"',
-    '  Shown with j (or -Jobs at start); they start hidden. A session or subagent that reads awaiting',
-    '  job (or polling after its turn) then lists each job it is waiting on as a row under it: TITLE',
+    (Paint 'JOB ROWS' 'bold'),
+    '  "└ bash" / "└ ps": the shell work a waiting session waits on. Hidden until j (or -Jobs).',
+    '  A session or subagent that reads awaiting job (or polling after its turn) lists each job it is',
+    '  waiting on as a row under it: TITLE',
     '  the command, STATE running and how long it has run (running 46m, cyan; AGE the same where the',
     '  window has room), LAST ACTION the program using the CPU and the job''s CPU rate, PID its process.',
-    '  COST, CTX and CACHE stay blank (a job spends no tokens). A job row leaves when its process ends, and while its owner',
-    '  is in a turn (its foreground call is in the same process list, so peek lists jobs then). On a',
+    '  COST, CTX and CACHE stay blank (a job spends no tokens). A job row leaves when its process ends,',
+    '  and while its owner is in a turn (its foreground call is in the same process list, so peek lists',
+    '  jobs then). On a',
     '  job row, Enter peeks the job (its whole command, PID, CPU, start and owner) and d copies its PID;',
     '  t, y and n copy the owner''s: the row it is listed under (with s off, a subagent''s job is listed',
     '  under its session). When a peeked job row goes, the peek moves to its owner',
     '',
+    (Paint 'OTHER AGENTS' 'bold'),
+    '  Cline, Copilot chats and the Copilot CLI are read from their own files: no claude command needed.',
     'CLINE   a Cline session (its VS Code extension or its cline command) is read from its folder in',
     '  ~/.cline/data/sessions (or CLINE_SESSION_DATA_DIR / CLINE_DATA_DIR / CLINE_DIR): STATE from the status',
     '  Cline records (running: working, or thinking when its newest message is a prompt or a tool result),',
@@ -5961,41 +6019,24 @@ function Show-Help {
     '  (at its session.shutdown, or its last write). Listed whatever its KIND: copilot -p runs are headless.',
     '  COST: each model call''s tokens at the model''s API price (the CLI records cost 0 on your own key).',
     '',
-    'COLUMNS   (source: J = claude agents --json, R = Claude Code''s session registry (~/.claude/sessions),',
-    '           O = OS, T = transcript file — heuristic. Without the claude command, J comes from R too.',
-    '           A Cline session (VIA cline) is read from Cline''s own files instead: see CLINE below)',
-    'MOUSE   (Windows; -NoMouse turns it off)  click a row to select it, click it again or double-click',
-    '  to peek, wheel to move (in this help and in x, to scroll), click a footer item for its key, click in',
-    '  peek to close it. To select text in the terminal while ctop runs, hold Shift while dragging. Rest the',
-    '  pointer on a cell and a box under it shows the cell whole, with what its column means; a key or moving',
-    '  off the cell closes it.',
-    ''
-    foreach ($column in (Get-ColumnDescriptions)) {
-      '  {0,-11} {1}  {2}' -f $column.Name, $column.Source, $column.Meaning[0]
-      foreach ($line in ($column.Meaning | Select-Object -Skip 1)) { '                 ' + $line }
-    }
-    '',
-    'READING IT',
-    '  working + IDLE climbing (STATE turns red)   a permission prompt, or a very long command',
-    '  thinking + TURN climbing + solid yellow bar  one long generation; minutes are normal, tens are not',
-    '  █▒█▒▒█ alternating                          a healthy loop: tool, think, tool, think',
-    '  CTX drops sharply and CMP ticks up          a compaction just happened',
-    '  many └ rows under one session               fan-out; the title bar count is your gauge',
-    '',
-    'KEYS   ↑/↓ select row (the list scrolls to keep it in view; the strip shows "rows 12–30 of 45" when it',
+    (Paint 'KEYS' 'bold'),
+    '  Every key, in full (the first page has the short list).',
+    '       ↑/↓ select row (the list scrolls to keep it in view; the strip shows "rows 12–30 of 45" when it',
     '         does not all fit)   PgUp/PgDn a screenful   Home/End first / last row',
     '       Enter or Space toggle peek (a live detail screen; ↑/↓ inside it switch',
     '         row; Esc/Enter/q close)   t copy the row''s transcript path   y copy its resume command',
-    '       n copy its contact: name and @address, session ID, kind, state, directory, machine, transcript,',
-    '         and how to reach it. Paste it into another Claude session on this machine and ask it to message',
+    '       n copy its contact: its name (the address to message it by) and PID, session ID, kind, state,',
+    '         directory, machine, transcript, and how to reach it. Paste it into another Claude session',
+    '         on this machine and ask it to message',
     '         that session (Claude Code''s own messaging, by name; ctop sends nothing). A subagent''s contact',
     '         points at its parent session.   d copy the session ID (a subagent: its agent ID; a job: its PID)',
     '       o sort: activity (active above idle, oldest first) | roster (as claude agents lists them) |',
     '         start (never moves) | cost | ctx | cache.   v layout: wrap (long cells continue on the next line',
     '         of their column) | truncate.   c compact (essential columns only)',
     '       s subagent rows   j job rows   g gone/cleared rows   (a toggle that is ON is lit in the footer)',
-    '       x closed-sessions log: everything that left the roster, newest first, with title and resume',
-    '         command; persists across runs (<config>/ctop-closed.jsonl). clr = replaced by /clear',
+    '       x closed-sessions log: the Claude Code sessions that left the roster (the last 200 logged),',
+    '         newest first, with title and resume command; persists across runs (<config>/ctop-closed.jsonl).',
+    '         clr = replaced by /clear',
     '       + / - keep window: how long gone sessions and stopped subagents stay listed. Steps 0 · 15m ·',
     '         30m · 45m · 1h · 2h · 4h · 8h · 12h · 1d · 2d · 3d · 7d · 14d · 30d · ∞ (shown as keep on the strip',
     '         and in the footer). Gone sessions from earlier runs come from the closed log',
@@ -6004,15 +6045,49 @@ function Show-Help {
     '         moves to it once by itself; a file tab in between, a rename, or an open peek does not move it',
     '       r poll the roster now   [ / ] tick   h this help   q quit',
     '',
-    'LAYOUT   the table fills the window (cap with -MaxWidth). Extra width widens LAST ACTION first, then',
+    (Paint 'MOUSE' 'bold'),
+    '  Windows only; -NoMouse turns it off.',
+    '  Click a row to select it, click it again or double-click to peek, wheel to move (in this help',
+    '  and in x, to scroll), click a footer item for its key, click in peek to close it. To select',
+    '  text in the terminal while ctop runs, hold Shift while dragging. Rest the',
+    '  pointer on a cell and a box under it shows the cell whole, with what its column means; a key or moving',
+    '  off the cell closes it.',
+    '',
+    (Paint 'HEADER (the title bar and the strip under it)' 'bold'),
+    '  The title bar counts sessions; the strip measures ctop itself: how fresh the data is, how long a frame takes.',
+    '  title bar   clock; live sessions / working / idle; live subagents (stopped, orphaned); gone sessions',
+    '  tick        display refresh period (ms). [ / ] adjust by 50ms; floor 50',
+    '  frame       measured ms to build the last frame: roster / process harvest, cache save, rows, table.',
+    '              Building only: not drawing it, nor (with the worker) sending it to the display.',
+    '              ctop runs as two processes: this one reads keys and draws, a worker builds frames, so a',
+    '              slow frame never holds up keys (q quits at once; "updating…" means the worker is busy)',
+    '  roster age  time since the last good `claude agents --json` result (or registry read, without the',
+    '              claude command); * = poll in flight',
+    '  last poll   measured ms that call took (runs async; display never waits on it). FAILED×N: the',
+    '              last N polls failed (non-zero exit, no output, not a JSON array, or no answer within',
+    '              5 s / 5 roster intervals, after which it is stopped and tried again); the previous',
+    '              roster stays on screen unchanged and nothing is marked gone until a poll succeeds',
+    '  keep        the keep window (+/-): how long gone sessions and stopped subagents stay listed',
+    '  gone N      gone sessions inside the keep window (hidden: g has them switched off)',
+    '  hidden N cols  columns the window is too narrow for (low priority first). Peek shows everything.',
+    '',
+    (Paint 'LAYOUT' 'bold'),
+    '  The table fills the window; widths stay put so nothing jitters.',
+    '  Cap the width with -MaxWidth. Extra width widens LAST ACTION first, then',
     '  TITLE / CWD, toward their full text; MODEL / BRANCH (up to 14) / KIND / STATE size to content',
     '  (shrink is delayed ~5 s).',
     '  Column widths are sticky within a run so nothing jitters. Rows: one process = one row; after',
     '  /clear the old id may linger in the roster, ctop keeps the entry with the freshest transcript.',
     '',
-    'COLORS   green working · yellow thinking / stopped-with-issue / TURN>=10m / COST>=$100 · red waiting,',
-    '  stalled working, TURN>=30m · dim idle, stopped, gone · cyan worktree branch, moved CWD, subagent',
-    '  kind · magenta highlighted MODEL, recent CMP, ▼ in the sparkline · yellow STATE orphaned',
+    (Paint 'COLORS' 'bold'),
+    '  The table''s colors, all in one place.',
+    '  STATE: red waiting, error, and a working call with no write in 2 min and no job seen ·',
+    '         green working · yellow thinking, orphaned · cyan awaiting, polling, a job''s running ·',
+    '         dim idle, stopped, gone',
+    '  TURN yellow at 10m, red at 30m · COST yellow at $100 · CACHE yellow about to go cold, dim cold ·',
+    '  IDLE dim after 30 min idle · cyan a worktree BRANCH (wt:), a moved CWD, a subagent KIND ·',
+    '  magenta a highlighted MODEL, a CMP within 10 min (yellow after), ▼ in ACTIVITY ·',
+    '  dim TITLE (untitled), or = NAME',
     '',
     'All data is local (supervisor socket, OS, files under ~/.claude). No model calls, no tokens.',
     'T-columns depend on the undocumented transcript JSONL shape and may break on updates.'
