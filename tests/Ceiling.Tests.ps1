@@ -327,6 +327,6 @@ Describe 'CTX''s second line' {
   }
   It 'says in the hover box where the ceiling comes from' {
     $r = [pscustomobject]@{ NAME = 'a'; CTX = '806K'; VIA = 'cli'; _Act = @{ Model = 'claude-opus-5-5'; Ctx = 806; Cwd = '' } }
-    (Get-HoverParts $r 'CTX').Value | Should -Match '^806K tokens in context; compacts at about 967K \(Claude Code''s default'
+    (Get-HoverParts $r 'CTX').Value | Should -Match '^806K tokens in context; compacts at the latest at about 967K \(the most a 1M window allows; Claude Code''s default is sooner, at about 367K\)$'
   }
 }

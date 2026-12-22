@@ -40,8 +40,10 @@ lose track of. ctop puts them all on one screen and points at the ones that need
 - **See the money while it's being spent.** COST per session at API list price, with the session's
   whole tree (its subagents, and sessions it launched) summed under it (`Σ`), and RATE in dollars an hour. A runaway fan-out of subagents shows up as it
   happens.
-- **See compaction coming.** CTX is the context size; the figure under it (`/967K`) is about where
-  Claude Code will compact it, from the model and the settings ctop can see. CMP counts compactions.
+- **See compaction coming.** CTX is the context size; the figure under it (`/967K`) is the latest
+  point at which Claude Code compacts it, from the model and the settings ctop can see. By default a 1M model is
+  compacted sooner, at about 367K. CMP counts compactions; rest the pointer on it, or peek, to see whether the last
+  one came because the context was full or while you were away, and what it saved.
 - **Find any session again.** Closed sessions are logged with their titles and resume commands (`x`).
   `p` copies a running session's peer ID, so you can tell another one which session to message;
   `y` copies a session's resume command (`claude --resume`, or `copilot --resume`); `n` copies a contact you can paste into another
