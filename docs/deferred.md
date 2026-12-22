@@ -821,6 +821,15 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
   `main`). The first page and the passages changed since PR #4 fit.
 - **Possible fix:** wrap help's lines to the window when they are drawn, rather than rewrite them one by one.
 
+### D83. After a long STATE, a narrower window can hide a column for 5 minutes
+
+- **Where:** `Layout-Columns` drops columns that do not fit beside the widths `Auto-Width` holds.
+- **Problem:** in a window of about 100 to 200 columns, a long STATE or MODEL can push out a whole column (COST, BRANCH, AGE
+  or CWD, by the width). It came back after about 5 seconds; since 2026.12.22.4 it takes 5 minutes. Measured on one made-up
+  row over 321 widths: 87 lose a column after `awaiting 2 jobs`, 141 after `waiting: permission prompt`; at 208, none.
+- **Possible fix:** drop a held width before dropping a column. Not done: the column would come and go with each state, which
+  is what the hold is for. The owner's window is 208 wide; ask if someone on a narrower one minds.
+
 ## Not yet checked (not bugs)
 
 - **Cline's `cost`:** that it is in dollars is inference. Whether it equals the manifest's `metadata.totalCost` is unverified. A run that prints both would settle it.

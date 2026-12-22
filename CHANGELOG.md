@@ -6,7 +6,8 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
 
 - STATE, MODEL, BRANCH, VIA and KIND stay as wide as they have been until 5 minutes after their content last needed it.
   It was about 5 seconds, so the columns to their right moved back and forth as the longest state came and went, or as
-  VS Code's mark moved to another row. They still widen at once.
+  VS Code's mark moved to another row. They still widen at once. In a window under about 200 columns, a column that had
+  to make room stays hidden as long.
 - A hover box closes when the pointer goes to another window. It stayed until the pointer came back or a key was pressed.
   It still does in a terminal that does not tell Windows which window it is; Windows Terminal and VS Code do.
 
