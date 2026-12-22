@@ -113,10 +113,10 @@ A narrow window hides the least important columns (the strip says how many); pee
 everything. The rest (BRANCH, CWD, AGE, PID, CPU, MEM, TURNS, TOOLS, KIND, VIA, RATE, the ACTIVITY
 sparkline) are described under `h`, and in the box the mouse shows over each cell.
 
-**Peek** (`Enter`) is a live page for one session: its whole title and last action, every question it
-asked you with its choices, the next turn's cost with the cache warm and cold, the cost broken down,
-its compactions, its background jobs with their CPU, and how to resume it. On a job row, peek shows the
-job: its whole command, PID, CPU, start and owner.
+**Peek** (`Enter`) is a live page for one session: its whole title and last action (with how long, and at what
+CPU, a command it is running has run), every question it asked you with its choices, the next turn's cost with
+the cache warm and cold, the cost broken down, its compactions, its background jobs with their CPU, and how to
+resume it. On a job row, peek shows the job: its whole command, PID, CPU, start and owner.
 
 ## What it watches
 
@@ -249,7 +249,8 @@ cursor on the session the window you used last shows, the one `◆` marks; when 
 `◆`, and `f` says why (unless the file is named exactly as a session in that folder is titled: that session is
 taken for it). When that window comes to show another session (you switch tabs or windows there), the cursor
 moves to it once by itself; then you move freely, and nothing moves it back. A file tab in between, a rename,
-another VS Code window, or an open peek does not move it. Peek shows the mark too, on its VS CODE line.
+another VS Code window, or an open peek does not move it. Peek shows the mark too, on its VS CODE line, and the
+box the mouse shows over a marked STATE says what the mark means.
 
 ctop reads the titles of VS Code's windows with every frame: VS Code names a window after its active tab
 (`<tab> - <folder> - Visual Studio Code`), and a Claude Code tab is labeled with the session's title, cut to 24

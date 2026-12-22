@@ -415,7 +415,7 @@ Describe 'the jobs and hooks of a session, in its peek' {
     function Some([string]$what) { @(for ($i = 1; $i -le $N; $i++) { @{ Pid = $i; Since = (Get-Date).AddMinutes(-$i); Label = "$what number $i, with a command long enough to wrap" } }) }
     $lines = Build-Peek ([pscustomobject]@{ NAME = 'a'; STATE = 'awaiting job'; _Jobs = (Some 'job'); _Hooks = (Some 'hook'); _Act = @{} })
     @($lines | Where-Object { $_ -is [array] }).Count | Should -Be 0
-    foreach ($what in 'job', 'hook') { for ($i = 1; $i -le $N; $i++) { ($lines -join ' ') -replace '\s+', ' ' | Should -Match "$what number $i, with a command long enough to wrap" } }
+    foreach ($what in 'job', 'hook') { for ($i = 1; $i -le $N; $i++) { ($lines -join ' ') -replace '[│\s]+', ' ' | Should -Match "$what number $i, with a command long enough to wrap" } }
   }
 }
 
@@ -656,6 +656,15 @@ Describe 'Get-JobCommand: the command a job runs, as written' {
     $raw = 'bash -c source /home/u/.claude/shell-snapshots/snapshot-bash-1.sh && eval ''python -c ''"''"''import time; time.sleep(300)''"''"'''' < /dev/null'
     Get-JobCommand $raw 'bash' $false | Should -BeExactly 'python -c ''import time; time.sleep(300)'''
     Get-JobLabel $raw 'bash' | Should -BeExactly 'python -c ''import time; time.sleep(300)'''
+  }
+  # Between two backslashes Claude Code closes the quotes, puts an empty $'' and opens them again; copied from a
+  # real job's Win32_Process command line (22 Dec 2026).
+  It 'keeps a command whole past a doubled backslash (<form>)' -ForEach @(
+    @{ form = 'Windows'; win = $true;  w = 'bash.exe -c "source /c/u/.claude/shell-snapshots/snapshot-bash-1.sh && { eval ''grep -E \"a\''$''''''\b\" x.txt; echo done'' < /dev/null; } && pwd -P >| /tmp/cwd"' }
+    @{ form = 'POSIX';   win = $false; w = 'bash -c source /home/u/.claude/shell-snapshots/snapshot-bash-1.sh && { eval ''grep -E "a\''$''''''\b" x.txt; echo done'' < /dev/null; } && pwd -P >| /tmp/cwd' }
+  ) {
+    Get-JobCommand $w 'bash' $win | Should -BeExactly 'grep -E "a\\b" x.txt; echo done'
+    Get-JobLabel $w 'bash' | Should -Match 'x\.txt; echo done$'
   }
   # Claude Code quotes the command only when it needs to: a command of [A-Za-z0-9_./:=@+,-] alone is left bare.
   It 'takes a bare one-word command out of the wrapper (<form>)' -ForEach @(

@@ -1,0 +1,166 @@
+﻿# The command a session (or subagent) is running, told apart from its background jobs: Claude Code runs both as
+# child processes of one claude process. Its newest reply's calls with no result yet are the open ones
+# (Get-LastAction's OpenCalls); a process is a call's when it runs that call's command and started after it.
+BeforeAll {
+  . (Join-Path $PSScriptRoot 'Import-Ctop.ps1')
+  Mock Get-GitInfo { @{} }
+  # Import-Ctop defines functions only: take the wait-loop pattern from ctop.ps1 as it stands
+  $line = Get-Content (Join-Path (Split-Path $PSScriptRoot) 'ctop.ps1') | Where-Object { $_ -like '$script:PollRx = *' } | Select-Object -First 1
+  . ([scriptblock]::Create($line))
+  $script:PriceVer = 2; $script:ScanVer = 2
+  $t0 = [DateTimeOffset]::UtcNow.AddMinutes(-20)
+  function At([int]$sec) { $t0.AddSeconds($sec).ToString('yyyy-MM-ddTHH:mm:ss.fffZ') }
+  function Rec($o) { $o | ConvertTo-Json -Compress -Depth 8 }
+  function Call([string]$cmd, [int]$sec, [string]$id, [string]$msg = "m-$id", [string]$tool = 'Bash') {
+    Rec @{ type = 'assistant'; sessionId = 's'; timestamp = (At $sec); message = @{ id = $msg; role = 'assistant'; model = 'm'; content = @(@{ type = 'tool_use'; id = $id; name = $tool; input = @{ command = $cmd } }) } }
+  }
+  function Result([string]$id, [int]$sec) {
+    Rec @{ type = 'user'; sessionId = 's'; timestamp = (At $sec); message = @{ role = 'user'; content = @(@{ type = 'tool_result'; tool_use_id = $id; content = 'ok' }) } }
+  }
+  function Prompt([string]$text, [int]$sec) { Rec @{ type = 'user'; sessionId = 's'; timestamp = (At $sec); message = @{ role = 'user'; content = $text } } }
+  function Act([string[]]$lines) {
+    $script:ScanCache = @{}; $script:ScanVerified = @{}; $script:TailCache = @{}
+    $f = Join-Path $TestDrive "$([guid]::NewGuid()).jsonl"
+    [IO.File]::WriteAllText($f, ($lines -join "`n") + "`n")
+    Get-LastAction (Get-Item -LiteralPath $f) ([guid]::NewGuid().ToString())
+  }
+  function Job([string]$cmd, [int]$sec, [int]$jobPid, [string]$kind = 'bash') {
+    @{ Label = $cmd; Full = $(if ($kind -eq 'ps') { '' } else { $cmd }); Since = $t0.AddSeconds($sec).LocalDateTime; Pid = $jobPid; Now = ''; Cpu = 0.0; Via = $(if ($kind -eq 'ps') { 'PowerShell tool' } else { '' }); Kind = $kind }
+  }
+}
+
+Describe 'Get-LastAction: the newest reply''s open calls' {
+  It 'has the call with no result yet, and when it was made' {
+    $open = @((Act @(Call 'npm test' 5 't1')).OpenCalls)
+    $open.Count | Should -Be 1
+    $open[0].Tool | Should -BeExactly 'Bash'
+    $open[0].Cmd | Should -BeExactly 'npm test'
+    ($open[0].At - $t0.AddSeconds(5).UtcDateTime).TotalSeconds | Should -BeLessThan 1
+  }
+  It 'has none once the result is there' {
+    @((Act @((Call 'npm test' 0 't1'), (Result 't1' 9))).OpenCalls).Count | Should -Be 0
+  }
+  It 'leaves out a call of the same reply that has its result, as a background one has at once' {
+    @((Act @((Call 'sleep 900' 0 't1' 'one'), (Call 'npm test' 1 't2' 'one'), (Result 't1' 2))).OpenCalls | ForEach-Object { $_.Cmd }) | Should -Be @('npm test')
+  }
+  It 'has every open call of the reply, the newest first' {
+    @((Act @((Call 'git log' 0 't1' 'one'), (Call 'tail x' 1 't2' 'one'))).OpenCalls | ForEach-Object { $_.Cmd }) | Should -Be @('tail x', 'git log')
+  }
+  It 'keeps a call open when a task notification lands while it runs' {
+    @((Act @((Call 'npm test' 0 't1'), (Prompt '<task-notification><task-id>b1</task-id></task-notification>' 5))).OpenCalls).Count | Should -Be 1
+  }
+  It 'has none after an interruption' {
+    @((Act @((Call 'npm test' 0 't1'), (Prompt '[Request interrupted by user for tool use]' 5))).OpenCalls).Count | Should -Be 0
+  }
+}
+
+Describe 'Get-RunningCalls: which process is an open call''s' {
+  It 'finds it by its command among background jobs, one of them started nearer to the call' {
+    $act = Act @((Call 'sleep 900' 0 't1' 'one'), (Call 'npm test' 0 't2' 'one'), (Result 't1' 1))
+    $run = @(Get-RunningCalls $act @((Job 'sleep 900' 1 11), (Job 'npm test' 4 12)))
+    $run.Count | Should -Be 1
+    $run[0].Job.Pid | Should -Be 12
+    $run[0].Text | Should -BeExactly 'Bash npm test'
+  }
+  It 'does not take a background job of the same command that started before the call' {
+    $act = Act @((Call 'sleep 300' 0 't1'), (Result 't1' 1), (Call 'sleep 300' 60 't2'))
+    @(Get-RunningCalls $act @(Job 'sleep 300' 1 11)).Count | Should -Be 0
+    @(Get-RunningCalls $act @((Job 'sleep 300' 1 11), (Job 'sleep 300' 61 12)))[0].Job.Pid | Should -Be 12
+  }
+  It 'finds a command of several lines as ps prints it, its newline and tab replaced' {
+    $act = Act @(Call "echo a`n`tsleep 5" 0 't1')
+    @(Get-RunningCalls $act @(Job 'echo a ?sleep 5' 1 11)).Count | Should -Be 1
+  }
+  It 'finds a call that waited long for approval before it started' {
+    @(Get-RunningCalls (Act @(Call 'npm test' 0 't1')) @(Job 'npm test' 600 11)).Count | Should -Be 1
+  }
+  It 'takes the PowerShell tool''s newest process since the call: its script can''t be read' {
+    $act = Act @((Call 'Get-Job' 0 't1' 'one' 'PowerShell'), (Result 't1' 1), (Call 'dotnet test' 60 't2' 'two' 'PowerShell'))
+    @(Get-RunningCalls $act @((Job 'pwsh.exe' 1 11 'ps'), (Job 'dotnet.exe test' 62 12 'ps'))) | ForEach-Object { $_.Job.Pid } | Should -Be 12
+    @(Get-RunningCalls $act @(Job 'pwsh.exe' 1 11 'ps')).Count | Should -Be 0
+  }
+  It 'has none for a session whose calls all have their results, or with no calls' {
+    @(Get-RunningCalls (Act @((Call 'sleep 900' 0 't1'), (Result 't1' 1))) @(Job 'sleep 900' 1 11)).Count | Should -Be 0
+    @(Get-RunningCalls @{} @(Job 'sleep 900' 1 11)).Count | Should -Be 0
+  }
+}
+
+Describe 'peek: jobs, and the command that is running' {
+  BeforeAll {
+    Mock Get-WindowWidth { 82 }
+    function Peek([string]$state, $act, [object[]]$jobs) { foreach ($l in (Build-Peek ([pscustomobject]@{ NAME = 'a'; STATE = $state; _Jobs = $jobs; _Act = $act }))) { Strip-Ansi $(if ($l -is [hashtable]) { $l.Text } else { $l }) } }
+    function Ran([int]$sec) { Get-Since $t0.AddSeconds($sec).LocalDateTime }
+  }
+  It 'lists background jobs under one JOBS label, a branch each' {
+    $lines = @(Peek 'awaiting 2 jobs' @{} @((Job 'sleep 8760' 0 11), (Job 'codex new' 300 12)))
+    $at = [array]::IndexOf($lines, "  JOBS         ├ running $(Ran 0) (cpu 0%, pid 11) sleep 8760")
+    $at | Should -BeGreaterThan 0
+    $lines[$at + 1] | Should -BeExactly "               └ running $(Ran 300) (cpu 0%, pid 12) codex new"
+    @($lines | Where-Object { $_ -match '^  JOB ' }).Count | Should -Be 0
+  }
+  It 'draws one job alone the same way, its text in the same place' {
+    @(Peek 'awaiting job' @{} @(Job 'sleep 8760' 0 11)) | Should -Contain "  JOBS         └ running $(Ran 0) (cpu 0%, pid 11) sleep 8760"
+  }
+  It 'carries a branch down beside a command that wraps' {
+    $long = 'python ' + (('word ' * 20).Trim())
+    $lines = @(Peek 'awaiting 2 jobs' @{} @((Job $long 0 11), (Job $long 300 12)))
+    $at = 0..($lines.Count - 1) | Where-Object { $lines[$_] -like '  JOBS *' } | Select-Object -First 1
+    $lines[$at] | Should -Match '^  JOBS         ├ running '
+    $lines[$at + 1] | Should -Match '^               │ word'
+    $rest = @($lines[($at + 2)..($lines.Count - 1)])
+    $last = 0..($rest.Count - 1) | Where-Object { $rest[$_] -match '^               └ running ' } | Select-Object -First 1
+    $rest[$last + 1] | Should -Match '^                 word'
+    @($lines | Where-Object { $_ -match 'word' -and (Get-CellWidth $_) -gt 80 }).Count | Should -Be 0
+  }
+  It 'says on LAST ACTION how long the running command has run, and does not list it as a job' {
+    $act = Act @((Call 'sleep 900' 0 't1'), (Result 't1' 1), (Call 'npm test' 60 't2'))
+    $lines = @(Peek 'working' $act @((Job 'sleep 900' 1 11), (Job 'npm test' 61 12)))
+    $lines | Should -Contain "  LAST ACTION  running $(Ran 61) (cpu 0%, pid 12) Bash npm test"
+    $lines | Should -Contain "  JOBS         └ running $(Ran 1) (cpu 0%, pid 11) sleep 900"
+    ($lines -join "`n") | Should -Not -Match '[├└│] .*npm test'
+  }
+  It 'has no JOBS line when the running command is all there is' {
+    (Peek 'working' (Act @(Call 'npm test' 0 't1')) @(Job 'npm test' 1 11)) -join "`n" | Should -Not -Match '(?m)^  JOBS'
+  }
+  It 'shows the newest of several commands at once' {
+    $act = Act @((Call 'tail x' 0 't1' 'one'), (Call 'git log' 1 't2' 'one'))
+    $text = (Peek 'working' $act @((Job 'tail x' 1 11), (Job 'git log' 2 12))) -join "`n"
+    $text | Should -Match '(?m)^  LAST ACTION  running \S+ \(cpu 0%, pid 12\) Bash git log$'
+    $text | Should -Not -Match 'tail x'
+  }
+  It 'shows the one that runs when the newest has not started yet' {
+    $act = Act @((Call 'npm test' 0 't1' 'one'), (Call 'git status' 1 't2' 'one'))
+    (Peek 'working' $act @(Job 'npm test' 1 11)) -join "`n" | Should -Match '(?m)^  LAST ACTION  running \S+ \(cpu 0%, pid 11\) Bash npm test$'
+  }
+  It 'keeps a question for you on LAST ACTION, and the command that runs beside it under JOBS' {
+    $act = Act @(Call 'npm test' 0 't1'); $act.LastFull = 'asks: Which one?'; $act.Questions = @(@{ Text = 'Which one?'; Options = @() })
+    $lines = @(Peek 'working' $act @(Job 'npm test' 1 11))
+    $lines | Should -Contain '  LAST ACTION  asks: Which one?'
+    ($lines -join "`n") | Should -Match '(?m)^  JOBS         └ running .*npm test$'
+  }
+}
+
+Describe 'a call that may be waiting for your approval while a background job runs' {
+  BeforeAll {
+    $bg = Job 'sleep 900' 1 11
+    $asked = Act @((Call 'sleep 900' 0 't1'), (Result 't1' 1), (Call 'rm -r build' 60 't2'))
+    function Working($act, [object[]]$jobs) { [pscustomobject]@{ NAME = 'a'; STATE = 'working'; IDLE = '5m'; _Gone = $null; _Jobs = $jobs; _Act = $act } }
+  }
+  It 'turns STATE red: the job that runs is not that call' { Cell-Color 'STATE' (Working $asked @($bg)) | Should -Be 'red' }
+  It 'keeps STATE green while the call itself runs, its command readable or not' {
+    Cell-Color 'STATE' (Working $asked @($bg, (Job 'rm -r build' 61 12))) | Should -Be 'green'
+    Cell-Color 'STATE' (Working $asked @($bg, (Job 'something else' 61 12))) | Should -Be 'green' -Because 'it started since the call: it may be the call''s'
+  }
+  It 'turns red for a call that starts no process, as an edit does' {
+    $edit = Act @((Call 'sleep 900' 0 't1'), (Result 't1' 1), (Call '' 60 't2' 'two' 'Edit'))
+    Cell-Color 'STATE' (Working $edit @($bg)) | Should -Be 'red'
+  }
+  It 'redraws the row when the call starts' {
+    (Row-Key @() (Working $asked @($bg)) 'x') | Should -Not -BeExactly (Row-Key @() (Working $asked @($bg, (Job 'rm -r build' 61 12))) 'x')
+  }
+  It 'does not call it polling: a wait loop not yet approved has not started' {
+    $poll = Act @((Call 'sleep 900' 0 't1'), (Result 't1' 1), (Call 'sleep 300' 60 't2'))
+    Test-Polling 'working' $poll @($bg) | Should -BeFalse
+    Test-Polling 'working' $poll @($bg, (Job 'sleep 300' 61 12)) | Should -BeTrue
+  }
+}

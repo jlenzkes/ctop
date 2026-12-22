@@ -363,7 +363,8 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
     Its age is in STATE (`running 46m`) at every width.
   - Attribution is `main`'s: the nearest Bash or PowerShell call within 15 s. A wrong match can give a stopped
     subagent a foreground call's process, which then shows as a job row; a finished sidecar can mark a subagent
-    stopped while its transcript still has a call open. Measured with fixtures, not seen live.
+    stopped while its transcript still has a call open. Measured with fixtures; and of 68 real process starts
+    (22 Dec 2026), 3 were nearest in time to a call in another transcript of the same session.
   - A job whose PID is reused by another job of the same owner, with no frame between, keeps the old row's id, so
     the cursor stays on the new job.
   - A copy key pressed on a job row as it leaves, while an older worker reply is in flight, can be dropped (about
@@ -722,6 +723,25 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 - **What happens:** if that line has no room for it either, the level is not shown, though peek now scrolls. The VS CODE
   line (2026.12.21.5) can be the line too many. A taller window shows it.
 - **Possible fix:** keep the THINKING line when it cannot move, and let peek scroll to it.
+
+### D74. The running command: what telling it apart from the background jobs leaves out
+
+- **Where:** `Get-RunningCalls` and `Test-CallStarted` (2026.12.22.1), and the job attribution in `Build-Rows`.
+- **What happens:**
+  - The PowerShell tool's command can't be read from outside, so its newest process since the call is taken. If one
+    reply starts a PowerShell job in the background and then makes a PowerShell call that waits for your approval, peek
+    shows the job's time on that call. Of 40,222 shell calls on one machine in 14 days, none was the PowerShell tool's.
+  - A `working` row stays green, as before, when the background job was started by the same reply as the call that waits
+    for your approval: that job may have started after the call was written.
+  - When one of a reply's calls has its result and another still runs, STATE reads `thinking`, as before, while LAST
+    ACTION says `running`.
+  - `ps` on macOS prints a command of several lines as several lines (inference, not run): such a running command would
+    stay under JOBS.
+  - With a question for you open, a command running beside it stays under JOBS.
+  - A process given to the wrong transcript of a session (D38: 3 of 68 real ones were nearest in time to another
+    transcript's call) stays under JOBS there.
+- **Possible fix:** give a process to the open call, the session's or a subagent's, whose command it runs, before the
+  nearest in time; and take STATE as `working` while any call of the newest reply is open.
 
 ## Not yet checked (not bugs)
 
