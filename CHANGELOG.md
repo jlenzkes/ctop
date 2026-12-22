@@ -6,8 +6,8 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
 
 - With the mouse on (Windows), rest the pointer on a key of the bottom line and a box above it says what the key does:
   for a toggle, whether it is on; for the sort order, the layout and the keep window, which one is in force and what a
-  press changes it to. The box closes when the pointer moves off, at a click or a key press, or after 10
-  seconds. Peek's own bottom line has no such boxes.
+  press changes it to. The box closes when the pointer moves off, at a key press, at a click that presses a
+  key, or after 10 seconds. Peek's own bottom line has no such boxes.
 
 ## 2026.12.22.1 — jobs apart from the running command, in peek
 
