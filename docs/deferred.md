@@ -643,6 +643,14 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
   subagents. From reading the code, not run.
 - **Possible fix:** `-LiteralPath` for the folders.
 
+### D65. A line out of order in the closed-sessions log hides older ones until `∞`
+
+- **Where:** `Read-ClosedHistory`, which reads the log from its end and stops at the first line outside the keep window.
+- **What happens:** the log is written in the order sessions end. A line written while the computer's clock was far
+  behind has a time long past: gone sessions logged before it are not listed until the window is `∞`, or until that
+  line's own time is inside it. None of the 8,586 lines of one log was out of order.
+- **Possible fix:** compare every line's time, without building the records of those outside the window.
+
 ## Not yet checked (not bugs)
 
 - **Cline's `cost`:** that it is in dollars is inference. Whether it equals the manifest's `metadata.totalCost` is unverified. A run that prints both would settle it.

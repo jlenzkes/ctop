@@ -113,7 +113,7 @@
   sees. Width: -MaxWidth, else the window's, else 200 columns.
 
 .NOTES
-  VERSION 2026.12.21.3 — calendar versioning: YYYY.MM.DD of the build, then that day's build
+  VERSION 2026.12.21.4 — calendar versioning: YYYY.MM.DD of the build, then that day's build
   number. Shown as "build …" at the end of the instrument strip (line 2), on the help screen and
   on any crash message; -Version prints it.
   Release notes: CHANGELOG.md, beside this script.
@@ -153,7 +153,7 @@ param(
   [switch]$Version,
   [Parameter(DontShow)][switch]$Worker
 )
-$script:CtopVersion = '2026.12.21.3'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
+$script:CtopVersion = '2026.12.21.4'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
 if ($Version) { "ctop $script:CtopVersion"; return }
 # CTOP_TRACE=<file>: each process appends when it reaches a startup phase (Unix ms, ms since its own start,
 # role, phase), to see where startup time goes. Off unless set; failures to write are ignored.
@@ -219,6 +219,7 @@ if ($ClosedLog) { $ClosedLog = Resolve-UserPath $ClosedLog; $script:BoundParams[
 # functions, so its own startup (a second PowerShell, parsing this file, reading the data feed) overlaps
 # this process's. See "worker process" near the end.
 function ConvertTo-AsciiJson($value) {
+  if ($PSVersionTable.PSVersion.Major -ge 7) { return ConvertTo-Json -InputObject $value -Compress -Depth 8 -EscapeHandling EscapeNonAscii }
   $j = ConvertTo-Json -InputObject $value -Compress -Depth 8
   [regex]::Replace($j, '[^\x00-\x7F]', { param($m) '\u{0:x4}' -f [int][char]$m.Value })
 }
@@ -2516,7 +2517,7 @@ function Get-CopyId($r) {
 # -1 = forever (∞). One setting for both; + / - step through the ladder in Step-Keep at runtime.
 # Gone rows are never pruned by age (Update-Departed): the window is applied when drawing
 # (Get-KeptDeparted), so widening it brings older rows back, including ones from earlier runs
-# loaded from the closed-sessions log (Read-ClosedHistory).
+# loaded from the closed-sessions log (Import-ClosedHistory).
 function ConvertTo-KeepMinutes([string]$Text) {
   $t = "$Text".Trim().ToLowerInvariant()
   if ($t -in 'inf', 'forever', 'all', '∞') { return -1 }
@@ -2610,11 +2611,14 @@ function ConvertFrom-ClosedAt($value) {
   try { [DateTimeOffset]::Parse([string]$value, [Globalization.CultureInfo]::InvariantCulture).LocalDateTime } catch {}
 }
 # The closed-sessions log as Departed entries (newest line per session id), so gone rows from
-# earlier runs can be shown. Unreadable lines are skipped.
-function Read-ClosedHistory([string]$Path) {
-  $h = @{}
+# earlier runs can be shown. Unreadable lines are skipped. The log is appended to as sessions end, so it is
+# read from its end, back to the first line outside the keep window: a long one takes seconds to read whole.
+function Read-ClosedHistory([string]$Path, [int]$KeepMin = -1) {
+  $h = @{}; $now = Get-Date
   if (-not $Path -or -not (Test-Path -LiteralPath $Path)) { return $h }
-  foreach ($l in [IO.File]::ReadAllLines($Path)) {   # ReadAllLines drops a UTF-8 BOM (Windows PowerShell writes one)
+  $lines = [IO.File]::ReadAllLines($Path)   # (drops a UTF-8 BOM: Windows PowerShell writes one)
+  for ($i = $lines.Count - 1; $i -ge 0; $i--) {
+    $l = $lines[$i]
     if (-not $l.TrimStart().StartsWith('{')) { continue }
     try { $r = ConvertFrom-Json -InputObject $l -ErrorAction Stop } catch { continue }
     $id = [string]$r.sessionId
@@ -2622,12 +2626,25 @@ function Read-ClosedHistory([string]$Path) {
     $at = ConvertFrom-ClosedAt $r.closedAt
     if ($null -eq $at) { continue }
     if ($at.Kind -eq [DateTimeKind]::Utc) { $at = $at.ToLocalTime() }
+    if (-not (Test-KeepWindow $at $now $KeepMin)) { break }
     if ($h.ContainsKey($id) -and $h[$id].GoneAt -ge $at) { continue }
     $sess = [pscustomobject]@{ sessionId = $id; name = $r.name; title = $r.title; cwd = $r.cwd; pid = $r.pid; startedAt = $r.startedAt
                                kind = $(if ($r.kind) { [string]$r.kind } else { 'interactive' }); entrypoint = $r.entrypoint }   # entrypoint: VIA
     $h[$id] = @{ Session = $sess; GoneAt = $at; Cleared = ($r.why -eq 'cleared'); Successor = $(if ($r.successor) { [string]$r.successor } else { '' }) }
   }
   return $h
+}
+# Adds to Departed what the log holds of the keep window, unless that much was read before (HistoryKeep): at the
+# start, and in the frame that widens the window. Left out: sessions that are live, those this run saw end, and,
+# by the same rule as for the live roster, background ones without -All.
+function Import-ClosedHistory([int]$KeepMin) {
+  if ($KeepMin -eq 0 -or $script:HistoryKeep -lt 0 -or ($KeepMin -gt 0 -and $KeepMin -le $script:HistoryKeep)) { return }
+  $script:HistoryKeep = $KeepMin
+  $h = Read-ClosedHistory $script:ClosedLogPath $KeepMin
+  foreach ($x in $script:Roster) { $h.Remove([string]$x.sessionId) }
+  foreach ($id in $h.Keys) {
+    if (-not $script:Departed.ContainsKey($id) -and (Test-KindListed ([string]$h[$id].Session.kind) ([bool]$All))) { $script:Departed[$id] = $h[$id] }
+  }
 }
 # Peek's line for a gone row. Claude Code deletes transcripts after cleanupPeriodDays (30 by default),
 # so an old entry may no longer be resumable.
@@ -6202,7 +6219,8 @@ if ($PricingFile) {
 }
 try { $script:KeepMin = Resolve-Keep -Keep $Keep -SubagentWindowSeconds $(if ($PSBoundParameters.ContainsKey('SubagentWindow')) { $SubagentWindow } else { $null }) }
 catch { [Console]::Error.WriteLine("ctop: -Keep $($_.Exception.Message)"); exit 2 }
-$script:Departed = @{}      # filled by Initialize-Feed, in whichever process builds frames
+$script:Departed = @{}      # filled by Import-ClosedHistory and Read-Roster, in whichever process builds frames
+$script:HistoryKeep = 0     # how far back Import-ClosedHistory has read the log: minutes, -1 = all of it
 $script:FeedOwner = $false
 $script:LastFrameMs = 0
 $script:LastSave = Get-Date
@@ -7087,6 +7105,7 @@ function Invoke-Frame($view) {
       ((Get-Date) - $script:PollAt).TotalSeconds -ge $RosterInterval) { Start-RosterPoll }
 
   # display
+  Import-ClosedHistory $script:KeepMin   # (reads only when + has widened the window past what was read)
   $script:KeptGone = @(Get-KeptDeparted $script:Departed (Get-Date) $script:KeepMin)   # once per frame: rows and the strip's count
   $rows = @(Build-Rows)
   Update-CodeFocus $rows   # ◆ / ◇ on the sessions VS Code's windows show; what f goes to
@@ -7428,17 +7447,17 @@ function Read-Keys($view, $packet) {
 # poll and the scan cache. In worker mode that is the worker; the display process reads none of it.
 function Initialize-Feed {
   Write-Trace 'feed: start'
+  Start-RosterPoll   # first: it is another process, and takes the longest
   # sessionId -> @{ Session; GoneAt; Cleared; Successor }: every session that left, this run or an earlier
   # one (closed log); the keep window picks which are drawn. Sessions that are live again drop out on the
-  # first poll. The same rule as for the live roster: background sessions only with -All.
-  $script:Departed = Read-ClosedHistory $script:ClosedLogPath
-  foreach ($id in @($script:Departed.Keys)) { if (-not (Test-KindListed ([string]$script:Departed[$id].Session.kind) ([bool]$All))) { $script:Departed.Remove($id) } }
+  # first poll.
+  $script:Departed = @{}; $script:HistoryKeep = 0
+  Import-ClosedHistory $script:KeepMin
   Update-TranscriptIndex
-  Start-RosterPoll
   Load-ScanCache
   $script:LastSave = Get-Date
   $script:FeedOwner = $true
-  Write-Trace 'feed: ready (history read, roster poll started, scan cache loaded)'
+  Write-Trace 'feed: ready (roster poll started, history read, scan cache loaded)'
 }
 
 # ---- one process -------------------------------------------------------------------------

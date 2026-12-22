@@ -127,6 +127,21 @@ Describe 'copy keys (t / y / n / d) keep the session selected when the key was p
   }
 }
 
+Describe 'ConvertTo-AsciiJson (what the two processes send each other)' {
+  It 'sends <Name> as ASCII, and it reads back the same' -ForEach @(
+    @{ Name = 'accents and CJK'; Text = "caf$([char]0xE9) $([char]0x6279)$([char]0x51C6)"; Json = 'caf\u00e9 \u6279\u51c6' }
+    @{ Name = 'an emoji'; Text = [char]::ConvertFromUtf32(0x1F600); Json = '\ud83d\ude00' }
+    @{ Name = 'a color sequence, quotes and a path'; Text = "$([char]27)[31m`"C:\a`""; Json = '\u001b[31m\"C:\\a\"' }
+    @{ Name = 'line separators'; Text = "a$([char]0x2028)b`n"; Json = 'a\u2028b\n' }
+    @{ Name = 'DEL and a C1 control'; Text = "$([char]0x7F)$([char]0x9B)"; Json = $null }
+  ) {
+    $j = ConvertTo-AsciiJson @{ T = $Text }
+    $j | Should -Not -Match '[^\x00-\x7F]'
+    if ($Json) { $j | Should -BeExactly "{`"T`":`"$Json`"}" }
+    (ConvertFrom-Json -InputObject $j).T | Should -BeExactly $Text
+  }
+}
+
 Describe 'Invoke-InProcessLoop (one process)' {
   It 'starts a frame every tick, counting the frame''s own time in it (tick 250 ms, frames of 150 ms)' {
     $script:starts = [Collections.Generic.List[double]]::new(); $script:clock = [Diagnostics.Stopwatch]::StartNew()

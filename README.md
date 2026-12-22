@@ -310,10 +310,10 @@ One setting decides how long rows that are no longer live stay on screen: gone s
 and the current value is shown as `keep` on the status strip and in the footer. `0` drops them at once;
 `∞` keeps everything. A working subagent is always listed, and a thinking one for at least 15 minutes.
 
-Gone sessions from earlier runs are read from the closed-sessions log at startup, so a window of a day
-or more shows yesterday's sessions too, most recently gone first. Claude Code deletes transcripts older
-than `cleanupPeriodDays` (30 by default); peek says so for a session whose transcript is gone, since it
-can no longer be resumed. A long history loads in slices, newest first, so live sessions show at once;
+Gone sessions from earlier runs are read from the closed-sessions log, as far back as the window reaches,
+so a window of a day or more shows yesterday's sessions too, most recently gone first. Claude Code deletes
+transcripts older than `cleanupPeriodDays` (30 by default); peek says so for a session whose transcript is
+gone, since it can no longer be resumed. A long history loads in slices, newest first, so live sessions show at once;
 the strip reads `gone 120/300` until it is all in. Only the rows on screen are refreshed each frame, so
 a long history costs about what one screenful does.
 

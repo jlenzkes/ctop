@@ -436,6 +436,19 @@ Describe 'a job row in the title bar and under the keys' {
     (Frame-With @((SessionRow 's1')) $view).Footer | Should -Match 'other row'
   }
 
+  It 'reads more of the closed-sessions log in the frame that widens the keep window' {
+    $script:ClosedLogPath = Join-Path $TestDrive 'closed.jsonl'; $script:HistoryKeep = 15; $All = $false
+    [IO.File]::WriteAllText($script:ClosedLogPath, '{"closedAt":"' + (Get-Date).AddHours(-1).ToString('o') + '","sessionId":"old"}')
+    try {
+      $view = New-View; $view.KeepMin = 15
+      $null = Frame-With @((SessionRow 's1')) $view
+      $script:KeptGone.Count | Should -Be 0
+      $view.KeepMin = 120
+      $null = Frame-With @((SessionRow 's1')) $view
+      $script:KeptGone.Session.sessionId | Should -Be 'old'
+    } finally { $script:ClosedLogPath = $null; $script:HistoryKeep = 0 }
+  }
+
   # a peek longer than the window: 41 lines (a title, then 1 to 40) in 30 rows, one of them the footer
   It 'shows a long peek from the line it is scrolled to, under its title (<Case>)' -ForEach @(
     @{ Case = 'at the top';       Top = 0;   Want = 0;  First = 'line 1';  Last = 'line 28'; Foot = 'lines 1–29 of 41' }
