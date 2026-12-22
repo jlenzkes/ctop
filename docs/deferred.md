@@ -468,10 +468,10 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
   same folder); the Linux and macOS consequence is inference. (Sol's round 1 of PR #2.)
 - **Possible fix:** compare case-sensitively where the file system is, or write the full path.
 
-### D43. A window narrower than NAME's minimum clips a PID
+### D43. A window narrower than NAME's minimum clips a peer ID
 
 - **Where:** `Layout-Columns` and the frame's final cut (2026.12.15.2).
-- **What happens:** below about 12 columns, the whole frame is cut at the window's edge and a row's `[pid]` with
+- **What happens:** below about 12 columns, the whole frame is cut at the window's edge and a row's `[peer ID]` with
   it. Seen in a snapshot at 11 columns (Sol's round 1 of PR #2), a width at which no other column shows.
 - **Possible fix:** none planned; a window that narrow shows nothing usable.
 
@@ -486,11 +486,11 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 ### D45. A tight NAME cell drops a launched session's tree rail
 
 - **Where:** `Add-NameTail`'s cut (2026.12.15.2).
-- **What happens:** a launched session shown under its launcher, in a 12-cell NAME with a 4-digit PID, has its
-  indent and rail fill the cells left beside the PID, so the cut shows the bare `[1234]` without the rail (a
-  13-cell NAME shows `  ├ f  [1234]`). The whole PID stays; peek shows the name. (Sol's round 2 of PR #2,
+- **What happens:** a launched session shown under its launcher, in a 12-cell NAME, has its
+  indent and rail fill the cells left beside the peer ID, so the cut shows the bare `[9ace4c]` without the rail (a
+  15-cell NAME shows `  ├ f  [9ace4c]`). The whole ID stays; peek shows the name. (Sol's round 2 of PR #2,
   `C:/work/jobs/ctop-pr2-round1/final2.md`.)
-- **Possible fix:** keep the rail with the PID where there is no room for a letter of the name beyond it.
+- **Possible fix:** keep the rail with the ID where there is no room for a letter of the name beyond it.
 
 ### D46. The pager's range and page step assume more rows than a tiny window has
 
@@ -543,6 +543,59 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 - **What happens:** at that width the cue's column is not on screen; peek (Enter) shows LAST ACTION and the
   QUESTION. Sol's round 3 on PR #4 (`C:/work/jobs/ctop-pr4-round1/final3.md`).
 - **Possible fix:** say "(peek shows it)" on the cue when the page gains room, or keep LAST ACTION at 80 columns.
+
+### D52. A reused PID can carry the last session's peer ID
+
+- **Where:** `Read-Roster`'s registry lookup by PID, on the `claude agents --json` path.
+- **What happens:** a new session given an ended session's PID shows that session's ID until its own record is
+  read. Both states Sol constructed failed; the next good poll corrects it. The ended session is gone, so a
+  message to that ID finds no one rather than the wrong one.
+- **Possible fix:** match the record's start time as well as its PID.
+
+### D53. Narrow windows drop the peer ID key, or the keep item, from a footer
+
+- **Where:** `Build-Footer` and the peek footers.
+- **What happens:** at 80 columns `p peer ID` pushes `+/- keep` out of the table's footer, and at 60 it goes itself;
+  a live peek's later hints are clipped at 80; a job's peek names `p` in its body, not its footer. Every key works.
+- **Possible fix:** shorter hints, or whole items dropped by priority in the peek footers too.
+
+### D54. A dated Fable 5 or Mythos 5 id would match the 5.2 price
+
+- **Where:** `$script:Pricing`'s `fable-5-2|mythos-5-2` row; the same before 2026.12.21.1.
+- **What happens:** `claude-fable-5-20251221` fits `fable-5-2`. No such id has been seen.
+- **Possible fix:** end each version in the table at a word boundary.
+
+### D55. A session with a peer ID but no name
+
+- **Where:** `Get-RowPeerId`, `Format-Contact`.
+- **What happens:** ctop shows its ID, and the contact says to name it first. Whether Claude Code lists such a
+  session, and can message it, is untested.
+- **Possible fix:** try it with a live unnamed session, then make the two agree.
+
+### D56. Open help keeps the colors it was built with
+
+- **Where:** `Show-Help` builds its lines before `Show-Pager` reads keys.
+- **What happens:** when the terminal's background answer comes while help is open, the open pages keep the dark colors.
+  Closing help brings the right ones.
+- **Possible fix:** rebuild the lines when the theme changes.
+
+### D57. A terminal's answer can outlive ctop
+
+- **Where:** `Read-TerminalReply`, and quitting.
+- **What happens:** an answer later than ten seconds is read as keys, and one still coming at `q` goes to the shell. No
+  terminal has been seen to do either.
+- **Possible fix:** on quitting, wait briefly for an answer still owed.
+
+### D58. A key typed in the middle of a terminal's answer can let its rest act as keys
+
+- **Where:** `Read-TerminalReply`.
+- **What happens:** the answer and your keys come the same way, so a key that lands inside the answer's first characters
+  hides it, and a `c` or `\` inside it ends it early; the rest is read as keys, and `d` copies an ID. It needs an answer
+  (about 24 characters) that arrives in pieces, and a key pressed between them, in ctop's first ten seconds. Seen only
+  in a test that puts the key there.
+  In the same way, `[?` typed just before an answer whose Esc was already let go as a key hides that answer, and an Esc
+  typed there is taken as part of it.
+- **Possible fix:** take no command until the queue has been quiet for a moment after part of an answer was seen.
 
 ## Not yet checked (not bugs)
 

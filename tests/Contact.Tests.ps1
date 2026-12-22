@@ -16,7 +16,7 @@ Describe 'Format-Contact' {
     $t = Format-Contact (Row @{}) 'box1'
     $t | Should -Match '(?m)^Claude Code session$'
     $t | Should -Match '(?m)^Name: +api-worker +\(address: api-worker\)$'
-    $t | Should -Match '(?m)^PID: +4242 +\(ctop shows it as \[4242\]; ~/\.claude/sessions/4242\.json holds the session''s current name while it runs\)$'
+    $t | Should -Match '(?m)^PID: +4242 +\(~/\.claude/sessions/4242\.json holds the session''s current name while it runs\)$'
     $t | Should -Match "(?m)^Session ID: +$uuid$"
     $t | Should -Match '(?m)^Kind: +interactive$'
     $t | Should -Match '(?m)^State: +idle$'

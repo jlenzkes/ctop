@@ -126,6 +126,11 @@ Describe 'the built-in price table' {
     @{ Model = 'claude-mythos-5-2-fast'; In = 16; W5 = 20; W1h = 32; Read = 0.4; Out = 80 }
     @{ Model = 'claude-opus-5-5-fast';   In = 8;  W5 = 10; W1h = 16; Read = 0.4; Out = 40 }
     @{ Model = 'claude-opus-5-5';        In = 4;  W5 = 5;  W1h = 8;  Read = 0.2; Out = 20 }
+    @{ Model = 'claude-opus-5-6-fast';   In = 8;  W5 = 10; W1h = 16; Read = 0.4; Out = 40 }
+    @{ Model = 'claude-opus-5-6';        In = 4;  W5 = 5;  W1h = 8;  Read = 0.2; Out = 20 }
+    @{ Model = 'claude-opus-5';          In = 5;  W5 = 6.25; W1h = 10; Read = 0.5; Out = 25 }
+    @{ Model = 'claude-sonnet-5-6';      In = 2;  W5 = 2.5; W1h = 4; Read = 0.1; Out = 10 }
+    @{ Model = 'claude-sonnet-5';        In = 2;  W5 = 2.5; W1h = 4; Read = 0.2; Out = 10 }
   ) {
     $p = Get-Price $Model
     @($p.In, $p.W5, $p.W1h, $p.Read, $p.Out) | Should -Be @($In, $W5, $W1h, $Read, $Out)
