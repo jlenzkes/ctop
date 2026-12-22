@@ -597,6 +597,22 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
   typed there is taken as part of it.
 - **Possible fix:** take no command until the queue has been quiet for a moment after part of an answer was seen.
 
+### D59. The kind of a compaction is worked out from times, and can be wrong when they are odd
+
+- **Where:** `Set-CompactKind`, and the `compact_boundary` branch of `Update-Scan`.
+- **What happens:** an automatic compaction reads `full` until its summary is read, a moment later, and stays so when the
+  summary, or a time, is missing. A background notification that arrives after a long idle time counts as a prompt
+  (`after a break`). A boundary of a sidechain, or one whose time does not read, can take or give another's kind. None of
+  these was among 183 compactions on one machine.
+- **Possible fix:** also read Claude Code's own mark, `precomputed`, once it is documented.
+
+### D60. A compaction with a size or time missing shows the one before it
+
+- **Where:** the `compact_boundary` branch of `Update-Scan`.
+- **What happens:** `LastCompactPreTokens` and `LastCompactAt` keep the last value read, so a boundary without one shows the
+  previous compaction's. The same before 2026.12.21.2; no current transcript lacks them.
+- **Possible fix:** clear both at each boundary.
+
 ## Not yet checked (not bugs)
 
 - **Cline's `cost`:** that it is in dollars is inference. Whether it equals the manifest's `metadata.totalCost` is unverified. A run that prints both would settle it.

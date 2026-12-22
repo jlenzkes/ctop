@@ -5865,11 +5865,13 @@ function Get-ColumnDescriptions {
   @{ Source = 'T'; Name = 'TURN'; Meaning = @('time since your last prompt — how long Claude has been on this turn (blank when idle).',
       'Yellow >= 10 min, red >= 30 min') }
   @{ Source = 'T'; Name = 'IDLE'; Meaning = @('(peek) time since the transcript was last written to') }
-  @{ Source = 'T'; Name = 'CTX'; Meaning = @('context size in K tokens (input + cache tokens on the newest assistant entry); under it,',
-      '/967K: the latest point Claude Code compacts at, or the window you set. By default it',
+  @{ Source = 'T'; Name = 'CTX'; Meaning = @('context size in K tokens (input + cache tokens on the newest',   # 62 cells a line: whole at 80 columns
+      'assistant entry). Under it, /967K: the latest point at which',
+      'Claude Code compacts it, or the window you set. By default it',
       'compacts a 1M model sooner, at about 367K') }
-  @{ Source = 'T'; Name = 'CMP'; Meaning = @('compactions so far. Purple = one in the last 10 min, yellow = older. Each replaces',
-      'the history with a summary; here and in peek: when, why and how big. While you were away =',
+  @{ Source = 'T'; Name = 'CMP'; Meaning = @('compactions so far. Purple = one in the last 10 min, yellow =',
+      'older. Each replaces the history with a summary; peek and the',
+      'hover box say when, why and how big. While you were away =',
       'summarized after about an hour idle, before the cache expired') }
   @{ Source = 'T'; Name = 'LAST ACTION'; Meaning = @('newest tool call (name + main argument), the start of Claude''s last text (text:),',
       'a subagent''s report (handback:), or a question for you (asks: while it waits for your',
@@ -6022,8 +6024,7 @@ function Show-Help {
     '  working + IDLE climbing (STATE turns red)   a permission prompt, or a very long command',
     '  thinking + TURN climbing + solid yellow bar  one long generation; minutes are normal, tens are not',
     '  █▒█▒▒█ alternating                          a healthy loop: tool, think, tool, think',
-    '  CTX drops sharply and CMP ticks up          a compaction just happened',
-    '  CTX far smaller after a break               compacted while you were away',
+    '  CTX drops sharply and CMP ticks up          a compaction; peek says why',
     '  many └ rows under one session               fan-out; the title bar count is your gauge',
     '',
     (Paint 'COLUMNS' 'bold'),

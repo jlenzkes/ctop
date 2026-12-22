@@ -69,6 +69,10 @@ Describe 'Format-Compactions' {
     Format-Compactions $Act | Should -BeExactly $Want
     (Get-HoverParts ([pscustomobject]@{ NAME = 'a'; CMP = "$($Act.Compacts)"; _Act = $Act }) 'CMP').Value | Should -BeExactly $Want
   }
+  It 'is explained in help within 80 columns (<_>)' -ForEach 'CTX', 'CMP' {
+    $name = $_   # help indents a meaning by 17 cells
+    @(Get-ColumnDescriptions | Where-Object { $_.Name -eq $name })[0].Meaning | ForEach-Object { Get-CellWidth $_ | Should -BeLessOrEqual 62 -Because $_ }
+  }
   It 'has no value on the hover box of a session never compacted' {
     (Get-HoverParts ([pscustomobject]@{ NAME = 'a'; CMP = ''; _Act = @{ Compacts = 0 } }) 'CMP').Value | Should -BeExactly '-'
   }

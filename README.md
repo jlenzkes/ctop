@@ -100,7 +100,7 @@ The columns that matter most:
 | **CACHE** | Estimated minutes until the prompt cache expires; `cold` once it has, or after a compaction; `-` when unknown. Yellow near the end. Claude Code sessions. |
 | **RECACHE** | Estimated cost of writing the whole context back into the cache once it is cold, at the cache-write price. The next turn's new input and output come on top. |
 | **TURN** | How long the current turn has run. Yellow at 10 minutes, red at 30. |
-| **CTX** / **CMP** | Context size in thousands of tokens, with the estimated auto-compact point under it (Claude Code rows); compactions so far. |
+| **CTX** / **CMP** | Context size in thousands of tokens, and under it the latest point at which Claude Code compacts it (Claude Code rows; by default a 1M model is compacted sooner, at about 367K); compactions so far. |
 | **LAST ACTION** | The newest tool call and its main argument, the start of the last reply (`text:`), a question for you (`asks:`), or a subagent's report (`handback:`). |
 | **COST** | Spend at API list price, per session; `Σ` sums the session with its subagents and the sessions it launched. Yellow at $100. |
 
