@@ -4895,8 +4895,8 @@ function Build-Rows {
     }
     # Give each job to the agent that launched it. Subagents run inside the session's process, so the process
     # tree alone can't say whose job it is. A Bash job goes to the one live row with an open call of its command,
-    # made before it started; when there is none, or more than one, the Bash / PowerShell call closest in time to
-    # the job's start says, within 15 s.
+    # made at or before its start; when there is no such row, or more than one, the Bash / PowerShell call closest
+    # in time to the job's start says, within 15 s.
     $mine = @(); $cands = @(); $open = [hashtable]::new([StringComparer]::Ordinal)   # command -> the open calls of it
     if ($jobs.Count) { $cands = @(@{ Row = $null; Act = $act }) + @($kids | ForEach-Object { @{ Row = $_; Act = $_._Act } }) }
     foreach ($cd in $cands) {
@@ -4908,8 +4908,9 @@ function Build-Rows {
       $owner = $null; $bestGap = 15.0
       if ($tool -and $jb.Since) {
         $since = ([datetime]$jb.Since).ToUniversalTime()
-        $own = @(if ($tool -eq 'Bash') { foreach ($c in $open[(Get-CommandKey $jb.Full)]) { if ($c.At -and $c.At -le $since) { $c } } })
-        if ($own.Count -eq 1) { $owner = $own[0].Row }
+        $own = @()   # the rows, not the calls: one row can have the command open twice
+        if ($tool -eq 'Bash') { foreach ($c in $open[(Get-CommandKey $jb.Full)]) { if ($c.At -and $c.At -le $since -and $own -notcontains $c.Row) { $own += $c.Row } } }
+        if ($own.Count -eq 1) { $owner = $own[0] }
         foreach ($cd in $(if ($own.Count -ne 1) { $cands })) {
           foreach ($t in @($cd.Act.ToolLog)) {
             if (-not $t -or $t.Tool -ne $tool) { continue }

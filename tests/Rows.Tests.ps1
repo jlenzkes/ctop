@@ -348,6 +348,11 @@ Describe 'Build-Rows: a background job''s row' {
     It 'leaves a background one with its session when it started just before the subagent''s call' {
       Owned 'before' @((Bash 'npm test' 0 't1'), (Result 't1' 1), (Say 'started' 1)) (Bash 'npm test' 1 's1') @(Job 0.32 11 'npm test') | Should -BeExactly 'session 11 / subagent '
     }
+    # Sol's round 5 on f8f6c06: two calls were counted as two owners
+    It 'counts a session that has it open twice, in one reply, as one' {
+      $twice = @((Bash 'npm test' 600 't1'), (Bash 'npm test' 601 't2')) | ForEach-Object { $_.Replace('"role":"assistant"', '"id":"msg_1","role":"assistant"') }
+      Owned 'twice' $twice @((Bash 'ls' 603 's1'), (Result 's1' 604)) @((Job 604 13 'npm test'), (Job 605 14 'npm test')) | Should -BeExactly 'session 13,14 / subagent '
+    }
   }
 
   It 'hides job rows with j, and keeps subagent rows' {
