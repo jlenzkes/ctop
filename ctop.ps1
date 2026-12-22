@@ -1718,7 +1718,7 @@ function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
         # that quotes one), and an interruption with nothing typed after it (the raw line: a quote inside a prompt's
         # text is escaped, so this matches the content itself).
         # TurnStart below moves on all of them: Claude starts working on a notification as it does on a prompt.
-        if (-not $e.IsMeta -and "$($e.ContentText)" -notmatch '(?s)^\s*<(?:task-notification|(?:local-command|bash)-std(?:out|err))>.*</[a-z-]+>\s*$' -and
+        if (-not $e.IsMeta -and "$($e.ContentText)" -notmatch '(?s)^\s*(?:<(task-notification|(?:local-command|bash)-std(?:out|err))>(?>.*?</\1>)\s*)+$' -and
             $line -notmatch '"content":\[\{"type":"text","text":"\[Request interrupted by user[^"\\]*"\}\]') { $st.Turns++ }
         if (-not $st.First -and $null -ne $e.ContentText) {
           # Tags are kept, so a prompt that starts with one (a slash command, a task notification, a caveat) is not
@@ -2620,7 +2620,7 @@ function ConvertFrom-ClosedAt($value) {
 }
 # The closed-sessions log as Departed entries (newest line per session id), so gone rows from
 # earlier runs can be shown. Unreadable lines are skipped. The log is appended to as sessions end, so it is
-# read from its end, back to the first line outside the keep window: a long one takes seconds to read whole.
+# gone through from its end, back to the first line outside the keep window: parsing all of a long one takes seconds.
 function Read-ClosedHistory([string]$Path, [int]$KeepMin = -1) {
   $h = @{}; $now = Get-Date
   if (-not $Path -or -not (Test-Path -LiteralPath $Path)) { return $h }
@@ -2635,7 +2635,7 @@ function Read-ClosedHistory([string]$Path, [int]$KeepMin = -1) {
     if ($null -eq $at) { continue }
     if ($at.Kind -eq [DateTimeKind]::Utc) { $at = $at.ToLocalTime() }
     if (-not (Test-KeepWindow $at $now $KeepMin)) { break }
-    if ($h.ContainsKey($id) -and $h[$id].GoneAt -ge $at) { continue }
+    if ($h.ContainsKey($id) -and $h[$id].GoneAt -gt $at) { continue }   # at the same time, the first in the file
     $sess = [pscustomobject]@{ sessionId = $id; name = $r.name; title = $r.title; cwd = $r.cwd; pid = $r.pid; startedAt = $r.startedAt
                                kind = $(if ($r.kind) { [string]$r.kind } else { 'interactive' }); entrypoint = $r.entrypoint }   # entrypoint: VIA
     $h[$id] = @{ Session = $sess; GoneAt = $at; Cleared = ($r.why -eq 'cleared'); Successor = $(if ($r.successor) { [string]$r.successor } else { '' }) }
