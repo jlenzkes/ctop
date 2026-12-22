@@ -112,7 +112,7 @@
   sees. Width: -MaxWidth, else the window's, else 200 columns.
 
 .NOTES
-  VERSION 2026.12.21.1 — calendar versioning: YYYY.MM.DD of the build, then that day's build
+  VERSION 2026.12.21.2 — calendar versioning: YYYY.MM.DD of the build, then that day's build
   number. Shown as "build …" at the end of the instrument strip (line 2), on the help screen and
   on any crash message; -Version prints it.
   Release notes: CHANGELOG.md, beside this script.
@@ -152,7 +152,7 @@ param(
   [switch]$Version,
   [Parameter(DontShow)][switch]$Worker
 )
-$script:CtopVersion = '2026.12.21.1'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
+$script:CtopVersion = '2026.12.21.2'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
 if ($Version) { "ctop $script:CtopVersion"; return }
 # CTOP_TRACE=<file>: each process appends when it reaches a startup phase (Unix ms, ms since its own start,
 # role, phase), to see where startup time goes. Off unless set; failures to write are ignored.
@@ -714,7 +714,7 @@ $script:PriceVer = 6   # the price table's version: raise it with any change to 
 $script:PriceFrom = 'the built-in table, read 2026-12-21 (-PricingFile for your own)'   # the date in the Source line above; peek and help show it
 # ScanVer: the version of what a scan extracts. Raise it whenever that changes: cached scan state saved under
 # another version is redone once.
-$script:ScanVer = 16
+$script:ScanVer = 17
 $script:Pricing = @(
   @{ Match = '(fable|mythos)-5-2(-\d{8})?-fast'; In = 16; W5 = 20; W1h = 32; Read = 0.4; Out = 80 }   # fast mode: Foundry's id, and speed: "fast" on the standard id
   @{ Match = 'fable-5-2|mythos-5-2'; In = 8;   W5 = 10;    W1h = 16;  Read = 0.2;  Out = 40 }
@@ -1581,7 +1581,29 @@ function New-ScanState([System.IO.FileInfo]$file) {
      PriceVer = $script:PriceVer; ScanVer = $script:ScanVer; Reader = (Get-EntryReader); Offset = 0; Turns = 0; Tools = 0; TurnStart = $null; Cost = 0.0; CacheSaved = 0.0; PricedCalls = 0; UnpricedCalls = 0; InTok = 0; OutTok = 0; CacheR = 0; CacheW = 0;
      RecentCalls = @(); SeenIds = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal); Model = '-'; Effort = ''; AiTitle = ''; Summary = ''; Title = ''; First = ''; MsgSummary = ''; Cwd = ''; GitBranch = ''; ToolCounts = @{}
      Compacts = 0; LastCompactAt = $null; LastCompactTrigger = ''; LastCompactPreTokens = 0; LastCompactPostTokens = 0; ToolLog = @()
+     LastCompactKind = ''; LastCompactIdle = 0.0; LastCompactLeft = 0L
      CacheAnchor = ''; CacheAnchorId = ''; CacheTtl = ''; RecacheTok = 0; CacheCompactAt = ''; CacheReqAt = ''; CacheModel = ''; CacheSpeed = ''; CacheFactor = 1.0 }
+}
+# Which kind an automatic compaction was, from when its summary was written ($at, the summary entry's own time).
+# Claude Code summarizes a conversation left idle for about an hour, while the prompt cache still holds it, and
+# puts that summary in when you come back (code.claude.com/docs/en/settings-reference, "idleCompaction", read
+# 2026-12-21). So the summary is up to hours older than its compact_boundary, and nothing was asked between the
+# last request and it: 'away'. Seen in VS Code: 9 of 9, each written 54 to 55 min after the last request, against
+# 173 others, each written within 11 s of its boundary; a terminal's is read by the same rule, not seen.
+#   away   30 min or more after the last request, with no user entry between
+#   break  the same, but a new prompt came first (a session resumed from a summary, say)
+#   full   any other: the context reached its limit
+function Set-CompactKind($st, $at) {
+  if ($st.LastCompactKind -cne 'full' -or -not $st.CacheCompactAt -or -not $at) { return }   # CacheCompactAt: no call since the boundary
+  $last = ConvertFrom-CacheTime ([string]$st.CacheAnchor)
+  if (-not $last -or ($at - $last).TotalMinutes -lt 30) { return }
+  $req = ConvertFrom-CacheTime ([string]$st.CacheReqAt)
+  if ($req -and $req -le $at) {
+    # a user entry came before the summary: a prompt, or the result of a tool that ran this long, mid-turn
+    if (-not $st.TurnStart -or ([datetime]$st.TurnStart).ToUniversalTime() -le $last) { return }
+    $st.LastCompactKind = 'break'
+  } else { $st.LastCompactKind = 'away' }
+  $st.LastCompactIdle = ($at - $last).TotalMinutes
 }
 function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
   $isSub = $file.DirectoryName -match '[\\/]subagents$'   # a subagent's own transcript: all of it is sidechain
@@ -1661,6 +1683,9 @@ function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
         }
         if ($e.HasTrigger) { $st.LastCompactTrigger = $e.Trigger }
         if ($e.HasPreTokens) { $st.LastCompactPreTokens = $e.PreTokens }
+        $st.LastCompactLeft = if ($e.HasPreTokens -and $e.HasPostTokens) { $e.PostTokens } else { 0L }
+        $st.LastCompactKind = switch -CaseSensitive ([string]$e.Trigger) { 'manual' { 'manual' } 'auto' { 'full' } default { '' } }   # 'full' until its summary's time says otherwise
+        $st.LastCompactIdle = 0.0
         continue
       }
       # the VS Code picker's name: {"type":"ai-title","sessionId":"...","aiTitle":"..."}  (verified 2026-09-09)
@@ -1675,6 +1700,7 @@ function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
         # (a prompt, a tool result, a compact summary) since the last recorded call
         if ($isSub -or -not $side) {
           $ut = ConvertFrom-CacheTime $ts
+          if ($e.IsCompactSummary) { Set-CompactKind $st $ut }
           if ($ut -and -not ($st.CacheReqAt -and (ConvertFrom-CacheTime $st.CacheReqAt) -ge $ut)) { $st.CacheReqAt = Format-CacheTime $ut }
         }
         if ($e.IsCompactSummary) { continue }   # machine-written summary, not a human turn
@@ -2182,6 +2208,7 @@ function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
   $out.ToolLog = @($sc.ToolLog)
   $out.GitBranch = $sc.GitBranch
   $out.Compacts = $sc.Compacts; $out.LastCompactAt = $sc.LastCompactAt; $out.LastCompactTrigger = $sc.LastCompactTrigger; $out.LastCompactPreTokens = $sc.LastCompactPreTokens
+  $out.LastCompactKind = $sc.LastCompactKind; $out.LastCompactIdle = $sc.LastCompactIdle; $out.LastCompactLeft = $sc.LastCompactLeft
   $out.CacheAnchor = $sc.CacheAnchor; $out.CacheTtl = $sc.CacheTtl; $out.RecacheTok = $sc.RecacheTok; $out.CacheCompactAt = $sc.CacheCompactAt; $out.CacheModel = $sc.CacheModel; $out.CacheSpeed = $sc.CacheSpeed; $out.CacheFactor = $sc.CacheFactor; $out.LastCompactPostTokens = $sc.LastCompactPostTokens
   $out.ToolMix = ($sc.ToolCounts.GetEnumerator() | Sort-Object Value -Descending | ForEach-Object { "$($_.Key) $($_.Value)" }) -join ' · '
   # newest message was synthetic: its zero usage must not mask the context size; take CTX from
@@ -5694,6 +5721,21 @@ function Build-JobPeek([object]$r, [object]$owner) {
   foreach ($piece in $all) { $block += ('  ' + $(if ($first) { 'COMMAND'.PadRight(13) } else { ''.PadRight(13) }) + $piece); $first = $false }
   return ,@($head + $block + @($note | Where-Object { $_ }) + $rest)
 }
+# How many compactions, and the last one: when, which kind (Set-CompactKind), its size before and after, and for
+# one made while you were away, why. For peek and CMP's hover box.
+function Format-Compactions($act) {
+  $k = { param($n) "$([math]::Round([double]$n / 1000))K" }
+  $size = if (-not $act.LastCompactPreTokens) { '' } elseif ($act.LastCompactLeft) { "$(& $k $act.LastCompactPreTokens) → $(& $k $act.LastCompactLeft) tokens" } else { "$(& $k $act.LastCompactPreTokens) tokens" }
+  $idle = Format-Since ([timespan]::FromMinutes([double]$act.LastCompactIdle))
+  $kind = switch ($act.LastCompactKind) { 'away' { 'while you were away' } 'break' { "after a break of $idle" } 'full' { 'full' } 'manual' { 'by /compact' } default { '' } }
+  $t = "$(Get-PlainSessionText $act.Compacts), $(if ([int]$act.Compacts -gt 1) { 'the last ' })$(Get-Since $act.LastCompactAt) ago"
+  if ($kind) { $t += ", $kind" }
+  if ($size) { $t += $(if ($kind) { ": $size" } else { " at $size" }) }
+  if ($act.LastCompactKind -eq 'away') {
+    $t += ". Claude Code wrote the summary $idle after the last request, $(if ([double]$act.LastCompactIdle -lt 60) { 'before the prompt cache expired, ' })so that coming back costs less"
+  }
+  return $t
+}
 function Build-Peek([object]$r, [object]$owner = $null) {
   if ($r._Job) { return ,(Build-JobPeek $r $owner) }
   foreach ($feed in (Get-Feeds)) {
@@ -5731,7 +5773,7 @@ function Build-Peek([object]$r, [object]$owner = $null) {
     $(Peek-Block 'TOOLS' "$($r.TOOLS) calls$(if ($r._Act.ToolMix) { ':  ' + $r._Act.ToolMix })" $pw),
     "  CTX          $(Get-PlainSessionText $r.CTX) tokens in context      MODEL $(Paint (Get-PlainSessionText $r.MODEL) (Cell-Color 'MODEL' $r))      BRANCH $(Get-PlainSessionText $r.BRANCH)",
     $(Get-PeekThinkingLine $r._Act),
-    "  COMPACTIONS  $(if ($r._Act.Compacts) { "$(Get-PlainSessionText $r._Act.Compacts)   last $(Get-Since $r._Act.LastCompactAt) ago ($(Get-PlainSessionText $r._Act.LastCompactTrigger), $([math]::Round($r._Act.LastCompactPreTokens / 1000))K tokens before it) — context now holds a summary, not the full history" } else { 'none' })",
+    $(Peek-Block 'COMPACTIONS' $(if ($r._Act.Compacts) { "$(Format-Compactions $r._Act). The context now holds a summary, not the full history" } else { 'none' }) $pw),
     "  COST         $(Get-PlainSessionText $r.COST) at list price$(if ($r.RATE -and $r.RATE -ne '-') { "   ($(Get-PlainSessionText $r.RATE)/h)" })     tokens: in $(Get-PlainSessionText $r._Act.InTok)  out $(Get-PlainSessionText $r._Act.OutTok)  cache read $(Get-PlainSessionText $r._Act.CacheR)  cache write $(Get-PlainSessionText $r._Act.CacheW)",
     $(Get-PeekCacheUseLine $r._Act),
     "  PRICES       $(Get-PlainSessionText $script:PriceFrom)",
@@ -5823,10 +5865,14 @@ function Get-ColumnDescriptions {
   @{ Source = 'T'; Name = 'TURN'; Meaning = @('time since your last prompt — how long Claude has been on this turn (blank when idle).',
       'Yellow >= 10 min, red >= 30 min') }
   @{ Source = 'T'; Name = 'IDLE'; Meaning = @('(peek) time since the transcript was last written to') }
-  @{ Source = 'T'; Name = 'CTX'; Meaning = @('context size in K tokens (input + cache tokens on the newest assistant entry); under it,',
-      '/967K: where Claude Code compacts (its documented default, or the window you set)') }
-  @{ Source = 'T'; Name = 'CMP'; Meaning = @('compactions so far. Purple = one in the last 10 min, yellow = older. Each replaces',
-      'the history with a summary; peek shows when / why / how big') }
+  @{ Source = 'T'; Name = 'CTX'; Meaning = @('context size in K tokens (input + cache tokens on the newest',   # 62 cells a line: whole at 80 columns
+      'assistant entry). Under it, /967K: the latest point at which',
+      'Claude Code compacts it, or the window you set. By default it',
+      'compacts a 1M model sooner, at about 367K') }
+  @{ Source = 'T'; Name = 'CMP'; Meaning = @('compactions so far. Purple = one in the last 10 min, yellow =',
+      'older. Each replaces the history with a summary; peek and the',
+      'hover box say when, why and how big. While you were away =',
+      'summarized after about an hour idle, before the cache expired') }
   @{ Source = 'T'; Name = 'LAST ACTION'; Meaning = @('newest tool call (name + main argument), the start of Claude''s last text (text:),',
       'a subagent''s report (handback:), or a question for you (asks: while it waits for your',
       'answer, asked: after). Peek lists each question with its choices; answer in that session') }
@@ -5978,7 +6024,7 @@ function Show-Help {
     '  working + IDLE climbing (STATE turns red)   a permission prompt, or a very long command',
     '  thinking + TURN climbing + solid yellow bar  one long generation; minutes are normal, tens are not',
     '  █▒█▒▒█ alternating                          a healthy loop: tool, think, tool, think',
-    '  CTX drops sharply and CMP ticks up          a compaction just happened',
+    '  CTX drops sharply and CMP ticks up          a compaction; peek says why',
     '  many └ rows under one session               fan-out; the title bar count is your gauge',
     '',
     (Paint 'COLUMNS' 'bold'),
@@ -6734,11 +6780,13 @@ function Get-ColumnMeaning([string]$name) {
 # "Set the auto-compact window" and "Default auto-compact thresholds", read 2026-11-13 and again 2026-11-22).
 # With no window set, a model with a native 1M window (Fable, Sonnet 5+, Haiku 5.5, Opus 4.7+; and Mythos,
 # taken as Fable: the docs name Fable only, and the API's model list gives Mythos the same 1M) compacts at
-# about 967K; Opus/Sonnet 4.6 reach 1M only through their [1m] variant (an ID ending in [1m]), and compact
-# at its context limit, 1M; without [1m] they compact at 200K; with CLAUDE_CODE_DISABLE_1M_CONTEXT=1 every
-# model is held to 200K. A window set in CLAUDE_CODE_AUTO_COMPACT_WINDOW wins over the settings files; in
-# the files, the highest-precedence one (managed > project local > project > user) that sets a window for
-# the model (modelSettings.<model>.autoCompactWindow) or for every model (the top-level autoCompactWindow)
+# about 967K at the latest, and that is what CTX shows (the owner's choice, 2026-12-21). Since Claude Code 2.1.334
+# the default is a 400K window, compacted at about 367K, or later in some sessions (read 2026-12-21);
+# Opus/Sonnet 4.6 reach 1M only through their [1m] variant (an ID ending in [1m]), and compact at its context
+# limit, 1M; without [1m] they compact at 200K; with CLAUDE_CODE_DISABLE_1M_CONTEXT=1 every model is held to
+# 200K. A window set in CLAUDE_CODE_AUTO_COMPACT_WINDOW wins over the settings files; in the files, the
+# highest-precedence one (managed > project local > project > user) that sets a window for the model
+# (modelSettings.<model>.autoCompactWindow) or for every model (the top-level autoCompactWindow)
 # decides, the model's own over the top-level in one file; "auto" means the default. Any window is capped
 # at the model's context window.
 # The two variables: Claude Code writes a settings file's env block into its own environment, over the
@@ -6868,7 +6916,7 @@ function Find-CompactCeiling([string]$model, [string]$cwd, [double]$ctxK) {
     }
   }
   if ($null -ne $set) { return @{ Tokens = [long][math]::Min($set, $window); Source = $from } }
-  if ($window -eq 1000000 -and $native1M -and -not $off1M) { return @{ Tokens = 967000; Source = 'Claude Code''s default for a model with a native 1M window' } }
+  if ($window -eq 1000000 -and $native1M -and -not $off1M) { return @{ Tokens = 967000; Latest = $true; Source = 'the most a 1M window allows; Claude Code''s default is sooner, at about 367K' } }
   if ($window -eq 1000000 -and $ext) { return @{ Tokens = 1000000; Source = 'the model''s [1m] window: its ID asks for extended context' } }
   if ($window -eq 1000000) { return @{ Tokens = 1000000; Source = 'the model''s [1m] window: context past 200K' } }
   $why = if ($off1M) { $off.From -replace '^CLAUDE_CODE_DISABLE_1M_CONTEXT', 'CLAUDE_CODE_DISABLE_1M_CONTEXT=1' } else { 'Claude Code''s default for this model' }
@@ -6897,7 +6945,8 @@ function Get-HoverParts($r, [string]$name) {
     'RECACHE'     { $d = Get-CacheColdDollars $r._Cache (Get-PriceModel $r._Act)
                     if ($null -ne $d) { '$' + $d.ToString('0.00', $inv) + " to write $([math]::Round([double]$r._Cache.RecacheTokens / 1000))K tokens back into the cache ($($r._Cache.Ttl))" } else { [string]$r.RECACHE } }
     'CTX'         { $ceil = Get-RowCeiling $r
-                    if ($ceil) { "$([string]$r.CTX) tokens in context; compacts at about $([math]::Round($ceil.Tokens / 1000))K ($($ceil.Source))" } else { [string]$r.CTX } }
+                    if ($ceil) { "$([string]$r.CTX) tokens in context; compacts at $(if ($ceil.Latest) { 'the latest at ' })about $([math]::Round($ceil.Tokens / 1000))K ($($ceil.Source))" } else { [string]$r.CTX } }
+    'CMP'         { if ($r.CMP) { Format-Compactions $r._Act } else { '' } }
     'LAST ACTION' { if ($r._Act.LastFull) { [string]$r._Act.LastFull } else { [string]$r.$name } }
     'MODEL'       { $t = [string]$r.MODEL; $e = Get-ThinkingLevel $r._Act
                     if ($e) { "$t · thinking $e" } else { $t } }

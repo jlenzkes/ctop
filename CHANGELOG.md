@@ -2,6 +2,15 @@
 
 Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build number. Newest first.
 
+## 2026.12.21.2 — which kind of compaction, and why
+
+- Peek's COMPACTIONS line, and the hover box on CMP, say what the last compaction was: `full`, `while you were
+  away`, `after a break`, or `by /compact`, with the size before and after. Claude Code summarizes a conversation
+  left idle for about an hour, before the prompt cache expires, and uses the summary when you come back; ctop now
+  says so, instead of `auto` for both.
+- `/967K` under CTX stays, and is now described as what it is: the latest point at which Claude Code compacts. By
+  default it now compacts a 1M model at about 367K.
+
 ## 2026.12.21.1 — peer IDs you can copy; Opus 5.6 and Sonnet 5.6 prices
 
 - After a live session's NAME, ctop now shows its peer ID (`[9ace4c]`) in place of its PID: the ID Claude Code
