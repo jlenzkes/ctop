@@ -593,6 +593,8 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
   hides it, and a `c` or `\` inside it ends it early; the rest is read as keys, and `d` copies an ID. It needs an answer
   (about 24 characters) that arrives in pieces, and a key pressed between them, in ctop's first ten seconds. Seen only
   in a test that puts the key there.
+  In the same way, `[?` typed just before an answer whose Esc was already let go as a key hides that answer, and an Esc
+  typed there is taken as part of it.
 - **Possible fix:** take no command until the queue has been quiet for a moment after part of an answer was seen.
 
 ## Not yet checked (not bugs)

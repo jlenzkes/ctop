@@ -6015,7 +6015,8 @@ function Show-Help {
     '',
     (Paint 'JOB ROWS' 'bold'),
     '  "└ bash" / "└ ps": the shell work a waiting session waits on. Hidden until j (or -Jobs).',
-    '  A job is a background command; Claude Code lists it under background tasks, as shell.',
+    '  A job is a background command; Claude Code shows it as "shell" under its',
+    '  background tasks.',
     '  A session or subagent that reads awaiting job (or polling after its turn) lists each job it is',
     '  waiting on as a row under it: TITLE',
     '  the command, STATE running and how long it has run (running 46m, cyan; AGE the same where the',
@@ -6565,13 +6566,13 @@ function Read-TerminalReply {
   }
   $part = [regex]::Match($t, "(?:\x1b|$esc\](?:1(?:1(?:;[^\x07\x1b\\]*\x1b?)?)?)?|$esc\[(?:\?[^c\x1b]*)?)`$")
   $over = ($ask.Color -and $ask.Da) -or $ask.Sw.ElapsedMilliseconds -gt $script:ThemeListenMs
-  $lone = $part.Value -ceq "$([char]27)"
+  $lone = $part.Value.Equals("$([char]27)")   # not -ceq: on PowerShell 7 a bare Esc is -ceq to an empty string
   if ($over) {
     $script:ThemeAsk = $null
     if ($part.Success -and -not $lone) { for ($j = $part.Index; $j -lt $t.Length; $j++) { $drop[$owner[$j]] = $true } }
   }
   elseif ($part.Success) {
-    if ($part.Value -cne $ask.Held) { $ask.Held = $part.Value; $ask.HeldSw = [Diagnostics.Stopwatch]::StartNew() }
+    if (-not $part.Value.Equals($ask.Held)) { $ask.Held = $part.Value; $ask.HeldSw = [Diagnostics.Stopwatch]::StartNew() }
     if (-not $lone -or $ask.HeldSw.ElapsedMilliseconds -le 100) {
       for ($j = $part.Index; $j -lt $t.Length; $j++) { $hold[$owner[$j]] = $true }
     } else { $ask.EscOut = $true }

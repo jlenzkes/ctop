@@ -19,7 +19,8 @@ BeforeAll {
     }
   }
   function Ask { $script:ThemeAsk = @{ Sw = [Diagnostics.Stopwatch]::StartNew(); Color = $false; Da = $false; Held = ''; HeldSw = $null } }
-  function Drain { -join @(while ($null -ne ($k = Next-Input)) { if ($k -is [ConsoleKeyInfo]) { $k.KeyChar } else { 'M' } }) }
+  # an Esc as <Esc>: PowerShell 7 compares strings by culture, where a bare Esc equals an empty string
+  function Drain { (-join @(while ($null -ne ($k = Next-Input)) { if ($k -is [ConsoleKeyInfo]) { $k.KeyChar } else { 'M' } })).Replace($Esc, '<Esc>') }
   function Add-WaitingInput { }   # no console here: Send-Text fills the queue
   function Reset-Theme {
     $script:InQ = [Collections.Generic.Queue[object]]::new(); $script:Mouse = $false; $script:Color = $true
@@ -88,7 +89,7 @@ Describe 'an answer in the key queue' {
     $script:ThemeNow | Should -Be 'light'
   }
   It 'knows an answer whose Esc was let go as the key' {
-    Send-Text $Esc; Start-Sleep -Milliseconds 5; Drain | Should -BeExactly ''; Start-Sleep -Milliseconds 130; Drain | Should -BeExactly $Esc
+    Send-Text $Esc; Start-Sleep -Milliseconds 5; Drain | Should -BeExactly ''; Start-Sleep -Milliseconds 130; Drain | Should -BeExactly '<Esc>'
     Send-Text "]11;rgb:ffff/ffff/ffff${Bel}j"; Drain | Should -BeExactly 'j'; $script:ThemeNow | Should -Be 'light'
   }
   It 'lets [ and ] through at once, which set the refresh interval, while the color is still awaited' {
@@ -106,8 +107,8 @@ Describe 'an answer in the key queue' {
   }
   It 'gives a real Esc back after 100 ms, and at once when no answer is awaited' {
     Send-Text $Esc; Drain | Should -BeExactly ''
-    Start-Sleep -Milliseconds 130; Drain | Should -BeExactly $Esc
-    $script:ThemeAsk = $null; Send-Text $Esc; Drain | Should -BeExactly $Esc
+    Start-Sleep -Milliseconds 130; Drain | Should -BeExactly '<Esc>'
+    $script:ThemeAsk = $null; Send-Text $Esc; Drain | Should -BeExactly '<Esc>'
   }
   It 'stops listening after ten seconds' {
     $script:ThemeListenMs = 0; Start-Sleep -Milliseconds 5
