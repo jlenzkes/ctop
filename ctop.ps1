@@ -62,7 +62,8 @@
   COST, BRANCH) regardless of window width. Toggle at runtime with 'c'.
 
 .PARAMETER NoSubagents
-  Don't scan for or show subagent rows. Toggle at runtime with 's'.
+  Start with subagent rows hidden (their transcripts are still read, for STATE and the tree's cost).
+  Toggle at runtime with 's'.
 
 .PARAMETER Jobs
   Show background job rows at start (a waiting session's jobs, listed under it). They start hidden; the
@@ -112,7 +113,7 @@
   sees. Width: -MaxWidth, else the window's, else 200 columns.
 
 .NOTES
-  VERSION 2026.12.21.2 — calendar versioning: YYYY.MM.DD of the build, then that day's build
+  VERSION 2026.12.21.3 — calendar versioning: YYYY.MM.DD of the build, then that day's build
   number. Shown as "build …" at the end of the instrument strip (line 2), on the help screen and
   on any crash message; -Version prints it.
   Release notes: CHANGELOG.md, beside this script.
@@ -152,7 +153,7 @@ param(
   [switch]$Version,
   [Parameter(DontShow)][switch]$Worker
 )
-$script:CtopVersion = '2026.12.21.2'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
+$script:CtopVersion = '2026.12.21.3'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
 if ($Version) { "ctop $script:CtopVersion"; return }
 # CTOP_TRACE=<file>: each process appends when it reaches a startup phase (Unix ms, ms since its own start,
 # role, phase), to see where startup time goes. Off unless set; failures to write are ignored.
@@ -662,6 +663,13 @@ function Get-AgentFiles([System.IO.FileInfo]$parent, [string]$sessionId) {
   $script:AllAgents[$sessionId] = $found   # every agent file, listed or not: for the tree's Σ cost
   return ,$found
 }
+# What every agent a session ever ran has cost, listed or aged out, of the files Get-AgentFiles found last (each
+# file's scan is cached and incremental, so an unchanged agent costs one length check).
+function Get-AgentCost([string]$sessionId) {
+  $sum = 0.0
+  foreach ($af in @($script:AllAgents[$sessionId])) { if ($af) { $sum += [double](Update-Scan $af ('sub:' + $af.FullName)).Cost } }
+  return $sum
+}
 # Length and write time of each agent file found for a session: part of a gone row's cache key, so its
 # tree cost follows a subagent that carries on after the session left. One stat per known file; a new
 # agent file of a gone session is found when its own transcript changes, or at the next start.
@@ -714,7 +722,7 @@ $script:PriceVer = 6   # the price table's version: raise it with any change to 
 $script:PriceFrom = 'the built-in table, read 2026-12-21 (-PricingFile for your own)'   # the date in the Source line above; peek and help show it
 # ScanVer: the version of what a scan extracts. Raise it whenever that changes: cached scan state saved under
 # another version is redone once.
-$script:ScanVer = 17
+$script:ScanVer = 18
 $script:Pricing = @(
   @{ Match = '(fable|mythos)-5-2(-\d{8})?-fast'; In = 16; W5 = 20; W1h = 32; Read = 0.4; Out = 80 }   # fast mode: Foundry's id, and speed: "fast" on the standard id
   @{ Match = 'fable-5-2|mythos-5-2'; In = 8;   W5 = 10;    W1h = 16;  Read = 0.2;  Out = 40 }
@@ -805,7 +813,7 @@ function Get-PriceFactor([string]$geo, [string]$tier) {
 # ---- incremental transcript scanner ------------------------------------------------
 # Reads only bytes appended since the last scan, so a large busy transcript costs one
 # small read per tick, never a full-file grep. Each line is one entry, read as JSON.parse reads it:
-#   user entry without a tool_result block -> a prompt (TURNS, TurnStart)
+#   user entry without a tool_result block -> the turn's start (TurnStart), and a turn when the user sent it (TURNS)
 #   tool_use blocks of an assistant entry  -> TOOLS
 #   assistant entry with usage             -> tokens + cost, deduped on message id (Claude Code writes
 #                                             one line per content block, each repeating the usage)
@@ -833,7 +841,7 @@ namespace CtopJson {
   // number's exact value when the number is whole and fits in a long, else 0.
   public sealed class Entry {
     public string Type, Subtype, Timestamp;
-    public bool IsSidechain, IsCompactSummary;           // the literal true
+    public bool IsSidechain, IsCompactSummary, IsMeta;   // the literal true
     public bool HasCwd, HasGitBranch, HasAiTitle, HasSummary, HasCustomTitle;
     public string Cwd, GitBranch, AiTitle, Summary, CustomTitle;
     public bool HasTrigger, HasPreTokens, HasPostTokens; public string Trigger; public long PreTokens, PostTokens;   // compactMetadata's
@@ -856,7 +864,7 @@ namespace CtopJson {
   }
   sealed class Scanner {
     static readonly string[] EntryKeys = { "type", "subtype", "isSidechain", "isCompactSummary", "timestamp", "cwd", "gitBranch",
-                                           "aiTitle", "summary", "customTitle", "compactMetadata", "message", "effort" };
+                                           "aiTitle", "summary", "customTitle", "compactMetadata", "message", "effort", "isMeta" };
     static readonly string[] CompactKeys = { "trigger", "preTokens", "postTokens" };
     static readonly string[] MessageKeys = { "model", "id", "content", "usage" };
     static readonly string[] UsageKeys = { "input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "cache_creation",
@@ -1143,6 +1151,7 @@ namespace CtopJson {
             e.Model = null; e.Id = null; e.ContentText = null; e.Blocks = null; ClearUsage(e);
             ok = s[i] == '{' ? MessageObj(e) : Skip(); break;
           case 12: ok = StrOrNull(out e.Effort); break;
+          case 13: ok = True(out e.IsMeta); break;
           default: ok = Skip(); break;
         }
         if (!ok) return false;
@@ -1345,7 +1354,7 @@ function Get-JsonRx {
     $content = '\[\s*(?>(?<el>' + $val + ')\s*(?:,\s*|(?=\])))*\]'
     $message = & $object 'model', 'id', 'content', 'usage' @{ content = $content; usage = $usage }
     $compact = & $object 'trigger', 'preTokens', 'postTokens'
-    $entry   = & $object 'type', 'subtype', 'isSidechain', 'isCompactSummary', 'timestamp', 'cwd', 'gitBranch', 'message', 'aiTitle', 'summary', 'customTitle', 'compactMetadata', 'effort' @{ message = $message; compactMetadata = $compact }
+    $entry   = & $object 'type', 'subtype', 'isSidechain', 'isCompactSummary', 'timestamp', 'cwd', 'gitBranch', 'message', 'aiTitle', 'summary', 'customTitle', 'compactMetadata', 'effort', 'isMeta' @{ message = $message; compactMetadata = $compact }
     $first = { param([string]$k) [regex]::new('\G\{\s*(?:(?>' + $str + '\s*:\s*' + $val + ')\s*,\s*)*?"' + $k + '"\s*:\s*(?<v>' + $val + ')', 'Compiled') }
     $script:JsonRx = @{
       # (a file's first line can start with a byte-order mark: Windows PowerShell 5.1's -Encoding utf8 writes one)
@@ -1371,12 +1380,6 @@ function Get-JsonRx {
 function Get-JsonString($g) {
   if (-not $g.Success -or $g.Length -lt 2 -or $g.Value[0] -ne [char]34) { return '' }
   return (Unescape-Json $g.Value.Substring(1, $g.Length - 2))
-}
-# A captured value: a whole number, 0 for any other value or none.
-function Get-JsonLong($g) {
-  $n = 0L
-  if ($g.Success -and [long]::TryParse($g.Value, [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$n)) { return $n }
-  return 0L
 }
 # A captured string with escapes, unescaped; the same text again (a Windows cwd on every line) is not decoded
 # again (Unescape-Json's ConvertFrom-Json, per line, would be most of a long transcript's scan).
@@ -1414,7 +1417,7 @@ function Read-EntryRx([string]$line) {
     }
     @{ Type = $t; Name = $nm; InputSummary = $sum }
   }
-  $e = @{ IsSidechain = $g['isSidechain'].Value -ceq 'true'; IsCompactSummary = $g['isCompactSummary'].Value -ceq 'true'; Blocks = @($blocks) }
+  $e = @{ IsSidechain = $g['isSidechain'].Value -ceq 'true'; IsCompactSummary = $g['isCompactSummary'].Value -ceq 'true'; IsMeta = $g['isMeta'].Value -ceq 'true'; Blocks = @($blocks) }
   foreach ($f in $rx.StrFields) {
     $x = $g[$f[0]]
     $e[$f[1]] = if (-not $x.Success -or $x.Length -lt 2 -or $x.Value[0] -ne [char]34) { '' } elseif ($x.Value.IndexOf([char]92) -lt 0) { $x.Value.Substring(1, $x.Length - 2) } else { Get-JsonStr $x.Value }
@@ -1708,7 +1711,14 @@ function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
         $isResult = $false
         foreach ($b in $e.Blocks) { if ($b.Type -ceq 'tool_result') { $isResult = $true; break } }
         if ($isResult) { continue }
-        $st.Turns++
+        # TURNS counts what the user sent: a typed prompt, a slash command, an image. Not what Claude Code writes in
+        # their place: an entry it marks isMeta (a message from another session, a skill's text), a notification that a
+        # task ended or the output of a slash or ! command (the entry is that alone: typed text after it is a prompt
+        # that quotes one), and an interruption with nothing typed after it (the raw line: a quote inside a prompt's
+        # text is escaped, so this matches the content itself).
+        # TurnStart below moves on all of them: Claude starts working on a notification as it does on a prompt.
+        if (-not $e.IsMeta -and "$($e.ContentText)" -notmatch '(?s)^\s*(?:<(task-notification|(?:local-command|bash)-std(?:out|err))>(?>.*?</\1>)\s*)+$' -and
+            $line -notmatch '"content":\[\{"type":"text","text":"\[Request interrupted by user[^"\\]*"\}\]') { $st.Turns++ }
         if (-not $st.First -and $null -ne $e.ContentText) {
           # Tags are kept, so a prompt that starts with one (a slash command, a task notification, a caveat) is not
           # the title: stripping them would retitle most sessions "/model ...".
@@ -2241,7 +2251,6 @@ $script:ClaudeCmd = Get-Command claude -CommandType Application -ErrorAction Sil
 # Git branch of a directory, read from .git/HEAD without spawning git. Follows the
 # "gitdir: <path>" pointer file that worktrees use. Cached per cwd per roster poll.
 $script:BranchCache = @{}
-function Get-Branch([string]$dir) { (Get-GitInfo $dir).Branch }
 function Get-GitInfo([string]$dir) {
   $none = @{ Branch = '-'; Worktree = $false; Main = '' }
   if (-not $dir) { return $none }
@@ -2655,8 +2664,9 @@ function ConvertFrom-RosterPoll([int]$ExitCode, [string]$Stdout, [string]$Stderr
   elseif (-not "$Stdout".TrimStart().StartsWith('[')) { $why = 'output is not a JSON array' }
   else {
     # foreach: PowerShell 7 enumerates the parsed array (nothing for [], the object for one entry),
-    # Windows PowerShell returns the array itself; both come out as a flat list
-    try { $parsed = ConvertFrom-Json -InputObject $Stdout -ErrorAction Stop; $sessions = @(foreach ($x in $parsed) { $x }) }
+    # Windows PowerShell returns the array itself; both come out as a flat list. An entry with no session id is
+    # left out, as Read-SessionRegistry does: everything known of a session is kept by its id.
+    try { $parsed = ConvertFrom-Json -InputObject $Stdout -ErrorAction Stop; $sessions = @(foreach ($x in $parsed) { if ([string]$x.sessionId) { $x } }) }
     catch { $why = 'invalid JSON' }
   }
   if ($why) { return @{ Ok = $false; Why = $why; Sessions = @() } }
@@ -4178,7 +4188,10 @@ $script:ProcJob = $null; $script:ProcTable = @(); $script:JobMap = @{}
 # whose own process is in there was launched by that session (e.g. a script that runs claude -p)
 $script:LaunchedBy = @{}
 $script:ProcAt = Get-Date; $script:JobCpuPrev = @{}   # job key -> @{ At } (when the job was last sampled)
-$script:ProcCpuPrev = @{}   # "pid@start" -> CPU seconds at the previous poll, per process
+$script:ProcCpuPrev = @{}   # "pid@born" -> CPU seconds at the previous poll, per process
+# Each process: Pid, Ppid, Name, Cmd, Start, Cpu (seconds used), and Born, which with the pid names it from poll to
+# poll. Born is the creation time on Windows and the start tick in /proc/<pid>/stat on Linux: Start there is now less
+# ps's whole seconds, which moves by a second between polls. '' where neither can be read (then the pid alone does).
 # $box (a synchronized hashtable): where the read puts the ps process it starts, so Stop-ProcPoll can end it.
 # It must be ended, not abandoned: a thread job still in a native command holds the process open, and
 # Stop-Job waits for the command to finish.
@@ -4186,7 +4199,7 @@ $script:ProcScript = {
   param($box)
   if ($IsWindows -or $env:OS -eq 'Windows_NT') {
     Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, Name, CommandLine, CreationDate, KernelModeTime, UserModeTime -OperationTimeoutSec 20 -ErrorAction SilentlyContinue |
-      ForEach-Object { [pscustomobject]@{ Pid = [int]$_.ProcessId; Ppid = [int]$_.ParentProcessId; Name = [string]$_.Name; Cmd = [string]$_.CommandLine; Start = $_.CreationDate
+      ForEach-Object { [pscustomobject]@{ Pid = [int]$_.ProcessId; Ppid = [int]$_.ParentProcessId; Name = [string]$_.Name; Cmd = [string]$_.CommandLine; Start = $_.CreationDate; Born = [string]$_.CreationDate
                                           Cpu = ([double]$_.KernelModeTime + [double]$_.UserModeTime) / 1e7 } }   # 100 ns units -> seconds
   } else {
     $now = Get-Date
@@ -4204,13 +4217,14 @@ $script:ProcScript = {
     $out -split "`n" | ForEach-Object {
       # stat Z = zombie: exited, just not reaped yet. Finished work is not a running job.
       if ($_ -match '^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(\d+)\s+(\S+)\s+(.*)$' -and $Matches[4] -notlike 'Z*') {
-        $o = [pscustomobject]@{ Pid = [int]$Matches[1]; Ppid = [int]$Matches[2]; Name = $Matches[6]; Cmd = $Matches[7]; Start = $now.AddSeconds(-[int]$Matches[3]); Cpu = [double]$Matches[5] }
+        $o = [pscustomobject]@{ Pid = [int]$Matches[1]; Ppid = [int]$Matches[2]; Name = $Matches[6]; Cmd = $Matches[7]; Start = $now.AddSeconds(-[int]$Matches[3]); Born = ''; Cpu = [double]$Matches[5] }
         # ps reports CPU in whole seconds: too coarse for a 2 s rate. Linux keeps clock ticks
-        # (1/100 s) in /proc/<pid>/stat: utime and stime are fields 14-15, i.e. 12th-13th after ')'
+        # (1/100 s) in /proc/<pid>/stat: utime and stime are fields 14-15, i.e. 12th-13th after ')', and
+        # the start, in ticks since boot, is field 22
         try {
           $st = [IO.File]::ReadAllText("/proc/$($o.Pid)/stat")
           $f = $st.Substring($st.LastIndexOf(')') + 2).Split(' ')
-          $o.Cpu = ([double]$f[11] + [double]$f[12]) / 100
+          $o.Cpu = ([double]$f[11] + [double]$f[12]) / 100; $o.Born = $f[19]
         } catch {}
         $o
       }
@@ -4354,7 +4368,7 @@ function Update-JobMap {
       # label from the deepest descendant that isn't a console host
       $leaf = $c; $best = 0; $cpuGrow = 0.0; $deep = @{}   # depth -> processes at that depth (not console hosts)
       $byProg = @{}; $busyN = @{}   # program name -> CPU growth this window / processes of it that used CPU
-      $key = "$($c.Pid)@$($c.Start)"; $prev = $script:JobCpuPrev[$key]
+      $key = "$($c.Pid)@$($c.Born)"; $prev = $script:JobCpuPrev[$key]
       $q = [System.Collections.Generic.Queue[object]]::new(); $q.Enqueue(@($c, 0))
       $treePids = [System.Collections.Generic.List[int]]::new()
       while ($q.Count) {
@@ -4363,7 +4377,7 @@ function Update-JobMap {
         # CPU growth per process since the previous poll. Summing totals instead would let a process
         # that exits between polls take its whole history with it and drag the job's rate below zero;
         # a job of many short-lived processes would read 0% exactly when it is busiest.
-        $pk = "$($p.Pid)@$($p.Start)"; $g = 0.0
+        $pk = "$($p.Pid)@$($p.Born)"; $g = 0.0
         if ($script:ProcCpuPrev.ContainsKey($pk)) { $g = [math]::Max(0.0, [double]$p.Cpu - $script:ProcCpuPrev[$pk]) }   # 0.0, not 0: Max(0, x) picks the integer overload and rounds x away
         elseif ($prev) { $g = [double]$p.Cpu }   # new since the last poll: all of its CPU was spent in this window
         $cpuGrow += $g
@@ -4507,7 +4521,6 @@ function Read-Roster {
   $sessions = @($sessions | Where-Object { Test-KindListed ([string]$_.kind) ([bool]$All) })
   $script:BranchCache = @{}
   Update-TranscriptIndex
-  Start-ProcPoll
   # One process, one row. After /clear (or a compaction that rolls to a new session id) the
   # supervisor can still list the old session id under the same pid; keep the live one —
   # the entry whose transcript was written most recently, then the newest startedAt.
@@ -4531,8 +4544,16 @@ function Read-Roster {
   # departed: anything we knew last poll that isn't in this one; listed while inside the keep window
   foreach ($d in @(Update-Departed -Departed $script:Departed -OldRoster @($script:Roster) -Live $live -Now (Get-Date))) {
     Write-ClosedLog $d.Session (Get-Date) $d.Why $d.Successor
+    # a launched session can have written since the last frame that showed it, and no later one reads it when ended
+    # sessions are hidden: its cost is read once more, for its launcher's Σ (Sort-Rows)
+    $id = [string]$d.Session.sessionId; $x = if ($script:Launched) { $script:Launched[$id] }
+    if ($x -and $x.Pid -ceq [string]$d.Session.pid -and ($f = Find-Transcript $id)) {
+      $null = Get-AgentFiles $f $id
+      $x.Cost = [double](Update-Scan $f $id).Cost + (Get-AgentCost $id)
+    }
   }
   $script:Roster = $live
+  Start-ProcPoll   # after the roster: with no Start-ThreadJob (Windows PowerShell 5.1) it reads and maps the jobs here
   return $true
 }
 
@@ -4692,9 +4713,10 @@ function Build-Rows {
   if ($sample) { $script:HistoryAt = Get-Date }
   # A gone row is built once (reading its transcript), then reused. Building is capped per frame so a
   # long history (startup, or + widening the window) fills in over a few frames, newest first, instead
-  # of holding the screen; live sessions are always built. GonePending: rows still to build.
+  # of holding the screen; live sessions are always built. GonePending: rows still to build. One gone row is
+  # built on every frame, whatever the frame has taken, or a frame that is always slow would show none.
   $budget = [Diagnostics.Stopwatch]::StartNew()
-  $script:GonePending = 0
+  $script:GonePending = 0; $goneBuilt = $agentBuilt = $false
   $script:FreshIds.Clear()
   # an off-screen gone row is passed through as built; whether its transcript changed (resumed elsewhere,
   # or deleted by Claude Code's cleanup) is checked every frame for the rows on screen and every 30 s for
@@ -4725,7 +4747,8 @@ function Build-Rows {
         $gc.Row; continue
       }
       # the first frame with live sessions shows them at once: history rows start on the next frame
-      if ($budget.ElapsedMilliseconds -ge $script:GoneBuildMs -or ($script:Roster.Count -and -not $script:LiveShown)) { $script:GonePending++; continue }
+      if (($goneBuilt -and $budget.ElapsedMilliseconds -ge $script:GoneBuildMs) -or ($script:Roster.Count -and -not $script:LiveShown)) { $script:GonePending++; continue }
+      $goneBuilt = $true
       # (re)building: find its agent files first, then key the row on what is there BEFORE anything is
       # read. A write that lands while it is built changes the files, so the next check rebuilds; a key
       # taken after the build could take in that write and never count it.
@@ -4903,11 +4926,9 @@ function Build-Rows {
       _Cleared    = $cleared
       _Successor  = $e.Successor
       _LaunchedBy = $(if ($s.pid -and -not $gone) { $script:LaunchedBy[[int]$s.pid] } else { $null })   # @{ SessPid; JobPid; Label } or $null
-      # the session's own cost plus every agent it ever ran, listed or aged out (each file's scan is
-      # cached and incremental, so an unchanged agent costs one length check)
       # gone or live, a session's subagents cost what they cost: a gone row is built once (then cached),
       # so finding its agent files then is cheap; its agents are not listed as rows
-      _AgentCost  = $($sum = 0.0; foreach ($af in @($script:AllAgents[$s.sessionId])) { if ($af) { $sum += [double](Update-Scan $af ('sub:' + $af.FullName)).Cost } }; $sum)
+      _AgentCost  = Get-AgentCost $s.sessionId
       _AgentN     = @($script:AllAgents[$s.sessionId] | Where-Object { $_ }).Count
       _Act        = $act
       _Transcript = if ($file) { $file.FullName } else { '-' }
@@ -4935,7 +4956,7 @@ function Build-Rows {
   }
   # Cline sessions and Copilot chats. A live one is built every frame (there are few). A gone one is built
   # once and reused while its files are unchanged, like a Claude gone row: 600 Copilot chats rebuilt every
-  # frame took ~750 ms. New ones are built within the same per-frame budget, the rest on later frames; a
+  # frame took ~750 ms. New ones are built within the same per-frame budget (at least one), the rest on later frames; a
   # reused row's clock cells are refreshed when it is on screen (Update-GoneRow).
   $seenAgent = @{}
   $cliKey = { param($ce, $g) "$($ce.LastWrite.Ticks)|$($ce.GoneAt.Ticks)|$($ce.Cwd)|$($ce.YSig)|$($g.Branch)|$($g.Worktree)|$($g.Main)" }
@@ -4973,7 +4994,8 @@ function Build-Rows {
         $hit.Row; continue
       }
       # no time to build it this frame: the old row, if there is one, until a later frame does
-      if ($budget.ElapsedMilliseconds -ge $script:GoneBuildMs) { if ($hit) { $hit.Row }; continue }   # (not counted in GonePending: the strip's gone x/y is Claude's history)
+      if ($agentBuilt -and $budget.ElapsedMilliseconds -ge $script:GoneBuildMs) { if ($hit) { $hit.Row }; continue }   # (not counted in GonePending: the strip's gone x/y is Claude's history)
+      $agentBuilt = $true
       $row = & $feed.Row $ce $sample
       if ($agent -eq 'copilot-cli') { $key = & $cliKey $ce $row._Git }   # keyed on the git answer the row shows
       $script:AgentRows[$id] = @{ Key = $key; Row = $row; Act = $ce.Act; Sig = (Get-ActSignature $ce.Act) }
@@ -4988,7 +5010,7 @@ function Build-Rows {
 # row never moves without a real change. 'activity' ranks working and thinking together, so
 # a session cycling through tool calls doesn't hop; only active<->idle transitions move it.
 $script:SortModes = @('activity', 'roster', 'start', 'cost', 'ctx', 'cache')
-$script:SortMode  = [array]::IndexOf($script:SortModes, $Sort)
+$script:SortMode  = [array]::IndexOf($script:SortModes, $Sort.ToLowerInvariant())   # (ValidateSet takes any case)
 function Sort-Rows([object[]]$rows) {
   # The fields filled in below. Build-Rows creates rows with them, so filling them is a plain assignment
   # (Add-Member per row per frame would be most of the sort time with a few hundred rows); rows built
@@ -5025,6 +5047,11 @@ function Sort-Rows([object[]]$rows) {
   # under that session, after its own subagents. They stay sessions: own row, own subagents.
   $sessByPid = @{}
   foreach ($r in $rows) { if (-not $r._Parent -and -not $r._Gone -and "$($r.PID)" -match '^\d+$') { $sessByPid[[int]$r.PID] = $r } }
+  # Every launch seen while ctop runs is remembered (Launched), by session id and apart from the rows: the launcher's
+  # Σ keeps what a launched session cost after it ends and after its row goes, and when the launcher itself is
+  # resumed under another PID. The cost is the last one a row of the same process showed: what the session costs
+  # when you resume it yourself is not the launcher's.
+  if ($null -eq $script:Launched) { $script:Launched = @{} }   # session id -> @{ By (the launcher's session id); Pid; Cost (its own and its agents') }
   $launchKids = @{}; $isLaunched = @{}
   foreach ($r in $rows) {
     if ($r._Parent -or -not $r._LaunchedBy) { continue }
@@ -5033,6 +5060,7 @@ function Sort-Rows([object[]]$rows) {
     if (-not $launchKids.ContainsKey($l._SessionId)) { $launchKids[$l._SessionId] = @() }
     $launchKids[$l._SessionId] += $r; $isLaunched[$r._SessionId] = $true
     $r._Launcher = ([string]$l.NAME).Trim()
+    $script:Launched[[string]$r._SessionId] = @{ By = [string]$l._SessionId; Pid = [string]$r.PID; Cost = 0.0 }
   }
   foreach ($id in @($launchKids.Keys)) {
     $lr = $rows | Where-Object { $_._SessionId -eq $id -and -not $_._Parent } | Select-Object -First 1
@@ -5080,19 +5108,28 @@ function Sort-Rows([object[]]$rows) {
     [Array]::Sort([Array]$gk, [Array]$gone, [Collections.IComparer][StringComparer]::Ordinal)   # in place; see Get-KeptDeparted
     $parents += $gone
   }
-  # Σ: own + agents + (recursively) sessions it launched
-  $sumSeen = @{}
-  function Sum-Tree($p) {
-    if ($sumSeen.ContainsKey($p._SessionId)) { return 0.0 }; $sumSeen[$p._SessionId] = $true
-    $own = [double]$p._Act.Cost + [double]$p._AgentCost; $l = 0.0; $ln = 0
-    foreach ($lk in @($launchKids[$p._SessionId])) { if ($lk) { $l += Sum-Tree $lk; $ln++ } }
-    $p._TreeCost = $own + $l; $p._LaunchCost = $l; $p._LaunchN = $ln
-    return $own + $l
+  # Σ: own + agents + (recursively) the sessions it launched, running or ended
+  $launchedBy = @{}   # launcher's session id -> the ids it launched
+  if ($script:Launched.Count) {
+    foreach ($r in $rows) {
+      if ($r._Parent) { continue }
+      $x = $script:Launched[[string]$r._SessionId]
+      if ($x -and $x.Pid -ceq [string]$r.PID) { $x.Cost = [double]$r._Act.Cost + [double]$r._AgentCost }
+    }
+    foreach ($id in $script:Launched.Keys) { $by = $script:Launched[$id].By; $launchedBy[$by] = @($launchedBy[$by]) + $id }
   }
-  foreach ($p in $parents) {
-    # a gone row has no agents listed and launched nothing: its tree is itself (no call per row)
-    if ($p._Gone -and -not $launchKids.ContainsKey($p._SessionId)) { $p._TreeCost = [double]$p._Act.Cost + [double]$p._AgentCost; $p._LaunchCost = 0.0; $p._LaunchN = 0; continue }
-    [void](Sum-Tree $p)
+  function Sum-Launched([string]$by, [hashtable]$seen) {   # $seen: two sessions can have launched each other (one resumed the other)
+    $seen[$by] = $true; $sum = 0.0
+    foreach ($id in $launchedBy[$by]) { if ($id -and -not $seen.ContainsKey($id)) { $sum += $script:Launched[$id].Cost + (Sum-Launched $id $seen) } }
+    return $sum
+  }
+  foreach ($r in $rows) {
+    if ($r._Parent) { continue }
+    $own = [double]$r._Act.Cost + [double]$r._AgentCost; $r._LaunchCost = 0.0; $r._LaunchN = 0
+    if ($launchedBy.ContainsKey([string]$r._SessionId)) {   # (no call for the rest: a long history is most of the rows)
+      $r._LaunchCost = Sum-Launched ([string]$r._SessionId) @{}; $r._LaunchN = @($launchedBy[[string]$r._SessionId] | Where-Object { $_ }).Count
+    }
+    $r._TreeCost = $own + $r._LaunchCost
   }
   # parent session id -> its agent rows, built once (a lookup per session was O(sessions × rows))
   $kidsOf = @{}
@@ -5270,15 +5307,6 @@ function Fit([string]$text, [int]$width, [string]$align) {
   if ($align -eq 'R') { $pad + $text } else { $text + $pad }
 }
 
-# Shorten a path to fit: ~ for home, then keep the tail (the part that identifies a worktree).
-function Fit-Path([string]$path, [int]$width) {
-  if (-not $path) { return ''.PadRight($width) }
-  $p = Clean $path
-  if ($HOME -and $p.StartsWith($HOME, [StringComparison]::OrdinalIgnoreCase)) { $p = '~' + $p.Substring($HOME.Length) }
-  if ((Get-CellWidth $p) -gt $width) { $p = '…' + (Last-Cells $p ($width - 1)) }
-  $p + ' ' * [math]::Max(0, $width - (Get-CellWidth $p))
-}
-
 # Allocate widths for a set of columns inside $avail. Returns the visible columns (declared
 # order) with .Width set, and records anything it had to hide.
 # Auto columns (MODEL, BRANCH, KIND, STATE) size to their content: grow at once, shrink only
@@ -5295,7 +5323,7 @@ function Auto-Width([string]$name, [int]$floor, [object[]]$rows) {
       # Only controls or adjacent whitespace may change in Clean.
       $text = [string]$r.$name
       if ([regex]::IsMatch($text, '\p{Cc}|\s\s')) { $text = Clean $text }
-      $l = $text.Length
+      $l = Get-CellWidth $text
       if ($null -ne $widths) { $widths[$name] = $l }
     }
     if ($showBadge -and ($r._LiveKids -gt 0 -or $r._Focus)) { $l += (Get-StateTail $r).Length }   # rollup badge, VS Code's mark
@@ -5333,7 +5361,6 @@ function Layout-Columns([object[]]$candidates, [object[]]$rows, [int]$avail, [st
     }
     $hw = $script:HighWater[$c.Name]
     if (-not $hw -or $seen -gt $hw) { $script:HighWater[$c.Name] = $seen; $hw = $seen }
-    $wrap = $script:Layouts[$script:LayoutMode] -eq 'wrap'
     # caps are generous: the allocator only reaches them when the window has room
     $cap = switch ($c.Name) {
       'NAME'  { 32 }
@@ -5367,14 +5394,6 @@ function Layout-Columns([object[]]$candidates, [object[]]$rows, [int]$avail, [st
   foreach ($n in 'LAST ACTION','NAME','TITLE','CWD') {
     $c = $flex | Where-Object Name -eq $n
     if ($c -and $left - $used -gt 0 -and $c.Width -lt $c.Natural) { $add = [math]::Min($left - $used, $c.Natural - $c.Width); $c.Width += $add; $used += $add }
-  }
-  # any remaining width: widen TITLE / LAST ACTION / CWD toward their full content, in proportion
-  $growers = @($flex | Where-Object { $_.Name -in 'TITLE','LAST ACTION','CWD' -and $_.Width -lt $_.Natural })
-  while ($growers.Count -gt 0 -and $left - $used -gt 0) {
-    $share = [math]::Max(1, [math]::Floor(($left - $used) / $growers.Count))
-    foreach ($c in $growers) { $add = [math]::Min($share, [math]::Min($left - $used, $c.Natural - $c.Width)); $c.Width += $add; $used += $add }
-    $growers = @($growers | Where-Object { $_.Width -lt $_.Natural })
-    if ($share -eq 1 -and $left - $used -lt $growers.Count) { break }
   }
   foreach ($c in $cols | Where-Object { $_.Fixed -gt 0 }) { $c.Width = $c.Fixed }
   return @($candidates | Where-Object { $_.Name -in $cols.Name })
@@ -5601,7 +5620,7 @@ function Style-Line([string]$text, $r, [string]$selectedId, [bool]$dim) {
 }
 
 $script:Layouts = @('wrap', 'truncate')
-$script:LayoutMode = [array]::IndexOf($script:Layouts, $Layout)
+$script:LayoutMode = [array]::IndexOf($script:Layouts, $Layout.ToLowerInvariant())
 
 function Render-Table([object[]]$rows, [string]$selectedId) {
   $sep = '  '
@@ -5791,7 +5810,7 @@ function Build-Peek([object]$r, [object]$owner = $null) {
     $(if (-not $r._Parent -and [double]$r._TreeCost -ge [double]$r._Act.Cost + 0.005) {
         "  TREE COST    " + ('${0:N2}' -f [double]$r._TreeCost) + " at list price:  this session " + ('${0:N2}' -f [double]$r._Act.Cost) +
         " · $(Get-PlainSessionText $r._AgentN) subagent$(if ($r._AgentN -ne 1) { 's' }) " + ('${0:N2}' -f [double]$r._AgentCost) +
-        $(if ($r._LaunchN) { " · $(Get-PlainSessionText $r._LaunchN) launched session$(if ($r._LaunchN -ne 1) { 's' }) " + ('${0:N2}' -f [double]$r._LaunchCost) + ' (with their agents)' } else { '' }) } else { $null }),
+        $(if ($r._LaunchN) { " · $(Get-PlainSessionText $r._LaunchN) launched session$(if ($r._LaunchN -ne 1) { 's' }) " + ('${0:N2}' -f [double]$r._LaunchCost) + ' (with their agents; ended ones count too)' } else { '' }) } else { $null }),
     $(if ($r._Launcher) { Peek-Block 'LAUNCHED BY' "$($r._Launcher), from its job (pid $($r._LaunchedBy.JobPid)): $($r._LaunchedBy.Label)" $pw } else { $null }),
     $(if ($r._LaunchedNames) { Peek-Block 'LAUNCHED' $r._LaunchedNames $pw } else { $null }),
     "  TRANSCRIPT   $(Get-PlainSessionText $r._Transcript)",
@@ -5800,7 +5819,7 @@ function Build-Peek([object]$r, [object]$owner = $null) {
       elseif ($r._Gone -and -not ($r._Transcript -and $r._Transcript -ne '-')) { $null }
       else { "  resume in a terminal:   $(Get-PlainSessionText (Get-ResumeCommand $r))" })
   )
-  $flat = @(); foreach ($l in $lines) { if ($null -eq $l) { continue }; if ($l -is [array]) { $flat += $l } else { $flat += $l } }
+  $flat = @(); foreach ($l in $lines) { if ($null -ne $l) { $flat += $l } }
   return ,$flat
 }
 
@@ -5843,8 +5862,10 @@ function Get-ColumnDescriptions {
       '[9ace4c] (bold) = its peer ID, the one Claude Code itself shows beside that name when a session',
       'lists its peers. p copies it: tell another session "ask peer 9ace4c ...". A rename keeps it, a restart',
       'can change it. Where TITLE repeats a name too long for NAME, the name runs on across TITLE') }
-  @{ Source = 'T'; Name = 'COST Σ'; Meaning = @('second line of a session''s COST: the whole tree — the session, every subagent it',
-      'ran (also those no longer listed), and sessions it launched. Breakdown in peek') }
+  @{ Source = 'T'; Name = 'COST Σ'; Meaning = @('second line of a session''s COST: the session, every subagent',   # 62 cells a line: whole at 80 columns
+      'it ran and every session its jobs launched, also those no',
+      'longer listed (but not one that ended before this ctop',
+      'started). Breakdown in peek') }
   @{ Source = 'T'; Name = 'TITLE'; Meaning = @('the VS Code picker''s name: custom-title (rename) > ai-title (generated) > summary',
       'record > summary of its FIRST SendMessage (peer sessions) > first human prompt.',
       '(untitled) = the picker shows Untitled too. = NAME (dimmed) = the same as NAME (a longer one runs on into TITLE).',
@@ -5888,7 +5909,9 @@ function Get-ColumnDescriptions {
   @{ Source = 'O'; Name = 'PID'; Meaning = @('the claude process''s id; a subagent runs inside its session''s process (no PID)') }
   @{ Source = 'O'; Name = 'CPU(s)'; Meaning = @('CPU time the claude process has used so far, in seconds') }
   @{ Source = 'O'; Name = 'MEM(MB)'; Meaning = @('the claude process''s memory (its working set), in MB') }
-  @{ Source = 'T'; Name = 'TURNS'; Meaning = @('your prompts so far (compaction summaries excluded)') }
+  @{ Source = 'T'; Name = 'TURNS'; Meaning = @('what you sent so far: typed prompts and slash commands. Not',   # 62 cells a line: whole at 80 columns
+      'counted: task notifications, messages from other sessions,',
+      'and whatever else Claude Code writes in your place') }
   @{ Source = 'T'; Name = 'TOOLS'; Meaning = @('tool calls so far; peek lists them by tool') }
   @{ Source = 'T'; Name = 'MODEL'; Meaning = @('model on the newest assistant entry that came from the API (a <synthetic> entry, which',
       'Claude Code writes itself for limits / errors, is skipped). Purple when it matches -HighlightModel',
@@ -6103,7 +6126,7 @@ function Show-Help {
     '       ↑/↓ select row (the list scrolls to keep it in view; the strip shows "rows 12–30 of 45" when it',
     '         does not all fit)   PgUp/PgDn a screenful   Home/End first / last row',
     '       Enter or Space toggle peek (a live detail screen; ↑/↓ inside it switch',
-    '         row; Esc/Enter/q close)',
+    '         row, PgUp/PgDn scroll one longer than the window; Esc/Enter/q close)',
     '       p copy the row''s peer ID: the [9ace4c] after its name, which Claude Code shows beside that session',
     '         when another one lists its peers. Tell a session on this machine "ask peer 9ace4c ..."; it lists',
     '         its peers and messages that one. Running Claude Code sessions only',
@@ -7209,6 +7232,13 @@ function Invoke-Frame($view) {
     elseif ($pr) { $lines = Fit-PeekThinking (Build-Peek $pr) ((Get-WindowHeight) - 1) (Get-WindowWidth); $footer = "  live peek   ↑↓ other row   esc/enter close   p peer ID   t path   y resume   n contact   d ID   h help" }
     else { $script:PeekId = $null }
   }
+  # a peek longer than the window shows from the line it is scrolled to, under its title
+  $peekTop = 0; $room = [math]::Max(2, (Get-WindowHeight) - 1)
+  if ($script:PeekId -and $lines.Count -gt $room) {
+    $peekTop = [math]::Min((Get-PeekTop $view $script:PeekId), $lines.Count - $room)
+    $footer = $footer -replace '^  \w+ peek', "  lines $(if ($peekTop) { $peekTop + 2 } else { 1 })–$($peekTop + $room) of $($lines.Count)   PgUp/PgDn scroll"
+    $lines = @($lines[0]) + @($lines[($peekTop + 1)..($peekTop + $room - 1)])
+  }
   # what p / t / y / n / d copy: for the session a waiting copy asked for (CopyFor), else the selected row
   # (the display process has no rows of its own)
   $copyId = if ($view.CopyFor) { [string]$view.CopyFor } else { $selectedId }
@@ -7226,7 +7256,7 @@ function Invoke-Frame($view) {
   $script:LastFrameMs = [int]$frameSw.ElapsedMilliseconds
   Write-SwallowedErrors
   return @{ Lines = @($lines); Footer = $footer; Ids = @(foreach ($r in $sorted) { [string]$r._SessionId }); SelectedId = $selectedId
-            PeekId = $script:PeekId; PageRows = [int]$script:PageRows; BodyMap = @($script:BodyMap); BodyY0 = [int]$script:BodyY0; Copy = $copy
+            PeekId = $script:PeekId; PeekTop = $peekTop; PageRows = [int]$script:PageRows; BodyMap = @($script:BodyMap); BodyY0 = [int]$script:BodyY0; Copy = $copy
             PollBusy = [bool]$script:Poll; Rev = $view.Rev; Front = [string]$script:CodeFront; FrontWhy = [string]$script:CodeWhy; Follow = $script:Follow }
 }
 
@@ -7234,13 +7264,16 @@ function Invoke-Frame($view) {
 # A view is what the user controls: selection, peek, toggles, keep window, tick. Keys change it;
 # Invoke-Frame draws it. Rev counts changes, so a worker's frame can be matched to the view it drew.
 function New-View {
-  [pscustomobject]@{ Rev = 0; Theme = $script:ThemeNow; SelectedId = $null; PeekId = $null; Tick = [math]::Max(50, $Tick); KeepMin = $script:KeepMin
+  [pscustomobject]@{ Rev = 0; Theme = $script:ThemeNow; SelectedId = $null; PeekId = $null; PeekTop = 0; PeekTopId = $null; Tick = [math]::Max(50, $Tick); KeepMin = $script:KeepMin
                      ShowSubagents = [bool]$script:ShowSubagents; ShowJobs = [bool]$script:ShowJobs; Compact = [bool]$script:Compact; SortMode = [int]$script:SortMode
                      LayoutMode = [int]$script:LayoutMode; ShowGone = [bool]$script:ShowGone; Actions = @(); PendingCopies = @(); CopyFor = $null
                      FrontFor = $null     # f pressed: the Rev of the frame that answers it (Complete-Front)
                      FollowSeen = $null   # the worker's last move to VS Code's session (Follow.Seq) taken, so each is taken once
                      Hover = $null }   # the pointer, in window cells (the hover line); not a reason to redraw at once
 }
+# How far an open peek is scrolled (PgUp/PgDn), in lines: kept for the session it was scrolled on (PeekTopId), so
+# another session's peek starts at the top. The frame holds it to the peek's length and sends back what it drew.
+function Get-PeekTop($view, [string]$id = $view.PeekId) { if ([string]$view.PeekTopId -ceq $id) { [int]$view.PeekTop } else { 0 } }
 # One key against the view and the last frame drawn (its row ids, page size). Returns what the loop must
 # do beyond redrawing: quit, help, closed (the log), poll, or copy-<p|t|y|n|d>; $null for nothing more.
 function Apply-Key($view, $k, $packet) {
@@ -7255,6 +7288,12 @@ function Apply-Key($view, $k, $packet) {
     $k = [ConsoleKeyInfo]::new($k.KeyChar, [Enum]::ToObject([ConsoleKey], 0), $false, $false, $false)
   }
   $ids = @($packet.Ids); $idx = [array]::IndexOf($ids, [string]$view.SelectedId); $page = [math]::Max(1, [int]$packet.PageRows)
+  if ($view.PeekId -and $k.Key -in [ConsoleKey]::PageUp, [ConsoleKey]::PageDown) {
+    $by = [math]::Max(1, (Get-WindowHeight) - 2)   # the peek's title and the footer stay
+    if ($k.Key -eq [ConsoleKey]::PageUp) { $by = -$by }
+    $view.PeekTop = [math]::Max(0, (Get-PeekTop $view) + $by); $view.PeekTopId = $view.PeekId; $view.Rev++
+    return $null
+  }
   $to = $null
   switch ($k.Key) {
     'UpArrow'   { if ($idx -gt 0) { $to = $idx - 1 } }
@@ -7263,8 +7302,7 @@ function Apply-Key($view, $k, $packet) {
     'PageDown'  { if ($ids.Count) { $to = [math]::Min($ids.Count - 1, [math]::Max(0, $idx) + $page) } }
     'Home'      { if ($ids.Count) { $to = 0 } }
     'End'       { if ($ids.Count) { $to = $ids.Count - 1 } }
-    'Enter'     { $view.PeekId = if ($view.PeekId) { $null } else { $view.SelectedId }; $view.Rev++; return $null }
-    'Spacebar'  { $view.PeekId = if ($view.PeekId) { $null } else { $view.SelectedId }; $view.Rev++; return $null }
+    { $_ -in 'Enter', 'Spacebar' } { $view.PeekId = if ($view.PeekId) { $null } else { $view.SelectedId }; $view.PeekTop = 0; $view.Rev++; return $null }
     'Escape'    { if ($view.PeekId) { $view.PeekId = $null; $view.Rev++ }; return $null }
   }
   if ($null -ne $to) {
@@ -7430,7 +7468,7 @@ function Invoke-InProcessLoop($view) {
     }
     $loopStart = [Diagnostics.Stopwatch]::StartNew()   # a tick runs from frame start to frame start: building and drawing count in it
     $packet = Invoke-Frame $view
-    $view.Actions = @(); $view.SelectedId = $packet.SelectedId; $view.PeekId = $packet.PeekId
+    $view.Actions = @(); $view.SelectedId = $packet.SelectedId; $view.PeekId = $packet.PeekId; $view.PeekTop = [int]$packet.PeekTop
     Complete-PendingCopies $packet $view
     Complete-Front $packet $view
     Complete-Follow $packet $view
@@ -7531,7 +7569,7 @@ function Invoke-FrontendLoop {
         $got = Read-WorkerFrame $line
         if (-not $got) { return (Invoke-Fallback $view 'worker sent an unreadable frame' $w) }
         $packet = $got; $staleSec = 0
-        if ([int]$packet.Rev -eq [int]$view.Rev) { $view.SelectedId = $packet.SelectedId; $view.PeekId = $packet.PeekId }
+        if ([int]$packet.Rev -eq [int]$view.Rev) { $view.SelectedId = $packet.SelectedId; $view.PeekId = $packet.PeekId; $view.PeekTop = [int]$packet.PeekTop }
         if ($null -ne $keyRev -and [int]$packet.Rev -ge [int]$keyRev) { $keyRev = $null; $noted = $false }   # the key's frame is in
         Complete-PendingCopies $packet $view
         Complete-Front $packet $view

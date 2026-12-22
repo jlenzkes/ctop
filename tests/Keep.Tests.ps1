@@ -169,6 +169,14 @@ Describe 'Test-SubagentListed' {
 }
 
 Describe 'ConvertFrom-RosterPoll (a failed poll is not an empty roster)' {
+  It 'leaves out an entry with no session ID and keeps the rest (<Case>)' -ForEach @(
+    @{ Case = 'absent'; Bad = '{"pid":7,"kind":"interactive"}' }, @{ Case = 'null'; Bad = '{"pid":7,"sessionId":null}' }, @{ Case = 'empty'; Bad = '{"pid":7,"sessionId":""}' }
+  ) {
+    # (such an entry stopped ctop: "Index operation failed; the array index evaluated to null")
+    $r = ConvertFrom-RosterPoll -ExitCode 0 -Stdout ('[' + $Bad + ',{"sessionId":"a","pid":8}]') -Stderr ''
+    $r.Ok | Should -BeTrue
+    @($r.Sessions | ForEach-Object { $_.sessionId }) | Should -Be @('a')
+  }
   It 'accepts a clean exit with a JSON array of sessions' {
     $r = ConvertFrom-RosterPoll -ExitCode 0 -Stdout '[{"sessionId":"a","kind":"interactive"},{"sessionId":"b","kind":"background"}]' -Stderr ''
     $r.Ok | Should -BeTrue

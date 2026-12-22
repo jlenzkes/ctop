@@ -121,6 +121,41 @@ Describe 'Update-Scan: what counts as a human prompt' {
     $st.First | Should -Be 'list the files please'
     $st.Turns | Should -Be 2
   }
+  # Claude Code also writes user entries the user did not type. On one machine three quarters of what TURNS counted
+  # was such entries (27,000 of 37,186), most of them notifications.
+  It 'counts <Name> as <Want> turn(s), and restarts the turn clock on it (<Reader> reader)' -ForEach @(
+    foreach ($reader in 'rx', 'cs') {
+      @{ Reader = $reader; Want = 1; Name = 'a typed prompt'; Content = '"list the files"' }
+      @{ Reader = $reader; Want = 1; Name = 'a typed prompt in a content block'; Content = '[{"type":"text","text":"list the files"}]' }
+      @{ Reader = $reader; Want = 1; Name = 'an image alone'; Content = '[{"type":"image","source":{"type":"base64","data":"AA=="}}]' }
+      @{ Reader = $reader; Want = 1; Name = 'a slash command'; Content = '"<command-name>/model</command-name>\n<command-args>opus</command-args>"' }
+      @{ Reader = $reader; Want = 1; Name = 'a prompt that quotes a notification'; Content = '"what does <task-notification> mean?"' }
+      @{ Reader = $reader; Want = 1; Name = 'an interruption with a prompt after it'; Content = '[{"type":"text","text":"[Request interrupted by user]\n"},{"type":"text","text":"what are you doing?"}]' }
+      @{ Reader = $reader; Want = 1; Name = 'an entry whose isMeta is false'; Content = '"list the files"'; Extra = ',"isMeta":false' }
+      @{ Reader = $reader; Want = 0; Name = 'a meta entry'; Content = '"Another Claude session sent a message"'; Extra = ',"isMeta":true' }
+      @{ Reader = $reader; Want = 1; Name = 'a pasted notification with a question after it'; Content = '"<task-notification>\n<task-id>b1</task-id>\n</task-notification>\nwhat is this?"' }
+      @{ Reader = $reader; Want = 1; Name = 'pasted command output with a question after it'; Content = '"<local-command-stdout>Set model to opus</local-command-stdout> why?"' }
+      @{ Reader = $reader; Want = 1; Name = 'a pasted notification with a question that ends in another tag'; Content = '"<task-notification>\n<task-id>b1</task-id>\n</task-notification>\nwhat is <b>this</b>"' }
+      @{ Reader = $reader; Want = 1; Name = 'a pasted notification with a question that ends in the same tag'; Content = '"<task-notification>\n<task-id>b1</task-id>\n</task-notification>\nwhat is </task-notification>"' }
+      @{ Reader = $reader; Want = 0; Name = 'a task notification'; Content = '"<task-notification>\n<task-id>b1</task-id>\n</task-notification>"' }
+      @{ Reader = $reader; Want = 0; Name = 'a slash command''s output'; Content = '"<local-command-stdout>Set model to opus</local-command-stdout>"' }
+      @{ Reader = $reader; Want = 0; Name = 'a ! command''s output'; Content = '"<bash-stdout>a b c</bash-stdout><bash-stderr></bash-stderr>"' }
+      @{ Reader = $reader; Want = 0; Name = 'an interruption'; Content = '[{"type":"text","text":"[Request interrupted by user]"}]' }
+      @{ Reader = $reader; Want = 0; Name = 'an interrupted tool'; Content = '[{"type":"text","text":"[Request interrupted by user for tool use]"}]' }
+    }
+  ) {
+    $keep = Get-EntryReader
+    try {
+      $script:EntryReader = $Reader
+      if ($Reader -eq 'cs' -and $keep -ne 'cs') { Set-ItResult -Skipped -Because 'CtopJson does not compile here'; return }
+      $f = Join-Path $TestDrive "c-$([guid]::NewGuid().ToString('N')).jsonl"
+      [IO.File]::WriteAllText($f, '{"type":"user","message":{"role":"user","content":' + $Content + '},"timestamp":"2026-10-31T05:19:00Z"' + $Extra + "}`n")
+      $st = Update-Scan (Get-Item -LiteralPath $f) 'c'
+      $st.Turns | Should -Be $Want
+      # a session woken by a notification works from then on: its TURN is not measured from the last typed prompt
+      $st.TurnStart | Should -Be ([datetime]'2026-10-31T05:19:00Z')
+    } finally { $script:EntryReader = $keep }
+  }
   It 'does not count a tool result as a turn' {
     $f = Join-Path $TestDrive 'p2.jsonl'
     $lines = @(

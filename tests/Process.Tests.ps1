@@ -80,3 +80,59 @@ Describe 'Get-ProcessDescendants (which processes a stopped poll takes with it)'
     @(Get-ProcessDescendants 100 $t0).Count | Should -Be 0
   }
 }
+
+# A job's CPU is what its processes used between two polls, each process known by its pid and when it was born.
+# On Linux ps gives a start only in whole seconds before now, so it moved from poll to poll: the process then read
+# as a new one, and all the CPU it had ever used went into one window (195% to 1883% for a one-core job, 6 of 54
+# readings on Ubuntu 24.04), or its job as a new job, with no rate.
+Describe 'Update-JobMap: a job''s CPU between two polls' {
+  BeforeAll {
+    # (the main script's own values, which Import-Ctop does not run)
+    foreach ($a in $ctopAst.FindAll({ param($n) $n.GetType().Name -eq 'AssignmentStatementAst' }, $false)) {
+      if ($a.Left.Extent.Text -in '$script:HelperRx', '$script:ShellRx', '$script:ProcScript') { . ([scriptblock]::Create($a.Extent.Text)) }
+    }
+    $t0 = [datetime]'2026-10-31T12:00:00'
+    # $shift: seconds a start moved since the poll before; $born: what names the process
+    function Poll([double]$at, [double]$cpu, [double]$shift, [string]$born = '900') {
+      $script:ProcAt = $t0.AddSeconds($at)
+      $script:ProcTable = @(
+        [pscustomobject]@{ Pid = 10; Ppid = 1; Name = 'claude'; Cmd = 'claude'; Start = $t0.AddHours(-1); Born = '100'; Cpu = 5.0 }
+        [pscustomobject]@{ Pid = 20; Ppid = 10; Name = 'bash'; Cmd = "bash -c source /x/shell-snapshots/snapshot-bash-1.sh && eval './work'"; Start = $t0.AddSeconds($shift); Born = '800'; Cpu = 0.0 }
+        [pscustomobject]@{ Pid = 30; Ppid = 20; Name = 'work'; Cmd = './work'; Start = $t0.AddSeconds($shift); Born = $born; Cpu = $cpu }
+      )
+      Update-JobMap
+      $script:JobMap[10].Jobs[0].Cpu
+    }
+  }
+  BeforeEach { $script:Roster = @([pscustomobject]@{ pid = 10 }); $script:JobCpuPrev = @{}; $script:ProcCpuPrev = @{}; $script:JobMap = @{} }
+  It 'reads the same rate when a start reads a second apart from poll to poll' {
+    Poll 0 60 0 | Should -BeNullOrEmpty -Because 'one poll gives no rate'
+    Poll 2 62 1 | Should -Be 100
+    Poll 4 64 0 | Should -Be 100
+  }
+  It 'counts all the CPU of a process born since the last poll, though it took the pid of another' {
+    $null = Poll 0 60 0
+    Poll 2 1 0 '950' | Should -Be 50
+  }
+  # Windows PowerShell 5.1 has no Start-ThreadJob: the process table is read inside Read-Roster
+  It 'finds the jobs of a session its first poll lists, where the process table is read at once' {
+    Mock Get-Command { } -ParameterFilter { $Name -eq 'Start-ThreadJob' }
+    Mock Update-TranscriptIndex { }; Mock Write-ClosedLog { }
+    $keep = $script:ProcScript
+    try {
+      $script:ProcScript = { $script:ProcTable }
+      $null = Poll 0 60 0
+      $script:Roster = @(); $script:JobMap = @{}; $script:ProcJob = $null; $script:Departed = @{}; $script:TranscriptIndex = @{}; $All = $false
+      $script:Poll = @{ Started = [Diagnostics.Stopwatch]::StartNew(); Registry = @([pscustomobject]@{ sessionId = 's1'; pid = 10; kind = 'interactive' }) }
+      Read-Roster | Should -BeTrue
+      @($script:JobMap[10].Jobs | ForEach-Object { $_.Pid }) | Should -Be @(20)
+    } finally { $script:ProcScript = $keep; $script:ProcTable = @() }
+  }
+  It 'names a process the same way in two polls (this one, by the real poll)' -Skip:([bool]$IsMacOS) {   # macOS: no start tick, the pid alone
+    $a = @(& $script:ProcScript $null) | Where-Object { $_.Pid -eq $PID }
+    Start-Sleep -Milliseconds 700
+    $b = @(& $script:ProcScript $null) | Where-Object { $_.Pid -eq $PID }
+    $a.Born | Should -Not -BeNullOrEmpty
+    $b.Born | Should -Be $a.Born
+  }
+}
