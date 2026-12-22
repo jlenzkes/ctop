@@ -7,9 +7,9 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
 - Peek lists a session's background jobs together under JOBS, with the table's `├` and `└`; one job alone is drawn the
   same way. The command the session is running right now is no longer among them: LAST ACTION says how long it has run,
   its CPU and its PID. Of several commands running at once, it shows the newest.
-- A running command is given to the session or subagent whose open call it is. It could go to another of them that made a
-  call at about the same moment: by an estimate from 14 days of one machine's transcripts, 4% of the commands sessions ran
-  and 42% of those their subagents ran.
+- A running command is given to the session or subagent whose open call it is, unless two of them run the same command. It
+  could go to another of them that made a call at about the same moment: by an estimate from 14 days of one machine's
+  transcripts, 4% of the commands sessions ran and 42% of those their subagents ran.
 - `working` turns red while a background job runs, if nothing has been written for 2 minutes and no process has started
   since the session's call (the oldest still open, of several): it may be waiting for your approval. It used to stay green
   (or read `polling`) as long as any job ran. A job that started after the call, as the same reply's can, still keeps it

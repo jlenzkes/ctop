@@ -361,12 +361,13 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
     while that session is in a turn.
   - At 80 columns a job row shows no CPU: it is in LAST ACTION, which that width drops for every row, as on `main`.
     Its age is in STATE (`running 46m`) at every width.
-  - A process that no open call's command claims (2026.12.22.1), such as a background job whose call has its result, goes
-    to the nearest Bash or PowerShell call within 15 s. A wrong match can give a stopped subagent a foreground call's
-    process, which then shows as a job row; a finished sidecar can mark a subagent stopped while its transcript still
-    has a call open. Measured with fixtures. An estimate from 14 days of one machine's transcripts (22 Dec 2026), with a process starting 1.85 s after its call, the
-    median of 157: the nearest call is another transcript's for 802 of 19,859 calls of sessions, and for 9,793 of 23,110
-    of subagents. Possible fix: keep each call's command in the scan (`ToolLog`), and match by it.
+  - A process that no open call's command claims (2026.12.22.1), such as a background job whose call has its result, or
+    that two rows' calls claim, goes to the nearest Bash or PowerShell call within 15 s. A wrong match can give a stopped
+    subagent a foreground call's process, which then shows as a job row; a finished sidecar can mark a subagent stopped
+    while its transcript still has a call open. Measured with fixtures. An estimate from 14 days of one machine's
+    transcripts (22 Dec 2026), with a process starting 1.85 s after its call, the median of 157: the nearest call is
+    another transcript's for 802 of 19,859 calls of sessions, and for 9,793 of 23,110 of subagents. Possible fix: keep
+    each call's command in the scan (`ToolLog`), and match by it.
   - A job whose PID is reused by another job of the same owner, with no frame between, keeps the old row's id, so
     the cursor stays on the new job.
   - A copy key pressed on a job row as it leaves, while an older worker reply is in flight, can be dropped (about

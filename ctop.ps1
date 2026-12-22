@@ -4310,12 +4310,12 @@ function Test-CallStarted($act, $jobs) {
 # call's runs the call's command: compared without blanks, ? and non-ASCII characters, as ps can print a blank or ?
 # for a newline, a tab or a letter. Not the job nearest in time: of 68 real ones that was the wrong call for 40.
 # The PowerShell tool's command can't be read, so its newest process since the call is taken.
+function Get-CommandKey([string]$cmd) { $cmd -creplace '[\s?]|[^\x21-\x7E]', '' }
 function Get-RunningCalls($act, [object[]]$jobs) {
-  $plain = { param($s) ([string]$s) -creplace '[\s?]|[^\x21-\x7E]', '' }
   $left = @($jobs | Where-Object { $_ })
   foreach ($c in @($act.OpenCalls | Where-Object { $_ -and $_.Tool -in 'Bash', 'PowerShell' })) {
-    $kind = if ($c.Tool -eq 'Bash') { 'bash' } else { 'ps' }; $want = & $plain $c.Cmd
-    $hit = $left | Where-Object { $_.Kind -eq $kind -and (Test-StartedSince $_ $c.At) -and ($kind -eq 'ps' -or (& $plain $_.Full) -ceq $want) } |
+    $kind = if ($c.Tool -eq 'Bash') { 'bash' } else { 'ps' }; $want = Get-CommandKey $c.Cmd
+    $hit = $left | Where-Object { $_.Kind -eq $kind -and (Test-StartedSince $_ $c.At) -and ($kind -eq 'ps' -or (Get-CommandKey $_.Full) -ceq $want) } |
       Sort-Object { $_.Since } -Descending | Select-Object -First 1
     if (-not $hit) { continue }
     @{ Job = $hit; Text = "$($c.Tool) $($c.Cmd)" }
@@ -4894,24 +4894,29 @@ function Build-Rows {
       }
     }
     # Give each job to the agent that launched it. Subagents run inside the session's process, so the process
-    # tree alone can't say whose job it is: the session's or subagent's open call that runs the job's command
-    # does (Get-RunningCalls), else the Bash / PowerShell call closest in time to the job's start, within 15 s.
-    $mine = @()
+    # tree alone can't say whose job it is. A Bash job goes to the one live row with an open call of its command,
+    # made before it started; when there is none, or more than one, the Bash / PowerShell call closest in time to
+    # the job's start says, within 15 s.
+    $mine = @(); $cands = @(); $open = [hashtable]::new([StringComparer]::Ordinal)   # command -> the open calls of it
+    if ($jobs.Count) { $cands = @(@{ Row = $null; Act = $act }) + @($kids | ForEach-Object { @{ Row = $_; Act = $_._Act } }) }
+    foreach ($cd in $cands) {
+      if ($cd.Row._Done) { continue }   # finished: its transcript may still end in a call
+      foreach ($c in $cd.Act.OpenCalls) { if ($c.Tool -eq 'Bash') { $k = Get-CommandKey $c.Cmd; $open[$k] = @($open[$k]) + @{ Row = $cd.Row; At = $c.At } } }
+    }
     foreach ($jb in $jobs) {
       $tool = switch ($jb.Kind) { 'bash' { 'Bash' } 'ps' { 'PowerShell' } default { $null } }
       $owner = $null; $bestGap = 15.0
       if ($tool -and $jb.Since) {
-        $cands = @(@{ Row = $null; Act = $act }) + @($kids | ForEach-Object { @{ Row = $_; Act = $_._Act } })
-        # not for the PowerShell tool: its command can't be read, so any open call of it would do
-        $sure = if ($tool -eq 'Bash') { @($cands | Where-Object { $_.Act.OpenCalls.Count -and @(Get-RunningCalls $_.Act @($jb)).Count })[0] }
-        if ($sure) { $owner = $sure.Row; $cands = @() }
-        foreach ($cd in $cands) {
+        $since = ([datetime]$jb.Since).ToUniversalTime()
+        $own = @(if ($tool -eq 'Bash') { foreach ($c in $open[(Get-CommandKey $jb.Full)]) { if ($c.At -and $c.At -le $since) { $c } } })
+        if ($own.Count -eq 1) { $owner = $own[0].Row }
+        foreach ($cd in $(if ($own.Count -ne 1) { $cands })) {
           foreach ($t in @($cd.Act.ToolLog)) {
             if (-not $t -or $t.Tool -ne $tool) { continue }
             # compare in UTC: a call time read live is a "…Z" string ([datetime] makes it Local), but one
             # restored from the scan cache comes back as a Utc DateTime (ConvertFrom-Json parses ISO
             # dates), and .NET subtracts DateTimes without looking at Kind — a 7 h "gap" in UTC-7
-            try { $gap = [math]::Abs((([datetime]$t.At).ToUniversalTime() - ([datetime]$jb.Since).ToUniversalTime()).TotalSeconds) } catch { continue }
+            try { $gap = [math]::Abs((([datetime]$t.At).ToUniversalTime() - $since).TotalSeconds) } catch { continue }
             if ($gap -lt $bestGap) { $bestGap = $gap; $owner = $cd.Row }
           }
         }

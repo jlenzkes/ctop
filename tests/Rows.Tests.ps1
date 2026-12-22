@@ -243,7 +243,7 @@ Describe 'Build-Rows: a background job''s row' {
     function Result([string]$id, [int]$sec, [string]$who = $sid) {
       Rec @{ type = 'user'; sessionId = $who; timestamp = (At $sec); message = @{ role = 'user'; content = @(@{ type = 'tool_result'; tool_use_id = $id; content = 'started' }) } }
     }
-    function Job([int]$sec, [int]$jobPid, [string]$label) {
+    function Job([double]$sec, [int]$jobPid, [string]$label) {
       @{ Label = $label; Since = $t0.AddSeconds($sec).LocalDateTime; Pid = $jobPid; Now = 'python.exe'; Cpu = 1.6; Via = ''; Kind = 'bash' }
     }
     function Reset-Live([string]$root, [string[]]$lines, [object[]]$jobs, $status = $null) {
@@ -322,6 +322,32 @@ Describe 'Build-Rows: a background job''s row' {
     $rows = @(Build-Rows)
     @(($rows | Where-Object { $_._SessionId -eq $sid })._Jobs | Where-Object { $_ }).Count | Should -Be $Here
     @(($rows | Where-Object { $_._Parent -eq $sid -and -not $_._Job })._Jobs | Where-Object { $_ }).Count | Should -Be $There
+  }
+
+  # Sol's round 4 on 6182c28: the first row with the same command open took the process
+  Context 'the same command in a session and its subagent' {
+    BeforeAll {
+      function Owned([string]$name, [string[]]$session, [string[]]$agentLines, [object[]]$jobs, [switch]$Finished) {
+        foreach ($j in $jobs) { $j.Full = $j.Label }
+        $t = Reset-Live (Join-Path $TestDrive $name) $session $jobs
+        $file = Join-Path (Split-Path $t) "$sid/subagents/agent-a1.jsonl"
+        New-Item -ItemType Directory -Force -Path (Split-Path $file) | Out-Null
+        [IO.File]::WriteAllText($file, ($agentLines -join "`n") + "`n")
+        if ($Finished) { [IO.File]::WriteAllText(($file -replace '\.jsonl$', '.meta.json'), '{"finished":true}') }
+        $rows = @(Build-Rows)
+        $pids = { param($r) @($r._Jobs | Where-Object { $_ } | ForEach-Object { $_.Pid }) -join ',' }
+        "session $(& $pids ($rows | Where-Object { $_._SessionId -eq $sid })) / subagent $(& $pids ($rows | Where-Object { $_._Parent -eq $sid -and -not $_._Job }))"
+      }
+    }
+    It 'leaves each its own, by time, when both have it open' {
+      Owned 'both' (Bash 'npm test' 0 't1') (Bash 'npm test' 60 's1') @((Job 1 11 'npm test'), (Job 61 13 'npm test')) | Should -BeExactly 'session 11 / subagent 13'
+    }
+    It 'gives none to a finished subagent whose transcript ends in the call' {
+      Owned 'finished' @((Bash 'npm test' 600 't1'), (Result 't1' 602), (Say 'started' 603)) (Bash 'npm test' 0 's1') @(Job 601 11 'npm test') -Finished | Should -BeExactly 'session 11 / subagent '
+    }
+    It 'leaves a background one with its session when it started just before the subagent''s call' {
+      Owned 'before' @((Bash 'npm test' 0 't1'), (Result 't1' 1), (Say 'started' 1)) (Bash 'npm test' 1 's1') @(Job 0.32 11 'npm test') | Should -BeExactly 'session 11 / subagent '
+    }
   }
 
   It 'hides job rows with j, and keeps subagent rows' {
