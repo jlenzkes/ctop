@@ -660,8 +660,9 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 - **What happens:** an interruption written as plain text or with spaces in its JSON, a message from another session
   without `isMeta`, and a notification inside a content block would each count as a turn. None is in 1,052 transcripts on
   one machine (12,211 notifications and 49 interruptions). So would a notification or command output without its closing
-  tag, or with text after it: one of those notifications, a cloud review's, has its findings after the tag. `main` counted
-  them all.
+  tag, or with text after it: one of those notifications, a cloud review's, has its findings after the tag. So would one
+  whose text holds its own closing tag. `main` counted them all. The other way round, a prompt that is nothing but a
+  pasted notification or command output is not counted.
 - **Possible fix:** read the entry's own mark of where it came from (`origin`, `promptSource`), once it is documented.
 
 ### D67. Peek keys typed faster than frames come can scroll past the end, or back to an old place
