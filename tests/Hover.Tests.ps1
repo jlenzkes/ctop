@@ -68,6 +68,14 @@ Describe 'Column help and hover' {
     $script:HelpLines | Should -Contain '                 new continuation'
     Get-ColumnMeaning 'TURN' | Should -BeExactly 'new first line new continuation'
   }
+  It 'has the mouse''s part of help whole at 80 columns' {
+    { Show-Help } | Should -Throw 'help frame captured'
+    $l = @($script:HelpLines | ForEach-Object { if ($_ -is [string]) { Strip-Ansi $_ } else { [string]$_.Text } })
+    $from = [array]::IndexOf($l, 'MOUSE'); $from | Should -BeGreaterThan 0
+    $part = @($l[$from..([array]::IndexOf($l, '', $from))])
+    foreach ($x in $part) { Get-CellWidth $x | Should -BeLessOrEqual 79 -Because $x }
+    $part -join ' ' -replace '\s+', ' ' | Should -Match 'a key press, or when the pointer moves off'
+  }
   It 'uses the current price source in help and hover after the source changes' {
     $script:PriceFrom = 'first price source'
     Get-ColumnMeaning 'COST' | Should -Match 'Prices: first price source$'
@@ -257,6 +265,77 @@ Describe 'Get-HoverBox' {
   }
 }
 
+# The keys on the bottom line get the same box, above the line
+Describe 'Get-HoverBox over the bottom line' {
+  BeforeAll {
+    function Tip([string]$text, [int]$width = 260, [int]$at = 0) {   # the box with the pointer $at cells into the item that reads $text
+      Mock Get-WindowWidth { $width }.GetNewClosure()
+      $plain = Strip-Ansi (Build-Footer); $x = $plain.IndexOf($text)
+      if ($x -lt 0) { throw "no '$text' in: $plain" }
+      Get-HoverBox ([pscustomobject]@{ Hover = [pscustomobject]@{ X = $x + $at; Y = 39 }; PeekId = $null }) @() $width 40
+    }
+    function Words($box) { ((@($box.Lines | Select-Object -Skip 1 -First ($box.Lines.Count - 2)) | ForEach-Object { (Strip-Ansi $_).Trim('│', ' ') }) -join ' ') }
+  }
+  BeforeEach {
+    $script:SortModes = @('activity', 'roster', 'start', 'cost', 'ctx', 'cache'); $script:SortMode = 0
+    $script:Layouts = @('wrap', 'truncate'); $script:LayoutMode = 0; $script:KeepMin = 15
+    $script:Compact = $false; $script:ShowSubagents = $true; $script:ShowJobs = $false; $script:ShowGone = $true
+    $script:BodyMap = @(); $script:BodyY0 = 0   # no rows: the keys have their box all the same
+  }
+  It 'explains every key, from its first cell to its last, and is titled as the key reads' {
+    Mock Get-WindowWidth { 260 }
+    $items = @((Strip-Ansi (Build-Footer)).Trim() -split '\s{2,}')
+    $items.Count | Should -BeGreaterOrEqual 16
+    foreach ($i in $items) {
+      foreach ($at in 0, ($i.Length - 1)) {
+        $b = Tip $i 260 $at
+        Strip-Ansi $b.Lines[0] | Should -Match "^┌ $([regex]::Escape($i)) ─+┐$"
+        (Words $b).Length | Should -BeGreaterThan 20 -Because "'$i' has words"
+      }
+      foreach ($at in -1, $i.Length) { Tip $i 260 $at | Should -BeNullOrEmpty -Because "the blanks beside '$i' are not its text" }
+    }
+  }
+  It 'sits on the line above the keys, at the key''s left edge, inside the window' {
+    $b = Tip 'x closed'
+    ($b.Y + $b.Lines.Count) | Should -Be 39
+    $b.X | Should -Be (Strip-Ansi (Build-Footer)).IndexOf('x closed')
+    $b = Tip 'q quit' 200
+    ($b.X + (Get-CellWidth (Strip-Ansi $b.Lines[0]))) | Should -BeLessOrEqual 199
+  }
+  It 'says whether a toggle is on, and what a press does (<Key>)' -ForEach @(
+    @{ Key = 'c compact'; Var = 'Compact' }, @{ Key = 's subagents'; Var = 'ShowSubagents' }, @{ Key = 'j jobs'; Var = 'ShowJobs' }, @{ Key = 'g gone'; Var = 'ShowGone' }
+  ) {
+    Set-Variable -Scope Script -Name $Var -Value $true;  $on = Words (Tip $Key)
+    Set-Variable -Scope Script -Name $Var -Value $false; $off = Words (Tip $Key)
+    $on | Should -Match '^On: .* Press '
+    $off | Should -Match '^Off: .* Press '
+  }
+  It 'names what + and - make of a keep window of <Now>' -ForEach @(
+    @{ Now = '15m'; Min = 15; Says = 'stay listed for 15m. Press + for 30m, - for 0.' }, @{ Now = '20m'; Min = 20; Says = 'stay listed for 20m. Press + for 30m, - for 15m.' }
+    @{ Now = '0'; Min = 0; Says = 'leave the list at once. Press + for 15m.' }, @{ Now = '∞'; Min = -1; Says = 'stay listed for good. Press - for 30d.' }
+  ) {
+    $script:KeepMin = $Min
+    Words (Tip "+/- keep $Now") | Should -BeLike "Ended sessions and stopped subagents $Says*"
+  }
+  It 'names the sort order, the layout and the keep window in force, and what a press changes them to' {
+    Words (Tip 'o sort:activity') | Should -Match '^Sorted by activity: .* Press for roster\.'
+    $script:SortMode = 5
+    Words (Tip 'o sort:cache') | Should -Match '^Sorted by cache: .* Press for activity\.'
+    Words (Tip 'v wrap') | Should -Match 'Press to cut them'
+    $script:LayoutMode = 1
+    Words (Tip 'v truncate') | Should -Match 'Press to wrap them'
+  }
+  It 'explains the key drawn there when a narrow window has dropped others' {
+    foreach ($w in 80, 120, 160) { Strip-Ansi (Tip 'q quit' $w).Lines[0] | Should -Match '^┌ q quit ' }
+  }
+  It 'is none past the last key, or in peek' {
+    Mock Get-WindowWidth { 260 }
+    $end = (Strip-Ansi (Build-Footer)).Length
+    Get-HoverBox ([pscustomobject]@{ Hover = [pscustomobject]@{ X = $end + 3; Y = 39 }; PeekId = $null }) @() 260 40 | Should -BeNullOrEmpty
+    Get-HoverBox ([pscustomobject]@{ Hover = [pscustomobject]@{ X = 5; Y = 39 }; PeekId = 'x' }) @() 260 40 | Should -BeNullOrEmpty
+  }
+}
+
 Describe 'Add-HoverBox' {
   It 'draws the box over the lines, keeping what is left and right of it' {
     $lines = @('0123456789abcdefghij', @{ Text = 'ABCDEFGHIJKLMNOPQRST'; Fg = 'DarkGray' }, 'short')
@@ -302,6 +381,41 @@ Describe 'Read-Keys and Show-Packet with a hover' {
     $script:InQ.Enqueue([ConsoleKeyInfo]::new([char]']', [ConsoleKey]::Oem6, $false, $false, $false))
     Mock Next-Input { if ($script:InQ.Count) { $script:InQ.Dequeue() } else { $null } }
     Read-Keys $view @{ Ids = @('a'); PageRows = 1 } | Out-Null
+    $view.Hover | Should -BeNullOrEmpty
+  }
+  # leaving the window by its lower edge crosses the bottom line, and nothing reports that the pointer left (D17)
+  It 'closes the box over the bottom line after 10 s with no pointer move, and never one over a cell (line <Y>, <After> s)' -ForEach @(
+    @{ Y = 39; After = 9; Stays = $true }, @{ Y = 39; After = 11; Stays = $false }, @{ Y = 20; After = 60; Stays = $true }
+  ) {
+    Mock Get-WindowHeight { 40 }
+    $top = try { [Console]::WindowTop } catch { 0 }
+    $script:InQ.Enqueue([pscustomobject]@{ Kind = 2; X = 4; Y = $Y + $top; Buttons = [uint32]0; Flags = [uint32]1 })
+    Mock Next-Input { if ($script:InQ.Count) { $script:InQ.Dequeue() } else { $null } }
+    $view = New-View; $packet = @{ Ids = @('a'); PageRows = 1 }; $script:ShownItems = ' h help '
+    Read-Keys $view $packet | Out-Null
+    $script:HoverAt = $script:HoverAt.AddSeconds(-$After)
+    Read-Keys $view $packet | Out-Null
+    [bool]$view.Hover | Should -Be $Stays
+  }
+  # Sol's round 1 on acf5b10: the box stayed over the table after a click, and over a line that showed no keys
+  It 'closes the box over the bottom line at a click on a key (<Key>)' -ForEach @(@{ Key = 'c compact' }, @{ Key = 'h help' }) {
+    $script:ShownItems = "  $Key "; $script:HoverAt = [datetime]::UtcNow
+    Mock Show-Help { }; Mock Get-WindowHeight { 40 }
+    $view = New-View; $view.Hover = [pscustomobject]@{ X = 2; Y = 39 }; $was = $view.Compact
+    $top = try { [Console]::WindowTop } catch { 0 }
+    $script:InQ.Enqueue([pscustomobject]@{ Kind = 2; X = 2; Y = 39 + $top; Buttons = [uint32]1; Flags = [uint32]0 })
+    Mock Next-Input { if ($script:InQ.Count) { $script:InQ.Dequeue() } else { $null } }
+    Read-Keys $view @{ Ids = @('a'); PageRows = 1 } | Out-Null
+    if ($Key -eq 'h help') { Should -Invoke Show-Help -Times 1 -Exactly } else { $view.Compact | Should -Be (-not $was) }
+    $view.Hover | Should -BeNullOrEmpty
+  }
+  It 'closes the box over the bottom line while that line shows a message in place of the keys' {
+    Mock Write-Frame { }; Mock Get-WindowHeight { 40 }; Mock Next-Input { $null }
+    $packet = [pscustomobject]@{ Lines = @('x'); Footer = '  q quit'; Ids = @(); BodyMap = @(); BodyY0 = 0; PageRows = 1 }
+    $view = New-View; $view.Hover = [pscustomobject]@{ X = 3; Y = 39 }; $script:HoverAt = [datetime]::UtcNow
+    Show-Packet $packet; Read-Keys $view $packet | Out-Null
+    $view.Hover | Should -Not -BeNullOrEmpty
+    Show-Packet $packet '  updating…'; Read-Keys $view $packet | Out-Null
     $view.Hover | Should -BeNullOrEmpty
   }
   It 'keeps the footer''s key hints on the bottom line' {

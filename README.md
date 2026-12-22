@@ -81,7 +81,8 @@ left off, from what it saved. With nothing running, it says so. To update: `git 
 
 Then: **`↑` `↓`** pick a session, **`Enter`** opens peek (everything about it, live), **`h`** is the
 full help, **`q`** quits. On Windows the mouse works too: click a row, double-click to peek, and rest
-the pointer on any cell to see its whole value and what the column means.
+the pointer on any cell to see its whole value and what the column means, or on a key of the bottom line to see
+what it does.
 
 To start it as `ctop` from anywhere, add this to your PowerShell profile (`$PROFILE`; `powershell` in
 place of `pwsh` for 5.1):
@@ -237,7 +238,8 @@ On Windows, ctop turns on console mouse input while it runs: click a row to sele
 double-click to peek, move the cursor with the wheel (in help and in `x`, scroll), and click footer items. Rest the pointer on a cell and a
 box opens under it with the cell's whole value and what the column means; it closes when the pointer
 leaves the cell or a key is pressed; over MODEL it also shows the thinking level the session ran at, where
-the agent records one. QuickEdit is switched off for the duration, so hold **Shift** while
+the agent records one. Over a key of the bottom line, a box above it says what the key does and, for a toggle,
+whether it is on. QuickEdit is switched off for the duration, so hold **Shift** while
 dragging to select text. The console mode is restored on exit. Use `-NoMouse` to keep the terminal's
 own mouse behavior.
 
