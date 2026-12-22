@@ -113,7 +113,7 @@
   sees. Width: -MaxWidth, else the window's, else 200 columns.
 
 .NOTES
-  VERSION 2026.12.21.5 — calendar versioning: YYYY.MM.DD of the build, then that day's build
+  VERSION 2026.12.22.1 — calendar versioning: YYYY.MM.DD of the build, then that day's build
   number. Shown as "build …" at the end of the instrument strip (line 2), on the help screen and
   on any crash message; -Version prints it.
   Release notes: CHANGELOG.md, beside this script.
@@ -153,7 +153,7 @@ param(
   [switch]$Version,
   [Parameter(DontShow)][switch]$Worker
 )
-$script:CtopVersion = '2026.12.21.5'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
+$script:CtopVersion = '2026.12.22.1'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
 if ($Version) { "ctop $script:CtopVersion"; return }
 # CTOP_TRACE=<file>: each process appends when it reaches a startup phase (Unix ms, ms since its own start,
 # role, phase), to see where startup time goes. Off unless set; failures to write are ignored.
@@ -2033,7 +2033,7 @@ function Fit-PeekThinking([object[]]$lines, [int]$rows, [int]$width) {
   return ,$out.ToArray()
 }
 function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
-  $out = [ordered]@{ State = '-'; NoteOnly = $false; Last = '-'; LastFull = ''; Questions = @(); ToolLog = @(); Handback = $false; Synthetic = $null; SysError = $false; Cwd = ''; GitBranch = ''; ToolMix = ''; Compacts = 0; LastCompactAt = $null; LastCompactTrigger = ''; LastCompactPreTokens = 0; Turns = '-'; Model = '-'; Ctx = '-'; Tools = '-'; TurnStart = $null; Cost = 0.0; InTok = 0; OutTok = 0; CacheR = 0; CacheW = 0; CacheAnchor = ''; CacheTtl = ''; RecacheTok = 0; CacheCompactAt = ''; LastCompactPostTokens = 0; Effort = '' }
+  $out = [ordered]@{ State = '-'; NoteOnly = $false; Last = '-'; LastFull = ''; Questions = @(); OpenCalls = @(); ToolLog = @(); Handback = $false; Synthetic = $null; SysError = $false; Cwd = ''; GitBranch = ''; ToolMix = ''; Compacts = 0; LastCompactAt = $null; LastCompactTrigger = ''; LastCompactPreTokens = 0; Turns = '-'; Model = '-'; Ctx = '-'; Tools = '-'; TurnStart = $null; Cost = 0.0; InTok = 0; OutTok = 0; CacheR = 0; CacheW = 0; CacheAnchor = ''; CacheTtl = ''; RecacheTok = 0; CacheCompactAt = ''; LastCompactPostTokens = 0; Effort = '' }
   if (-not $file) { return $out }
   $stamp = $script:TailCache[$sessionId]
   # the same file, unchanged: a session's transcript can become another file (it follows the cwd)
@@ -2139,8 +2139,8 @@ function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
     # A reply can make several calls at once, in one line or (as Claude Code writes them) one line per
     # block, all with the reply's message id. A question among them that is still waiting is what
     # matters to you, even when another call is newer or has its result already.
-    $asks = [Collections.Generic.List[object]]::new()
-    foreach ($c in @($content)) { if ($c.type -eq 'tool_use' -and $c.name -eq 'AskUserQuestion') { $asks.Insert(0, @{ Call = $c; At = $i }) } }
+    $calls = [Collections.Generic.List[object]]::new()   # the reply's calls, newest first
+    foreach ($c in @($content)) { if ($c.type -eq 'tool_use') { $calls.Insert(0, @{ Call = $c; At = $i; Time = $obj.timestamp }) } }
     if ($msg.id) {
       $idText = '"id":"' + [string]$msg.id + '"'
       for ($b = $i - 1; $b -ge 0; $b--) {
@@ -2150,11 +2150,21 @@ function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
         if (-not $lb.Contains($idText)) { break }   # another reply (checked as text: no parse of other lines)
         $ob = $null; try { $ob = $lb | ConvertFrom-Json } catch { continue }
         if ([string]$ob.message.id -ne [string]$msg.id) { break }
-        foreach ($c in @($ob.message.content)) { if ($c.type -eq 'tool_use' -and $c.name -eq 'AskUserQuestion') { $asks.Add(@{ Call = $c; At = $b }) } }
+        $n = $calls.Count
+        foreach ($c in @($ob.message.content)) { if ($c.type -eq 'tool_use') { $calls.Insert($n, @{ Call = $c; At = $b; Time = $ob.timestamp }) } }
       }
     }
     $askAt = $i
-    foreach ($a in $asks) { if (& $isWaiting $a.Call.id $a.At) { $tool = $a.Call; $askAt = $a.At; break } }
+    foreach ($a in $calls) { if ($a.Call.name -eq 'AskUserQuestion' -and (& $isWaiting $a.Call.id $a.At)) { $tool = $a.Call; $askAt = $a.At; break } }
+    # The calls still open (Get-RunningCalls): running, queued, or waiting for your approval. Only a call's own
+    # result ends it: a background one gets its result as it starts, and a task notification can land meanwhile.
+    if (-not $interrupted) {
+      $out.OpenCalls = @(foreach ($a in $calls) {
+        $has = '"tool_use_id":"' + [string]$a.Call.id + '"'; $open = $true
+        for ($k = $a.At + 1; $k -lt $lines.Count; $k++) { if ($lines[$k].Contains($has) -and $lines[$k].Contains('"type":"user"')) { $open = $false; break } }
+        if ($open) { @{ Tool = [string]$a.Call.name; Cmd = [string]$a.Call.input.command; At = $(try { ([datetime]$a.Time).ToUniversalTime() } catch { $null }) } }
+      })
+    }
     if ($tool -and $tool.name -eq 'SubagentHandback') {
       # Claude Code >= 2.1.271: a subagent delivers its report through SubagentHandback, then stops.
       # The report is in input.message. It can hand back again later (e.g. when background work it
@@ -4282,12 +4292,42 @@ $script:ShellRx  = '(?i)^(bash|sh|zsh|dash|cmd|pwsh|powershell)(\.exe)?$'
 # marker like rc= in a log, another process to finish). until/while + sleep, a bare sleep, tail -f,
 # PowerShell Start-Sleep loops and Wait-Process / Wait-Job.
 $script:PollRx = '(?is)\b(until|while)\b.*\b(sleep|Start-Sleep)\b|^\s*(Bash|PowerShell)?\s*(sleep|Start-Sleep)(\s+-\w+)?\s+[\d.]+\s*$|\btail\s+-[fF]\b|\bWait-(Process|Job)\b'
+# Whether a job started after an open call was made (Get-LastAction's OpenCalls). 2 s: ps gives whole seconds.
+function Test-StartedSince($jb, $at) {
+  if (-not $at -or -not $jb.Since) { return $true }   # not known: it may have
+  return (([datetime]$jb.Since).ToUniversalTime() - $at).TotalSeconds -gt -2
+}
+# Whether an open call may have a process: a job has started since the first of them. If none has, only older
+# background jobs run, and the call has not started: it may be waiting for your approval. Asked for every row
+# drawn, every frame (Row-Key): loops, not pipelines, which took 0.2 ms a row.
+function Test-CallStarted($act, $jobs) {
+  if (-not $jobs) { return $false }
+  $first = $null; foreach ($c in $act.OpenCalls) { if ($c) { $first = $c } }   # they are newest first
+  foreach ($jb in $jobs) { if ($jb -and (-not $first -or (Test-StartedSince $jb $first.At))) { return $true } }
+  return $false
+}
+# The jobs that are not background ones but an open call's own process, newest call first: @{ Job; Text }. A Bash
+# call's runs the call's command: compared without blanks, ? and non-ASCII characters, as ps can print a blank or ?
+# for a newline, a tab or a letter. Not the job nearest in time: of 68 real ones that was the wrong call for 40.
+# The PowerShell tool's command can't be read, so its newest process since the call is taken.
+function Get-CommandKey([string]$cmd) { $cmd -creplace '[\s?]|[^\x21-\x7E]', '' }
+function Get-RunningCalls($act, [object[]]$jobs) {
+  $left = @($jobs | Where-Object { $_ })
+  foreach ($c in @($act.OpenCalls | Where-Object { $_ -and $_.Tool -in 'Bash', 'PowerShell' })) {
+    $kind = if ($c.Tool -eq 'Bash') { 'bash' } else { 'ps' }; $want = Get-CommandKey $c.Cmd
+    $hit = $left | Where-Object { $_.Kind -eq $kind -and (Test-StartedSince $_ $c.At) -and ($kind -eq 'ps' -or (Get-CommandKey $_.Full) -ceq $want) } |
+      Sort-Object { $_.Since } -Descending | Select-Object -First 1
+    if (-not $hit) { continue }
+    @{ Job = $hit; Text = "$($c.Tool) $($c.Cmd)" }
+    $left = @($left | Where-Object { $_.Pid -ne $hit.Pid })
+  }
+}
 # A row is polling if it has running work and every command behind it is a wait loop:
 # its own pending tool call (when working) or its jobs' commands (when awaiting).
 function Test-Polling([string]$state, $act, [object[]]$jobs) {
   $js = @($jobs | Where-Object { $_ })
-  if (-not $js.Count) { return $false }   # no process yet: a poll still waiting for approval stays 'working'
-  if ($state -eq 'working') { return [string]$act.LastFull -match $script:PollRx }
+  if (-not $js.Count) { return $false }
+  if ($state -eq 'working') { return (Test-CallStarted $act $js) -and [string]$act.LastFull -match $script:PollRx }
   if ($state -like 'awaiting*') { return -not ($js | Where-Object { [string]$_.Label -notmatch $script:PollRx }) }
   return $false
 }
@@ -4311,9 +4351,9 @@ function Get-JobLabel([string]$cmd, [string]$name) {
   $cmd = Get-PlainSessionText $cmd
   # a single quote inside the eval: '\'' or Claude Code's '"'"' ('\"'\"' on a Windows command line); a command of
   # [A-Za-z0-9_./:=@+,-] alone Claude Code leaves bare (eval ./worker.sh). eval is the wrapper's command (after
-  # { ; & or |), not the letters in a path's word (retrieval).
-  if ($name -match $script:ShellRx -and $cmd -match "[{;&|]\s*eval (?:'((?:[^']|'\\''|'\\?`"'\\?`"')*)'|([A-Za-z0-9_./:=@+,-]+))") {
-    $cmd = ("$($Matches[1])$($Matches[2])" -replace "'\\''|'\\?`"'\\?`"'", "'") -replace '\\"', '"'
+  # { ; & or |), not the letters in a path's word (retrieval). Between two backslashes Claude Code writes '$'''.
+  if ($name -match $script:ShellRx -and $cmd -match "[{;&|]\s*eval (?:'((?:[^']|'\\''|'\\?`"'\\?`"'|'\$''')*)'|([A-Za-z0-9_./:=@+,-]+))") {
+    $cmd = ("$($Matches[1])$($Matches[2])" -replace "'\$'''", '' -replace "'\\''|'\\?`"'\\?`"'", "'") -replace '\\"', '"'
     $cmd = $cmd -replace '^\s*cd\s+("[^"]*"|\S+)\s*&&\s*', ''                    # leading cd <dir> &&
     $cmd = $cmd -replace ';\s*echo\s+rc=\$\?\s*$', ''                             # trailing ; echo rc=$?
     $cmd = $cmd -replace '\s+\d?>>?&?\d?\s*("[^"]*"|[^\s&|;]+)?', ''            # redirections: > f, 2>&1, >> f
@@ -4333,11 +4373,11 @@ function Get-JobLabel([string]$cmd, [string]$name) {
 function Get-JobCommand([string]$cmd, [string]$name, [bool]$winArgv = ($IsWindows -or $env:OS -eq 'Windows_NT')) {
   if (-not $cmd) { return $name }
   $dq = if ($winArgv) { '\\"' } else { '"' }   # how a " inside the -c argument appears on this line
-  if ($cmd -match 'shell-snapshots[\\/]snapshot-' -and $cmd -match "[{;&|]\s*eval (?:'((?:[^']|'\\''|'$dq'$dq')*)'|([A-Za-z0-9_./:=@+,-]+))") {
+  if ($cmd -match 'shell-snapshots[\\/]snapshot-' -and $cmd -match "[{;&|]\s*eval (?:'((?:[^']|'\\''|'$dq'$dq'|'\$''')*)'|([A-Za-z0-9_./:=@+,-]+))") {
     # a single quote inside the eval ('\'' or Claude Code's '"'"'), or a command Claude Code left bare (Get-JobLabel);
     # then, on Windows, its argument quoting: a quote after n backslashes keeps n/2 of them (a literal \" arrives
     # as \\\").
-    $inner = "$($Matches[1])$($Matches[2])" -replace "'\\''|'$dq'$dq'", "'"
+    $inner = "$($Matches[1])$($Matches[2])" -replace "'\$'''", '' -replace "'\\''|'$dq'$dq'", "'"
     if (-not $winArgv) { return $inner }
     return [regex]::Replace($inner, '(\\+)"', { param($m) ('\' * [math]::Floor($m.Groups[1].Length / 2)) + '"' })
   }
@@ -4853,22 +4893,31 @@ function Build-Rows {
         }
       }
     }
-    # Give each job to the agent that launched it: the Bash / PowerShell call (in the session's own
-    # transcript or a subagent's) closest in time to the job's start, within 15 s. Subagents run inside
-    # the session's process, so the process tree alone can't say whose job it is.
-    $mine = @()
+    # Give each job to the agent that launched it. Subagents run inside the session's process, so the process
+    # tree alone can't say whose job it is. A Bash job goes to the one live row with an open call of its command,
+    # made at or before its start; when there is no such row, or more than one, the Bash / PowerShell call closest
+    # in time to the job's start says, within 15 s.
+    $mine = @(); $cands = @(); $open = [hashtable]::new([StringComparer]::Ordinal)   # command -> the open calls of it
+    if ($jobs.Count) { $cands = @(@{ Row = $null; Act = $act }) + @($kids | ForEach-Object { @{ Row = $_; Act = $_._Act } }) }
+    foreach ($cd in $cands) {
+      if ($cd.Row._Done) { continue }   # finished: its transcript may still end in a call
+      foreach ($c in $cd.Act.OpenCalls) { if ($c.Tool -eq 'Bash') { $k = Get-CommandKey $c.Cmd; $open[$k] = @($open[$k]) + @{ Row = $cd.Row; At = $c.At } } }
+    }
     foreach ($jb in $jobs) {
       $tool = switch ($jb.Kind) { 'bash' { 'Bash' } 'ps' { 'PowerShell' } default { $null } }
       $owner = $null; $bestGap = 15.0
       if ($tool -and $jb.Since) {
-        $cands = @(@{ Row = $null; Log = $act.ToolLog }) + @($kids | ForEach-Object { @{ Row = $_; Log = $_._Act.ToolLog } })
-        foreach ($cd in $cands) {
-          foreach ($t in @($cd.Log)) {
+        $since = ([datetime]$jb.Since).ToUniversalTime()
+        $own = @()   # the rows, not the calls: one row can have the command open twice
+        if ($tool -eq 'Bash') { foreach ($c in $open[(Get-CommandKey $jb.Full)]) { if ($c.At -and $c.At -le $since -and $own -notcontains $c.Row) { $own += $c.Row } } }
+        if ($own.Count -eq 1) { $owner = $own[0] }
+        foreach ($cd in $(if ($own.Count -ne 1) { $cands })) {
+          foreach ($t in @($cd.Act.ToolLog)) {
             if (-not $t -or $t.Tool -ne $tool) { continue }
             # compare in UTC: a call time read live is a "…Z" string ([datetime] makes it Local), but one
             # restored from the scan cache comes back as a Utc DateTime (ConvertFrom-Json parses ISO
             # dates), and .NET subtracts DateTimes without looking at Kind — a 7 h "gap" in UTC-7
-            try { $gap = [math]::Abs((([datetime]$t.At).ToUniversalTime() - ([datetime]$jb.Since).ToUniversalTime()).TotalSeconds) } catch { continue }
+            try { $gap = [math]::Abs((([datetime]$t.At).ToUniversalTime() - $since).TotalSeconds) } catch { continue }
             if ($gap -lt $bestGap) { $bestGap = $gap; $owner = $cd.Row }
           }
         }
@@ -5233,9 +5282,9 @@ function Cell-Color([string]$col, $r) {
   switch ($col) {
     'STATE'    { if ($r._Gone) { 'dim' }
                  elseif ($r.STATE -eq 'working') {
-                   # nothing written for 2 min: if a job process is running, the command is executing (a long
-                   # foreground run writes nothing until it ends); if not, the call is likely waiting on you
-                   if ((Minutes $r.IDLE) -ge 2 -and -not @($r._Jobs | Where-Object { $_ }).Count) { 'red' } else { 'green' } }
+                   # nothing written for 2 min: if a process has started since the call, the command is executing
+                   # (a long foreground run writes nothing until it ends); if not, the call is likely waiting on you
+                   if ((Minutes $r.IDLE) -ge 2 -and -not (Test-CallStarted $r._Act $r._Jobs)) { 'red' } else { 'green' } }
                  elseif ($r.STATE -eq 'thinking') { 'yellow' } elseif ($r.STATE -in 'idle','stopped') { 'dim' }
                  elseif ($r.STATE -eq 'orphaned') { 'yellow' }
                  elseif ($r.STATE -like 'awaiting*' -or $r.STATE -eq 'polling' -or ($r._Job -and $r.STATE -like 'running*')) { 'cyan' }   # running: a background job's row, what its owner awaits
@@ -5613,11 +5662,10 @@ function Row-Key([object[]]$cols, $r, [string]$sig) {
   $ctx = $false
   foreach ($c in $cols) { [void]$sb.Append([char]31).Append([string]$r.($c.Name)); if ($c.Name -eq 'CTX') { $ctx = $true } }
   if ($ctx) { $ceil = Get-RowCeiling $r; if ($ceil) { [void]$sb.Append([char]31).Append($ceil.Tokens) } }   # CTX's second line
-  $jc = 0; foreach ($x in @($r._Jobs)) { if ($x) { $jc++ } }
   $cmpRecent = $false
   if ($r._Act -and $r._Act.LastCompactAt) { try { $cmpRecent = ((Get-Date) - [datetime]$r._Act.LastCompactAt).TotalMinutes -lt 10 } catch {} }
   # with MODEL, the ids CACHE's cold cost is priced by (Get-PriceModel): two ids of one MODEL can be priced apart
-  [void]$sb.Append([char]30).Append("$([bool]$r._Gone)|$(if ($r._Cache) { "$($r._Cache.Ttl)/$($r._Cache.RecacheTokens)" })|$($r._Act.Model)|$($r._Act.CacheModel)|$($r._Act.CacheSpeed)|$($r._Act.CacheFactor)|$($r._Act.ModelId)|$((Minutes $r.IDLE) -ge 2)|$($r._LaunchCwd)|$cmpRecent|$jc|$($r._LiveKids)|$($r._Focus)|$(Get-NameTail $r)|$($r._TreeLast)|$($r._Depth)|$($r._Done)|$($r._Orphaned)|$($r._Parent -ne $null)|$([math]::Round([double]$r._TreeCost, 2))")
+  [void]$sb.Append([char]30).Append("$([bool]$r._Gone)|$(if ($r._Cache) { "$($r._Cache.Ttl)/$($r._Cache.RecacheTokens)" })|$($r._Act.Model)|$($r._Act.CacheModel)|$($r._Act.CacheSpeed)|$($r._Act.CacheFactor)|$($r._Act.ModelId)|$((Minutes $r.IDLE) -ge 2)|$($r._LaunchCwd)|$cmpRecent|$(Test-CallStarted $r._Act $r._Jobs)|$($r._LiveKids)|$($r._Focus)|$(Get-NameTail $r)|$($r._TreeLast)|$($r._Depth)|$($r._Done)|$($r._Orphaned)|$($r._Parent -ne $null)|$([math]::Round([double]$r._TreeCost, 2))")
   return $sb.ToString()
 }
 function Get-RowLines([object[]]$cols, $r, [string]$sep, [int]$maxLines, [string]$sig) {
@@ -5699,6 +5747,27 @@ function Peek-Block([string]$label, [string]$text, [int]$width) {
   }
   return ,$out
 }
+# How long a job, or the call that is running, has run, and what it does right now. Before the command in peek, so
+# it is never the part cut off.
+function Format-JobStatus($jb) {
+  $bits = @(); if ($jb.Via) { $bits += "via $($jb.Via)" }; if ($jb.Now) { $bits += "now in $($jb.Now)" }
+  if ($null -ne $jb.Cpu) { $bits += "cpu $([math]::Round($jb.Cpu))%" }
+  $bits += "pid $($jb.Pid)"
+  return "running $(Get-Since $jb.Since) ($($bits -join ', '))"
+}
+# Background jobs in peek, with the table's tree lines; one alone is drawn the same way, so its text stays in place
+# when the others end.
+function Get-JobLines([object[]]$jobs, [int]$width) {
+  $out = @(); $label = 'JOBS'
+  for ($i = 0; $i -lt $jobs.Count; $i++) {
+    $last = $i -eq $jobs.Count - 1; $mark = if ($last) { '└ ' } else { '├ ' }
+    foreach ($line in (Peek-Block '' "$(Format-JobStatus $jobs[$i]) $($jobs[$i].Label)" ($width - 2))) {
+      $out += '  ' + $label.PadRight(13) + $mark + $line.Substring(15)
+      $label = ''; $mark = if ($last) { '  ' } else { '│ ' }
+    }
+  }
+  return ,$out
+}
 # A question the session is waiting on you to answer (AskUserQuestion): each question with its header and
 # choices. Answer it in that session; ctop only shows it.
 function Get-QuestionLines([object[]]$qs, [int]$width) {
@@ -5772,6 +5841,8 @@ function Format-Compactions($act) {
   }
   return $t
 }
+# What VS Code's mark on a row means, for peek and STATE's hover box.
+function Get-FocusWords([string]$mark) { if ($mark -eq [string][char]0x25C6) { 'the window you used last' } else { 'a window, not the one you used last' } }
 function Build-Peek([object]$r, [object]$owner = $null) {
   if ($r._Job) { return ,(Build-JobPeek $r $owner) }
   foreach ($feed in (Get-Feeds)) {
@@ -5780,6 +5851,8 @@ function Build-Peek([object]$r, [object]$owner = $null) {
   $pw = (Get-WindowWidth) - 2
   $name = (Get-PlainSessionText $r.NAME).Trim(); $cwd = Get-PlainSessionText $r.CWD; $launchCwd = Get-PlainSessionText $r._LaunchCwd
   $spawner = if ($r._Parent -and $r._Spawner) { (Split-Path (Get-PlainSessionText $r._Spawner) -Leaf) -replace '^agent-|\.jsonl$', '' }
+  $running = @(Get-RunningCalls $r._Act $r._Jobs)   # goes on LAST ACTION (the newest, of several), not under JOBS
+  $jobs = @($r._Jobs | Where-Object { $_ -and $_.Pid -notin @($running | ForEach-Object { $_.Job.Pid }) })
   $lines = @(
     @{ Text = "  ctop — $name   (live)"; Inverse = $true },   # keeps the └: says "subagent" at a glance
     '',
@@ -5790,14 +5863,9 @@ function Build-Peek([object]$r, [object]$owner = $null) {
     "  KIND         $(Get-PlainSessionText $r.KIND)",
     $(if ($r.VIA -and $r.VIA -ne '-') { "  VIA          $(Get-PlainSessionText $r.VIA)" } else { $null }),
     "  STATE        $(Paint (Get-PlainSessionText $r.STATE) (Cell-Color 'STATE' $r))$(if ($r._SupStatus) { "      supervisor says: $(Get-PlainSessionText $r._SupStatus)" })",
-    $(if ($r._Focus) { "  VS CODE      $($r._Focus) open in $(if ($r._Focus -eq [string][char]0x25C6) { 'the window you used last' } else { 'a window, not the one you used last' })" } else { $null }),
+    $(if ($r._Focus) { "  VS CODE      $($r._Focus) open in $(Get-FocusWords $r._Focus)" } else { $null }),
     $(if ($r.STATE -eq 'polling') { "  POLLING      a wait loop: idle until something external changes (a file, a log marker, another process)" } else { $null }),
-    $(if (@($r._Jobs | Where-Object { $_ }).Count) { @(@($r._Jobs | Where-Object { $_ }) | ForEach-Object {   # @($null).Count is 1: filter first (subagent rows have no job list)
-        $bits = @(); if ($_.Via) { $bits += "via $($_.Via)" }; if ($_.Now) { $bits += "now in $($_.Now)" }
-        if ($null -ne $_.Cpu) { $bits += "cpu $([math]::Round($_.Cpu))%" }
-        $bits += "pid $($_.Pid)"
-        # status first, so it is never the part cut off; the command wraps below it
-        Peek-Block 'JOB' "running $(Get-Since $_.Since)   ($($bits -join ', '))   $($_.Label)" $pw }) } else { $null }),
+    $(if ($jobs.Count) { Get-JobLines $jobs $pw } else { $null }),
     $(if (@($r._Hooks | Where-Object { $_ }).Count) { @(@($r._Hooks | Where-Object { $_ }) | ForEach-Object { Peek-Block 'HOOK' "running $(Get-Since $_.Since)   (pid $($_.Pid); a hook, not work the session is waiting on)   $($_.Label)" $pw }) } else { $null }),
     $(if ($r._KidJobs) { "  SUBAGENT JOBS $(Get-PlainSessionText $r._KidJobs) more running under its subagents (peek them to see)" } else { $null }),
     $(if ($r._Helpers) { "  HELPERS      $(Get-PlainSessionText $r._Helpers) long-lived child process(es) not counted as jobs (MCP / language servers / console hosts)" } else { $null }),
@@ -5819,7 +5887,7 @@ function Build-Peek([object]$r, [object]$owner = $null) {
     $(if ($r._Orphaned) { "  ORPHANED     it finished after its spawner had already stopped: its result reached no reader." } else { $null }),
     $(if ($r._Orphaned -and $r._Spawner) { "               to have it read, resume the spawner (peek it for the command) or the session" } else { $null }),
     $(if ($r._Shape) { "  SHAPE        $(Get-PlainSessionText $r._Shape)" + $(if ($r._Shape -eq 'background') { '   (its spawner keeps working while this runs)' } else { '   (its spawner is blocked until this returns)' }) } else { $null }),
-    $(Peek-Block 'LAST ACTION' $(if ($r._Act.LastFull) { $r._Act.LastFull } else { $r.'LAST ACTION' }) $pw),
+    $(Peek-Block 'LAST ACTION' $(if ($running.Count) { "$(Format-JobStatus $running[0].Job) $($running[0].Text)" } elseif ($r._Act.LastFull) { $r._Act.LastFull } else { $r.'LAST ACTION' }) $pw),
     $(Get-QuestionLines @($r._Act.Questions) $pw),
     "  CWD          $cwd",
     $(if ($r._Git.Worktree) { "  WORKTREE     yes — branch $(Get-PlainSessionText $r._Git.Branch); main repo $(Get-PlainSessionText $r._Git.Main)" } else { $null }),
@@ -5968,7 +6036,7 @@ function Get-HelpCheatSheet {
     (Paint 'NEEDS YOU' 'bold')
     (& $state 'waiting' 'blocked on your answer or a permission prompt')
     '  asks: in LAST ACTION: a question for you, whatever the row''s color'
-    (& $state 'working' 'no write in 2 min, no job seen: check it (often a prompt)' @{ IDLE = '3m' })
+    (& $state 'working' 'no write in 2 min, call has no process: often a prompt' @{ IDLE = '3m' })
     (& $state 'error' 'stopped on an error (a usage limit, an API error)')
     (& $state 'idle' 'its turn is over: your move')
     (Paint 'BUSY' 'bold')
@@ -6008,10 +6076,14 @@ function Show-Help {
     '             first 24 characters and …) and the window''s folder the session''s. A file tab marks nothing,',
     '             unless the file is named exactly as a session there is titled. Two sessions that fit one tab,',
     '             or sessions in two folders of one name, are not marked. Claude Code sessions only',
-    '  working    last transcript entry is a tool call with no result yet: a command running, a file being',
-    '             written, or a call waiting for your approval. Green. Turns RED after 2 min with nothing',
-    '             written only if no process is running behind the call: a long command keeps green and',
-    '             shows its JOB in peek; a call with no process is the one likely waiting on a prompt',
+    '  working    last transcript entry is a tool call with no result yet: a command',
+    '             running, a file being written, or a call waiting for your',
+    '             approval. Green. RED when nothing has been written for 2 min and',
+    '             no process has started since the call: often a prompt. A long',
+    '             command keeps green; peek''s LAST ACTION says how long it has run.',
+    '             A background job that started before the call does not count as',
+    '             its process. One that started after it, as the same reply''s can,',
+    '             does',
     '  thinking   the model is generating: your prompt or a tool result landed and nothing has come back,',
     '             or the supervisor says busy while the transcript ends in text (mid-answer). Yellow',
     '  idle       the turn ended in text and the supervisor agrees: waiting on you. Dim',
@@ -6020,7 +6092,8 @@ function Show-Help {
     '  polling    the running command is a wait loop (until/while … sleep, sleep N, tail -f, Start-Sleep,',
     '             Wait-Process / Wait-Job): the session is waiting for something external to happen (a',
     '             file, a marker like rc= in a log, another process). Cyan, not done; counted as awaiting.',
-    '             A poll still waiting for your approval has no process yet and stays working',
+    '             A poll with no process since its call (it may wait for your',
+    '             approval) stays working',
     '  awaiting job / awaiting N jobs  idle on the transcript, but shell work the session launched is',
     '             still running as child processes of its claude process (a background command, a test',
     '             run, a script). It is not done: it wakes when that work ends. Cyan, sorted with the',
@@ -6205,9 +6278,9 @@ function Show-Help {
     '',
     (Paint 'COLORS' 'bold'),
     '  The table''s colors, all in one place (darker on a light background).',
-    '  STATE: red waiting, error, and a working call with no write in 2 min and no job seen ·',
-    '         green working · yellow thinking, orphaned · cyan awaiting, polling, a job''s running ·',
-    '         dim idle, stopped, gone',
+    '  STATE: red waiting, error, and working with no write in 2 min and no process',
+    '         since the call · green working · yellow thinking, orphaned ·',
+    '         cyan awaiting, polling, a job''s running · dim idle, stopped, gone',
     '  TURN yellow at 10m, red at 30m · COST yellow at $100 · CACHE yellow about to go cold, dim cold ·',
     '  IDLE dim after 30 min idle · cyan a worktree BRANCH (wt:), a moved CWD, a subagent KIND ·',
     '  bold a session''s peer ID (after NAME) · purple a highlighted MODEL,',
@@ -6995,6 +7068,7 @@ function Get-HoverParts($r, [string]$name) {
     'COST'        { $t = [string]$r.COST
                     if (-not $r._Parent -and $null -ne $r._TreeCost -and [double]$r._TreeCost -ge [double]$r._Act.Cost + 0.005) { $t += ' · whole tree Σ$' + ([double]$r._TreeCost).ToString('0.00', $inv) }
                     $t }
+    'STATE'       { if ($r._Focus) { "$([string]$r.STATE) · $($r._Focus) open in VS Code: $(Get-FocusWords $r._Focus)" } else { [string]$r.STATE } }
     default       { [string]$r.$name }
   }
   $v = ((Clean ([string]$v)) -replace '\s+', ' ').Trim(); if (-not $v) { $v = '-' }

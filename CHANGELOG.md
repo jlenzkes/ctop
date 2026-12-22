@@ -2,6 +2,22 @@
 
 Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build number. Newest first.
 
+## 2026.12.22.1 — jobs apart from the running command, in peek
+
+- Peek lists a session's background jobs together under JOBS, with the table's `├` and `└`; one job alone is drawn the
+  same way. The command the session is running right now is no longer among them: LAST ACTION says how long it has run,
+  its CPU and its PID. Of several commands running at once, it shows the newest.
+- A running command is given to the session or subagent whose open call it is, unless two of them run the same command. It
+  could go to another of them that made a call at about the same moment: by an estimate from 14 days of one machine's
+  transcripts, 4% of the commands sessions ran and 42% of those their subagents ran.
+- `working` turns red while a background job runs, if nothing has been written for 2 minutes and no process has started
+  since the session's call (the oldest still open, of several): it may be waiting for your approval. It used to stay green
+  (or read `polling`) as long as any job ran. A job that started after the call, as the same reply's can, still keeps it
+  from turning red.
+- The hover box on a STATE marked `◆` or `◇` says what the mark means.
+- A job's command with two backslashes in a row (`\\`) is shown whole. It was cut at the first of them, in 4 of 43 real
+  commands.
+
 ## 2026.12.21.5 — VS Code's session, in peek too
 
 - Peek shows the mark the table does, on a VS CODE line under STATE that also says it in words: `◆` for the session the

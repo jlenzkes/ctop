@@ -361,9 +361,14 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
     while that session is in a turn.
   - At 80 columns a job row shows no CPU: it is in LAST ACTION, which that width drops for every row, as on `main`.
     Its age is in STATE (`running 46m`) at every width.
-  - Attribution is `main`'s: the nearest Bash or PowerShell call within 15 s. A wrong match can give a stopped
-    subagent a foreground call's process, which then shows as a job row; a finished sidecar can mark a subagent
-    stopped while its transcript still has a call open. Measured with fixtures, not seen live.
+  - A process that no open call's command claims (2026.12.22.1), such as a background job whose call has its result, or
+    that two rows' calls claim, goes to the nearest Bash or PowerShell call within 15 s. A wrong match can give a stopped
+    subagent a foreground call's process, which then shows as a job row; a finished sidecar can mark a subagent stopped
+    while its transcript still has a call open; and the row a running command was taken from reads red after 2 minutes
+    with nothing written, though nothing is wrong. Measured with fixtures. An estimate from 14 days of one machine's
+    transcripts (22 Dec 2026), with a process starting 1.85 s after its call, the median of 157: the nearest call is
+    another transcript's for 802 of 19,859 calls of sessions, and for 9,793 of 23,110 of subagents. Possible fix: keep
+    each call's command in the scan (`ToolLog`), and match by it.
   - A job whose PID is reused by another job of the same owner, with no frame between, keeps the old row's id, so
     the cursor stays on the new job.
   - A copy key pressed on a job row as it leaves, while an older worker reply is in flight, can be dropped (about
@@ -722,6 +727,41 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 - **What happens:** if that line has no room for it either, the level is not shown, though peek now scrolls. The VS CODE
   line (2026.12.21.5) can be the line too many. A taller window shows it.
 - **Possible fix:** keep the THINKING line when it cannot move, and let peek scroll to it.
+
+### D74. The running command: what telling it apart from the background jobs leaves out
+
+- **Where:** `Get-RunningCalls` and `Test-CallStarted` (2026.12.22.1), and the job attribution in `Build-Rows`.
+- **What happens:**
+  - The PowerShell tool's command can't be read from outside, so its newest process since the call is taken. If one
+    reply starts a PowerShell job in the background and then makes a PowerShell call that waits for your approval, peek
+    shows the job's time on that call. Of 40,222 shell calls on one machine in 14 days, none was the PowerShell tool's.
+  - A background job that started after the call was written, or less than 2 s before, counts as the call's process, as
+    the same reply's can; so does the process of an older call still open. A call that then waits for your approval keeps
+    `working` green, and a wait loop reads `polling`, as before. If that job's own result is written after the call, STATE
+    reads `thinking` from then on. In 14 days on one machine, 411 of 33,508 replies with a shell call made both kinds; in
+    10 the other call was open for 2 minutes or more.
+  - STATE reads `thinking`, as before, whenever one of a reply's calls has its result and another still runs, while LAST
+    ACTION says `running`; or if a task notification lands meanwhile (none did in those 14 days).
+  - A call that starts no process and takes over 2 minutes with nothing wrong (a slow MCP tool) turns red while an older
+    job runs, as it already did with no job. In those 14 days no such call was open beside an older job.
+  - Two commands that differ only in blanks, `?` or non-ASCII characters count as the same, as do two identical ones: a
+    background job that started less than 2 s before the call, or after it, is then taken for the call's.
+  - A call of the newest reply is missed when the reply's earlier lines are outside the tail that is read (256 KB), or
+    when a prompt or notification lies between its lines; its process then stays under JOBS.
+  - A call's result is looked for in the record's text: a blank after `"tool_use_id":`, or a user record that names the
+    call in another field, would be misread. Neither was seen.
+  - `ps` on macOS prints a command of several lines as several lines (inference, not run): such a running command would
+    stay under JOBS.
+- **Possible fix:** let `Build-Rows`, which gives a process to the open call whose command it runs, keep that pairing on
+  the row, for peek, STATE and its color to read instead of asking again. And take STATE as `working` while any call of the newest reply is open, unless a prompt came after it (a session ended during a call
+  and resumed).
+
+### D75. In a very small window, JOBS and the marks' hover box lose their text
+
+- **Where:** `Get-JobLines` and `Get-HoverParts` / `Get-HoverBox` (2026.12.22.1).
+- **What happens:** at about 18 columns the label and the tree line take all of a JOBS line. Where the hover box has room
+  for only a few lines, a long STATE can push out the words that explain `◆` or `◇`. From Sol's round 1 on PR #10.
+- **Possible fix:** put the mark's words first in the box; peek's other lines are no better at that width.
 
 ## Not yet checked (not bugs)
 

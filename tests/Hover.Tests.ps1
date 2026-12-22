@@ -93,6 +93,18 @@ Describe 'Get-HoverParts' {
   It 'names a subagent row without its tree rail' {
     (Get-HoverParts (Row '  ├ general-purpose') 'STATE').Title | Should -Be 'STATE · general-purpose'
   }
+  It 'says what the mark after STATE means, in the cells that have one (<Focus>)' -ForEach @(
+    @{ Focus = '◆'; Words = 'open in VS Code: the window you used last' }
+    @{ Focus = '◇'; Words = 'open in VS Code: a window, not the one you used last' }
+  ) {
+    $r = Row 'a'; $r | Add-Member -NotePropertyName _Focus -NotePropertyValue $Focus
+    (Get-HoverParts $r 'STATE').Value | Should -BeExactly "working · $Focus $Words"
+  }
+  It 'shows a STATE without a mark as it is' {
+    $r = Row 'a'; $r | Add-Member -NotePropertyName _Focus -NotePropertyValue ''
+    (Get-HoverParts $r 'STATE').Value | Should -BeExactly 'working'
+    (Get-HoverParts (Row 'a') 'STATE').Value | Should -BeExactly 'working'
+  }
   It 'drops control characters from the value and the title, as the table''s cells do' {
     $r = [pscustomobject]@{ NAME = "n$([char]27)[31mred"; 'LAST ACTION' = 'x'; _Act = @{ LastFull = "a$([char]27)[31mred$([char]27)[0m b" } }
     $p = Get-HoverParts $r 'LAST ACTION'

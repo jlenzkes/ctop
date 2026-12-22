@@ -243,7 +243,7 @@ Describe 'Build-Rows: a background job''s row' {
     function Result([string]$id, [int]$sec, [string]$who = $sid) {
       Rec @{ type = 'user'; sessionId = $who; timestamp = (At $sec); message = @{ role = 'user'; content = @(@{ type = 'tool_result'; tool_use_id = $id; content = 'started' }) } }
     }
-    function Job([int]$sec, [int]$jobPid, [string]$label) {
+    function Job([double]$sec, [int]$jobPid, [string]$label) {
       @{ Label = $label; Since = $t0.AddSeconds($sec).LocalDateTime; Pid = $jobPid; Now = 'python.exe'; Cpu = 1.6; Via = ''; Kind = 'bash' }
     }
     function Reset-Live([string]$root, [string[]]$lines, [object[]]$jobs, $status = $null) {
@@ -305,6 +305,54 @@ Describe 'Build-Rows: a background job''s row' {
     $jr[0]._Spawner | Should -Be $kid._SessionId
     $jr[0]._Depth | Should -Be ([int]$kid._Depth + 1)
     [array]::IndexOf($rows, $jr[0]) | Should -Be ([array]::IndexOf($rows, $kid) + 1) -Because 'a job row sits right under its owner'
+  }
+
+  # seen live (22 Dec 2026): a session's running command went to a subagent that made a call nearer to its start
+  It 'gives a running command to the <Who> whose open call it is, though another made a call nearer to its start' -ForEach @(
+    @{ Who = 'session';  Own = 'npm test'; OwnAt = 600; Other = 'ls'; OtherAt = 603; Here = 1; There = 0 }
+    @{ Who = 'subagent'; Own = 'ls'; OwnAt = 603; Other = 'npm test'; OtherAt = 600; Here = 0; There = 1 }
+  ) {
+    # npm test runs, made 4 s before its process started; ls, made 1 s before it, has its result
+    $lines = { param($cmd, $at, $id) if ($cmd -eq 'ls') { (Bash $cmd $at $id), (Result $id ($at + 1)) } else { Bash $cmd $at $id } }
+    $jb = Job 604 4242 'npm test'; $jb.Full = 'npm test'
+    $t = Reset-Live (Join-Path $TestDrive "open-$Who") @(& $lines $Own $OwnAt 't1') @($jb)
+    $agent = Join-Path (Split-Path $t) "$sid/subagents/agent-a1.jsonl"
+    New-Item -ItemType Directory -Force -Path (Split-Path $agent) | Out-Null
+    [IO.File]::WriteAllText($agent, (@(& $lines $Other $OtherAt 's1') -join "`n") + "`n")
+    $rows = @(Build-Rows)
+    @(($rows | Where-Object { $_._SessionId -eq $sid })._Jobs | Where-Object { $_ }).Count | Should -Be $Here
+    @(($rows | Where-Object { $_._Parent -eq $sid -and -not $_._Job })._Jobs | Where-Object { $_ }).Count | Should -Be $There
+  }
+
+  # Sol's round 4 on 6182c28: the first row with the same command open took the process
+  Context 'the same command in a session and its subagent' {
+    BeforeAll {
+      function Owned([string]$name, [string[]]$session, [string[]]$agentLines, [object[]]$jobs, [switch]$Finished) {
+        foreach ($j in $jobs) { $j.Full = $j.Label }
+        $t = Reset-Live (Join-Path $TestDrive $name) $session $jobs
+        $file = Join-Path (Split-Path $t) "$sid/subagents/agent-a1.jsonl"
+        New-Item -ItemType Directory -Force -Path (Split-Path $file) | Out-Null
+        [IO.File]::WriteAllText($file, ($agentLines -join "`n") + "`n")
+        if ($Finished) { [IO.File]::WriteAllText(($file -replace '\.jsonl$', '.meta.json'), '{"finished":true}') }
+        $rows = @(Build-Rows)
+        $pids = { param($r) @($r._Jobs | Where-Object { $_ } | ForEach-Object { $_.Pid }) -join ',' }
+        "session $(& $pids ($rows | Where-Object { $_._SessionId -eq $sid })) / subagent $(& $pids ($rows | Where-Object { $_._Parent -eq $sid -and -not $_._Job }))"
+      }
+    }
+    It 'leaves each its own, by time, when both have it open' {
+      Owned 'both' (Bash 'npm test' 0 't1') (Bash 'npm test' 60 's1') @((Job 1 11 'npm test'), (Job 61 13 'npm test')) | Should -BeExactly 'session 11 / subagent 13'
+    }
+    It 'gives none to a finished subagent whose transcript ends in the call' {
+      Owned 'finished' @((Bash 'npm test' 600 't1'), (Result 't1' 602), (Say 'started' 603)) (Bash 'npm test' 0 's1') @(Job 601 11 'npm test') -Finished | Should -BeExactly 'session 11 / subagent '
+    }
+    It 'leaves a background one with its session when it started just before the subagent''s call' {
+      Owned 'before' @((Bash 'npm test' 0 't1'), (Result 't1' 1), (Say 'started' 1)) (Bash 'npm test' 1 's1') @(Job 0.32 11 'npm test') | Should -BeExactly 'session 11 / subagent '
+    }
+    # Sol's round 5 on f8f6c06: two calls were counted as two owners
+    It 'counts a session that has it open twice, in one reply, as one' {
+      $twice = @((Bash 'npm test' 600 't1'), (Bash 'npm test' 601 't2')) | ForEach-Object { $_.Replace('"role":"assistant"', '"id":"msg_1","role":"assistant"') }
+      Owned 'twice' $twice @((Bash 'ls' 603 's1'), (Result 's1' 604)) @((Job 604 13 'npm test'), (Job 605 14 'npm test')) | Should -BeExactly 'session 13,14 / subagent '
+    }
   }
 
   It 'hides job rows with j, and keeps subagent rows' {
@@ -415,7 +463,7 @@ Describe 'the jobs and hooks of a session, in its peek' {
     function Some([string]$what) { @(for ($i = 1; $i -le $N; $i++) { @{ Pid = $i; Since = (Get-Date).AddMinutes(-$i); Label = "$what number $i, with a command long enough to wrap" } }) }
     $lines = Build-Peek ([pscustomobject]@{ NAME = 'a'; STATE = 'awaiting job'; _Jobs = (Some 'job'); _Hooks = (Some 'hook'); _Act = @{} })
     @($lines | Where-Object { $_ -is [array] }).Count | Should -Be 0
-    foreach ($what in 'job', 'hook') { for ($i = 1; $i -le $N; $i++) { ($lines -join ' ') -replace '\s+', ' ' | Should -Match "$what number $i, with a command long enough to wrap" } }
+    foreach ($what in 'job', 'hook') { for ($i = 1; $i -le $N; $i++) { ($lines -join ' ') -replace '[│\s]+', ' ' | Should -Match "$what number $i, with a command long enough to wrap" } }
   }
 }
 
@@ -656,6 +704,15 @@ Describe 'Get-JobCommand: the command a job runs, as written' {
     $raw = 'bash -c source /home/u/.claude/shell-snapshots/snapshot-bash-1.sh && eval ''python -c ''"''"''import time; time.sleep(300)''"''"'''' < /dev/null'
     Get-JobCommand $raw 'bash' $false | Should -BeExactly 'python -c ''import time; time.sleep(300)'''
     Get-JobLabel $raw 'bash' | Should -BeExactly 'python -c ''import time; time.sleep(300)'''
+  }
+  # Between two backslashes Claude Code closes the quotes, puts an empty $'' and opens them again; copied from a
+  # real job's Win32_Process command line (22 Dec 2026).
+  It 'keeps a command whole past a doubled backslash (<form>)' -ForEach @(
+    @{ form = 'Windows'; win = $true;  w = 'bash.exe -c "source /c/u/.claude/shell-snapshots/snapshot-bash-1.sh && { eval ''grep -E \"a\''$''''''\b\" x.txt; echo done'' < /dev/null; } && pwd -P >| /tmp/cwd"' }
+    @{ form = 'POSIX';   win = $false; w = 'bash -c source /home/u/.claude/shell-snapshots/snapshot-bash-1.sh && { eval ''grep -E "a\''$''''''\b" x.txt; echo done'' < /dev/null; } && pwd -P >| /tmp/cwd' }
+  ) {
+    Get-JobCommand $w 'bash' $win | Should -BeExactly 'grep -E "a\\b" x.txt; echo done'
+    Get-JobLabel $w 'bash' | Should -Match 'x\.txt; echo done$'
   }
   # Claude Code quotes the command only when it needs to: a command of [A-Za-z0-9_./:=@+,-] alone is left bare.
   It 'takes a bare one-word command out of the wrapper (<form>)' -ForEach @(
