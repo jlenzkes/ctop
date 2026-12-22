@@ -6027,7 +6027,7 @@ function Get-HelpCheatSheet {
     (Paint 'NEEDS YOU' 'bold')
     (& $state 'waiting' 'blocked on your answer or a permission prompt')
     '  asks: in LAST ACTION: a question for you, whatever the row''s color'
-    (& $state 'working' 'no write in 2 min, no job seen: check it (often a prompt)' @{ IDLE = '3m' })
+    (& $state 'working' 'no write in 2 min, call has no process: often a prompt' @{ IDLE = '3m' })
     (& $state 'error' 'stopped on an error (a usage limit, an API error)')
     (& $state 'idle' 'its turn is over: your move')
     (Paint 'BUSY' 'bold')
@@ -6067,12 +6067,14 @@ function Show-Help {
     '             first 24 characters and …) and the window''s folder the session''s. A file tab marks nothing,',
     '             unless the file is named exactly as a session there is titled. Two sessions that fit one tab,',
     '             or sessions in two folders of one name, are not marked. Claude Code sessions only',
-    '  working    last transcript entry is a tool call with no result yet: a command running, a file being',
-    '             written, or a call waiting for your approval. Green. Turns RED after 2 min with nothing',
-    '             written only if no process has started since the call: a long command keeps green, and peek''s',
-    '             LAST ACTION says how long it has run; a call with no process is the one likely waiting on a',
-    '             prompt. A background job from before the call does not count as its process; one the same',
-    '             reply started may, and keeps it from turning red',
+    '  working    last transcript entry is a tool call with no result yet: a command',
+    '             running, a file being written, or a call waiting for your',
+    '             approval. Green. RED when nothing has been written for 2 min and',
+    '             no process has started since the call: often a prompt. A long',
+    '             command keeps green; peek''s LAST ACTION says how long it has run.',
+    '             A background job that started before the call does not count as',
+    '             its process. One that started after it, as the same reply''s can,',
+    '             does',
     '  thinking   the model is generating: your prompt or a tool result landed and nothing has come back,',
     '             or the supervisor says busy while the transcript ends in text (mid-answer). Yellow',
     '  idle       the turn ended in text and the supervisor agrees: waiting on you. Dim',
@@ -6081,7 +6083,7 @@ function Show-Help {
     '  polling    the running command is a wait loop (until/while … sleep, sleep N, tail -f, Start-Sleep,',
     '             Wait-Process / Wait-Job): the session is waiting for something external to happen (a',
     '             file, a marker like rc= in a log, another process). Cyan, not done; counted as awaiting.',
-    '             A poll still waiting for your approval has no process yet and stays working',
+    '             A poll with no process since its call (it may wait for your approval) stays working',
     '  awaiting job / awaiting N jobs  idle on the transcript, but shell work the session launched is',
     '             still running as child processes of its claude process (a background command, a test',
     '             run, a script). It is not done: it wakes when that work ends. Cyan, sorted with the',
@@ -6266,9 +6268,9 @@ function Show-Help {
     '',
     (Paint 'COLORS' 'bold'),
     '  The table''s colors, all in one place (darker on a light background).',
-    '  STATE: red waiting, error, and a working call with no write in 2 min and no job seen ·',
-    '         green working · yellow thinking, orphaned · cyan awaiting, polling, a job''s running ·',
-    '         dim idle, stopped, gone',
+    '  STATE: red waiting, error, and working with no write in 2 min and no process',
+    '         since the call · green working · yellow thinking, orphaned ·',
+    '         cyan awaiting, polling, a job''s running · dim idle, stopped, gone',
     '  TURN yellow at 10m, red at 30m · COST yellow at $100 · CACHE yellow about to go cold, dim cold ·',
     '  IDLE dim after 30 min idle · cyan a worktree BRANCH (wt:), a moved CWD, a subagent KIND ·',
     '  bold a session''s peer ID (after NAME) · purple a highlighted MODEL,',

@@ -731,10 +731,10 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
   - The PowerShell tool's command can't be read from outside, so its newest process since the call is taken. If one
     reply starts a PowerShell job in the background and then makes a PowerShell call that waits for your approval, peek
     shows the job's time on that call. Of 40,222 shell calls on one machine in 14 days, none was the PowerShell tool's.
-  - STATE does not turn red, as before, for a call that waits for your approval when the same reply started a background
-    job. It reads `thinking` from that job's own result on; until then `working` stays green, and a wait loop reads
-    `polling`. In 14 days on one machine, 411 of 33,508 replies with a shell call made both kinds; in 10 the other call
-    was open for 2 minutes or more.
+  - A background job that started after the call was written, or up to 2 s before, counts as the call's process, as the
+    same reply's can: a call that then waits for your approval keeps `working` green, and a wait loop reads `polling`, as
+    before. If that job's own result is written after the call, STATE reads `thinking` from then on. In 14 days on one
+    machine, 411 of 33,508 replies with a shell call made both kinds; in 10 the other call was open for 2 minutes or more.
   - STATE reads `thinking`, as before, whenever one of a reply's calls has its result and another still runs, while LAST
     ACTION says `running`; or if a task notification lands meanwhile (none did in those 14 days).
   - A call that starts no process and takes over 2 minutes with nothing wrong (a slow MCP tool) turns red while an older
@@ -743,6 +743,8 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
     background job that started less than 2 s before the call, or after it, is then taken for the call's.
   - A call of the newest reply is missed when the reply's earlier lines are outside the tail that is read (256 KB), or
     when a prompt or notification lies between its lines; its process then stays under JOBS.
+  - A call's result is looked for in the record's text: a blank after `"tool_use_id":`, or a user record that names the
+    call in another field, would be misread. Neither was seen.
   - `ps` on macOS prints a command of several lines as several lines (inference, not run): such a running command would
     stay under JOBS.
   - A process given to the wrong transcript of a session (D38: 3 of 68 real ones were nearest in time to another

@@ -173,6 +173,25 @@ Describe 'a call that may be waiting for your approval while a background job ru
   It 'redraws the row when the call starts' {
     (Row-Key @() (Working $asked @($bg)) 'x') | Should -Not -BeExactly (Row-Key @() (Working $asked @($bg, (Job 'rm -r build' 61 12))) 'x')
   }
+  It 'stays red when the same reply started the job, but before the call was written' {
+    $late = Act @((Call 'py worker' 0 't1' 'one'), (Result 't1' 1), (Call 'sleep 300' 5 't2' 'one'))
+    Test-Polling 'working' $late @(Job 'py worker' 1 11) | Should -BeFalse
+    Cell-Color 'STATE' (Working $late @(Job 'py worker' 1 11)) | Should -Be 'red'
+  }
+  It 'says when STATE turns red the same way everywhere in help, whole at 80 columns' {
+    Mock Get-WindowWidth { 80 }; Mock Get-WindowHeight { 900 }; Mock Clear-PendingInput { }
+    Mock Write-Frame { $script:Page = @($lines); throw 'help captured' }
+    { Show-Help } | Should -Throw 'help captured'
+    $help = @($script:Page | ForEach-Object { Strip-Ansi $(if ($_ -is [string]) { $_ } else { $_.Text }) })
+    $help -join "`n" | Should -Not -Match 'no job seen'
+    foreach ($part in @(@{ From = '^  working +red '; To = '^  error ' }, @{ From = '^  working    last transcript'; To = '^  thinking ' }, @{ From = '^  STATE: red'; To = '^  TURN yellow' })) {
+      $a = @(0..($help.Count - 1) | Where-Object { $help[$_] -match $part.From })[0]; $a | Should -Not -BeNullOrEmpty -Because $part.From
+      $b = @(($a + 1)..($help.Count - 1) | Where-Object { $help[$_] -match $part.To })[0]
+      $own = @($help[$a..($b - 1)])
+      foreach ($l in $own) { Get-CellWidth $l | Should -BeLessOrEqual 79 -Because $l }
+      ($own -join ' ') -replace '\s+', ' ' | Should -Match '2 min.*no process|no process.*2 min'
+    }
+  }
   It 'does not call it polling: a wait loop not yet approved has not started' {
     $poll = Act @((Call 'sleep 900' 0 't1'), (Result 't1' 1), (Call 'sleep 300' 60 't2'))
     Test-Polling 'working' $poll @($bg) | Should -BeFalse
