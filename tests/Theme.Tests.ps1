@@ -127,14 +127,6 @@ Describe 'the bottom line' {
     $script:Layouts = @('wrap', 'truncate'); $script:LayoutMode = 0; $script:KeepMin = 15
     $script:Compact = $false; $script:ShowSubagents = $true; $script:ShowJobs = $false; $script:ShowGone = $true
     Mock Get-WindowWidth { 260 }
-    # a painted line as cells: each character with the codes in force there since the last reset
-    function Read-Cells([string]$line) {
-      $sgr = ''
-      foreach ($m in [regex]::Matches($line, '\x1b\[([0-9;]*)m|[\s\S]')) {
-        if (-not $m.Groups[1].Success) { [pscustomobject]@{ Ch = $m.Value; Sgr = $sgr.Trim(';') } }
-        elseif ($m.Groups[1].Value -match '^0?(;|$)') { $sgr = $m.Groups[1].Value -replace '^0?;?', '' } else { $sgr += ';' + $m.Groups[1].Value }
-      }
-    }
     function Get-Codes([string]$color) { $script:Palette[$color].Trim($Esc, '[', 'm') }
   }
   BeforeEach { Reset-Theme }

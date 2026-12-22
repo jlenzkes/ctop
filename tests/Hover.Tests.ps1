@@ -340,26 +340,50 @@ Describe 'Add-HoverBox' {
   It 'draws the box over the lines, keeping what is left and right of it' {
     $lines = @('0123456789abcdefghij', @{ Text = 'ABCDEFGHIJKLMNOPQRST'; Fg = 'DarkGray' }, 'short')
     $box = @{ X = 4; Y = 0; Lines = @('┌──┐', '│xy│', '└──┘') }
-    $out = Add-HoverBox $lines $box
+    $out = Add-HoverBox $lines $box 20
     Strip-Ansi $out[0] | Should -Be '0123┌──┐89abcdefghij'
     Strip-Ansi $out[1] | Should -Be 'ABCD│xy│IJKLMNOPQRST'
-    Strip-Ansi $out[2] | Should -Be 'shor└──┘'
+    Strip-Ansi $out[2] | Should -Be ('shor└──┘' + ' ' * 12)
   }
   It 'pads a short line out to the box' {
-    $out = Add-HoverBox @('ab') @{ X = 4; Y = 0; Lines = @('┌┐') }
+    $out = Add-HoverBox @('ab') @{ X = 4; Y = 0; Lines = @('┌┐') } 6
     Strip-Ansi $out[0] | Should -Be 'ab  ┌┐'
   }
   It 'adds lines when the box runs past the frame' {
-    $out = Add-HoverBox @('a') @{ X = 0; Y = 0; Lines = @('┌┐', '└┘') }
+    $out = Add-HoverBox @('a') @{ X = 0; Y = 0; Lines = @('┌┐', '└┘') } 2
     $out.Count | Should -Be 2
   }
   It 'keeps the text right of the box in its cells when a wide character straddles the box''s right edge' {
     $base = 'abcd' + [string][char]0x4E2D + 'XYZ'   # 中 in cells 4 and 5; the box covers 2 to 4
-    $out = Add-HoverBox @($base) @{ X = 2; Y = 0; Lines = @('┌─┐') }
+    $out = Add-HoverBox @($base) @{ X = 2; Y = 0; Lines = @('┌─┐') } 9
     Strip-Ansi $out[0] | Should -Be 'ab┌─┐ XYZ'
   }
   It 'leaves the lines alone with no box' {
-    (Add-HoverBox @('a', 'b') $null).Count | Should -Be 2
+    (Add-HoverBox @('a', 'b') $null 9).Count | Should -Be 2
+  }
+  # a dim row turned bright, and the colors right of the box went, as long as the box was over the row
+  It 'leaves every cell beside it as it looks without the box (<Name>)' -ForEach @(
+    @{ Name = 'a stopped session''s dim row'; Item = @{ Text = 'ABCDEFGHIJKLMNOPQRST'; Fg = 'DarkGray' } }
+    @{ Name = 'a row with colored cells'; Item = "abc<g>working<0> 12 <m>fable-5-2<0> x" }
+    @{ Name = 'a color that starts under the box'; Item = 'abcdefg<m>fable-5-2<0> x' }
+    @{ Name = 'the selected row, shorter than the window'; Item = @{ Text = 'ab<g>working<0> 12 <m>fable<0>'; Select = $true } }
+    @{ Name = 'the title bar'; Item = @{ Text = '  ctop  12:00  6 sessions'; Inverse = $true } }
+    @{ Name = 'the strip'; Item = @{ Text = '  tick 250ms | frame 9ms'; Fg = 'DarkCyan' } }
+    @{ Name = 'a wide character cut by each edge of the box'; Item = @{ Text = 'abc中defg中hij'; Fg = 'DarkGray' } }
+  ) {
+    $e = [char]27; $script:Color = $true; $script:SelectBg = '48;5;238'
+    $script:Palette = @{ dim = "$e[90m"; cyan = "$e[36m"; green = "$e[32m"; magenta = "$e[38;5;177m"; off = "$e[0m" }
+    $paint = { param($t) $t.Replace('<g>', "$e[32m").Replace('<m>', "$e[38;5;177m").Replace('<0>', "$e[0m") }
+    $line = if ($Item -is [string]) { & $paint $Item } else { $i = $Item.Clone(); $i.Text = & $paint $Item.Text; $i }
+    $look = { param($l) foreach ($c in (Read-Cells $l)) { "$($c.Ch)|$($c.Sgr)"; if ((Get-CellWidth $c.Ch) -eq 2) { 'half' } } }
+    $was = @(& $look (Format-Line $line 40))
+    $now = @(& $look (Format-Line (Add-HoverBox @($line) @{ X = 4; Y = 0; Lines = @('│ xy │') } 40)[0] 40))
+    $was.Count | Should -Be 40; $now.Count | Should -Be 40
+    foreach ($x in @(0..3) + @(10..39)) {
+      $want = if ($was[$x] -match '中' -or $was[$x] -eq 'half') { ' |' + ($was[0] -split '\|')[1] } else { $was[$x] }   # half of it is under the box
+      $now[$x] | Should -BeExactly $want -Because "cell $x"
+    }
+    -join @($now[4..9] | ForEach-Object { $_[0] }) | Should -BeExactly '│ xy │'
   }
 }
 

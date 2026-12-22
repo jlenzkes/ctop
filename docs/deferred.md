@@ -773,6 +773,14 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
   nothing where there is no transcript. From Sol's round 2 on PR #11. Help says most of it.
 - **Possible fix:** none planned: a box is a few lines, to be read at a glance.
 
+### D77. With `-NoColor`, the rows beside a hover box still lose their look
+- **Where:** `Add-HoverBox`, and `Write-Frame`'s way without color.
+- **Problem:** with `-NoColor`, a dim row under a hover box turns bright, and the selected row loses its inverse, on the lines
+  the box lies over. In color this is cured (2026.12.22.3): the box is put into the row's painted text. Without color a line
+  has no codes to keep, and `Write-Frame` sets one console color for a whole line. Read from the code, not seen.
+- **Possible fix:** let a line without color be drawn in parts, each with its own console color. Not worth it unless someone
+  uses `-NoColor` with the mouse.
+
 ## Not yet checked (not bugs)
 
 - **Cline's `cost`:** that it is in dollars is inference. Whether it equals the manifest's `metadata.totalCost` is unverified. A run that prints both would settle it.

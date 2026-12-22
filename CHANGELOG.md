@@ -8,6 +8,8 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
   the rows of stopped and ended sessions, and right under them. The keys, their order and the lit toggles are as before.
 - The bottom line of peek, help and the closed log has the background too, as do the messages shown there.
 - `-NoColor` looks as it did.
+- A hover box leaves the rows beside it as they look without it. A dim row turned bright for as long as a box lay over
+  part of it, the selected row lost its background there, and colors right of the box went.
 
 ## 2026.12.22.2 — the bottom line's keys, explained
 

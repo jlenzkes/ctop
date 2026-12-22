@@ -475,48 +475,48 @@ function Format-Footer([string]$footer, [int]$cells) {
   $bar = $script:Palette.bar; $off = $script:Palette.off
   return $bar + $f.Replace($off, $off + $bar) + $off
 }
+# One line of a frame, painted, $cells wide: a string, or @{ Text; Fg; Bg; Inverse; Select }. Without color, its plain text.
+function Format-Line($item, [int]$cells) {
+  $E = [char]27
+  $text = Protect-TerminalText $(if ($item -is [string]) { $item } else { [string]$item.Text })
+  $styled = ($item -isnot [string]) -and ($item.Inverse -or $item.Select -or $item.Fg -or $item.Bg)
+  # the selected row keeps its cell colors (tinted background); inverse/dim styles replace them
+  if (-not $script:Color -or ($styled -and -not $item.Select)) { $text = Strip-Ansi $text }
+  $vis = Get-CellWidth (Strip-Ansi $text)
+  if ($vis -gt $cells) {
+    $text = if ($script:Color) { Truncate-Ansi $text $cells } else { Limit-Cells $text $cells }
+    $vis = Get-CellWidth (Strip-Ansi $text)   # a wide character that did not fit leaves a cell short
+  }
+  $text += ' ' * ($cells - $vis)
+  if (-not $styled -or -not $script:Color) { return $text }
+  # one path for all styling: VT escapes (mixing the Console color API with VT codes
+  # leaves stale attributes on Windows)
+  $pre = ''
+  if ($item.Inverse) { $pre += "$E[7m" }
+  if ($item.Select) {
+    $pre += "$E[${SelectBg}m"
+    # every cell reset (ESC[0m) would drop the background: re-apply it after each one
+    $text = $text -replace '\x1b\[0m', "$E[0m$E[${SelectBg}m"
+  }
+  if ($item.Fg -eq 'DarkGray') { $pre += $script:Palette.dim } elseif ($item.Fg -eq 'DarkCyan') { $pre += $script:Palette.cyan } elseif ($item.Fg) { $pre += "$E[3$([array]::IndexOf(@('Black','DarkRed','DarkGreen','DarkYellow','DarkBlue','DarkMagenta','DarkCyan','Gray'), [string]$item.Fg))m" }
+  return $pre + $text + "$E[0m"
+}
 function Write-Frame([object[]]$lines, [string]$Footer = '') {
   $w = (Get-WindowWidth)
   $h = (Get-WindowHeight)
-  $E = [char]27
   $fg0 = [Console]::ForegroundColor; $bg0 = [Console]::BackgroundColor
   [Console]::SetCursorPosition(0, 0)
   $n = 0
   foreach ($item in $lines) {
     if ($n -ge $h - 1) { break }
-    $text = Protect-TerminalText $(if ($item -is [string]) { $item } else { [string]$item.Text })
-    $styled = ($item -isnot [string]) -and ($item.Inverse -or $item.Select -or $item.Fg -or $item.Bg)
-    # the selected row keeps its cell colors (tinted background); inverse/dim styles replace them
-    $keepCells = $script:Color -and ($item -isnot [string]) -and $item.Select
-    if ((-not $keepCells -and $styled) -or -not $script:Color) { $text = Strip-Ansi $text }
-    $vis = Get-CellWidth (Strip-Ansi $text)
-    if ($vis -gt $w - 1) {
-      $text = if ($script:Color) { Truncate-Ansi $text ($w - 1) } else { Limit-Cells (Strip-Ansi $text) ($w - 1) }
-      $vis = Get-CellWidth (Strip-Ansi $text)   # a wide character that did not fit leaves a cell short
-    }
-    $text += ' ' * ($w - 1 - $vis)
-    if ($styled) {
-      if ($script:Color) {
-        # one path for all styling: VT escapes (mixing the Console color API with VT codes
-        # leaves stale attributes on Windows)
-        $pre = ''
-        if ($item.Inverse) { $pre += "$E[7m" }
-        if ($item.Select) {
-          $pre += "$E[${SelectBg}m"
-          # every cell reset (ESC[0m) would drop the background: re-apply it after each one
-          $text = $text -replace '\x1b\[0m', "$E[0m$E[${SelectBg}m"
-        }
-        if ($item.Fg -eq 'DarkGray') { $pre += $script:Palette.dim } elseif ($item.Fg -eq 'DarkCyan') { $pre += $script:Palette.cyan } elseif ($item.Fg) { $pre += "$E[3$([array]::IndexOf(@('Black','DarkRed','DarkGreen','DarkYellow','DarkBlue','DarkMagenta','DarkCyan','Gray'), [string]$item.Fg))m" }
-        [Console]::Write($pre + $text + "$E[0m")
-      } else {
-        if ($item.Inverse -or $item.Select) { [Console]::ForegroundColor = $bg0; [Console]::BackgroundColor = $fg0 }
-        if ($item.Fg) { [Console]::ForegroundColor = $item.Fg }
-        if ($item.Bg) { [Console]::BackgroundColor = $item.Bg }
-        [Console]::Write($text)
-        [Console]::ForegroundColor = $fg0; [Console]::BackgroundColor = $bg0
-      }
-    } else {
+    $text = Format-Line $item ($w - 1)
+    if ($script:Color -or $item -is [string]) { [Console]::Write($text) }
+    else {
+      if ($item.Inverse -or $item.Select) { [Console]::ForegroundColor = $bg0; [Console]::BackgroundColor = $fg0 }
+      if ($item.Fg) { [Console]::ForegroundColor = $item.Fg }
+      if ($item.Bg) { [Console]::BackgroundColor = $item.Bg }
       [Console]::Write($text)
+      [Console]::ForegroundColor = $fg0; [Console]::BackgroundColor = $bg0
     }
     if ($n -lt $h - 2) { [Console]::Write("`n") }
     $n++
@@ -7189,25 +7189,25 @@ function Get-HoverBox($view, [object[]]$sorted, [int]$width, [int]$height) {
   $x = [math]::Max(0, [math]::Min($x, $width - 1 - $boxW))
   return @{ X = $x; Y = $y; Lines = @($lines) }
 }
-# The frame's lines with the box drawn over them: the cells left of the box keep their colors, the box
-# replaces its cells, and the text right of it is kept, plain. A row under the box loses its row styling
-# (selection, dimming) for those lines.
-function Add-HoverBox([object[]]$lines, $box) {
+# The start of a painted text, $n cells of it, without the reset Truncate-Ansi ends it with.
+function Get-FirstCells([string]$text, [int]$n) { $t = Truncate-Ansi $text $n; $t.Substring(0, $t.Length - 4) }
+# The frame's lines, $cells wide, with the box drawn over them: the cells beside the box look as they do without
+# it, a dim or selected row's too.
+function Add-HoverBox([object[]]$lines, $box, [int]$cells) {
   if (-not $box) { return ,$lines }
   $out = [System.Collections.Generic.List[object]]::new(); foreach ($l in $lines) { $out.Add($l) }
-  $boxW = Get-CellWidth (Strip-Ansi $box.Lines[0])
+  $boxW = Get-CellWidth (Strip-Ansi $box.Lines[0]); $off = "$([char]27)[0m"
   for ($k = 0; $k -lt $box.Lines.Count; $k++) {
     $y = $box.Y + $k
     while ($out.Count -le $y) { $out.Add('') }
-    $base = $out[$y]; $text = if ($base -is [string]) { $base } else { [string]$base.Text }
-    $plain = Strip-Ansi $text; $pw = Get-CellWidth $plain
-    $left = if ($pw -ge $box.X) { Truncate-Ansi $text $box.X } else { $text + "$([char]27)[0m" }
-    $leftW = Get-CellWidth (Strip-Ansi $left)
-    $pad = ' ' * [math]::Max(0, $box.X - $leftW)
-    $rw = [math]::Max(0, $pw - $box.X - $boxW)
-    $right = Last-Cells $plain $rw
-    $right = (' ' * ($rw - (Get-CellWidth $right))) + $right   # a wide character cut by the box's right edge: a blank in its other half
-    $out[$y] = $left + $pad + $box.Lines[$k] + $right
+    $text = Format-Line $out[$y] $cells
+    # a wide character cut by an edge of the box: a blank in its other half
+    $left = Get-FirstCells $text $box.X
+    $left += ' ' * ($box.X - (Get-CellWidth (Strip-Ansi $left)))
+    $rw = [math]::Max(0, $cells - $box.X - $boxW); $rest = Get-CellWidth (Last-Cells (Strip-Ansi $text) $rw)
+    $under = Get-FirstCells $text ($cells - $rest)   # up to where the text goes on: its color codes are still in force there
+    $codes = -join ([regex]::Matches($under, '\x1b\[[0-9;]*m') | ForEach-Object { $_.Value })
+    $out[$y] = $left + $off + $box.Lines[$k] + $codes + (' ' * ($rw - $rest)) + $text.Substring($under.Length) + $off
   }
   return ,$out.ToArray()
 }
@@ -7361,7 +7361,7 @@ function Invoke-Frame($view) {
   }
   $foot = Build-Footer
   # the hover box: drawn over the table, under the cell the pointer rests on (Windows, mouse on)
-  $lines = Add-HoverBox $frame (Get-HoverBox $view $sorted (Get-WindowWidth) (Get-WindowHeight)); $footer = $foot
+  $lines = Add-HoverBox $frame (Get-HoverBox $view $sorted (Get-WindowWidth) (Get-WindowHeight)) ((Get-WindowWidth) - 1); $footer = $foot
   if ($script:PeekId) {
     $pr = $sorted | Where-Object _SessionId -eq $script:PeekId | Select-Object -First 1
     if ($pr -and $pr._Job) {
