@@ -2,6 +2,13 @@
 
 Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build number. Newest first.
 
+## 2026.12.22.3 — a bottom line that looks like one
+
+- The bottom line has a faint background of its own, and each key is brighter than its label. It was in the same gray as
+  the rows of stopped and ended sessions, and right under them. The keys, their order and the lit toggles are as before.
+- The bottom line of peek, help and the closed log has the background too, as do the messages shown there.
+- `-NoColor` looks as it did.
+
 ## 2026.12.22.2 — the bottom line's keys, explained
 
 - With the mouse on (Windows), rest the pointer on a key of the bottom line and a box above it says what the key does:

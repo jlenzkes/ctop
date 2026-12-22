@@ -113,7 +113,7 @@
   sees. Width: -MaxWidth, else the window's, else 200 columns.
 
 .NOTES
-  VERSION 2026.12.22.2 — calendar versioning: YYYY.MM.DD of the build, then that day's build
+  VERSION 2026.12.22.3 — calendar versioning: YYYY.MM.DD of the build, then that day's build
   number. Shown as "build …" at the end of the instrument strip (line 2), on the help screen and
   on any crash message; -Version prints it.
   Release notes: CHANGELOG.md, beside this script.
@@ -153,7 +153,7 @@ param(
   [switch]$Version,
   [Parameter(DontShow)][switch]$Worker
 )
-$script:CtopVersion = '2026.12.22.2'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
+$script:CtopVersion = '2026.12.22.3'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
 if ($Version) { "ctop $script:CtopVersion"; return }
 # CTOP_TRACE=<file>: each process appends when it reaches a startup phase (Unix ms, ms since its own start,
 # role, phase), to see where startup time goes. Off unless set; failures to write are ignored.
@@ -465,6 +465,16 @@ function Set-ConsoleCursor([int]$x, [int]$y) {
   $t = Get-CursorTarget $x $y
   try { [Console]::SetCursorPosition($t[0], $t[1]) } catch { }
 }
+# The bottom line, painted, $cells wide: on a background of its own (Palette.bar), which every reset in its text comes back to.
+function Format-Footer([string]$footer, [int]$cells) {
+  $f = Protect-TerminalText $footer
+  if (-not $script:Color) { $f = Strip-Ansi $f }
+  if ((Get-CellWidth (Strip-Ansi $f)) -gt $cells) { $f = if ($script:Color) { Truncate-Ansi $f $cells } else { Limit-Cells $f $cells } }
+  $f += ' ' * ($cells - (Get-CellWidth (Strip-Ansi $f)))
+  if (-not $script:Color) { return $f }
+  $bar = $script:Palette.bar; $off = $script:Palette.off
+  return $bar + $f.Replace($off, $off + $bar) + $off
+}
 function Write-Frame([object[]]$lines, [string]$Footer = '') {
   $w = (Get-WindowWidth)
   $h = (Get-WindowHeight)
@@ -516,16 +526,9 @@ function Write-Frame([object[]]$lines, [string]$Footer = '') {
   while ($n -lt $h - 1) { [Console]::Write($blank); if ($n -lt $h - 2) { [Console]::Write("`n") }; $n++ }
   # footer on the last row; stop one column short so the terminal doesn't scroll
   Set-ConsoleCursor 0 ($h - 1)
-  $f = Protect-TerminalText $Footer
-  if (-not $script:Color) { $f = Strip-Ansi $f }
-  $fv = Get-CellWidth (Strip-Ansi $f)
-  if ($fv -gt $w - 1) {
-    $f = if ($script:Color) { (Truncate-Ansi $f ($w - 1)) + $script:Palette.dim } else { Limit-Cells (Strip-Ansi $f) ($w - 1) }
-    $fv = Get-CellWidth (Strip-Ansi $f)
-  }
-  $pad = ' ' * ($w - 1 - $fv)
-  if ($script:Color) { [Console]::Write($script:Palette.dim + $f + $pad + "$E[0m") }
-  else { [Console]::ForegroundColor = 'DarkGray'; [Console]::Write($f + $pad); [Console]::ForegroundColor = $fg0 }
+  $f = Format-Footer $Footer ($w - 1)
+  if ($script:Color) { [Console]::Write($f) }
+  else { [Console]::ForegroundColor = 'DarkGray'; [Console]::Write($f); [Console]::ForegroundColor = $fg0 }
   [Console]::SetCursorPosition(0, 0)
 }
 
@@ -5259,12 +5262,14 @@ function Sort-Rows([object[]]$rows) {
 $script:Color = -not $NoColor
 # magenta is 256-color: a terminal's own magenta (35, 95) is nearly unreadable on the selected row's gray
 $script:Palette = @{ green = "$([char]27)[32m"; yellow = "$([char]27)[33m"; red = "$([char]27)[31m"
-               magenta = "$([char]27)[38;5;177m"; white = "$([char]27)[1;97m"; cyan = "$([char]27)[36m"; dim = "$([char]27)[90m"; bold = "$([char]27)[1m"; off = "$([char]27)[0m" }
+               magenta = "$([char]27)[38;5;177m"; white = "$([char]27)[1;97m"; cyan = "$([char]27)[36m"; dim = "$([char]27)[90m"; bold = "$([char]27)[1m"; off = "$([char]27)[0m"
+               bar = "$([char]27)[48;5;236;38;5;248m" }   # the bottom line: its background, and its labels
 $script:DarkPalette = $script:Palette
 # On a light background: each at least 4.5:1 on white and on the selected row's 254 (computed). The terminal's own
 # yellow is 2.6:1 there, and its bright white cannot be seen at all, so a peer ID is bold black.
 $script:LightPalette = @{ green = "$([char]27)[38;5;22m"; yellow = "$([char]27)[38;5;94m"; red = "$([char]27)[38;5;124m"
-               magenta = "$([char]27)[38;5;91m"; white = "$([char]27)[1;38;5;16m"; cyan = "$([char]27)[38;5;24m"; dim = "$([char]27)[38;5;241m"; bold = "$([char]27)[1m"; off = "$([char]27)[0m" }
+               magenta = "$([char]27)[38;5;91m"; white = "$([char]27)[1;38;5;16m"; cyan = "$([char]27)[38;5;24m"; dim = "$([char]27)[38;5;241m"; bold = "$([char]27)[1m"; off = "$([char]27)[0m"
+               bar = "$([char]27)[48;5;252;38;5;239m" }
 $script:ThemeNow = 'dark'
 function Set-Theme([string]$name) {
   if ($name -notin 'dark', 'light' -or $name -eq $script:ThemeNow) { return }
@@ -5910,14 +5915,16 @@ function Build-Peek([object]$r, [object]$owner = $null) {
 }
 
 # ---- footer -----------------------------------------------------------------------
-# Toggle keys light up (inverse) when their feature is on; mode keys show their value bright.
+# A key is brighter than its label. Toggle keys light up (inverse) when their feature is on; mode keys show their
+# value in the terminal's own text color. Format-Footer paints the rest.
+function Hint([string]$key, [string]$label) { " $(Paint $key 'white')$(if ($label) { " $label" }) " }
 function Lamp([string]$key, [string]$label, [bool]$on) {
   $E = [char]27
-  if ($on) { "$E[0;7m $key $label $E[0m$($script:Palette.dim)" } else { " $key $label " }
+  if ($on) { "$E[0;7m $key $label $E[0m" } else { Hint $key $label }
 }
 function Mode([string]$key, [string]$value) {
   $E = [char]27
-  " $key $E[0m$value$($script:Palette.dim) "
+  Hint $key "$E[39m$value$E[0m"
 }
 # The keys of the bottom line. Drop: 0 = never dropped; higher numbers go first when the window is narrow. Tip and
 # More are its hover box: what it shows now and what a press does, then what else there is to know.
@@ -5929,9 +5936,9 @@ function Get-FooterItems {
   $keep = $script:KeepMin; $up = Step-Keep $keep 1; $down = Step-Keep $keep -1
   $kept = if ($keep -lt 0) { 'stay listed for good' } elseif ($keep -eq 0) { 'leave the list at once' } else { "stay listed for $(Format-Keep $keep)" }
   $steps = @(if ($up -ne $keep) { "+ for $(Format-Keep $up)" }; if ($down -ne $keep) { "- for $(Format-Keep $down)" }) -join ', '
-  @{ Text = ' ↑↓ select '; Drop = 5; Tip = 'Moves the cursor from row to row.'; More = 'Home and End go to the first and the last row. Mouse: click a row, or turn the wheel.' }
-  @{ Text = ' enter peek '; Drop = 4; Tip = 'Opens peek: everything about the row under the cursor, live.'; More = 'Enter or Esc closes it. Mouse: double-click a row.' }
-  @{ Text = ' PgUp/PgDn '; Drop = 11; Tip = 'Moves the cursor a screenful of rows at a time.' }
+  @{ Text = (Hint '↑↓' 'select'); Drop = 5; Tip = 'Moves the cursor from row to row.'; More = 'Home and End go to the first and the last row. Mouse: click a row, or turn the wheel.' }
+  @{ Text = (Hint 'enter' 'peek'); Drop = 4; Tip = 'Opens peek: everything about the row under the cursor, live.'; More = 'Enter or Esc closes it. Mouse: double-click a row.' }
+  @{ Text = (Hint 'PgUp/PgDn'); Drop = 11; Tip = 'Moves the cursor a screenful of rows at a time.' }
   @{ Text = (Mode 'o' "sort:$sort"); Drop = 3; Tip = "Sorted by $($sort): $($order[$sort]). Press for $next."; More = "Ended sessions come last. The orders, in turn: $($script:SortModes -join ', ')." }
   @{ Text = (Mode 'v' $script:Layouts[$script:LayoutMode]); Drop = 6
      Tip = if ($wrap) { 'Long cells go on in the line below. Press to cut them with … instead.' } else { 'Long cells are cut with …. Press to wrap them onto the line below.' } }
@@ -5945,17 +5952,17 @@ function Get-FooterItems {
   @{ Text = (Lamp 'g' 'gone' $script:ShowGone); Drop = 0
      Tip = if ($script:ShowGone) { 'On: sessions that ended are listed too, dimmed. Press to hide them.' } else { 'Off: sessions that ended are hidden. Press to list them.' }
      More = 'For how long: the keep window (+/-).' }
-  @{ Text = ' p peer ID '; Drop = 1; Tip = 'Copies the row''s peer ID, the [9ace4c] after its name, if it has one.'; More = 'Tell another session on this machine "ask peer 9ace4c ..." and it messages this one. Only running Claude Code sessions have one.' }
-  @{ Text = ' x closed '; Drop = 7; Tip = 'Opens the log of Claude Code sessions that closed, newest first.'; More = 'Each with its title and the command that resumes it.' }
-  @{ Text = ' t/y/n/d copy '; Drop = 8; Tip = 'Copies from the row: t its transcript''s path, y the command that resumes it (Claude Code, Copilot CLI), n its contact, d its ID.'
+  @{ Text = (Hint 'p' 'peer ID'); Drop = 1; Tip = 'Copies the row''s peer ID, the [9ace4c] after its name, if it has one.'; More = 'Tell another session on this machine "ask peer 9ace4c ..." and it messages this one. Only running Claude Code sessions have one.' }
+  @{ Text = (Hint 'x' 'closed'); Drop = 7; Tip = 'Opens the log of Claude Code sessions that closed, newest first.'; More = 'Each with its title and the command that resumes it.' }
+  @{ Text = (Hint 't/y/n/d' 'copy'); Drop = 8; Tip = 'Copies from the row: t its transcript''s path, y the command that resumes it (Claude Code, Copilot CLI), n its contact, d its ID.'
      More = 'A contact says who the session is and how to reach it, if it can be. d is a session''s ID, a subagent''s own, or a job''s PID. Mouse: click the letter.' }
   if ($IsWindows -or $env:OS -eq 'Windows_NT') {
-    @{ Text = ' f vscode '; Drop = 10; Tip = 'Moves the cursor to the session open in the VS Code window you used last, the one marked ◆, or says why it can''t.' }
+    @{ Text = (Hint 'f' 'vscode'); Drop = 10; Tip = 'Moves the cursor to the session open in the VS Code window you used last, the one marked ◆, or says why it can''t.' }
   }
-  @{ Text = ' r poll '; Drop = 9; Tip = 'Reads the list of sessions now, unless that is under way.'; More = 'ctop does it by itself every few seconds.' }
+  @{ Text = (Hint 'r' 'poll'); Drop = 9; Tip = 'Reads the list of sessions now, unless that is under way.'; More = 'ctop does it by itself every few seconds.' }
   @{ Text = (Mode '+/-' "keep $(Format-Keep $script:KeepMin)"); Drop = 2; Tip = "Ended sessions and stopped subagents $kept. Press $steps."; More = 'Mouse: click the + or the -.' }
-  @{ Text = ' h help '; Drop = 0; Tip = 'Opens help: one screen first, then every column, state and key.' }
-  @{ Text = ' q quit '; Drop = 0; Tip = 'Closes ctop. Your sessions go on running.' }
+  @{ Text = (Hint 'h' 'help'); Drop = 0; Tip = 'Opens help: one screen first, then every column, state and key.' }
+  @{ Text = (Hint 'q' 'quit'); Drop = 0; Tip = 'Closes ctop. Your sessions go on running.' }
 }
 function Build-Footer {
   $limit = (Get-WindowWidth) - 1
