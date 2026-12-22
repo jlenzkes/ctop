@@ -133,7 +133,9 @@ Describe 'Update-Scan: what counts as a human prompt' {
       @{ Reader = $reader; Want = 1; Name = 'an interruption with a prompt after it'; Content = '[{"type":"text","text":"[Request interrupted by user]\n"},{"type":"text","text":"what are you doing?"}]' }
       @{ Reader = $reader; Want = 1; Name = 'an entry whose isMeta is false'; Content = '"list the files"'; Extra = ',"isMeta":false' }
       @{ Reader = $reader; Want = 0; Name = 'a meta entry'; Content = '"Another Claude session sent a message"'; Extra = ',"isMeta":true' }
-      @{ Reader = $reader; Want = 0; Name = 'a task notification'; Content = '"<task-notification>\n<task-id>b1</task-id>"' }
+      @{ Reader = $reader; Want = 1; Name = 'a pasted notification with a question after it'; Content = '"<task-notification>\n<task-id>b1</task-id>\n</task-notification>\nwhat is this?"' }
+      @{ Reader = $reader; Want = 1; Name = 'pasted command output with a question after it'; Content = '"<local-command-stdout>Set model to opus</local-command-stdout> why?"' }
+      @{ Reader = $reader; Want = 0; Name = 'a task notification'; Content = '"<task-notification>\n<task-id>b1</task-id>\n</task-notification>"' }
       @{ Reader = $reader; Want = 0; Name = 'a slash command''s output'; Content = '"<local-command-stdout>Set model to opus</local-command-stdout>"' }
       @{ Reader = $reader; Want = 0; Name = 'a ! command''s output'; Content = '"<bash-stdout>a b c</bash-stdout><bash-stderr></bash-stderr>"' }
       @{ Reader = $reader; Want = 0; Name = 'an interruption'; Content = '[{"type":"text","text":"[Request interrupted by user]"}]' }

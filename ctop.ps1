@@ -664,6 +664,13 @@ function Get-AgentFiles([System.IO.FileInfo]$parent, [string]$sessionId) {
   $script:AllAgents[$sessionId] = $found   # every agent file, listed or not: for the tree's Σ cost
   return ,$found
 }
+# What every agent a session ever ran has cost, listed or aged out, of the files Get-AgentFiles found last (each
+# file's scan is cached and incremental, so an unchanged agent costs one length check).
+function Get-AgentCost([string]$sessionId) {
+  $sum = 0.0
+  foreach ($af in @($script:AllAgents[$sessionId])) { if ($af) { $sum += [double](Update-Scan $af ('sub:' + $af.FullName)).Cost } }
+  return $sum
+}
 # Length and write time of each agent file found for a session: part of a gone row's cache key, so its
 # tree cost follows a subagent that carries on after the session left. One stat per known file; a new
 # agent file of a gone session is found when its own transcript changes, or at the next start.
@@ -1707,10 +1714,11 @@ function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
         if ($isResult) { continue }
         # TURNS counts what the user sent: a typed prompt, a slash command, an image. Not what Claude Code writes in
         # their place: an entry it marks isMeta (a message from another session, a skill's text), a notification that a
-        # task ended, the output of a slash or ! command, and an interruption with nothing typed after it (the raw
-        # line: a quote inside a prompt's text is escaped, so this matches the content itself).
+        # task ended or the output of a slash or ! command (the entry is that alone: typed text after it is a prompt
+        # that quotes one), and an interruption with nothing typed after it (the raw line: a quote inside a prompt's
+        # text is escaped, so this matches the content itself).
         # TurnStart below moves on all of them: Claude starts working on a notification as it does on a prompt.
-        if (-not $e.IsMeta -and "$($e.ContentText)" -notmatch '^\s*<(?:task-notification|local-command-std(?:out|err)|bash-std(?:out|err))>' -and
+        if (-not $e.IsMeta -and "$($e.ContentText)" -notmatch '(?s)^\s*<(?:task-notification|(?:local-command|bash)-std(?:out|err))>.*</[a-z-]+>\s*$' -and
             $line -notmatch '"content":\[\{"type":"text","text":"\[Request interrupted by user[^"\\]*"\}\]') { $st.Turns++ }
         if (-not $st.First -and $null -ne $e.ContentText) {
           # Tags are kept, so a prompt that starts with one (a slash command, a task notification, a caveat) is not
@@ -4553,6 +4561,13 @@ function Read-Roster {
   # departed: anything we knew last poll that isn't in this one; listed while inside the keep window
   foreach ($d in @(Update-Departed -Departed $script:Departed -OldRoster @($script:Roster) -Live $live -Now (Get-Date))) {
     Write-ClosedLog $d.Session (Get-Date) $d.Why $d.Successor
+    # a launched session can have written since the last frame that showed it, and no later one reads it when ended
+    # sessions are hidden: its cost is read once more, for its launcher's Σ (Sort-Rows)
+    $id = [string]$d.Session.sessionId; $x = if ($script:Launched) { $script:Launched[$id] }
+    if ($x -and $x.Pid -ceq [string]$d.Session.pid -and ($f = Find-Transcript $id)) {
+      $null = Get-AgentFiles $f $id
+      $x.Cost = [double](Update-Scan $f $id).Cost + (Get-AgentCost $id)
+    }
   }
   $script:Roster = $live
   Start-ProcPoll   # after the roster: with no Start-ThreadJob (Windows PowerShell 5.1) it reads and maps the jobs here
@@ -4928,11 +4943,9 @@ function Build-Rows {
       _Cleared    = $cleared
       _Successor  = $e.Successor
       _LaunchedBy = $(if ($s.pid -and -not $gone) { $script:LaunchedBy[[int]$s.pid] } else { $null })   # @{ SessPid; JobPid; Label } or $null
-      # the session's own cost plus every agent it ever ran, listed or aged out (each file's scan is
-      # cached and incremental, so an unchanged agent costs one length check)
       # gone or live, a session's subagents cost what they cost: a gone row is built once (then cached),
       # so finding its agent files then is cheap; its agents are not listed as rows
-      _AgentCost  = $($sum = 0.0; foreach ($af in @($script:AllAgents[$s.sessionId])) { if ($af) { $sum += [double](Update-Scan $af ('sub:' + $af.FullName)).Cost } }; $sum)
+      _AgentCost  = Get-AgentCost $s.sessionId
       _AgentN     = @($script:AllAgents[$s.sessionId] | Where-Object { $_ }).Count
       _Act        = $act
       _Transcript = if ($file) { $file.FullName } else { '-' }
@@ -5866,9 +5879,10 @@ function Get-ColumnDescriptions {
       '[9ace4c] (bold) = its peer ID, the one Claude Code itself shows beside that name when a session',
       'lists its peers. p copies it: tell another session "ask peer 9ace4c ...". A rename keeps it, a restart',
       'can change it. Where TITLE repeats a name too long for NAME, the name runs on across TITLE') }
-  @{ Source = 'T'; Name = 'COST Σ'; Meaning = @('second line of a session''s COST: the whole tree — the session, every subagent it',
-      'ran and every session its jobs launched, also those no longer listed (a session launched and ended',
-      'before this ctop started is not known). Breakdown in peek') }
+  @{ Source = 'T'; Name = 'COST Σ'; Meaning = @('second line of a session''s COST: the session, every subagent',   # 62 cells a line: whole at 80 columns
+      'it ran and every session its jobs launched, also those no',
+      'longer listed (but not one that ended before this ctop',
+      'started). Breakdown in peek') }
   @{ Source = 'T'; Name = 'TITLE'; Meaning = @('the VS Code picker''s name: custom-title (rename) > ai-title (generated) > summary',
       'record > summary of its FIRST SendMessage (peer sessions) > first human prompt.',
       '(untitled) = the picker shows Untitled too. = NAME (dimmed) = the same as NAME (a longer one runs on into TITLE).',
@@ -5912,8 +5926,9 @@ function Get-ColumnDescriptions {
   @{ Source = 'O'; Name = 'PID'; Meaning = @('the claude process''s id; a subagent runs inside its session''s process (no PID)') }
   @{ Source = 'O'; Name = 'CPU(s)'; Meaning = @('CPU time the claude process has used so far, in seconds') }
   @{ Source = 'O'; Name = 'MEM(MB)'; Meaning = @('the claude process''s memory (its working set), in MB') }
-  @{ Source = 'T'; Name = 'TURNS'; Meaning = @('what you sent so far: typed prompts and slash commands. Not counted: task notifications,',
-      'messages from other sessions, and whatever else Claude Code writes in your place') }
+  @{ Source = 'T'; Name = 'TURNS'; Meaning = @('what you sent so far: typed prompts and slash commands. Not',   # 62 cells a line: whole at 80 columns
+      'counted: task notifications, messages from other sessions,',
+      'and whatever else Claude Code writes in your place') }
   @{ Source = 'T'; Name = 'TOOLS'; Meaning = @('tool calls so far; peek lists them by tool') }
   @{ Source = 'T'; Name = 'MODEL'; Meaning = @('model on the newest assistant entry that came from the API (a <synthetic> entry, which',
       'Claude Code writes itself for limits / errors, is skipped). Purple when it matches -HighlightModel',

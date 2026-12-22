@@ -128,7 +128,7 @@ Describe 'Update-JobMap: a job''s CPU between two polls' {
       @($script:JobMap[10].Jobs | ForEach-Object { $_.Pid }) | Should -Be @(20)
     } finally { $script:ProcScript = $keep; $script:ProcTable = @() }
   }
-  It 'names a process the same way in two polls (this one, by the real poll)' {
+  It 'names a process the same way in two polls (this one, by the real poll)' -Skip:([bool]$IsMacOS) {   # macOS: no start tick, the pid alone
     $a = @(& $script:ProcScript $null) | Where-Object { $_.Pid -eq $PID }
     Start-Sleep -Milliseconds 700
     $b = @(& $script:ProcScript $null) | Where-Object { $_.Pid -eq $PID }
