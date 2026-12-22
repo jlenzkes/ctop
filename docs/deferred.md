@@ -774,6 +774,7 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 - **Possible fix:** none planned: a box is a few lines, to be read at a glance.
 
 ### D77. With `-NoColor`, the rows beside a hover box still lose their look
+
 - **Where:** `Add-HoverBox`, and `Write-Frame`'s way without color.
 - **Problem:** with `-NoColor`, a dim row under a hover box turns bright, and the selected row loses its inverse, on the lines
   the box lies over. In color this is cured (2026.12.22.3): the box is put into the row's painted text. Without color a line
