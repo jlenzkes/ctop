@@ -113,7 +113,7 @@
   sees. Width: -MaxWidth, else the window's, else 200 columns.
 
 .NOTES
-  VERSION 2026.12.21.4 — calendar versioning: YYYY.MM.DD of the build, then that day's build
+  VERSION 2026.12.21.5 — calendar versioning: YYYY.MM.DD of the build, then that day's build
   number. Shown as "build …" at the end of the instrument strip (line 2), on the help screen and
   on any crash message; -Version prints it.
   Release notes: CHANGELOG.md, beside this script.
@@ -153,7 +153,7 @@ param(
   [switch]$Version,
   [Parameter(DontShow)][switch]$Worker
 )
-$script:CtopVersion = '2026.12.21.4'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
+$script:CtopVersion = '2026.12.21.5'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
 if ($Version) { "ctop $script:CtopVersion"; return }
 # CTOP_TRACE=<file>: each process appends when it reaches a startup phase (Unix ms, ms since its own start,
 # role, phase), to see where startup time goes. Off unless set; failures to write are ignored.
@@ -5790,6 +5790,7 @@ function Build-Peek([object]$r, [object]$owner = $null) {
     "  KIND         $(Get-PlainSessionText $r.KIND)",
     $(if ($r.VIA -and $r.VIA -ne '-') { "  VIA          $(Get-PlainSessionText $r.VIA)" } else { $null }),
     "  STATE        $(Paint (Get-PlainSessionText $r.STATE) (Cell-Color 'STATE' $r))$(if ($r._SupStatus) { "      supervisor says: $(Get-PlainSessionText $r._SupStatus)" })",
+    $(if ($r._Focus) { "  VS CODE      $($r._Focus) open in $(if ($r._Focus -eq [string][char]0x25C6) { 'the window you used last' } else { 'a window, not the one you used last' })" } else { $null }),
     $(if ($r.STATE -eq 'polling') { "  POLLING      a wait loop: idle until something external changes (a file, a log marker, another process)" } else { $null }),
     $(if (@($r._Jobs | Where-Object { $_ }).Count) { @(@($r._Jobs | Where-Object { $_ }) | ForEach-Object {   # @($null).Count is 1: filter first (subagent rows have no job list)
         $bits = @(); if ($_.Via) { $bits += "via $($_.Via)" }; if ($_.Now) { $bits += "now in $($_.Now)" }
@@ -5836,7 +5837,7 @@ function Build-Peek([object]$r, [object]$owner = $null) {
       elseif ($r._Gone -and -not ($r._Transcript -and $r._Transcript -ne '-')) { $null }
       else { "  resume in a terminal:   $(Get-PlainSessionText (Get-ResumeCommand $r))" })
   )
-  $flat = @(); foreach ($l in $lines) { if ($null -ne $l) { $flat += $l } }
+  $flat = @(); foreach ($l in $lines) { foreach ($x in $l) { if ($null -ne $x) { $flat += $x } } }   # two jobs are a list of two lists of lines
   return ,$flat
 }
 

@@ -249,7 +249,7 @@ cursor on the session the window you used last shows, the one `◆` marks; when 
 `◆`, and `f` says why (unless the file is named exactly as a session in that folder is titled: that session is
 taken for it). When that window comes to show another session (you switch tabs or windows there), the cursor
 moves to it once by itself; then you move freely, and nothing moves it back. A file tab in between, a rename,
-another VS Code window, or an open peek does not move it.
+another VS Code window, or an open peek does not move it. Peek shows the mark too, on its VS CODE line.
 
 ctop reads the titles of VS Code's windows with every frame: VS Code names a window after its active tab
 (`<tab> - <folder> - Visual Studio Code`), and a Claude Code tab is labeled with the session's title, cut to 24
