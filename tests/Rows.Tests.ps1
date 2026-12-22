@@ -409,6 +409,16 @@ Describe 'Build-Rows: a background job''s row' {
   }
 }
 
+Describe 'the jobs and hooks of a session, in its peek' {
+  It 'shows every one of <N> (a line that is a list of lines draws blank)' -ForEach @(@{ N = 1 }, @{ N = 2 }, @{ N = 3 }) {
+    Mock Get-WindowWidth { 60 }
+    function Some([string]$what) { @(for ($i = 1; $i -le $N; $i++) { @{ Pid = $i; Since = (Get-Date).AddMinutes(-$i); Label = "$what number $i, with a command long enough to wrap" } }) }
+    $lines = Build-Peek ([pscustomobject]@{ NAME = 'a'; STATE = 'awaiting job'; _Jobs = (Some 'job'); _Hooks = (Some 'hook'); _Act = @{} })
+    @($lines | Where-Object { $_ -is [array] }).Count | Should -Be 0
+    foreach ($what in 'job', 'hook') { for ($i = 1; $i -le $N; $i++) { ($lines -join ' ') -replace '\s+', ' ' | Should -Match "$what number $i, with a command long enough to wrap" } }
+  }
+}
+
 Describe 'a job row in the title bar and under the keys' {
   BeforeAll {
     function Frame-With([object[]]$rows, $view, [object[]]$PeekLines = $null) {

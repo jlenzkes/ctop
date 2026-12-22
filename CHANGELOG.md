@@ -2,6 +2,12 @@
 
 Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build number. Newest first.
 
+## 2026.12.21.5 — VS Code's session, in peek too
+
+- Peek shows the mark the table does, after STATE: `◆` for the session the VS Code window you used last has open, `◇`
+  for one another window has open. A VS CODE line under it says so in words.
+- Peek of a session with two or more running jobs, or hooks, shows them. It showed a blank line for each.
+
 ## 2026.12.21.4 — a faster start
 
 - Live sessions show sooner when ctop starts, most of all with many ended sessions in the closed-sessions log: with

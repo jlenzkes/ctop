@@ -235,6 +235,27 @@ Describe 'f and the follow, in the display' {
   }
 }
 
+Describe 'the mark in peek' {
+  BeforeAll {
+    Mock Get-WindowWidth { 100 }
+    function Peek($r) { foreach ($l in (Build-Peek $r)) { Strip-Ansi $(if ($l -is [hashtable]) { $l.Text } else { $l }) } }
+  }
+  It 'shows it after STATE, as the table does, and says in words what it means (<Focus>)' -ForEach @(
+    @{ Focus = '◆'; Words = 'open in the window you used last' }
+    @{ Focus = '◇'; Words = 'open in a window, not the one you used last' }
+  ) {
+    $lines = @(Peek ([pscustomobject]@{ NAME = 'a'; STATE = 'idle'; _SupStatus = 'idle'; _Focus = $Focus; _Act = @{} }))
+    $at = [array]::IndexOf($lines, "  STATE        idle $Focus      supervisor says: idle")
+    $at | Should -BeGreaterThan 0
+    $lines[$at + 1] | Should -BeExactly "  VS CODE      $Words"
+  }
+  It 'says nothing of VS Code for a session no window shows' {
+    $lines = @(Peek ([pscustomobject]@{ NAME = 'a'; STATE = 'idle'; _Focus = ''; _Act = @{} }))
+    $lines | Should -Contain '  STATE        idle'
+    $lines | Should -Not -Match 'VS CODE'
+  }
+}
+
 Describe 'the mark in STATE' {
   BeforeAll {
     $script:Color = $false

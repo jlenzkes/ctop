@@ -244,10 +244,10 @@ own mouse behavior.
 ### VS Code's session
 
 On Windows, ctop marks the row of each Claude Code session that a VS Code window has open in its active
-editor tab, after its STATE: `◆` for the window you used last (`idle ◆`), `◇` for the others. `f` puts the
-cursor on the session the window you used last shows, the one `◆` marks; when that window shows a file, no row has
-`◆`, and `f` says why (unless the file is named exactly as a session in that folder is titled: that session is
-taken for it). When that window comes to show another session (you switch tabs or windows there), the cursor
+editor tab, after its STATE, in the table and in peek: `◆` for the window you used last (`idle ◆`), `◇` for the
+others. `f` puts the cursor on the session the window you used last shows, the one `◆` marks; when that window
+shows a file, no row has `◆`, and `f` says why (unless the file is named exactly as a session in that folder is
+titled: that session is taken for it). When that window comes to show another session (you switch tabs or windows there), the cursor
 moves to it once by itself; then you move freely, and nothing moves it back. A file tab in between, a rename,
 another VS Code window, or an open peek does not move it.
 
