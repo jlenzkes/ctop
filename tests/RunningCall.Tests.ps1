@@ -178,6 +178,10 @@ Describe 'a call that may be waiting for your approval while a background job ru
     Test-Polling 'working' $late @(Job 'py worker' 1 11) | Should -BeFalse
     Cell-Color 'STATE' (Working $late @(Job 'py worker' 1 11)) | Should -Be 'red'
   }
+  It 'counts from the oldest call still open, of several' {
+    $two = Act @((Call 'npm test' 0 't1' 'one'), (Call 'rm x' 5 't2' 'one'))
+    Cell-Color 'STATE' (Working $two @(Job 'npm test' 1 11)) | Should -Be 'green'
+  }
   It 'says when STATE turns red the same way everywhere in help, whole at 80 columns' {
     Mock Get-WindowWidth { 80 }; Mock Get-WindowHeight { 900 }; Mock Clear-PendingInput { }
     Mock Write-Frame { $script:Page = @($lines); throw 'help captured' }
@@ -191,6 +195,9 @@ Describe 'a call that may be waiting for your approval while a background job ru
       foreach ($l in $own) { Get-CellWidth $l | Should -BeLessOrEqual 79 -Because $l }
       ($own -join ' ') -replace '\s+', ' ' | Should -Match '2 min.*no process|no process.*2 min'
     }
+    $poll = @($help | Where-Object { $_ -match 'process since its call|^ +approval\) stays working$' })
+    $poll.Count | Should -Be 2 -Because 'the polling entry says it too'
+    foreach ($l in $poll) { Get-CellWidth $l | Should -BeLessOrEqual 79 -Because $l }
   }
   It 'does not call it polling: a wait loop not yet approved has not started' {
     $poll = Act @((Call 'sleep 900' 0 't1'), (Result 't1' 1), (Call 'sleep 300' 60 't2'))

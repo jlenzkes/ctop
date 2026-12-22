@@ -8,8 +8,9 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
   same way. The command the session is running right now is no longer among them: LAST ACTION says how long it has run,
   its CPU and its PID. Of several commands running at once, it shows the newest.
 - `working` turns red while a background job runs, if nothing has been written for 2 minutes and no process has started
-  since the session's newest call: it may be waiting for your approval. It used to stay green (or read `polling`) as long
-  as any job ran. A job that started after the call, as the same reply's can, still keeps it from turning red.
+  since the session's call (the oldest still open, of several): it may be waiting for your approval. It used to stay green
+  (or read `polling`) as long as any job ran. A job that started after the call, as the same reply's can, still keeps it
+  from turning red.
 - The hover box on a STATE marked `◆` or `◇` says what the mark means.
 - A job's command with two backslashes in a row (`\\`) is shown whole. It was cut at the first of them, in 4 of 43 real
   commands.
