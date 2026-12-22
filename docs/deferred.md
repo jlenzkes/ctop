@@ -132,7 +132,7 @@ Flaky tests are listed in `CLAUDE.md`.
 
 - **Where:** `Read-Keys` keeps the last pointer position in `$view.Hover`; `Get-HoverBox` draws from it until a key press or a pointer move onto no cell.
 - **What happens (inference from the code, not seen in a real console):** moving the pointer straight from a cell to outside the window leaves the box drawn, because the Windows console sends a mouse record only while the window has the keyboard focus and the pointer is inside it ("Mouse events are placed in a console's input buffer only when the console group has the keyboard focus and the cursor is within the borders of the console's window", learn.microsoft.com, MOUSE_EVENT_RECORD). ctop sees no departure. A key press, or the pointer coming back onto a gap, the header or the footer, closes it.
-- **Why kept:** nothing ctop reads reports the departure. Focus events (FOCUS_EVENT_RECORD) are documented as "used internally and should be ignored", and a pointer can leave without the focus changing. A box that closes after a quiet interval would also close while the pointer rests on a cell, which is the hover's whole use. The box over a key of the bottom line does close after 10 s (2026.12.22.2): the pointer crosses that line whenever it leaves by the window's lower edge.
+- **Why kept:** nothing ctop reads reports the departure. Focus events (FOCUS_EVENT_RECORD) are documented as "used internally and should be ignored", and a pointer can leave without the focus changing. A box that closes after a quiet interval would also close while the pointer rests on a cell, which is the hover's whole use. The box over a key of the bottom line does close after 10 s (2026.12.22.2): the pointer crosses that line whenever it leaves by the window's lower edge. A drag with a button held keeps the old position too, and a busy worker takes a box away only with its next frame (Sol's round 1 on PR #11).
 - **Possible fix:** close the box when the console reports a focus change (covers a click into another window, not a pointer that only leaves), or poll the pointer's screen position (`GetCursorPos` against the console window's rectangle) on each tick while a box is up.
 
 ### D18. A Copilot CLI log rewritten with the same start, or appended to with no lock held, is missed
@@ -562,6 +562,7 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 - **Where:** `Build-Footer` and the peek footers.
 - **What happens:** at 80 columns `p peer ID` pushes `+/- keep` out of the table's footer, and at 60 it goes itself;
   a live peek's later hints are clipped at 80; a job's peek names `p` in its body, not its footer. Every key works.
+  Below about 60 columns the keys that never drop are clipped too, and the box over what is left of one names it whole.
 - **Possible fix:** shorter hints, or whole items dropped by priority in the peek footers too.
 
 ### D54. A dated Fable 5 or Mythos 5 id would match the 5.2 price
@@ -760,7 +761,7 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 
 - **Where:** `Get-JobLines` and `Get-HoverParts` / `Get-HoverBox` (2026.12.22.1).
 - **What happens:** at about 18 columns the label and the tree line take all of a JOBS line. Where the hover box has room
-  for only a few lines, a long STATE can push out the words that explain `◆` or `◇`. From Sol's round 1 on PR #10.
+  for only a few lines, a long STATE can push out the words that explain `◆` or `◇`, and a window under 7 lines cuts a key's words. From Sol's round 1 on PR #10.
 - **Possible fix:** put the mark's words first in the box; peek's other lines are no better at that width.
 
 ## Not yet checked (not bugs)

@@ -5923,14 +5923,16 @@ function Mode([string]$key, [string]$value) {
 # More are its hover box: what it shows now and what a press does, then what else there is to know.
 function Get-FooterItems {
   $sort = $script:SortModes[$script:SortMode]; $next = $script:SortModes[($script:SortMode + 1) % $script:SortModes.Count]
-  $order = @{ activity = 'waiting first, then busy, then idle, then ended'; roster = 'in the order claude agents lists them'
-              start = 'oldest first: rows never move'; cost = 'highest first'; ctx = 'largest first'; cache = 'soonest cold first' }
+  $order = @{ activity = 'waiting first, then busy, then idle'; roster = 'in the order claude agents lists them'
+              start = 'oldest first'; cost = 'highest first'; ctx = 'largest first'; cache = 'soonest cold first' }
   $wrap = $script:Layouts[$script:LayoutMode] -eq 'wrap'
-  $kept = if ($script:KeepMin -lt 0) { 'stay listed for good' } elseif ($script:KeepMin -eq 0) { 'leave the list at once' } else { "stay listed for $(Format-Keep $script:KeepMin)" }
+  $keep = $script:KeepMin; $up = Step-Keep $keep 1; $down = Step-Keep $keep -1
+  $kept = if ($keep -lt 0) { 'stay listed for good' } elseif ($keep -eq 0) { 'leave the list at once' } else { "stay listed for $(Format-Keep $keep)" }
+  $steps = @(if ($up -ne $keep) { "+ for $(Format-Keep $up)" }; if ($down -ne $keep) { "- for $(Format-Keep $down)" }) -join ', '
   @{ Text = ' ↑↓ select '; Drop = 5; Tip = 'Moves the cursor from row to row.'; More = 'Home and End go to the first and the last row. Mouse: click a row, or turn the wheel.' }
   @{ Text = ' enter peek '; Drop = 4; Tip = 'Opens peek: everything about the row under the cursor, live.'; More = 'Enter or Esc closes it. Mouse: double-click a row.' }
   @{ Text = ' PgUp/PgDn '; Drop = 11; Tip = 'Moves the cursor a screenful of rows at a time.' }
-  @{ Text = (Mode 'o' "sort:$sort"); Drop = 3; Tip = "Sorted by $($sort): $($order[$sort]). Press for $next."; More = "The orders, in turn: $($script:SortModes -join ', ')." }
+  @{ Text = (Mode 'o' "sort:$sort"); Drop = 3; Tip = "Sorted by $($sort): $($order[$sort]). Press for $next."; More = "Ended sessions come last. The orders, in turn: $($script:SortModes -join ', ')." }
   @{ Text = (Mode 'v' $script:Layouts[$script:LayoutMode]); Drop = 6
      Tip = if ($wrap) { 'Long cells go on in the line below. Press to cut them with … instead.' } else { 'Long cells are cut with …. Press to wrap them onto the line below.' } }
   @{ Text = (Lamp 'c' 'compact' $script:Compact); Drop = 0
@@ -5938,21 +5940,20 @@ function Get-FooterItems {
   @{ Text = (Lamp 's' 'subagents' $script:ShowSubagents); Drop = 0
      Tip = if ($script:ShowSubagents) { 'On: a session''s subagents are listed under it. Press to hide them.' } else { 'Off: subagents are hidden. Press to list them under their sessions.' } }
   @{ Text = (Lamp 'j' 'jobs' $script:ShowJobs); Drop = 0
-     Tip = if ($script:ShowJobs) { 'On: background jobs have rows under the session that awaits them. Press to hide them.' } else { 'Off: background jobs have no rows. Press to list them under their sessions.' }
-     More = 'Peek lists a session''s jobs either way.' }
+     Tip = if ($script:ShowJobs) { 'On: background jobs that a session or subagent awaits have rows under it. Press to hide them.' } else { 'Off: background jobs have no rows. Press to list those that a session or subagent awaits, under it.' }
+     More = 'Peek lists them either way.' }
   @{ Text = (Lamp 'g' 'gone' $script:ShowGone); Drop = 0
      Tip = if ($script:ShowGone) { 'On: sessions that ended are listed too, dimmed. Press to hide them.' } else { 'Off: sessions that ended are hidden. Press to list them.' }
      More = 'For how long: the keep window (+/-).' }
-  @{ Text = ' p peer ID '; Drop = 1; Tip = 'Copies the row''s peer ID, the [9ace4c] after its name.'; More = 'Tell another session on this machine "ask peer 9ace4c ..." and it messages this one. Running Claude Code sessions only.' }
+  @{ Text = ' p peer ID '; Drop = 1; Tip = 'Copies the row''s peer ID, the [9ace4c] after its name, if it has one.'; More = 'Tell another session on this machine "ask peer 9ace4c ..." and it messages this one. Only running Claude Code sessions have one.' }
   @{ Text = ' x closed '; Drop = 7; Tip = 'Opens the log of Claude Code sessions that closed, newest first.'; More = 'Each with its title and the command that resumes it.' }
-  @{ Text = ' t/y/n/d copy '; Drop = 8; Tip = 'Copies from the row: t its transcript''s path, y the command that resumes it, n its contact, d its session ID.'
-     More = 'Paste a contact into another Claude session on this machine and ask it to message this one. For a job, d copies the PID. Mouse: click the letter.' }
+  @{ Text = ' t/y/n/d copy '; Drop = 8; Tip = 'Copies from the row: t its transcript''s path, y the command that resumes it (Claude Code, Copilot CLI), n its contact, d its ID.'
+     More = 'A contact says who the session is and how to reach it, if it can be. d is a session''s ID, a subagent''s own, or a job''s PID. Mouse: click the letter.' }
   if ($IsWindows -or $env:OS -eq 'Windows_NT') {
-    @{ Text = ' f vscode '; Drop = 10; Tip = 'Moves the cursor to the session open in the VS Code window you used last, the one marked ◆.' }
+    @{ Text = ' f vscode '; Drop = 10; Tip = 'Moves the cursor to the session open in the VS Code window you used last, the one marked ◆, or says why it can''t.' }
   }
-  @{ Text = ' r poll '; Drop = 9; Tip = 'Reads the list of sessions again now.'; More = 'ctop does it by itself every few seconds.' }
-  @{ Text = (Mode '+/-' "keep $(Format-Keep $script:KeepMin)"); Drop = 2; Tip = "Ended sessions and stopped subagents $kept."
-     More = '+ is a step longer, - a step shorter: 0, 15m, 30m and so on to 30d, then ∞. Mouse: click the + or the -.' }
+  @{ Text = ' r poll '; Drop = 9; Tip = 'Reads the list of sessions now, unless that is under way.'; More = 'ctop does it by itself every few seconds.' }
+  @{ Text = (Mode '+/-' "keep $(Format-Keep $script:KeepMin)"); Drop = 2; Tip = "Ended sessions and stopped subagents $kept. Press $steps."; More = 'Mouse: click the + or the -.' }
   @{ Text = ' h help '; Drop = 0; Tip = 'Opens help: one screen first, then every column, state and key.' }
   @{ Text = ' q quit '; Drop = 0; Tip = 'Closes ctop. Your sessions go on running.' }
 }
@@ -6271,12 +6272,14 @@ function Show-Help {
     '',
     (Paint 'MOUSE' 'bold'),
     '  Windows only; -NoMouse turns it off.',
-    '  Click a row to select it, click it again or double-click to peek, wheel to move (in this help',
-    '  and in x, to scroll), click a footer item for its key, click in peek to close it. To select',
-    '  text in the terminal while ctop runs, hold Shift while dragging. Rest the',
-    '  pointer on a cell and a box under it shows the cell whole, with what its column means; rest it on a',
-    '  key of the bottom line and a box above it says what the key does. A key press or moving off closes',
-    '  either; a key''s box also closes after 10 s.',
+    '  Click a row to select it, click it again or double-click to peek, wheel to',
+    '  move (in this help and in x, to scroll), click a key of the bottom line to',
+    '  press it, click in peek to close it. To select text in the terminal while',
+    '  ctop runs, hold Shift while dragging.',
+    '  Rest the pointer on a cell, and a box under it shows the cell whole, with',
+    '  what its column means. Rest it on a key of the bottom line, and a box above',
+    '  it says what the key does. Either box closes at a key press, or when the',
+    '  pointer moves off; a key''s box also at a click, or after 10 s.',
     '',
     (Paint 'HEADER (the title bar and the strip under it)' 'bold'),
     '  The title bar counts sessions; the strip measures ctop itself: how fresh the data is, how long a frame takes.',
@@ -7137,8 +7140,8 @@ function Get-HoverBox($view, [object[]]$sorted, [int]$width, [int]$height) {
   if ($inner -lt 4) { return $null }
   $hx = [int]$view.Hover.X
   if ([int]$view.Hover.Y -eq $height - 1) {
-    $x = 1; $key = $null   # as Build-Footer joins them
-    foreach ($k in $script:ShownKeys) { $w = (Strip-Ansi $k.Text).Length; if ($hx -ge $x -and $hx -lt $x + $w) { $key = $k; break }; $x += $w + 1 }
+    $x = 2; $key = $null   # as Build-Footer joins them: a blank on each side of a key's text, one more between two keys
+    foreach ($k in $script:ShownKeys) { $w = (Strip-Ansi $k.Text).Trim().Length; if ($hx -ge $x -and $hx -lt $x + $w) { $key = $k; break }; $x += $w + 3 }
     if (-not $key) { return $null }
     $parts = @{ Title = (Strip-Ansi $key.Text).Trim(); Value = $key.Tip; Meaning = $key.More }
     $top = $height - 1; $below = $height
@@ -7532,6 +7535,7 @@ function Show-Packet($packet, [string]$note = '') {
   $script:BodyMap = @($packet.BodyMap); $script:BodyY0 = [int]$packet.BodyY0
   Write-Frame @($packet.Lines) $foot
 }
+function Test-HoverOnKeys($view) { $view.Hover -and [int]$view.Hover.Y -eq $(try { Get-WindowHeight } catch { 0 }) - 1 }   # the bottom line
 # Keys and mouse waiting now, against the view; returns 'quit' or $null. Shared by both loops.
 function Read-Keys($view, $packet) {
   $any = $false
@@ -7553,17 +7557,19 @@ function Read-Keys($view, $packet) {
       if ($null -ne $act.Select -and $act.Select -lt $ids.Count) { $view.SelectedId = $ids[$act.Select]; $view.Rev++ }
       if (-not $act.Key) { continue }
       $k = $act.Key
+      if (Test-HoverOnKeys $view) { $view.Hover = $null }
     }
     $what = Apply-Key $view $k $packet
     switch -Wildcard ($what) {
       'quit'   { return 'quit' }
-      'help'   { Show-Help; $view.Hover = $null; $view.Rev++ }   # the pointer can be elsewhere by now
-      'closed' { Show-Closed; $view.Hover = $null; $view.Rev++ }
+      'help'   { Show-Help; $view.Rev++ }
+      'closed' { Show-Closed; $view.Rev++ }
       'copy-*' { Invoke-CopyKey $what.Substring(5) $packet $view }
     }
   }
-  # a key's box closes by itself: the pointer leaves the window by this line, and nothing reports that it left
-  if ($view.Hover -and $view.Hover.Y -eq $(try { Get-WindowHeight } catch { 0 }) - 1 -and ([datetime]::UtcNow - $script:HoverAt).TotalSeconds -gt 10) { $view.Hover = $null }
+  # a key's box closes by itself: the pointer leaves the window by this line, and nothing reports that it left. And it
+  # closes while the line shows a message in place of the keys
+  if ((Test-HoverOnKeys $view) -and (-not $script:ShownItems -or ([datetime]::UtcNow - $script:HoverAt).TotalSeconds -gt 10)) { $view.Hover = $null }
   if ($script:ThemeNow -and $view.Theme -ne $script:ThemeNow) { $view.Theme = $script:ThemeNow; $view.Rev++; $any = $true }   # a late answer
   if ($any) { return 'keys' }
   return $null
