@@ -782,30 +782,6 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 - **Possible fix:** let a line without color be drawn in parts, each with its own console color. Not worth it unless someone
   uses `-NoColor` with the mouse.
 
-### D78. The bottom line can have the keys of one theme on the background of the other, for one frame
-
-- **Where:** `Build-Footer` (in the worker) and `Format-Footer` (in the display), when the terminal's answer that it is light
-  comes while a frame is being built.
-- **Problem:** that frame's keys are the dark theme's white, on the light theme's background (1.54:1), until the next frame.
-  From Sol's round 1 on PR #12, which forced it on both PowerShells; its estimate: fewer than 1 in 100 starts on a light
-  terminal.
-- **Possible fix:** send the footer's parts and paint them in one place, or drop a frame built for another theme.
-
-### D79. A color code in a message can take the bottom line's background away
-
-- **Where:** `Format-Footer`: it comes back to its background after `ESC[0m` only, and `Protect-TerminalText` lets every
-  color code through.
-- **Problem:** a message that holds `ESC[m` or `ESC[49m` is drawn without the background from there on, for the 3 s it shows.
-  From Sol's round 1 on PR #12: reached with a made-up workspace folder that has the code in its name, and `f`.
-- **Possible fix:** strip color codes from a message before it is shown.
-
-### D80. With `-NoColor`, a hover box over a line with a cursor code in it can sit a few cells off
-
-- **Where:** `Add-HoverBox`, which cleans a line before it puts the box in; it used to put the box in first.
-- **Problem:** seen by Sol (round 1 on PR #12) with `-NoColor`, a failed poll whose message holds `ESC[K`, and a window 7 lines
-  high: one cell of the box's top edge was a letter of the message. Moving the pointer away ends it.
-- **Possible fix:** none planned.
-
 ## Not yet checked (not bugs)
 
 - **Cline's `cost`:** that it is in dollars is inference. Whether it equals the manifest's `metadata.totalCost` is unverified. A run that prints both would settle it.

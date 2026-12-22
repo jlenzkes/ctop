@@ -466,6 +466,7 @@ function Set-ConsoleCursor([int]$x, [int]$y) {
   try { [Console]::SetCursorPosition($t[0], $t[1]) } catch { }
 }
 # The bottom line, painted, $cells wide: on a background of its own (Palette.bar), which each ESC[0m in its text comes back to.
+# Its keys come bold and get their color here: a worker may not have heard yet which theme the terminal has.
 function Format-Footer([string]$footer, [int]$cells) {
   $f = Protect-TerminalText $footer
   if (-not $script:Color) { $f = Strip-Ansi $f }
@@ -473,7 +474,7 @@ function Format-Footer([string]$footer, [int]$cells) {
   $f += ' ' * ($cells - (Get-CellWidth (Strip-Ansi $f)))
   if (-not $script:Color) { return $f }
   $bar = $script:Palette.bar; $off = $script:Palette.off
-  return $bar + $f.Replace($off, $off + $bar) + $off
+  return $bar + $f.Replace($off, $off + $bar).Replace($script:Palette.bold, $script:Palette.white) + $off
 }
 # One line of a frame, painted, $cells wide: a string, or @{ Text; Fg; Bg; Inverse; Select }. Without color, its plain text.
 function Format-Line($item, [int]$cells) {
@@ -5917,7 +5918,7 @@ function Build-Peek([object]$r, [object]$owner = $null) {
 # ---- footer -----------------------------------------------------------------------
 # A key is brighter than its label. Toggle keys light up (inverse) when their feature is on; mode keys show their
 # value in the terminal's own text color. Format-Footer paints the rest.
-function Hint([string]$key, [string]$label) { " $(Paint $key 'white')$(if ($label) { " $label" }) " }
+function Hint([string]$key, [string]$label) { " $(Paint $key 'bold')$(if ($label) { " $label" }) " }
 function Lamp([string]$key, [string]$label, [bool]$on) {
   $E = [char]27
   if ($on) { "$E[0;7m $key $label $E[0m" } else { Hint $key $label }
@@ -5935,7 +5936,8 @@ function Get-FooterItems {
   $wrap = $script:Layouts[$script:LayoutMode] -eq 'wrap'
   $keep = $script:KeepMin; $up = Step-Keep $keep 1; $down = Step-Keep $keep -1
   $kept = if ($keep -lt 0) { 'stay listed for good' } elseif ($keep -eq 0) { 'leave the list at once' } else { "stay listed for $(Format-Keep $keep)" }
-  $steps = @(if ($up -ne $keep) { "+ for $(Format-Keep $up)" }; if ($down -ne $keep) { "- for $(Format-Keep $down)" }) -join ', '
+  $steps = @(if ($up -ne $keep) { "+ $(if ($keep) { 'for' } else { 'to keep them for' }) $(Format-Keep $up)" }
+             if ($down -ne $keep) { "- $(if ($down) { "for $(Format-Keep $down)" } else { 'to hide them' })" }) -join ', '
   @{ Text = (Hint '↑↓' 'select'); Drop = 5; Tip = 'Moves the cursor from row to row.'; More = 'Home and End go to the first and the last row. Mouse: click a row, or turn the wheel.' }
   @{ Text = (Hint 'enter' 'peek'); Drop = 4; Tip = 'Opens peek: everything about the row under the cursor, live.'; More = 'Enter or Esc closes it. Mouse: double-click a row.' }
   @{ Text = (Hint 'PgUp/PgDn'); Drop = 11; Tip = 'Moves the cursor a screenful of rows at a time.' }
@@ -5945,7 +5947,8 @@ function Get-FooterItems {
   @{ Text = (Lamp 'c' 'compact' $script:Compact); Drop = 0
      Tip = if ($script:Compact) { 'On: only the essential columns. Press for all that fit.' } else { 'Off: all the columns that fit. Press for the essential ones only.' } }
   @{ Text = (Lamp 's' 'subagents' $script:ShowSubagents); Drop = 0
-     Tip = if ($script:ShowSubagents) { 'On: a session''s subagents are listed under it. Press to hide them.' } else { 'Off: subagents are hidden. Press to list them under their sessions.' } }
+     Tip = if ($script:ShowSubagents) { 'On: a session''s subagents are listed under it. Press to hide them.' } else { 'Off: subagents are hidden. Press to list them under their sessions.' }
+     More = if ($script:ShowSubagents -and $keep) { 'To hide only the stopped ones, press - until it reads keep 0; ended sessions go too.' } }
   @{ Text = (Lamp 'j' 'jobs' $script:ShowJobs); Drop = 0
      Tip = if ($script:ShowJobs) { 'On: background jobs that a session or subagent awaits have rows under it. Press to hide them.' } else { 'Off: background jobs have no rows. Press to list those that a session or subagent awaits, under it.' }
      More = 'Peek lists them either way.' }
@@ -7537,7 +7540,7 @@ function Copy-From([string]$what, $c) {
 # Draw a frame (with a copy flash in the footer while it lasts) and keep what the mouse needs.
 function Show-Packet($packet, [string]$note = '') {
   if (-not $script:TracedRows -and @($packet.Ids).Count) { $script:TracedRows = $true; Write-Trace 'first frame with sessions drawn' }
-  $foot = if ((Get-Date) -lt $script:FlashUntil) { "  ► $($script:Flash)" } elseif ($note) { $note } else { [string]$packet.Footer }
+  $foot = if ((Get-Date) -lt $script:FlashUntil) { "  ► $(Get-PlainSessionText $script:Flash)" } elseif ($note) { $note } else { [string]$packet.Footer }
   $script:ShownFooter = $foot
   $script:ShownItems = if ($foot -ceq [string]$packet.Footer) { $foot } else { '' }   # a click presses a key only on these
   $script:BodyMap = @($packet.BodyMap); $script:BodyY0 = [int]$packet.BodyY0

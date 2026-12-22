@@ -159,6 +159,13 @@ Describe 'the bottom line' {
     $back = Get-Lum ([regex]::Match($bar, '48;5;(\d+)').Groups[1].Value); $text = Get-Lum ([regex]::Match($bar, '38;5;(\d+)').Groups[1].Value)
     ([math]::Max($back, $text) + 0.05) / ([math]::Min($back, $text) + 0.05) | Should -BeGreaterOrEqual 4.5
   }
+  # the worker builds the line, the display paints it, and learns the terminal's theme first
+  It 'draws the keys in the colors of the theme in force when it is painted (built <Built>, painted <Painted>)' -ForEach @(@{ Built = 'dark'; Painted = 'light' }, @{ Built = 'light'; Painted = 'dark' }) {
+    Set-Theme $Built; $f = Build-Footer; $other = Get-Codes 'white'
+    Set-Theme $Painted; $cells = @(Read-Cells (Format-Footer $f 259))
+    @($cells | Where-Object { $_.Sgr -like "*;$other" }).Count | Should -Be 0
+    -join @($cells | Where-Object { $_.Sgr -like "*;$(Get-Codes 'white')" } | ForEach-Object { $_.Ch }) | Should -Match '^↑↓enterPgUp/PgDnovcjpxt/y/n/df?r\+/-hq$'
+  }
   It 'is plain text without color' {
     $script:Color = $false
     $f = Format-Footer (Build-Footer) 259
