@@ -9,3 +9,12 @@ if ($parseErrors) { throw "ctop.ps1 does not parse: $($parseErrors[0].Message) (
 foreach ($def in $ctopAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false)) {
   . ([scriptblock]::Create($def.Extent.Text))
 }
+# For the tests of what is painted:
+# a painted line as cells: each character with the codes in force there since the last reset
+function Read-Cells([string]$line) {
+  $sgr = ''
+  foreach ($m in [regex]::Matches($line, '\x1b\[([0-9;]*)m|[\s\S]')) {
+    if (-not $m.Groups[1].Success) { [pscustomobject]@{ Ch = $m.Value; Sgr = $sgr.Trim(';') } }
+    elseif ($m.Groups[1].Value -match '^0?(;|$)') { $sgr = $m.Groups[1].Value -replace '^0?;?', '' } else { $sgr += ';' + $m.Groups[1].Value }
+  }
+}

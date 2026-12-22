@@ -113,7 +113,7 @@
   sees. Width: -MaxWidth, else the window's, else 200 columns.
 
 .NOTES
-  VERSION 2026.12.22.2 — calendar versioning: YYYY.MM.DD of the build, then that day's build
+  VERSION 2026.12.22.3 — calendar versioning: YYYY.MM.DD of the build, then that day's build
   number. Shown as "build …" at the end of the instrument strip (line 2), on the help screen and
   on any crash message; -Version prints it.
   Release notes: CHANGELOG.md, beside this script.
@@ -153,7 +153,7 @@ param(
   [switch]$Version,
   [Parameter(DontShow)][switch]$Worker
 )
-$script:CtopVersion = '2026.12.22.2'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
+$script:CtopVersion = '2026.12.22.3'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
 if ($Version) { "ctop $script:CtopVersion"; return }
 # CTOP_TRACE=<file>: each process appends when it reaches a startup phase (Unix ms, ms since its own start,
 # role, phase), to see where startup time goes. Off unless set; failures to write are ignored.
@@ -465,48 +465,59 @@ function Set-ConsoleCursor([int]$x, [int]$y) {
   $t = Get-CursorTarget $x $y
   try { [Console]::SetCursorPosition($t[0], $t[1]) } catch { }
 }
+# The bottom line, painted, $cells wide: on a background of its own (Palette.bar), which each ESC[0m in its text comes back to.
+# Its keys come bold and get their color here: a worker may not have heard yet which theme the terminal has.
+function Format-Footer([string]$footer, [int]$cells) {
+  $f = Protect-TerminalText $footer
+  if (-not $script:Color) { $f = Strip-Ansi $f }
+  if ((Get-CellWidth (Strip-Ansi $f)) -gt $cells) { $f = if ($script:Color) { Truncate-Ansi $f $cells } else { Limit-Cells $f $cells } }
+  $f += ' ' * ($cells - (Get-CellWidth (Strip-Ansi $f)))
+  if (-not $script:Color) { return $f }
+  $bar = $script:Palette.bar; $off = $script:Palette.off
+  return $bar + $f.Replace($off, $off + $bar).Replace($script:Palette.bold, $script:Palette.white) + $off
+}
+# One line of a frame, painted, $cells wide: a string, or @{ Text; Fg; Bg; Inverse; Select }. Without color, its plain text.
+function Format-Line($item, [int]$cells) {
+  $E = [char]27
+  $text = Protect-TerminalText $(if ($item -is [string]) { $item } else { [string]$item.Text })
+  $styled = ($item -isnot [string]) -and ($item.Inverse -or $item.Select -or $item.Fg -or $item.Bg)
+  # the selected row keeps its cell colors (tinted background); inverse/dim styles replace them
+  if (-not $script:Color -or ($styled -and -not $item.Select)) { $text = Strip-Ansi $text }
+  $vis = Get-CellWidth (Strip-Ansi $text)
+  if ($vis -gt $cells) {
+    $text = if ($script:Color) { Truncate-Ansi $text $cells } else { Limit-Cells $text $cells }
+    $vis = Get-CellWidth (Strip-Ansi $text)   # a wide character that did not fit leaves a cell short
+  }
+  $text += ' ' * ($cells - $vis)
+  if (-not $styled -or -not $script:Color) { return $text }
+  # one path for all styling: VT escapes (mixing the Console color API with VT codes
+  # leaves stale attributes on Windows)
+  $pre = ''
+  if ($item.Inverse) { $pre += "$E[7m" }
+  if ($item.Select) {
+    $pre += "$E[${SelectBg}m"
+    # every cell reset (ESC[0m) would drop the background: re-apply it after each one
+    $text = $text -replace '\x1b\[0m', "$E[0m$E[${SelectBg}m"
+  }
+  if ($item.Fg -eq 'DarkGray') { $pre += $script:Palette.dim } elseif ($item.Fg -eq 'DarkCyan') { $pre += $script:Palette.cyan } elseif ($item.Fg) { $pre += "$E[3$([array]::IndexOf(@('Black','DarkRed','DarkGreen','DarkYellow','DarkBlue','DarkMagenta','DarkCyan','Gray'), [string]$item.Fg))m" }
+  return $pre + $text + "$E[0m"
+}
 function Write-Frame([object[]]$lines, [string]$Footer = '') {
   $w = (Get-WindowWidth)
   $h = (Get-WindowHeight)
-  $E = [char]27
   $fg0 = [Console]::ForegroundColor; $bg0 = [Console]::BackgroundColor
   [Console]::SetCursorPosition(0, 0)
   $n = 0
   foreach ($item in $lines) {
     if ($n -ge $h - 1) { break }
-    $text = Protect-TerminalText $(if ($item -is [string]) { $item } else { [string]$item.Text })
-    $styled = ($item -isnot [string]) -and ($item.Inverse -or $item.Select -or $item.Fg -or $item.Bg)
-    # the selected row keeps its cell colors (tinted background); inverse/dim styles replace them
-    $keepCells = $script:Color -and ($item -isnot [string]) -and $item.Select
-    if ((-not $keepCells -and $styled) -or -not $script:Color) { $text = Strip-Ansi $text }
-    $vis = Get-CellWidth (Strip-Ansi $text)
-    if ($vis -gt $w - 1) {
-      $text = if ($script:Color) { Truncate-Ansi $text ($w - 1) } else { Limit-Cells (Strip-Ansi $text) ($w - 1) }
-      $vis = Get-CellWidth (Strip-Ansi $text)   # a wide character that did not fit leaves a cell short
-    }
-    $text += ' ' * ($w - 1 - $vis)
-    if ($styled) {
-      if ($script:Color) {
-        # one path for all styling: VT escapes (mixing the Console color API with VT codes
-        # leaves stale attributes on Windows)
-        $pre = ''
-        if ($item.Inverse) { $pre += "$E[7m" }
-        if ($item.Select) {
-          $pre += "$E[${SelectBg}m"
-          # every cell reset (ESC[0m) would drop the background: re-apply it after each one
-          $text = $text -replace '\x1b\[0m', "$E[0m$E[${SelectBg}m"
-        }
-        if ($item.Fg -eq 'DarkGray') { $pre += $script:Palette.dim } elseif ($item.Fg -eq 'DarkCyan') { $pre += $script:Palette.cyan } elseif ($item.Fg) { $pre += "$E[3$([array]::IndexOf(@('Black','DarkRed','DarkGreen','DarkYellow','DarkBlue','DarkMagenta','DarkCyan','Gray'), [string]$item.Fg))m" }
-        [Console]::Write($pre + $text + "$E[0m")
-      } else {
-        if ($item.Inverse -or $item.Select) { [Console]::ForegroundColor = $bg0; [Console]::BackgroundColor = $fg0 }
-        if ($item.Fg) { [Console]::ForegroundColor = $item.Fg }
-        if ($item.Bg) { [Console]::BackgroundColor = $item.Bg }
-        [Console]::Write($text)
-        [Console]::ForegroundColor = $fg0; [Console]::BackgroundColor = $bg0
-      }
-    } else {
+    $text = Format-Line $item ($w - 1)
+    if ($script:Color -or $item -is [string]) { [Console]::Write($text) }
+    else {
+      if ($item.Inverse -or $item.Select) { [Console]::ForegroundColor = $bg0; [Console]::BackgroundColor = $fg0 }
+      if ($item.Fg) { [Console]::ForegroundColor = $item.Fg }
+      if ($item.Bg) { [Console]::BackgroundColor = $item.Bg }
       [Console]::Write($text)
+      [Console]::ForegroundColor = $fg0; [Console]::BackgroundColor = $bg0
     }
     if ($n -lt $h - 2) { [Console]::Write("`n") }
     $n++
@@ -516,16 +527,9 @@ function Write-Frame([object[]]$lines, [string]$Footer = '') {
   while ($n -lt $h - 1) { [Console]::Write($blank); if ($n -lt $h - 2) { [Console]::Write("`n") }; $n++ }
   # footer on the last row; stop one column short so the terminal doesn't scroll
   Set-ConsoleCursor 0 ($h - 1)
-  $f = Protect-TerminalText $Footer
-  if (-not $script:Color) { $f = Strip-Ansi $f }
-  $fv = Get-CellWidth (Strip-Ansi $f)
-  if ($fv -gt $w - 1) {
-    $f = if ($script:Color) { (Truncate-Ansi $f ($w - 1)) + $script:Palette.dim } else { Limit-Cells (Strip-Ansi $f) ($w - 1) }
-    $fv = Get-CellWidth (Strip-Ansi $f)
-  }
-  $pad = ' ' * ($w - 1 - $fv)
-  if ($script:Color) { [Console]::Write($script:Palette.dim + $f + $pad + "$E[0m") }
-  else { [Console]::ForegroundColor = 'DarkGray'; [Console]::Write($f + $pad); [Console]::ForegroundColor = $fg0 }
+  $f = Format-Footer $Footer ($w - 1)
+  if ($script:Color) { [Console]::Write($f) }
+  else { [Console]::ForegroundColor = 'DarkGray'; [Console]::Write($f); [Console]::ForegroundColor = $fg0 }
   [Console]::SetCursorPosition(0, 0)
 }
 
@@ -5259,12 +5263,14 @@ function Sort-Rows([object[]]$rows) {
 $script:Color = -not $NoColor
 # magenta is 256-color: a terminal's own magenta (35, 95) is nearly unreadable on the selected row's gray
 $script:Palette = @{ green = "$([char]27)[32m"; yellow = "$([char]27)[33m"; red = "$([char]27)[31m"
-               magenta = "$([char]27)[38;5;177m"; white = "$([char]27)[1;97m"; cyan = "$([char]27)[36m"; dim = "$([char]27)[90m"; bold = "$([char]27)[1m"; off = "$([char]27)[0m" }
+               magenta = "$([char]27)[38;5;177m"; white = "$([char]27)[1;97m"; cyan = "$([char]27)[36m"; dim = "$([char]27)[90m"; bold = "$([char]27)[1m"; off = "$([char]27)[0m"
+               bar = "$([char]27)[48;5;236;38;5;248m" }   # the bottom line: its background, and its labels
 $script:DarkPalette = $script:Palette
 # On a light background: each at least 4.5:1 on white and on the selected row's 254 (computed). The terminal's own
 # yellow is 2.6:1 there, and its bright white cannot be seen at all, so a peer ID is bold black.
 $script:LightPalette = @{ green = "$([char]27)[38;5;22m"; yellow = "$([char]27)[38;5;94m"; red = "$([char]27)[38;5;124m"
-               magenta = "$([char]27)[38;5;91m"; white = "$([char]27)[1;38;5;16m"; cyan = "$([char]27)[38;5;24m"; dim = "$([char]27)[38;5;241m"; bold = "$([char]27)[1m"; off = "$([char]27)[0m" }
+               magenta = "$([char]27)[38;5;91m"; white = "$([char]27)[1;38;5;16m"; cyan = "$([char]27)[38;5;24m"; dim = "$([char]27)[38;5;241m"; bold = "$([char]27)[1m"; off = "$([char]27)[0m"
+               bar = "$([char]27)[48;5;252;38;5;239m" }
 $script:ThemeNow = 'dark'
 function Set-Theme([string]$name) {
   if ($name -notin 'dark', 'light' -or $name -eq $script:ThemeNow) { return }
@@ -5910,14 +5916,16 @@ function Build-Peek([object]$r, [object]$owner = $null) {
 }
 
 # ---- footer -----------------------------------------------------------------------
-# Toggle keys light up (inverse) when their feature is on; mode keys show their value bright.
+# A key is brighter than its label. Toggle keys light up (inverse) when their feature is on; mode keys show their
+# value in the terminal's own text color. Format-Footer paints the rest.
+function Hint([string]$key, [string]$label) { " $(Paint $key 'bold')$(if ($label) { " $label" }) " }
 function Lamp([string]$key, [string]$label, [bool]$on) {
   $E = [char]27
-  if ($on) { "$E[0;7m $key $label $E[0m$($script:Palette.dim)" } else { " $key $label " }
+  if ($on) { "$E[0;7m $key $label $E[0m" } else { Hint $key $label }
 }
 function Mode([string]$key, [string]$value) {
   $E = [char]27
-  " $key $E[0m$value$($script:Palette.dim) "
+  Hint $key "$E[39m$value$E[0m"
 }
 # The keys of the bottom line. Drop: 0 = never dropped; higher numbers go first when the window is narrow. Tip and
 # More are its hover box: what it shows now and what a press does, then what else there is to know.
@@ -5928,34 +5936,37 @@ function Get-FooterItems {
   $wrap = $script:Layouts[$script:LayoutMode] -eq 'wrap'
   $keep = $script:KeepMin; $up = Step-Keep $keep 1; $down = Step-Keep $keep -1
   $kept = if ($keep -lt 0) { 'stay listed for good' } elseif ($keep -eq 0) { 'leave the list at once' } else { "stay listed for $(Format-Keep $keep)" }
-  $steps = @(if ($up -ne $keep) { "+ for $(Format-Keep $up)" }; if ($down -ne $keep) { "- for $(Format-Keep $down)" }) -join ', '
-  @{ Text = ' ↑↓ select '; Drop = 5; Tip = 'Moves the cursor from row to row.'; More = 'Home and End go to the first and the last row. Mouse: click a row, or turn the wheel.' }
-  @{ Text = ' enter peek '; Drop = 4; Tip = 'Opens peek: everything about the row under the cursor, live.'; More = 'Enter or Esc closes it. Mouse: double-click a row.' }
-  @{ Text = ' PgUp/PgDn '; Drop = 11; Tip = 'Moves the cursor a screenful of rows at a time.' }
+  $steps = @(if ($up -ne $keep) { "+ $(if ($keep) { 'for' } else { 'to keep them for' }) $(Format-Keep $up)" }
+             if ($down -ne $keep) { "- $(if ($down) { "for $(Format-Keep $down)" } else { 'to hide them' })" }) -join ', '
+  if ($down) { $steps += '; - until keep 0 hides them' }
+  @{ Text = (Hint '↑↓' 'select'); Drop = 5; Tip = 'Moves the cursor from row to row.'; More = 'Home and End go to the first and the last row. Mouse: click a row, or turn the wheel.' }
+  @{ Text = (Hint 'enter' 'peek'); Drop = 4; Tip = 'Opens peek: everything about the row under the cursor, live.'; More = 'Enter or Esc closes it. Mouse: double-click a row.' }
+  @{ Text = (Hint 'PgUp/PgDn'); Drop = 11; Tip = 'Moves the cursor a screenful of rows at a time.' }
   @{ Text = (Mode 'o' "sort:$sort"); Drop = 3; Tip = "Sorted by $($sort): $($order[$sort]). Press for $next."; More = "Ended sessions come last. The orders, in turn: $($script:SortModes -join ', ')." }
   @{ Text = (Mode 'v' $script:Layouts[$script:LayoutMode]); Drop = 6
      Tip = if ($wrap) { 'Long cells go on in the line below. Press to cut them with … instead.' } else { 'Long cells are cut with …. Press to wrap them onto the line below.' } }
   @{ Text = (Lamp 'c' 'compact' $script:Compact); Drop = 0
      Tip = if ($script:Compact) { 'On: only the essential columns. Press for all that fit.' } else { 'Off: all the columns that fit. Press for the essential ones only.' } }
   @{ Text = (Lamp 's' 'subagents' $script:ShowSubagents); Drop = 0
-     Tip = if ($script:ShowSubagents) { 'On: a session''s subagents are listed under it. Press to hide them.' } else { 'Off: subagents are hidden. Press to list them under their sessions.' } }
+     Tip = if ($script:ShowSubagents) { 'On: a session''s subagents are listed under it. Press to hide them.' } else { 'Off: subagents are hidden. Press to list them under their sessions.' }
+     More = if ($script:ShowSubagents -and $keep) { 'To hide only the stopped ones, press - until it reads keep 0; ended sessions go too.' } }
   @{ Text = (Lamp 'j' 'jobs' $script:ShowJobs); Drop = 0
      Tip = if ($script:ShowJobs) { 'On: background jobs that a session or subagent awaits have rows under it. Press to hide them.' } else { 'Off: background jobs have no rows. Press to list those that a session or subagent awaits, under it.' }
      More = 'Peek lists them either way.' }
   @{ Text = (Lamp 'g' 'gone' $script:ShowGone); Drop = 0
      Tip = if ($script:ShowGone) { 'On: sessions that ended are listed too, dimmed. Press to hide them.' } else { 'Off: sessions that ended are hidden. Press to list them.' }
      More = 'For how long: the keep window (+/-).' }
-  @{ Text = ' p peer ID '; Drop = 1; Tip = 'Copies the row''s peer ID, the [9ace4c] after its name, if it has one.'; More = 'Tell another session on this machine "ask peer 9ace4c ..." and it messages this one. Only running Claude Code sessions have one.' }
-  @{ Text = ' x closed '; Drop = 7; Tip = 'Opens the log of Claude Code sessions that closed, newest first.'; More = 'Each with its title and the command that resumes it.' }
-  @{ Text = ' t/y/n/d copy '; Drop = 8; Tip = 'Copies from the row: t its transcript''s path, y the command that resumes it (Claude Code, Copilot CLI), n its contact, d its ID.'
+  @{ Text = (Hint 'p' 'peer ID'); Drop = 1; Tip = 'Copies the row''s peer ID, the [9ace4c] after its name, if it has one.'; More = 'Tell another session on this machine "ask peer 9ace4c ..." and it messages this one. Only running Claude Code sessions have one.' }
+  @{ Text = (Hint 'x' 'closed'); Drop = 7; Tip = 'Opens the log of Claude Code sessions that closed, newest first.'; More = 'Each with its title and the command that resumes it.' }
+  @{ Text = (Hint 't/y/n/d' 'copy'); Drop = 8; Tip = 'Copies from the row: t its transcript''s path, y the command that resumes it (Claude Code, Copilot CLI), n its contact, d its ID.'
      More = 'A contact says who the session is and how to reach it, if it can be. d is a session''s ID, a subagent''s own, or a job''s PID. Mouse: click the letter.' }
   if ($IsWindows -or $env:OS -eq 'Windows_NT') {
-    @{ Text = ' f vscode '; Drop = 10; Tip = 'Moves the cursor to the session open in the VS Code window you used last, the one marked ◆, or says why it can''t.' }
+    @{ Text = (Hint 'f' 'vscode'); Drop = 10; Tip = 'Moves the cursor to the session open in the VS Code window you used last, the one marked ◆, or says why it can''t.' }
   }
-  @{ Text = ' r poll '; Drop = 9; Tip = 'Reads the list of sessions now, unless that is under way.'; More = 'ctop does it by itself every few seconds.' }
+  @{ Text = (Hint 'r' 'poll'); Drop = 9; Tip = 'Reads the list of sessions now, unless that is under way.'; More = 'ctop does it by itself every few seconds.' }
   @{ Text = (Mode '+/-' "keep $(Format-Keep $script:KeepMin)"); Drop = 2; Tip = "Ended sessions and stopped subagents $kept. Press $steps."; More = 'Mouse: click the + or the -.' }
-  @{ Text = ' h help '; Drop = 0; Tip = 'Opens help: one screen first, then every column, state and key.' }
-  @{ Text = ' q quit '; Drop = 0; Tip = 'Closes ctop. Your sessions go on running.' }
+  @{ Text = (Hint 'h' 'help'); Drop = 0; Tip = 'Opens help: one screen first, then every column, state and key.' }
+  @{ Text = (Hint 'q' 'quit'); Drop = 0; Tip = 'Closes ctop. Your sessions go on running.' }
 }
 function Build-Footer {
   $limit = (Get-WindowWidth) - 1
@@ -7182,25 +7193,25 @@ function Get-HoverBox($view, [object[]]$sorted, [int]$width, [int]$height) {
   $x = [math]::Max(0, [math]::Min($x, $width - 1 - $boxW))
   return @{ X = $x; Y = $y; Lines = @($lines) }
 }
-# The frame's lines with the box drawn over them: the cells left of the box keep their colors, the box
-# replaces its cells, and the text right of it is kept, plain. A row under the box loses its row styling
-# (selection, dimming) for those lines.
-function Add-HoverBox([object[]]$lines, $box) {
+# The start of a painted text, $n cells of it, without the reset Truncate-Ansi ends it with.
+function Get-FirstCells([string]$text, [int]$n) { $t = Truncate-Ansi $text $n; $t.Substring(0, $t.Length - 4) }
+# The frame's lines, $cells wide, with the box drawn over them: the cells beside the box look as they do without
+# it, a dim or selected row's too.
+function Add-HoverBox([object[]]$lines, $box, [int]$cells) {
   if (-not $box) { return ,$lines }
   $out = [System.Collections.Generic.List[object]]::new(); foreach ($l in $lines) { $out.Add($l) }
-  $boxW = Get-CellWidth (Strip-Ansi $box.Lines[0])
+  $boxW = Get-CellWidth (Strip-Ansi $box.Lines[0]); $off = "$([char]27)[0m"
   for ($k = 0; $k -lt $box.Lines.Count; $k++) {
     $y = $box.Y + $k
     while ($out.Count -le $y) { $out.Add('') }
-    $base = $out[$y]; $text = if ($base -is [string]) { $base } else { [string]$base.Text }
-    $plain = Strip-Ansi $text; $pw = Get-CellWidth $plain
-    $left = if ($pw -ge $box.X) { Truncate-Ansi $text $box.X } else { $text + "$([char]27)[0m" }
-    $leftW = Get-CellWidth (Strip-Ansi $left)
-    $pad = ' ' * [math]::Max(0, $box.X - $leftW)
-    $rw = [math]::Max(0, $pw - $box.X - $boxW)
-    $right = Last-Cells $plain $rw
-    $right = (' ' * ($rw - (Get-CellWidth $right))) + $right   # a wide character cut by the box's right edge: a blank in its other half
-    $out[$y] = $left + $pad + $box.Lines[$k] + $right
+    $text = Format-Line $out[$y] $cells
+    # a wide character cut by an edge of the box: a blank in its other half
+    $left = Get-FirstCells $text $box.X
+    $left += ' ' * ($box.X - (Get-CellWidth (Strip-Ansi $left)))
+    $rw = [math]::Max(0, $cells - $box.X - $boxW); $rest = Get-CellWidth (Last-Cells (Strip-Ansi $text) $rw)
+    $under = Get-FirstCells $text ($cells - $rest)   # up to where the text goes on: its color codes are still in force there
+    $codes = -join ([regex]::Matches($under, '\x1b\[[0-9;]*m') | ForEach-Object { $_.Value })
+    $out[$y] = $left + $off + $box.Lines[$k] + $codes + (' ' * ($rw - $rest)) + $text.Substring($under.Length) + $off
   }
   return ,$out.ToArray()
 }
@@ -7354,7 +7365,7 @@ function Invoke-Frame($view) {
   }
   $foot = Build-Footer
   # the hover box: drawn over the table, under the cell the pointer rests on (Windows, mouse on)
-  $lines = Add-HoverBox $frame (Get-HoverBox $view $sorted (Get-WindowWidth) (Get-WindowHeight)); $footer = $foot
+  $lines = Add-HoverBox $frame (Get-HoverBox $view $sorted (Get-WindowWidth) (Get-WindowHeight)) ((Get-WindowWidth) - 1); $footer = $foot
   if ($script:PeekId) {
     $pr = $sorted | Where-Object _SessionId -eq $script:PeekId | Select-Object -First 1
     if ($pr -and $pr._Job) {
@@ -7530,7 +7541,7 @@ function Copy-From([string]$what, $c) {
 # Draw a frame (with a copy flash in the footer while it lasts) and keep what the mouse needs.
 function Show-Packet($packet, [string]$note = '') {
   if (-not $script:TracedRows -and @($packet.Ids).Count) { $script:TracedRows = $true; Write-Trace 'first frame with sessions drawn' }
-  $foot = if ((Get-Date) -lt $script:FlashUntil) { "  ► $($script:Flash)" } elseif ($note) { $note } else { [string]$packet.Footer }
+  $foot = if ((Get-Date) -lt $script:FlashUntil) { "  ► $(Get-PlainSessionText $script:Flash)" } elseif ($note) { $note } else { [string]$packet.Footer }
   $script:ShownFooter = $foot
   $script:ShownItems = if ($foot -ceq [string]$packet.Footer) { $foot } else { '' }   # a click presses a key only on these
   $script:BodyMap = @($packet.BodyMap); $script:BodyY0 = [int]$packet.BodyY0

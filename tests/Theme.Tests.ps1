@@ -22,6 +22,11 @@ BeforeAll {
   # an Esc as <Esc>: PowerShell 7 compares strings by culture, where a bare Esc equals an empty string
   function Drain { (-join @(while ($null -ne ($k = Next-Input)) { if ($k -is [ConsoleKeyInfo]) { $k.KeyChar } else { 'M' } })).Replace($Esc, '<Esc>') }
   function Add-WaitingInput { }   # no console here: Send-Text fills the queue
+  function Get-Lum([int]$n) {   # the luminance of a color of the 256: of its grays, its black, its cube
+    $rgb = if ($n -ge 232) { ,(8 + 10 * ($n - 232)) * 3 } elseif ($n -eq 16) { 0, 0, 0 } else { $m = $n - 16; foreach ($k in [math]::Floor($m / 36), ([math]::Floor($m / 6) % 6), ($m % 6)) { if ($k) { 55 + 40 * $k } else { 0 } } }
+    $l = foreach ($v in $rgb) { $c = $v / 255; if ($c -le 0.03928) { $c / 12.92 } else { [math]::Pow(($c + 0.055) / 1.055, 2.4) } }
+    0.2126 * $l[0] + 0.7152 * $l[1] + 0.0722 * $l[2]
+  }
   function Reset-Theme {
     $script:InQ = [Collections.Generic.Queue[object]]::new(); $script:Mouse = $false; $script:Color = $true
     $script:BoundParams = @{}; $script:SelectBg = '48;5;238'; $script:ThemeNow = 'dark'; $script:Palette = $script:DarkPalette
@@ -115,6 +120,59 @@ Describe 'an answer in the key queue' {
     try { Send-Text 'j'; Drain | Should -BeExactly 'j'; $script:ThemeAsk | Should -BeNullOrEmpty } finally { $script:ThemeListenMs = 10000 }
   }
 }
+# The bottom line has a background of its own, so it does not read as one more dim row of the table
+Describe 'the bottom line' {
+  BeforeAll {
+    $script:SortModes = @('activity', 'roster', 'start', 'cost', 'ctx', 'cache'); $script:SortMode = 0
+    $script:Layouts = @('wrap', 'truncate'); $script:LayoutMode = 0; $script:KeepMin = 15
+    $script:Compact = $false; $script:ShowSubagents = $true; $script:ShowJobs = $false; $script:ShowGone = $true
+    Mock Get-WindowWidth { 260 }
+    function Get-Codes([string]$color) { $script:Palette[$color].Trim($Esc, '[', 'm') }
+  }
+  BeforeEach { Reset-Theme }
+  It 'has its background from the first cell to the last, the lit toggles aside (<Theme>)' -ForEach @(@{ Theme = 'dark' }, @{ Theme = 'light' }) {
+    Set-Theme $Theme
+    $cells = @(Read-Cells (Format-Footer (Build-Footer) 259))
+    $cells.Count | Should -Be 259
+    $bar = Get-Codes 'bar'; $bar | Should -Match '48;5;\d+'
+    -join @($cells | Where-Object { -not $_.Sgr.StartsWith($bar) } | ForEach-Object { $_.Ch }) | Should -BeExactly ' s subagents  g gone '
+    @($cells | Where-Object { -not $_.Sgr.StartsWith($bar) -and $_.Sgr -ne '7' }).Count | Should -Be 0 -Because 'a lit toggle stays inverse'
+    $bar | Should -Not -Match "$([regex]::Escape($script:SelectBg))(;|$)" -Because 'the selected row can sit right above it'
+  }
+  It 'draws <Key> brighter than its label' -ForEach @(
+    @{ Key = '↑↓'; Label = 'select' }, @{ Key = 'enter'; Label = 'peek' }, @{ Key = 'PgUp/PgDn'; Label = '' }, @{ Key = 'o'; Label = 'sort:activity' }, @{ Key = 'v'; Label = 'wrap' }
+    @{ Key = 'c'; Label = 'compact' }, @{ Key = 'j'; Label = 'jobs' }, @{ Key = 'p'; Label = 'peer ID' }, @{ Key = 'x'; Label = 'closed' }, @{ Key = 't/y/n/d'; Label = 'copy' }
+    @{ Key = 'r'; Label = 'poll' }, @{ Key = '+/-'; Label = 'keep 15m' }, @{ Key = 'h'; Label = 'help' }, @{ Key = 'q'; Label = 'quit' }
+  ) {
+    $cells = @(Read-Cells (Format-Footer (Build-Footer) 259)); $white = Get-Codes 'white'
+    $at = (-join $cells.Ch).IndexOf(" $Key$(if ($Label) { " $Label" }) ") + 1; $at | Should -BeGreaterThan 0
+    foreach ($c in $cells[$at..($at + $Key.Length - 1)]) { $c.Sgr | Should -BeLike "*;$white" }
+    if ($Label) { foreach ($c in $cells[($at + $Key.Length)..($at + $Key.Length + $Label.Length)]) { $c.Sgr | Should -Not -BeLike "*$white*" } }
+  }
+  It 'keeps its background under a message too long for the window, cut at the last cell' {
+    $cells = @(Read-Cells (Format-Footer "  ► $('漢' * 40)" 40))
+    Get-CellWidth (-join $cells.Ch) | Should -Be 40
+    @($cells | Where-Object { $_.Sgr -ne (Get-Codes 'bar') }).Count | Should -Be 0
+  }
+  It 'has labels of at least 4.5:1 on that background (<Theme>)' -ForEach @(@{ Theme = 'dark' }, @{ Theme = 'light' }) {
+    Set-Theme $Theme; $bar = Get-Codes 'bar'
+    $back = Get-Lum ([regex]::Match($bar, '48;5;(\d+)').Groups[1].Value); $text = Get-Lum ([regex]::Match($bar, '38;5;(\d+)').Groups[1].Value)
+    ([math]::Max($back, $text) + 0.05) / ([math]::Min($back, $text) + 0.05) | Should -BeGreaterOrEqual 4.5
+  }
+  # the worker builds the line, the display paints it, and learns the terminal's theme first
+  It 'draws the keys in the colors of the theme in force when it is painted (built <Built>, painted <Painted>)' -ForEach @(@{ Built = 'dark'; Painted = 'light' }, @{ Built = 'light'; Painted = 'dark' }) {
+    Set-Theme $Built; $f = Build-Footer; $other = Get-Codes 'white'
+    Set-Theme $Painted; $cells = @(Read-Cells (Format-Footer $f 259))
+    @($cells | Where-Object { $_.Sgr -like "*;$other" }).Count | Should -Be 0
+    -join @($cells | Where-Object { $_.Sgr -like "*;$(Get-Codes 'white')" } | ForEach-Object { $_.Ch }) | Should -Match '^↑↓enterPgUp/PgDnovcjpxt/y/n/df?r\+/-hq$'
+  }
+  It 'is plain text without color' {
+    $script:Color = $false
+    $f = Format-Footer (Build-Footer) 259
+    $f.Length | Should -Be 259
+    $f | Should -Match '^  ↑↓ select   enter peek   PgUp/PgDn   o sort:activity   v wrap   c compact   s subagents   j jobs   g gone   p peer ID   x closed   t/y/n/d copy   .*h help   q quit +$'
+  }
+}
 Describe 'Set-Theme' {
   BeforeEach { Reset-Theme }
   It 'keeps a -SelectBg that was given' {
@@ -125,13 +183,9 @@ Describe 'Set-Theme' {
     @($script:LightPalette.Keys | Sort-Object) | Should -Be @($script:DarkPalette.Keys | Sort-Object)
   }
   It 'has light colors of at least 4.5:1 on white and on the selected row' {
-    $lum = { param($n)
-      $rgb = if ($n -ge 232) { ,(8 + 10 * ($n - 232)) * 3 } elseif ($n -eq 16) { 0, 0, 0 } else { $m = $n - 16; foreach ($k in [math]::Floor($m / 36), ([math]::Floor($m / 6) % 6), ($m % 6)) { if ($k) { 55 + 40 * $k } else { 0 } } }
-      $l = foreach ($v in $rgb) { $c = $v / 255; if ($c -le 0.03928) { $c / 12.92 } else { [math]::Pow(($c + 0.055) / 1.055, 2.4) } }
-      0.2126 * $l[0] + 0.7152 * $l[1] + 0.0722 * $l[2] }
     foreach ($name in 'green', 'yellow', 'red', 'magenta', 'white', 'cyan', 'dim') {
       $n = [int][regex]::Match($script:LightPalette[$name], '38;5;(\d+)').Groups[1].Value
-      foreach ($bg in 1.0, (& $lum 254)) { ($bg + 0.05) / ((& $lum $n) + 0.05) | Should -BeGreaterOrEqual 4.45 -Because $name }
+      foreach ($bg in 1.0, (Get-Lum 254)) { ($bg + 0.05) / ((Get-Lum $n) + 0.05) | Should -BeGreaterOrEqual 4.45 -Because $name }
     }
   }
 }
