@@ -103,6 +103,7 @@ The columns that matter most:
 | **COST** | Spend at API list price, per session; `Σ` sums the session with its subagents and the sessions it launched. Yellow at $100. |
 
 Subagents are listed under the session that started them (`└ Explore`), with their own STATE and COST.
+A job is a background command; Claude Code lists it under background tasks, as "shell".
 With `j` (or `-Jobs` at start), a background job a session (or subagent) is waiting on is listed under it
 too (`└ bash`): its command, STATE `running` with how long it has run (`running 46m`), and its CPU in LAST
 ACTION. Job rows start hidden; the session's STATE (`awaiting job`) and peek name its jobs either way.

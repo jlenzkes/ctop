@@ -6015,6 +6015,7 @@ function Show-Help {
     '',
     (Paint 'JOB ROWS' 'bold'),
     '  "└ bash" / "└ ps": the shell work a waiting session waits on. Hidden until j (or -Jobs).',
+    '  A job is a background command; Claude Code lists it under background tasks, as shell.',
     '  A session or subagent that reads awaiting job (or polling after its turn) lists each job it is',
     '  waiting on as a row under it: TITLE',
     '  the command, STATE running and how long it has run (running 46m, cyan; AGE the same where the',
