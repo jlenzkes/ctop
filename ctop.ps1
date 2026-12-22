@@ -113,7 +113,7 @@
   sees. Width: -MaxWidth, else the window's, else 200 columns.
 
 .NOTES
-  VERSION 2026.12.22.3 — calendar versioning: YYYY.MM.DD of the build, then that day's build
+  VERSION 2026.12.22.4 — calendar versioning: YYYY.MM.DD of the build, then that day's build
   number. Shown as "build …" at the end of the instrument strip (line 2), on the help screen and
   on any crash message; -Version prints it.
   Release notes: CHANGELOG.md, beside this script.
@@ -153,7 +153,7 @@ param(
   [switch]$Version,
   [Parameter(DontShow)][switch]$Worker
 )
-$script:CtopVersion = '2026.12.22.3'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
+$script:CtopVersion = '2026.12.22.4'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
 if ($Version) { "ctop $script:CtopVersion"; return }
 # CTOP_TRACE=<file>: each process appends when it reaches a startup phase (Unix ms, ms since its own start,
 # role, phase), to see where startup time goes. Off unless set; failures to write are ignored.
@@ -5381,10 +5381,9 @@ function Fit([string]$text, [int]$width, [string]$align) {
 
 # Allocate widths for a set of columns inside $avail. Returns the visible columns (declared
 # order) with .Width set, and records anything it had to hide.
-# Auto columns (MODEL, BRANCH, KIND, STATE) size to their content: grow at once, shrink only
-# after the content has been narrower for $ShrinkAfter consecutive frames (~5 s at 250 ms).
+# Auto columns (MODEL, BRANCH, VIA, KIND, STATE) size to their content: grow at once, shrink only 5 minutes after the
+# content last needed the width, so the columns do not move back and forth as the longest STATE comes and goes.
 $script:AutoWidth = @{}
-$script:ShrinkAfter = 20
 function Auto-Width([string]$name, [int]$floor, [object[]]$rows) {
   $need = $floor
   $showBadge = $name -eq 'STATE'
@@ -5402,10 +5401,8 @@ function Auto-Width([string]$name, [int]$floor, [object[]]$rows) {
     if ($l -gt $need) { $need = $l }
   }
   $need = [math]::Max($need, $name.Length)
-  $st = $script:AutoWidth[$name]
-  if (-not $st) { $st = @{ Width = $need; Below = 0 }; $script:AutoWidth[$name] = $st }
-  if ($need -ge $st.Width) { $st.Width = $need; $st.Below = 0 }
-  else { $st.Below++; if ($st.Below -ge $script:ShrinkAfter) { $st.Width = $need; $st.Below = 0 } }
+  $st = $script:AutoWidth[$name]; $now = [datetime]::UtcNow
+  if (-not $st -or $need -ge $st.Width -or ($now - $st.At).TotalMinutes -ge 5) { $st = @{ Width = $need; At = $now }; $script:AutoWidth[$name] = $st }
   return $st.Width
 }
 
@@ -6290,8 +6287,8 @@ function Show-Help {
     '  Rest the pointer on a cell, and a box under it shows the cell whole, with',
     '  what its column means. Rest it on a key of the bottom line, and a box above',
     '  it says what the key does. Either box closes at a key press, or when the',
-    '  pointer moves off; a key''s box also at a click that presses the key, or',
-    '  after 10 s.',
+    '  pointer moves off, to another window too; a key''s box also at a click that',
+    '  presses the key, or after 10 s.',
     '',
     (Paint 'HEADER (the title bar and the strip under it)' 'bold'),
     '  The title bar counts sessions; the strip measures ctop itself: how fresh the data is, how long a frame takes.',
@@ -6426,6 +6423,17 @@ namespace CtopCon {
       EnumWindows(f, IntPtr.Zero);
       GC.KeepAlive(f);
       return list.ToArray();
+    }
+    // Is the pointer over the terminal's window? A program in Windows Terminal or in VS Code's terminal has a hidden
+    // console window that the terminal's window owns; one nothing owns is never under the pointer.
+    [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X; public int Y; }
+    [DllImport("kernel32.dll")] static extern IntPtr GetConsoleWindow();
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint flags);
+    [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT p);
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT p);
+    public static bool PointerOver() {
+      IntPtr own = GetAncestor(GetConsoleWindow(), 3u); POINT p;   // 3 GA_ROOTOWNER, 2 GA_ROOT
+      return own != IntPtr.Zero && GetCursorPos(out p) && GetAncestor(WindowFromPoint(p), 2u) == own;
     }
   }
   public static class Con {
@@ -7547,6 +7555,7 @@ function Show-Packet($packet, [string]$note = '') {
   $script:BodyMap = @($packet.BodyMap); $script:BodyY0 = [int]$packet.BodyY0
   Write-Frame @($packet.Lines) $foot
 }
+function Test-PointerOver { try { [CtopCon.Win]::PointerOver() } catch { $false } }
 function Test-HoverOnKeys($view) { $view.Hover -and [int]$view.Hover.Y -eq $(try { Get-WindowHeight } catch { 0 }) - 1 }   # the bottom line
 # Keys and mouse waiting now, against the view; returns 'quit' or $null. Shared by both loops.
 function Read-Keys($view, $packet) {
@@ -7579,8 +7588,11 @@ function Read-Keys($view, $packet) {
       'copy-*' { Invoke-CopyKey $what.Substring(5) $packet $view }
     }
   }
-  # a key's box closes by itself: the pointer leaves the window by this line, and nothing reports that it left. And it
-  # closes while the line shows a message in place of the keys
+  # a box closes once the pointer is over another window: the console does not report that it left, so Windows is asked.
+  # Believed only after it was seen over this one: in a terminal whose window Windows cannot name, it never is
+  if ($view.Hover -and $script:Mouse) { if (Test-PointerOver) { $script:PointerSeen = $true } elseif ($script:PointerSeen) { $view.Hover = $null } }
+  # a key's box closes by itself, for such a terminal: the pointer leaves the window by this line. And it closes while
+  # the line shows a message in place of the keys
   if ((Test-HoverOnKeys $view) -and (-not $script:ShownItems -or ([datetime]::UtcNow - $script:HoverAt).TotalSeconds -gt 10)) { $view.Hover = $null }
   if ($script:ThemeNow -and $view.Theme -ne $script:ThemeNow) { $view.Theme = $script:ThemeNow; $view.Rev++; $any = $true }   # a late answer
   if ($any) { return 'keys' }

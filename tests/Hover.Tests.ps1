@@ -432,6 +432,20 @@ Describe 'Read-Keys and Show-Packet with a hover' {
     Read-Keys $view $packet | Out-Null
     [bool]$view.Hover | Should -Be $Stays
   }
+  # the console reports no pointer that left the window, so Windows is asked what it is over (D17)
+  It 'closes a box once the pointer is over another window, over a cell and over a key (line <Y>)' -ForEach @(@{ Y = 20 }, @{ Y = 39 }) {
+    Mock Get-WindowHeight { 40 }; Mock Next-Input { $null }; Mock Test-PointerOver { $script:Over }
+    $script:Mouse = $true; $script:PointerSeen = $false; $script:HoverAt = [datetime]::UtcNow; $script:ShownItems = ' h help '
+    $view = New-View; $view.Hover = [pscustomobject]@{ X = 4; Y = $Y }; $packet = @{ Ids = @('a'); PageRows = 1 }
+    try {
+      $script:Over = $false; Read-Keys $view $packet | Out-Null
+      $view.Hover | Should -Not -BeNullOrEmpty -Because 'a terminal whose window Windows cannot name never reads as over it'
+      $script:Over = $true; Read-Keys $view $packet | Out-Null
+      $view.Hover | Should -Not -BeNullOrEmpty
+      $script:Over = $false; Read-Keys $view $packet | Out-Null
+      $view.Hover | Should -BeNullOrEmpty
+    } finally { $script:Mouse = $false }
+  }
   # Sol's round 1 on acf5b10: the box stayed over the table after a click, and over a line that showed no keys
   It 'closes the box over the bottom line at a click on a key (<Key>)' -ForEach @(@{ Key = 'c compact' }, @{ Key = 'h help' }) {
     $script:ShownItems = "  $Key "; $script:HoverAt = [datetime]::UtcNow

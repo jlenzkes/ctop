@@ -299,6 +299,9 @@ Describe 'the window reader (C#, compiled from ctop.ps1)' -Skip:(-not ($IsWindow
     foreach ($x in @([CtopConFocus.Win]::Titles('Code.exe'))) { $x | Should -BeOfType [string] }   # none without VS Code
     @([CtopConFocus.Win]::Titles('no-such-program.exe')).Count | Should -Be 0
   }
+  It 'says whether the pointer is over the terminal''s window' {
+    [CtopConFocus.Win]::PointerOver() | Should -BeOfType [bool]
+  }
 }
 
 Describe 'Get-CodeWindowTitles off Windows' -Skip:($IsWindows -or $env:OS -eq 'Windows_NT') {
