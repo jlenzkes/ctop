@@ -659,7 +659,9 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 - **Where:** `Update-Scan`, where `Turns` goes up.
 - **What happens:** an interruption written as plain text or with spaces in its JSON, a message from another session
   without `isMeta`, and a notification inside a content block would each count as a turn. None is in 1,052 transcripts on
-  one machine (12,211 notifications and 49 interruptions).
+  one machine (12,211 notifications and 49 interruptions). So would a notification or command output without its closing
+  tag, or with text after it: one of those notifications, a cloud review's, has its findings after the tag. `main` counted
+  them all.
 - **Possible fix:** read the entry's own mark of where it came from (`origin`, `promptSource`), once it is documented.
 
 ### D67. Peek keys typed faster than frames come can scroll past the end, or back to an old place
@@ -691,6 +693,14 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
   behind has a time long past: gone sessions logged before it are not listed until the window is `∞`, or until that
   line's own time is inside it. None of the 8,586 lines of one log was out of order.
 - **Possible fix:** compare every line's time, without building the records of those outside the window.
+
+### D71. A launched session whose transcript is gone or emptied loses its cost from the launcher's `Σ`
+
+- **Where:** `Read-Roster`, which reads a launched session's cost once more as it leaves, and `Build-Rows`, which records
+  the cost of each row it draws in `$script:Launched`.
+- **What happens:** if the transcript was deleted or emptied by the time the session ends, that read gives $0, and the
+  cost seen until then leaves the launcher's `Σ`. Before 2026.12.21.3 it always left when the session ended.
+- **Possible fix:** keep the cost seen last when the transcript is missing or shorter than what was read.
 
 ## Not yet checked (not bugs)
 

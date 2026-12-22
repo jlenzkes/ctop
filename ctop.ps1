@@ -1718,7 +1718,7 @@ function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
         # that quotes one), and an interruption with nothing typed after it (the raw line: a quote inside a prompt's
         # text is escaped, so this matches the content itself).
         # TurnStart below moves on all of them: Claude starts working on a notification as it does on a prompt.
-        if (-not $e.IsMeta -and "$($e.ContentText)" -notmatch '(?s)^\s*<(?:task-notification|(?:local-command|bash)-std(?:out|err))>.*</[a-z-]+>\s*$' -and
+        if (-not $e.IsMeta -and "$($e.ContentText)" -notmatch '(?s)^\s*(?:<(task-notification|(?:local-command|bash)-std(?:out|err))>(?>.*?</\1>)\s*)+$' -and
             $line -notmatch '"content":\[\{"type":"text","text":"\[Request interrupted by user[^"\\]*"\}\]') { $st.Turns++ }
         if (-not $st.First -and $null -ne $e.ContentText) {
           # Tags are kept, so a prompt that starts with one (a slash command, a task notification, a caveat) is not
