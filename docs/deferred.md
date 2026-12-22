@@ -364,7 +364,8 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
   - A process that no open call's command claims (2026.12.22.1), such as a background job whose call has its result, or
     that two rows' calls claim, goes to the nearest Bash or PowerShell call within 15 s. A wrong match can give a stopped
     subagent a foreground call's process, which then shows as a job row; a finished sidecar can mark a subagent stopped
-    while its transcript still has a call open. Measured with fixtures. An estimate from 14 days of one machine's
+    while its transcript still has a call open; and the row a running command was taken from reads red after 2 minutes
+    with nothing written, though nothing is wrong. Measured with fixtures. An estimate from 14 days of one machine's
     transcripts (22 Dec 2026), with a process starting 1.85 s after its call, the median of 157: the nearest call is
     another transcript's for 802 of 19,859 calls of sessions, and for 9,793 of 23,110 of subagents. Possible fix: keep
     each call's command in the scan (`ToolLog`), and match by it.
