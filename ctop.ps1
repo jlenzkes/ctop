@@ -465,7 +465,7 @@ function Set-ConsoleCursor([int]$x, [int]$y) {
   $t = Get-CursorTarget $x $y
   try { [Console]::SetCursorPosition($t[0], $t[1]) } catch { }
 }
-# The bottom line, painted, $cells wide: on a background of its own (Palette.bar), which every reset in its text comes back to.
+# The bottom line, painted, $cells wide: on a background of its own (Palette.bar), which each ESC[0m in its text comes back to.
 function Format-Footer([string]$footer, [int]$cells) {
   $f = Protect-TerminalText $footer
   if (-not $script:Color) { $f = Strip-Ansi $f }
