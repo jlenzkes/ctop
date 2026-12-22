@@ -91,6 +91,33 @@ Describe 'Build-Rows: a gone row''s cache' {
     $kid | Should -Not -BeNullOrEmpty
     $kid.RECACHE | Should -Be '$1.00'
   }
+
+  # The launcher's Σ counts what a launched session cost. Its last reply can come after the last frame that showed it,
+  # and with ended sessions hidden no later frame reads it.
+  It 'reads the cost of a launched session once more as it leaves the roster (<Case>)' -ForEach @(
+    @{ Case = 'the process that was launched'; Launched = '42'; Want = 0.54025 }   # (20,000 x $10 + 200,000 x $0.50 + 5 x $25) + (20,000 x $10 + 80,000 x $0.50 + 5 x $25), per million
+    @{ Case = 'resumed since, in another process: not the launcher''s'; Launched = '41'; Want = 0.1 }
+  ) {
+    Reset-State (Join-Path $TestDrive "leaves$Launched")
+    $script:Pricing = @(@{ Match = '^m$'; In = 5; W5 = 6.25; W1h = 10; Read = 0.5; Out = 25 }); $All = $false
+    function Reply([string]$id, [long]$cr) {
+      '{"type":"assistant","sessionId":"' + $sid + '","timestamp":"2026-10-31T05:19:00Z","message":{"id":"' + $id + '","model":"m","usage":{"input_tokens":0,' +
+        '"cache_creation_input_tokens":20000,"cache_read_input_tokens":' + $cr + ',"cache_creation":{"ephemeral_1h_input_tokens":20000,"ephemeral_5m_input_tokens":0},"output_tokens":5}}}'
+    }
+    $t = Join-Path $script:ProjectsDir "-w/$sid.jsonl"; $agent = Join-Path $script:ProjectsDir "-w/$sid/subagents/agent-a1.jsonl"
+    New-Item -ItemType Directory -Force -Path (Split-Path $agent) | Out-Null
+    [IO.File]::WriteAllText($t, (Reply 'msg_1' 200000) + "`n"); [IO.File]::WriteAllText($agent, (Reply 'msg_2' 80000) + "`n")
+    Mock Update-TranscriptIndex { $script:TranscriptIndex = @{ $sid = Get-Item -LiteralPath $t } }
+    Mock Write-ClosedLog { }; Mock Start-ProcPoll { }
+    $script:ShowGone = $false; $script:Departed = @{}
+    $script:Roster = @([pscustomobject]@{ sessionId = $sid; pid = 42; cwd = '/w'; kind = 'interactive'; name = 'g-one' })
+    $script:Launched = @{ $sid = @{ By = 'launcher'; Pid = $Launched; Cost = 0.1 } }
+    $script:Poll = @{ Started = [Diagnostics.Stopwatch]::StartNew(); Registry = @() }
+    try {
+      Read-Roster | Should -BeTrue
+      [math]::Round($script:Launched[$sid].Cost, 6) | Should -Be $Want
+    } finally { $script:Launched = $null; $script:Roster = @(); $script:Departed = @{} }
+  }
 }
 
 # A frame builds gone rows for GoneBuildMs, live work included. Where the live sessions alone took that long, no gone

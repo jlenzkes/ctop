@@ -124,7 +124,9 @@ Flaky tests are listed in `CLAUDE.md`.
   beside the question push it out of the part of the file that is read (LAST ACTION and CTX then read `-`).
 - **Why kept:** no real transcript has been seen to hit it: of 104 questions in 5,735 transcripts on one machine, none
   had a user entry before its answer, and none was over 256 KB from the end.
-- **Possible fix:** classify turn boundaries by the entry's own fields, e.g. with CtopJson (`[CtopJson.Reader]::Read`).
+- **Possible fix:** two, since neither covers the other. For the first two ways, classify turn boundaries by the entry's
+  own fields, e.g. with CtopJson (`[CtopJson.Reader]::Read`). For the third, where the question is not in what is read at
+  all, keep the calls still open across the end of the part read, as the Copilot CLI's reader does.
 
 ### D17. The hover box stays up when the pointer leaves the window
 
@@ -642,6 +644,45 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 - **What happens:** with `CLAUDE_CONFIG_DIR` set to `C:\work\[lab]`, say, sessions are listed with no title, cost or
   subagents. From reading the code, not run.
 - **Possible fix:** `-LiteralPath` for the folders.
+
+### D65. A launched session that is run again elsewhere moves its cost, and what it launches, between launchers
+
+- **Where:** `$script:Launched` in `Sort-Rows`, which knows a launched session by its ID, not by each run of it.
+- **What happens:** P's job launches C. If another session's job then resumes C, C's whole cost counts for that session
+  and none of it for P. If you resume C yourself and it launches D, D's cost is added to P's `Σ` too. C's own later cost
+  is not.
+- **Why kept:** none of the 188 sessions on one machine that a program launched was ever resumed.
+- **Possible fix:** remember each run (session ID and PID) with what it cost and what it launched.
+
+### D66. TURNS counts by the shapes Claude Code writes today
+
+- **Where:** `Update-Scan`, where `Turns` goes up.
+- **What happens:** an interruption written as plain text or with spaces in its JSON, a message from another session
+  without `isMeta`, and a notification inside a content block would each count as a turn. None is in 1,052 transcripts on
+  one machine (12,211 notifications and 49 interruptions).
+- **Possible fix:** read the entry's own mark of where it came from (`origin`, `promptSource`), once it is documented.
+
+### D67. Peek keys typed faster than frames come can scroll past the end, or back to an old place
+
+- **Where:** `Apply-Key`, `Get-PeekTop`.
+- **What happens:** `PgDn` pressed twice and `PgUp` once before the next frame can leave the peek at its end; `↓` then `↑`
+  as fast show the first session's peek where it was scrolled to. In a window of two lines only the title and the footer
+  show. The next key puts it right.
+- **Possible fix:** hold the offset to the last frame's peek length in `Apply-Key`, and clear it on every change of row.
+
+### D68. A process whose start tick cannot be read for one poll shows a wrong CPU
+
+- **Where:** `$script:ProcScript` and `Update-JobMap`.
+- **What happens:** when `/proc/<pid>/stat` cannot be read for one poll and can for the next, the process counts as a new
+  one, and its CPU so far as used since the last poll. Seen in a test only. On macOS there is no start tick: a PID reused
+  within two seconds is taken for the same process.
+- **Possible fix:** no rate for a process whose start tick appears or goes.
+
+### D69. A long job's command is cut in peek though peek scrolls
+
+- **Where:** `Build-Peek`'s job part, which cuts the command to the window's height and says how many lines are left.
+- **What happens:** `PgDn` cannot reach the rest; a taller window shows it, as before 2026.12.21.3.
+- **Possible fix:** give peek the whole command, now that it scrolls.
 
 ## Not yet checked (not bugs)
 
