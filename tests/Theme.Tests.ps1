@@ -72,6 +72,30 @@ Describe 'an answer in the key queue' {
     Send-Text "$Esc]11;rgb:ffff/ffff/ffff\"; Drain | Should -BeExactly ''
     $script:ThemeNow | Should -Be 'light'
   }
+  It 'keeps the start of an answer when a page opens, cut at any place' {
+    $whole = "$Esc]11;rgb:fcfc/fdfd/fcfc$Esc\$Esc[?61;4c"
+    for ($cut = 1; $cut -lt $whole.Length; $cut++) {
+      Reset-Theme
+      Send-Text ('jj' + $whole.Substring(0, $cut)); Clear-PendingInput
+      Send-Text $whole.Substring($cut); Drain | Should -BeExactly '' -Because "cut after $cut"
+      $script:ThemeNow | Should -Be 'light' -Because "cut after $cut"
+    }
+  }
+  It 'lets no letter of an answer through when its rest comes over a second later, or a key is typed inside it' {
+    Send-Text "$Esc]11;rgb:fcfc/fd"; Drain | Should -BeExactly ''; Start-Sleep -Milliseconds 1100
+    Drain | Should -BeExactly ''; Send-Text "fd/fcfc$Esc\"; Drain | Should -BeExactly ''
+    Send-Text "$Esc[?61;"; Drain | Should -BeExactly ''; Send-Text 'p'; Send-Text '4cj'; Drain | Should -BeExactly 'j'
+    $script:ThemeNow | Should -Be 'light'
+  }
+  It 'knows an answer whose Esc was let go as the key' {
+    Send-Text $Esc; Start-Sleep -Milliseconds 5; Drain | Should -BeExactly ''; Start-Sleep -Milliseconds 130; Drain | Should -BeExactly $Esc
+    Send-Text "]11;rgb:ffff/ffff/ffff${Bel}j"; Drain | Should -BeExactly 'j'; $script:ThemeNow | Should -Be 'light'
+  }
+  It 'drops an answer that never ended when it stops listening, and then takes keys again' {
+    Send-Text "$Esc]11;rgb:fcfc/fd"; Drain | Should -BeExactly ''
+    $script:ThemeListenMs = 0; Start-Sleep -Milliseconds 5
+    try { Drain | Should -BeExactly ''; Send-Text 'dcj'; Drain | Should -BeExactly 'dcj' } finally { $script:ThemeListenMs = 10000 }
+  }
   It 'stays dark when only the second question is answered' {
     Send-Text "$Esc[?1;2c"; Drain | Should -BeExactly ''
     $script:ThemeNow | Should -Be 'dark'; $script:SelectBg | Should -Be '48;5;238'

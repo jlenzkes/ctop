@@ -572,6 +572,20 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
   session, and can message it, is untested.
 - **Possible fix:** try it with a live unnamed session, then make the two agree.
 
+### D56. Open help keeps the colors it was built with
+
+- **Where:** `Show-Help` builds its lines before `Show-Pager` reads keys.
+- **What happens:** when the terminal's background answer comes while help is open, the open pages keep the dark colors.
+  Closing help brings the right ones.
+- **Possible fix:** rebuild the lines when the theme changes.
+
+### D57. A terminal's answer can outlive ctop
+
+- **Where:** `Read-TerminalReply`, and quitting.
+- **What happens:** an answer later than ten seconds is read as keys, and one still coming at `q` goes to the shell. No
+  terminal has been seen to do either.
+- **Possible fix:** on quitting, wait briefly for an answer still owed.
+
 ## Not yet checked (not bugs)
 
 - **Cline's `cost`:** that it is in dollars is inference. Whether it equals the manifest's `metadata.totalCost` is unverified. A run that prints both would settle it.

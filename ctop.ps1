@@ -494,7 +494,7 @@ function Write-Frame([object[]]$lines, [string]$Footer = '') {
           # every cell reset (ESC[0m) would drop the background: re-apply it after each one
           $text = $text -replace '\x1b\[0m', "$E[0m$E[${SelectBg}m"
         }
-        if ($item.Fg -eq 'DarkGray') { $pre += $script:Palette.dim } elseif ($item.Fg) { $pre += "$E[3$([array]::IndexOf(@('Black','DarkRed','DarkGreen','DarkYellow','DarkBlue','DarkMagenta','DarkCyan','Gray'), [string]$item.Fg))m" }
+        if ($item.Fg -eq 'DarkGray') { $pre += $script:Palette.dim } elseif ($item.Fg -eq 'DarkCyan') { $pre += $script:Palette.cyan } elseif ($item.Fg) { $pre += "$E[3$([array]::IndexOf(@('Black','DarkRed','DarkGreen','DarkYellow','DarkBlue','DarkMagenta','DarkCyan','Gray'), [string]$item.Fg))m" }
         [Console]::Write($pre + $text + "$E[0m")
       } else {
         if ($item.Inverse -or $item.Select) { [Console]::ForegroundColor = $bg0; [Console]::BackgroundColor = $fg0 }
@@ -5766,11 +5766,11 @@ function Build-Peek([object]$r, [object]$owner = $null) {
 # Toggle keys light up (inverse) when their feature is on; mode keys show their value bright.
 function Lamp([string]$key, [string]$label, [bool]$on) {
   $E = [char]27
-  if ($on) { "$E[0;7m $key $label $E[0;90m" } else { " $key $label " }
+  if ($on) { "$E[0;7m $key $label $E[0m$($script:Palette.dim)" } else { " $key $label " }
 }
 function Mode([string]$key, [string]$value) {
   $E = [char]27
-  " $key $E[0m$value$E[90m "
+  " $key $E[0m$value$($script:Palette.dim) "
 }
 function Build-Footer {
   # [text, drop-order]: 0 = never dropped; higher numbers go first when the window is narrow
@@ -6115,7 +6115,7 @@ function Show-Help {
     '  /clear the old id may linger in the roster, ctop keeps the entry with the freshest transcript.',
     '',
     (Paint 'COLORS' 'bold'),
-    '  The table''s colors, all in one place. On a light background they are darker ones.',
+    '  The table''s colors, all in one place (darker on a light background).',
     '  STATE: red waiting, error, and a working call with no write in 2 min and no job seen ·',
     '         green working · yellow thinking, orphaned · cyan awaiting, polling, a job''s running ·',
     '         dim idle, stopped, gone',
@@ -6542,7 +6542,9 @@ function Get-BackgroundTheme([string]$spec) {
   if (0.299 * $v[0] + 0.587 * $v[1] + 0.114 * $v[2] -gt 0.5) { 'light' } else { 'dark' }
 }
 # Takes the terminal's answers out of the queue and applies the theme. Returns how many keys at the queue's end
-# may be the start of an answer still arriving: a lone Esc is held 100 ms, more of an answer 1 s.
+# may be the start of an answer still arriving. A lone Esc is held 100 ms: it may be the key. More of an answer is held
+# until its end comes, or dropped when ctop stops listening; a key typed inside one is lost with it. The ESC is optional,
+# so an answer whose ESC was already let go as the key is still known.
 function Read-TerminalReply {
   $ask = $script:ThemeAsk
   $items = $script:InQ.ToArray(); $text = [Text.StringBuilder]::new(); $owner = [Collections.Generic.List[int]]::new()
@@ -6555,16 +6557,20 @@ function Read-TerminalReply {
   }
   $t = $text.ToString(); $drop = @{}; $hold = @{}
   # the \ that ends an answer can come without its ESC: .NET on Linux drops it when nothing follows
-  foreach ($m in [regex]::Matches($t, '\x1b\]11;([^\x07\x1b\\]*)(?:\x07|\x1b?\\)|\x1b\[\?[0-9;]*c')) {
+  foreach ($m in [regex]::Matches($t, '\x1b?\]11;([^\x07\x1b\\]*)(?:\x07|\x1b?\\)|\x1b?\[\?[^c\x1b]*c')) {
     for ($j = $m.Index; $j -lt $m.Index + $m.Length; $j++) { $drop[$owner[$j]] = $true }
     if ($m.Groups[1].Success) { $ask.Color = $true; Set-Theme (Get-BackgroundTheme $m.Groups[1].Value) } else { $ask.Da = $true }
   }
-  $part = [regex]::Match($t, '\x1b(?:\](?:1(?:1(?:;[^\x07\x1b\\]*\x1b?)?)?)?|\[(?:\?[0-9;]*)?)?$')
+  $part = [regex]::Match($t, '(?:\x1b|\x1b?\](?:1(?:1(?:;[^\x07\x1b\\]*\x1b?)?)?)?|\x1b?\[(?:\?[^c\x1b]*)?)$')
   $over = ($ask.Color -and $ask.Da) -or $ask.Sw.ElapsedMilliseconds -gt $script:ThemeListenMs
-  if ($over) { $script:ThemeAsk = $null }
+  $lone = $part.Value -ceq "$([char]27)"
+  if ($over) {
+    $script:ThemeAsk = $null
+    if ($part.Success -and -not $lone) { for ($j = $part.Index; $j -lt $t.Length; $j++) { $drop[$owner[$j]] = $true } }
+  }
   elseif ($part.Success) {
     if ($part.Value -cne $ask.Held) { $ask.Held = $part.Value; $ask.HeldSw = [Diagnostics.Stopwatch]::StartNew() }
-    if ($ask.HeldSw.ElapsedMilliseconds -le $(if ($part.Length -eq 1) { 100 } else { 1000 })) {
+    if (-not $lone -or $ask.HeldSw.ElapsedMilliseconds -le 100) {
       for ($j = $part.Index; $j -lt $t.Length; $j++) { $hold[$owner[$j]] = $true }
     }
   } else { $ask.Held = '' }
@@ -6635,7 +6641,8 @@ function Step-Pager([int]$top, [int]$per, [int]$count, $inp) {
   return & $to ($top + $per)
 }
 # Whatever was typed or scrolled before the page opened (a held key's repeats) is not for the page.
-function Clear-PendingInput { if ($script:InQ) { $script:InQ.Clear() }; try { while ($null -ne (Next-Input)) { } } catch { } }
+# Read, not cleared: the start of a terminal's answer (Read-TerminalReply) must stay in the queue for its end.
+function Clear-PendingInput { try { while ($null -ne (Next-Input)) { } } catch { } }
 # Shows $lines a window at a time (three rows kept for the footer and a margin) until closed.
 function Show-Pager([object[]]$lines) {
   Clear-PendingInput
