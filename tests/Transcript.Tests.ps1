@@ -135,6 +135,8 @@ Describe 'Update-Scan: what counts as a human prompt' {
       @{ Reader = $reader; Want = 0; Name = 'a meta entry'; Content = '"Another Claude session sent a message"'; Extra = ',"isMeta":true' }
       @{ Reader = $reader; Want = 1; Name = 'a pasted notification with a question after it'; Content = '"<task-notification>\n<task-id>b1</task-id>\n</task-notification>\nwhat is this?"' }
       @{ Reader = $reader; Want = 1; Name = 'pasted command output with a question after it'; Content = '"<local-command-stdout>Set model to opus</local-command-stdout> why?"' }
+      @{ Reader = $reader; Want = 1; Name = 'a pasted notification with a question that ends in another tag'; Content = '"<task-notification>\n<task-id>b1</task-id>\n</task-notification>\nwhat is <b>this</b>"' }
+      @{ Reader = $reader; Want = 1; Name = 'a pasted notification with a question that ends in the same tag'; Content = '"<task-notification>\n<task-id>b1</task-id>\n</task-notification>\nwhat is </task-notification>"' }
       @{ Reader = $reader; Want = 0; Name = 'a task notification'; Content = '"<task-notification>\n<task-id>b1</task-id>\n</task-notification>"' }
       @{ Reader = $reader; Want = 0; Name = 'a slash command''s output'; Content = '"<local-command-stdout>Set model to opus</local-command-stdout>"' }
       @{ Reader = $reader; Want = 0; Name = 'a ! command''s output'; Content = '"<bash-stdout>a b c</bash-stdout><bash-stderr></bash-stderr>"' }
