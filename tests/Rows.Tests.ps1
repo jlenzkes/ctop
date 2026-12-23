@@ -150,6 +150,36 @@ Describe 'Build-Rows: a gone row''s cache' {
     } finally { $script:Launched = $null; $script:Roster = @(); $script:Departed = @{} }
   }
 
+  # one bad value stopped ctop: a number is made of each where the record is read
+  It 'lists a session whose pid is no number (<Bad>)' -ForEach @(@{ Bad = 'abc' }, @{ Bad = 99999999999 }, @{ Bad = @(1, 2) }) {
+    Reset-State (Join-Path $TestDrive ([guid]::NewGuid())); $All = $false
+    Mock Update-TranscriptIndex { $script:TranscriptIndex = @{} }; Mock Start-ProcPoll { }; Mock Write-ClosedLog { }
+    $script:Departed = @{}; $script:KeptGone = @(); $script:Launched = $null; $script:ProcTable = @()
+    $script:JobCpuPrev = @{}; $script:ProcCpuPrev = @{}; $modes = $script:SortModes, $script:SortMode
+    $script:SortModes = @('activity'); $script:SortMode = 0
+    $script:Poll = @{ Started = [Diagnostics.Stopwatch]::StartNew()
+                      Registry = @([pscustomobject]@{ sessionId = $sid; pid = $Bad; cwd = '/w'; kind = 'interactive'; name = 'one' }
+                                   [pscustomobject]@{ sessionId = 'other'; pid = 2147483646; cwd = '/w'; kind = 'interactive'; name = 'two' }) }
+    try {
+      $null = Read-Roster; Update-JobMap
+      @(Sort-Rows @(Build-Rows) | ForEach-Object { "$($_.NAME) $($_.PID)" } | Sort-Object) | Should -Be @('one -', 'two 2147483646')
+    } finally { $script:Roster = @(); $script:Departed = @{}; $script:Launched = $null; $script:SortModes, $script:SortMode = $modes }
+  }
+  It 'indents a subagent by the depth its metadata gives (<Depth>), and as one the session launched where that is no sensible one' -ForEach @(
+    @{ Depth = '2'; Cells = 4 }, @{ Depth = '"deep"'; Cells = 2 }, @{ Depth = '99999999999'; Cells = 2 }, @{ Depth = '-1'; Cells = 2 }, @{ Depth = '2.5'; Cells = 2 }
+  ) {
+    Reset-State (Join-Path $TestDrive ([guid]::NewGuid()))
+    $script:MetaCache = @{}; $script:MetaWrite = @{}; $script:MetaMiss = @{}; $script:ShowSubagents = $true; $script:KeepMin = 15
+    $script:Roster = @([pscustomobject]@{ sessionId = $sid; cwd = '/w'; kind = 'interactive'; name = 'one'; startedAt = 1793400000000 })
+    $script:Departed = @{}; $script:KeptGone = @()
+    $t = Join-Path $script:ProjectsDir "-w/$sid.jsonl"; $agent = Join-Path $script:ProjectsDir "-w/$sid/subagents/agent-a1.jsonl"
+    New-Item -ItemType Directory -Force -Path (Split-Path $agent) | Out-Null
+    [IO.File]::WriteAllText($t, (Reply 'parent') + "`n"); [IO.File]::WriteAllText($agent, (Reply 'child') + "`n")
+    [IO.File]::WriteAllText(($agent -replace 'jsonl$', 'meta.json'), '{"agentType":"Explore","toolUseId":"toolu_1","spawnDepth":' + $Depth + '}')
+    $script:TranscriptIndex = @{ $sid = Get-Item -LiteralPath $t }
+    @(Build-Rows | ForEach-Object { $_.NAME }) | Should -Be @('one', "$(' ' * $Cells)└ Explore (a1)")
+  }
+
   # claude -p --no-session-persistence: every cell a transcript fills was blank, and what the run cost was in no total
   It 'says of a running claude -p that saves no transcript what its command line tells' {
     Reset-State (Join-Path $TestDrive 'unsaved'); $script:TranscriptIndex = @{}

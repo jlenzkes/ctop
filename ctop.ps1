@@ -2400,7 +2400,11 @@ function Get-SubagentMeta([System.IO.FileInfo]$sf) {
   if ($script:MetaCache.ContainsKey($mp) -and $script:MetaWrite[$mp] -eq $w) { return $script:MetaCache[$mp] }
   if (-not $script:MetaCache.ContainsKey($mp) -and $script:MetaMiss.ContainsKey($mp) -and ((Get-Date) - $script:MetaMiss[$mp]).TotalSeconds -lt 2) { return $null }
   $m = $null
-  try { if ($w.Year -gt 1601) { $m = Read-SharedText $mp | ConvertFrom-Json -ErrorAction Stop } } catch { $m = $null }
+  try {
+    if ($w.Year -gt 1601) { $m = Read-SharedText $mp | ConvertFrom-Json -ErrorAction Stop }
+    # rows are indented by it: one that is no small whole number would stop ctop
+    if ($m.spawnDepth) { $m.spawnDepth = if ([string]$m.spawnDepth -match '^\d\d?$') { [int]$Matches[0] } }
+  } catch { $m = $null }
   if ($m) { $script:MetaCache[$mp] = $m; $script:MetaWrite[$mp] = $w; $script:MetaMiss.Remove($mp) }
   elseif ($script:MetaCache.ContainsKey($mp)) { return $script:MetaCache[$mp] }   # mid-rewrite: keep the last good copy
   else { $script:MetaMiss[$mp] = Get-Date }
@@ -4647,6 +4651,8 @@ function Read-Roster {
   $script:RosterAt = $script:PollAt
   $sessions = $res.Sessions
   $sessions = @($sessions | Where-Object { Test-KindListed ([string]$_.kind) ([bool]$All) })
+  # a pid that is no number would stop ctop wherever a process is looked up by it
+  foreach ($x in $sessions) { if ($x.pid) { try { $x.pid = [int]$x.pid } catch { $x.pid = $null } } }
   $script:BranchCache = @{}
   Update-TranscriptIndex
   # One process, one row. After /clear (or a compaction that rolls to a new session id) the
