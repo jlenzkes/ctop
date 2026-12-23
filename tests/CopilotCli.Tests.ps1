@@ -267,6 +267,16 @@ Describe 'Update-CopilotCliScan: what a session log says' {
     $a = Scan $p
     $a.State | Should -Be 'thinking'; $a.Error | Should -Be ''
   }
+  It 'is waiting for a permission whose tool input ConvertFrom-Json refuses (<Name>)' -ForEach @(
+    @{ Name = 'two keys that differ in case'; Arguments = '{"path":"a","Path":"b"}' }
+    @{ Name = 'an empty key'; Arguments = '{"":"a"}' }
+  ) {
+    [IO.File]::WriteAllText($p, ((Start-Ev), (Ev 'user.message' @{ content = 'go' }), (Ev 'assistant.turn_start' @{ turnId = '0' }),
+      ('{"type":"permission.requested","data":{"requestId":"r1","permissionRequest":{"kind":"mcp","args":' + $Arguments + '}},"id":"e1","timestamp":"' + (Iso (Get-Date)) + '"}') -join "`n") + "`n")
+    (Scan $p).State | Should -Be 'waiting'
+    [IO.File]::AppendAllText($p, (Ev 'permission.completed' @{ requestId = 'r1'; result = @{ kind = 'approved' } }) + "`n")
+    (Scan $p).State | Should -Be 'thinking'
+  }
   It 'notes that a copilot -p run is headless' {
     [IO.File]::WriteAllText($p, ((Start-Ev), (Ev 'system.message' @{ role = 'system'; content = 'You are the GitHub Copilot CLI. You are running in non-interactive mode and have no way to communicate with the user.' }) -join "`n") + "`n")
     (Scan $p).Headless | Should -BeTrue

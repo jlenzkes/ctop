@@ -3876,7 +3876,13 @@ function Update-CopilotCliScan([IO.FileInfo]$f) {
     if ($type -cnotin 'session.start', 'session.resume', 'session.model_change', 'user.message', 'assistant.message', 'assistant.turn_start', 'assistant.turn_end',
                       'tool.execution_start', 'session.usage_record', 'session.compaction_start', 'session.compaction_complete', 'session.shutdown', 'session.error', 'abort',
                       'permission.requested', 'permission.completed') { continue }
-    $o = $null; try { $o = ConvertFrom-Json -InputObject $line -ErrorAction Stop } catch { continue }   # cut short: nothing is read from it
+    $o = $null
+    try { $o = ConvertFrom-Json -InputObject $line -ErrorAction Stop } catch {
+      # cut short, or a tool's input it refuses (two keys that differ in case, an empty one): nothing is read from
+      # it but that a permission was asked, whose id comes first
+      if ($line -match '^\{"type":"permission\.requested","data":\{"requestId":"([^"\\]+)"') { $st.OpenPerms[$Matches[1]] = $true }
+      continue
+    }
     $d = $o.data; if ($null -eq $d) { continue }
     $at = ConvertFrom-IsoTime $o.timestamp
     switch -CaseSensitive ($type) {
