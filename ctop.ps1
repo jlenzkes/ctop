@@ -657,11 +657,11 @@ function Get-AgentFiles([System.IO.FileInfo]$parent, [string]$sessionId) {
   # Which project dirs hold a sidecar for this session is rediscovered only on roster polls
   # (every -RosterInterval s), not every tick: probing 100+ dirs per session per tick is slow.
   $cache = $script:SidecarCache[$sessionId]
-  if (-not $cache -or $cache.At -lt $script:RosterAt) {
+  if (-not $cache -or $cache.At -ne $script:RosterAt) {
     $dirs = @()
     if ($parent) { $dirs += Join-Path $parent.DirectoryName (Join-Path $sessionId 'subagents') }
     $dirs += @(Get-ChildItem -Path $ProjectsDir -Directory -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.FullName (Join-Path $sessionId 'subagents') })
-    $cache = @{ At = Get-Date; Dirs = @($dirs | Select-Object -Unique | Where-Object { Test-Path -LiteralPath $_ }) }
+    $cache = @{ At = $script:RosterAt; Dirs = @($dirs | Select-Object -Unique | Where-Object { Test-Path -LiteralPath $_ }) }
     $script:SidecarCache[$sessionId] = $cache
   }
   foreach ($dir in $cache.Dirs) {
@@ -4830,7 +4830,7 @@ function Build-Rows {
   if ($script:GoneRows.Count -gt $script:Departed.Count) {
     foreach ($id in @($script:GoneRows.Keys)) { if (-not $script:Departed.ContainsKey($id)) { $script:GoneRows.Remove($id) } }
   }
-  $sample = ((Get-Date) - $script:HistoryAt).TotalSeconds -ge 2
+  $sample = [math]::Abs(((Get-Date) - $script:HistoryAt).TotalSeconds) -ge 2
   if ($sample) { $script:HistoryAt = Get-Date }
   # A gone row is built once (reading its transcript), then reused. Building is capped per frame so a
   # long history (startup, or + widening the window) fills in over a few frames, newest first, instead
@@ -4842,7 +4842,7 @@ function Build-Rows {
   # an off-screen gone row is passed through as built; whether its transcript changed (resumed elsewhere,
   # or deleted by Claude Code's cleanup) is checked every frame for the rows on screen and every 30 s for
   # all of them (a check of 300 rows costs ~60 ms: every roster poll it would be a visible hitch)
-  $validate = ((Get-Date) - $script:GoneCheckedAt).TotalSeconds -ge 30
+  $validate = [math]::Abs(((Get-Date) - $script:GoneCheckedAt).TotalSeconds) -ge 30
   if ($validate) { $script:GoneCheckedAt = Get-Date }
   $all = [System.Collections.Generic.List[object]]::new()
   foreach ($x in $script:Roster) { $all.Add(@{ S = $x; Gone = $null; Cleared = $false; Successor = '' }) }
@@ -5471,8 +5471,8 @@ function Auto-Width([string]$name, [int]$floor, [object[]]$rows, [int]$max = 0) 
     if ($l -gt $need) { $need = $l }
   }
   $need = [math]::Max($need, $name.Length); if ($max) { $need = [math]::Min($need, $max) }
-  $st = $script:AutoWidth[$name]; $now = [datetime]::UtcNow
-  if (-not $st -or $need -ge $st.Width -or ($now - $st.At).TotalMinutes -ge 5) { $st = @{ Width = $need; At = $now }; $script:AutoWidth[$name] = $st }
+  $st = $script:AutoWidth[$name]; $now = [Diagnostics.Stopwatch]::GetTimestamp() / [Diagnostics.Stopwatch]::Frequency   # seconds, whatever the clock is set to
+  if (-not $st -or $need -ge $st.Width -or $now - $st.At -ge 300) { $st = @{ Width = $need; At = $now }; $script:AutoWidth[$name] = $st }
   return $st.Width
 }
 
@@ -7326,18 +7326,19 @@ function Invoke-Frame($view) {
   Set-Theme $view.Theme   # the display process asked the terminal; a worker has none to ask
   if (@($view.Actions) -contains 'poll' -and -not $script:Poll) { Start-RosterPoll }   # r
   $sorted = @()
-  if (-not $script:ReadOnly -and ((Get-Date) - $script:LastSave).TotalSeconds -ge 60) { Save-ScanCache; $script:LastSave = Get-Date }
+  # (Abs, here and at the other waits: a clock set back, as it is each autumn, must not make one an hour longer)
+  if (-not $script:ReadOnly -and [math]::Abs(((Get-Date) - $script:LastSave).TotalSeconds) -ge 60) { Save-ScanCache; $script:LastSave = Get-Date }
 
   # feed: harvest a finished poll, and (re)start one if it's time
   $fresh = Read-Roster
   Read-ProcPoll
   foreach ($feed in (Get-Feeds)) {
     if ((Get-Variable -Scope Script -ValueOnly -Name $feed.Pending -ErrorAction Ignore) -or
-        ((Get-Date) - (Get-Variable -Scope Script -ValueOnly -Name $feed.At -ErrorAction Ignore)).TotalSeconds -ge $RosterInterval -or
+        [math]::Abs(((Get-Date) - (Get-Variable -Scope Script -ValueOnly -Name $feed.At -ErrorAction Ignore)).TotalSeconds) -ge $RosterInterval -or
         @($view.Actions) -contains 'poll') { & $feed.Poll }
   }
   if (-not $script:Poll -and $script:PollAt -and
-      ((Get-Date) - $script:PollAt).TotalSeconds -ge $RosterInterval) { Start-RosterPoll }
+      [math]::Abs(((Get-Date) - $script:PollAt).TotalSeconds) -ge $RosterInterval) { Start-RosterPoll }
 
   # display
   Import-ClosedHistory $script:KeepMin   # (reads only when + has widened the window past what was read)

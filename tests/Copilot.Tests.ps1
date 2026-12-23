@@ -799,4 +799,18 @@ Describe 'newest live Copilot copy' {
       ($peek.Lines -join "`n") | Should -Match ([regex]::Escape("CHAT FILE    $($newer.File.FullName)"))
     } finally { $script:FixedSize = $null }
   }
+  # the clock set back by an hour, as it is each autumn: every wait then lasted an hour longer, and no session came or went
+  It 'polls and samples on time after the clock was set back' {
+    Mock Start-RosterPoll { }; Mock Read-Roster { }; Mock Read-ProcPoll { }; Mock Update-ClineRoster { }; Mock Update-CopilotRoster { }; Mock Update-CopilotCliRoster { }
+    Mock Write-SwallowedErrors { }; Mock Save-ScanCache { }; Reset-BuildRows; $script:CopilotRows = @(); $script:CopilotCliRows = @()
+    $script:ReadOnly = $false; $script:FixedSize = @{ W = 100; H = 30 }; $script:RowCache = New-RowCache; $script:AutoWidth = @{}
+    $script:Poll = $null; $RosterInterval = 2; $ahead = (Get-Date).AddHours(1)
+    $script:PollAt = $script:ClineAt = $script:CopilotAt = $script:CopilotCliAt = $script:LastSave = $script:HistoryAt = $script:GoneCheckedAt = $ahead
+    try {
+      $null = Invoke-Frame (New-View)
+      foreach ($f in 'Start-RosterPoll', 'Update-ClineRoster', 'Update-CopilotRoster', 'Update-CopilotCliRoster', 'Save-ScanCache') { Should -Invoke $f -Times 1 -Exactly }
+      $script:HistoryAt | Should -BeLessThan $ahead.AddMinutes(-59) -Because 'ACTIVITY takes a sample'
+      $script:GoneCheckedAt | Should -BeLessThan $ahead.AddMinutes(-59) -Because 'ended sessions'' transcripts are looked at'
+    } finally { $script:FixedSize = $null; $script:PollAt = $null; $script:ReadOnly = $true }
+  }
 }

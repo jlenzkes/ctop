@@ -2,6 +2,21 @@
 # from an older scan format is redone.
 BeforeAll { . (Join-Path $PSScriptRoot 'Import-Ctop.ps1') }
 
+Describe 'Get-AgentFiles: which folders hold a session''s subagents is looked for again at each roster' {
+  It 'finds the first subagent of a session after the clock was set back, too' {
+    $keep = $script:ProjectsDir; $script:ProjectsDir = $ProjectsDir = Join-Path $TestDrive 'first/projects'
+    $script:SidecarCache = @{}; $script:AllAgents = @{}; $script:RosterAt = Get-Date
+    $sub = Join-Path $ProjectsDir '-w/s1/subagents'; New-Item -ItemType Directory -Force -Path (Join-Path $ProjectsDir '-w') | Out-Null
+    try {
+      @(Get-AgentFiles $null 's1' | ForEach-Object { $_ }).Count | Should -Be 0
+      New-Item -ItemType Directory -Force -Path $sub | Out-Null; [IO.File]::WriteAllText((Join-Path $sub 'agent-a1.jsonl'), "{}`n")
+      @(Get-AgentFiles $null 's1' | ForEach-Object { $_ }).Count | Should -Be 0 -Because 'no roster has landed since'
+      $script:RosterAt = (Get-Date).AddHours(-1)
+      @(Get-AgentFiles $null 's1' | ForEach-Object { $_.Name }) | Should -Be @('agent-a1.jsonl')
+    } finally { $script:ProjectsDir = $keep }
+  }
+}
+
 Describe 'Unescape-Json' {
   It 'turns <Raw> into <Text>' -ForEach @(
     @{ Raw = 'plain text';            Text = 'plain text' }
