@@ -2,6 +2,15 @@
 
 Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build number. Newest first.
 
+## 2026.12.22.4 — columns that hold still, and no tooltip left behind
+
+- STATE, MODEL, BRANCH, VIA and KIND stay as wide as they have been until 5 minutes after their content last needed it.
+  It was about 5 seconds, so the columns to their right moved back and forth as the longest state came and went, or as
+  VS Code's mark moved to another row. They still widen at once. In a window under about 200 columns, a column that had
+  to make room stays hidden as long.
+- A hover box closes when the pointer goes to another window. It stayed until the pointer came back or a key was pressed.
+  It still does in a terminal that does not tell Windows which window it is; Windows Terminal and VS Code do.
+
 ## 2026.12.22.3 — a bottom line that looks like one
 
 - The bottom line has a faint background of its own, and each key is brighter than its label. It was in the same gray as

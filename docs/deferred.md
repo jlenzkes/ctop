@@ -128,12 +128,13 @@ Flaky tests are listed in `CLAUDE.md`.
   own fields, e.g. with CtopJson (`[CtopJson.Reader]::Read`). For the third, where the question is not in what is read at
   all, keep the calls still open across the end of the part read, as the Copilot CLI's reader does.
 
-### D17. The hover box stays up when the pointer leaves the window
+### D17. A hover box can stay up when the pointer leaves the table without going to another window
 
-- **Where:** `Read-Keys` keeps the last pointer position in `$view.Hover`; `Get-HoverBox` draws from it until a key press or a pointer move onto no cell.
-- **What happens (inference from the code, not seen in a real console):** moving the pointer straight from a cell to outside the window leaves the box drawn, because the Windows console sends a mouse record only while the window has the keyboard focus and the pointer is inside it ("Mouse events are placed in a console's input buffer only when the console group has the keyboard focus and the cursor is within the borders of the console's window", learn.microsoft.com, MOUSE_EVENT_RECORD). ctop sees no departure. A key press, or the pointer coming back onto a gap, the header or the footer, closes it.
-- **Why kept:** nothing ctop reads reports the departure. Focus events (FOCUS_EVENT_RECORD) are documented as "used internally and should be ignored", and a pointer can leave without the focus changing. A box that closes after a quiet interval would also close while the pointer rests on a cell, which is the hover's whole use. The box over a key of the bottom line does close after 10 s (2026.12.22.2): the pointer crosses that line whenever it leaves by the window's lower edge. A drag with a button held keeps the old position too, and a busy worker takes a box away only with its next frame; a frame drawn again as a message ends can bring its box back for a moment (Sol's rounds 1 and 2 on PR #11).
-- **Possible fix:** close the box when the console reports a focus change (covers a click into another window, not a pointer that only leaves), or poll the pointer's screen position (`GetCursorPos` against the console window's rectangle) on each tick while a box is up.
+- **Where:** `Read-Keys` keeps the last pointer position in `$view.Hover`; `Get-HoverBox` draws from it.
+- **Was:** the console sends a mouse record only while the pointer is inside its window (learn.microsoft.com, MOUSE_EVENT_RECORD), so ctop sees no departure, and the box stayed until the pointer came back or a key was pressed. The owner met it daily. Since 2026.12.22.4 `Read-Keys` asks Windows, while a box is up, which window is under the pointer (`Get-PointerOver`), and closes the box when it is not the terminal's. The owner chose this over a time limit (ledger 1222-UM 6, 22 Dec 2026): a limit would also close a box while it is read, and LAST ACTION's holds the whole last reply.
+- **What is left:** the box stays when the pointer jumps from a cell to another part of the terminal's own window with no cell between (Windows Terminal's tabs or scroll bar, VS Code's editor beside its terminal), and while the pointer is parked on a cell. Where Windows cannot tell which window is the terminal's (a bare pseudoconsole, a hidden console) or where the pointer is, it closes as before. Where it names no window under the pointer, or finds none that one belongs to, the box closes, as over another window; over the terminal that would take a failed call, and the next pointer move opens a box again (Sol's round 2 on PR #13, by injected failures). A frame already on its way when the pointer leaves is drawn with the box, and the next, about a tick later, without it. After a click on a key of the bottom line with no pointer move before it, a cell's box stays. The box over a key of the bottom line also closes after 10 s (2026.12.22.2). A drag with a button held keeps the old position too, and a busy worker takes a box away only when it answers; a frame drawn again as a message ends can bring its box back for a moment (Sol's rounds 1 and 2 on PR #11).
+- **Checked:** in the owner's Windows Terminal and in the terminals of two VS Code windows, a program is told its own terminal's window, 81 of 81 points inside it read as over it, and the live pointer read as over the one it was on and as elsewhere for the others. Not checked: a tab dragged out into a window of its own, and the classic console window.
+- **Possible fix:** compare the pointer with the rectangle of the text area. Not worth it unless the rest turns out to be common.
 
 ### D18. A Copilot CLI log rewritten with the same start, or appended to with no lock held, is missed
 
@@ -797,6 +798,72 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
   nothing for over 15 minutes goes at `keep 0` too, though it does not read stopped; that rule is meant (it is a transcript
   ctop misreads), and the boxes do not say it (Sol's round 2 on PR #12).
 - **Possible fix:** none planned.
+
+### D80. A change of the computer's clock moves the moment a column narrows
+
+- **Where:** `Auto-Width`, which counts its 5 minutes on the wall clock (UTC).
+- **Problem:** set forward, the clock ends the 5 minutes early; set back, it makes them longer by as much (Sol's round 1 on
+  PR #13, by an injected clock). The column is a few cells too narrow or too wide until then. Time zones do not matter.
+- **Possible fix:** count on a monotonic clock (`Stopwatch`), here and wherever ctop measures a wait.
+
+### D81. On Linux, a process that has just started can be missed by one poll
+
+- **Where:** `$script:ProcScript`, the `ps` branch: `[int]$Matches[3]`, a process's age in seconds (`etimes`).
+- **Problem:** `ps` printed 4123168608 for one on debian:12 (CI run 51190256589, 22 Dec 2026), too large for an Int32. By
+  the code (inference), ctop then lists the process before it twice and leaves this one out, until the next poll, about 2 s
+  later. Inference: `ps` subtracts a start a moment after its own reading of the clock, and the result wraps.
+- **Possible fix:** read the age as a double and take one above `[int]::MaxValue` as 0.
+
+### D82. At 80 columns, over half of help's reference lines lose their end
+
+- **Where:** `Show-Help`'s lines after the first page.
+- **Problem:** 169 of 313 lines are longer than an 80-column window shows (counted by Sol, round 1 on PR #13; the same on
+  `main`). The first page and the passages changed since PR #4 fit.
+- **Possible fix:** wrap help's lines to the window when they are drawn, rather than rewrite them one by one.
+
+### D83. After a long STATE, a narrower window can hide a column for 5 minutes
+
+- **Where:** `Layout-Columns` drops columns that do not fit beside the widths `Auto-Width` holds.
+- **Problem:** in a window of about 100 to 200 columns, a long STATE or MODEL can push out a whole column (COST, BRANCH, AGE
+  or CWD, by the width). It came back after about 5 seconds; since 2026.12.22.4 it takes 5 minutes. Measured on one made-up
+  row over 321 widths: 87 lose a column after `awaiting 2 jobs`, 141 after `waiting: permission prompt`; at 208, none.
+- **Possible fix:** drop a held width before dropping a column. Not done: the column would come and go with each state, which
+  is what the hold is for. The owner's window is 208 wide; ask if someone on a narrower one minds.
+
+### D84. TURN restarts partway through a turn when Claude loads a skill
+
+- **Where:** `Update-Scan`, which moves `TurnStart` on every user entry that is neither a tool result nor a compaction's
+  summary. A skill's text is such an entry (`isMeta`).
+- **Problem:** TURN reads short, and its yellow and red come late. ctop's own reader gave 23:03, when a skill loaded, for a
+  turn that began at 22:48. Over 73 transcripts of 14 days on one machine, 51 of 163 turns of 10 minutes or more lost a
+  minute or more, about two thirds of them to a skill's text. The rest are nearly all reports or messages that arrived
+  before Claude's first reply, where the transcript does not say which one started the work. A stop hook's feedback
+  restarts TURN too. Help calls TURN the time since your last prompt; a subagent's report starts a turn as well.
+- **Possible fix:** leave `TurnStart` alone on an entry that carries `sourceToolUseID`: tried in a scratch copy, it cures the
+  skills' share (51 falls to 18). Asked of the owner (ledger 1222-UM 10, 23 Dec 2026).
+
+### D85. TURNS leaves out the prompts you type while Claude is working
+
+- **Where:** `Update-Scan`. Claude Code writes such a prompt as an attachment (`queued_command`, origin `human`), not as a
+  user entry, and ctop does not read those.
+- **Problem:** over the same 73 transcripts it missed 100 prompts, in 36 of them, and counted 530. Two sessions checked by
+  hand showed 17 for 20 and 3 for 6. The 2026.12.21.3 changelog entry says that TURNS counts what you sent.
+- **Possible fix:** count them, in both transcript readers; not tried. Asked with D84.
+
+### D86. AGE keeps counting after a session has ended
+
+- **Where:** `Get-Age`, from the start to now, for gone rows too (`Update-GoneRow`); a stopped subagent's AGE the same way.
+- **Problem:** it is what help says (time since the start), but beside `gone 13m` an AGE of 15m that still climbs reads as a
+  session still running; this one ran for under 2 minutes. The owner asked about it (23 Dec 2026). RATE divides by the same
+  time, so a gone session's rate falls as it sits there (read in the code).
+- **Possible fix:** for a gone row, count from the start to when it closed, which ctop has; the same for RATE.
+
+### D87. A `claude -p` run that saves no transcript shows no cost
+
+- **Where:** a row's CTX, CMP, LAST ACTION, MODEL and COST come from its transcript; `--no-session-persistence` writes none.
+- **Problem:** the row shows `-` in them, and its cost is not in the launcher's `Σ` or any total. Five such runs seen on 23 Dec
+  2026 cost $5.14 by their own JSON output.
+- **Possible fix:** none in ctop: nothing it reads holds the figure. Help could say why the row is empty.
 
 ## Not yet checked (not bugs)
 

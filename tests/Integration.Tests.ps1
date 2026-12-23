@@ -617,11 +617,11 @@ Describe 'a session waiting on a question for you' -Tag Integration -Skip:$scrip
     try {
       Wait-Screen $s '(?m)^live-one .*asks: Which database' 30 | Should -Not -BeNullOrEmpty
       & tmux send-keys -t $s Home Enter
-      Wait-Screen $s 'QUESTION +\[Test DB\] Which database should the tests use\?' 5 | Should -Not -BeNullOrEmpty
+      Wait-Screen $s 'waiting for your answer in that session' 5 | Should -Not -BeNullOrEmpty   # peek's last line here: a screen read sooner is half drawn
       $screen = Get-Screen $s
+      $screen | Should -Match 'QUESTION +\[Test DB\] Which database should the tests use\?'
       $screen | Should -Match '1\. SQLite \(Recommended\): In memory, no setup'
       $screen | Should -Match '2\. Postgres: Matches production'
-      $screen | Should -Match 'waiting for your answer in that session'
     } finally { Stop-Ctop $s }
   }
   It 'reaches the last choice of a second question in a 24-line window with PgDn' {

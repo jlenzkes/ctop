@@ -466,7 +466,7 @@ Describe 'BRANCH: at most 14 wide, a longer name on the row''s second line; LAST
     $one = @([pscustomobject]@{ Name = 'BRANCH'; Width = 14; Align = 'L'; Fixed = 14 })
   }
   BeforeEach {
-    $script:HighWater = @{}; $script:AutoWidth = @{}; $script:HiddenCols = @(); $script:ShrinkAfter = 20
+    $script:HighWater = @{}; $script:AutoWidth = @{}; $script:HiddenCols = @()
     $script:Layouts = @('wrap', 'truncate'); $script:LayoutMode = 0; $script:Compact = $false
   }
   It 'is <Want> wide for <Names>' -ForEach @(
@@ -480,6 +480,24 @@ Describe 'BRANCH: at most 14 wide, a longer name on the row''s second line; LAST
   It 'sizes a column to the cells its text takes, not to its characters (a STATE in Chinese was cut)' {
     $script:AutoWidth = @{}
     Auto-Width 'STATE' 1 @([pscustomobject]@{ STATE = 'waiting: 需要你的批准'; _LiveKids = 0; _Focus = '' }) | Should -Be 21
+  }
+  # it narrowed after ~5 s, so the columns moved back and forth as the longest STATE came and went
+  It 'widens a column at once, and narrows it 5 minutes after its content last needed the width' {
+    $wide = { param($s) Auto-Width 'STATE' 1 @([pscustomobject]@{ STATE = $s; _LiveKids = 0; _Focus = '' }) }
+    $later = { param($m) $script:AutoWidth['STATE'].At = $script:AutoWidth['STATE'].At.AddMinutes(-$m) }
+    & $wide 'thinking' | Should -Be 8
+    & $wide 'awaiting 2 jobs' | Should -Be 15
+    & $later 4.9; & $wide 'thinking' | Should -Be 15
+    & $wide 'awaiting 2 jobs' | Should -Be 15      # needed again: the 5 minutes start over
+    & $later 4.9; & $wide 'thinking' | Should -Be 15
+    & $later 0.2; & $wide 'thinking' | Should -Be 8
+  }
+  It 'keeps BRANCH at its most cells for 5 minutes after a branch last filled them, however long an earlier one was' {
+    $lay = { param($b) (Lay @([pscustomobject]@{ NAME = 'n'; BRANCH = $b }) 400)['BRANCH'] }
+    $later = { param($m) $script:AutoWidth['BRANCH'].At = $script:AutoWidth['BRANCH'].At.AddMinutes(-$m) }
+    & $lay 'claude/display-polish' | Should -Be 14   # 21, cut to 14
+    & $later 4.9; & $lay 'feature/fourte' | Should -Be 14
+    & $later 0.2; & $lay 'main' | Should -Be 14
   }
   It 'takes -Sort and -Layout whatever their case (<Sort>, <Layout>)' -ForEach @(@{ Sort = 'Cost'; Layout = 'Truncate' }, @{ Sort = 'cost'; Layout = 'truncate' }) {
     $modes = $script:SortModes, $script:SortMode, $script:Layouts, $script:LayoutMode
