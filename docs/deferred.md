@@ -8,14 +8,14 @@ Flaky tests are listed in `CLAUDE.md`.
 
 The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 
-1. **Wrong figures, wrong states and crashes:** D1, D2, D3, D9, D16, D30, D35, D52, D54, D60, D63, D64, D68, D70, D71,
-   D72, D80, D81
-2. **Display and help:** D20, D40, D41, D42, D44, D45, D46, D47, D49, D53, D56, D62, D67, D69, D78, D82
-3. **Code that only a maintainer meets:** D34, D36, D37, D48
-4. **Larger, each with a design first:** D7, D12, D29, D31, D38, D74, D88
-5. **Limits, nothing to fix from here, to be cut down to one line each:** D4, D5, D6, D8, D11, D13, D14, D15, D17,
-   D18, D22, D23, D24, D25, D26, D32, D39, D43, D50, D51, D55, D57, D58, D59, D61, D65, D66, D75, D76, D77, D79, D83,
-   D84, D87
+1. **Wrong figures, wrong states and crashes:** D89 first, then D1, D2, D3, D4, D9, D14, D16, D18, D25, D26, D30, D35,
+   D52, D54, D60, D63, D64, D68, D70, D71, D72, D80, D81
+2. **Display and help:** D13, D20, D40, D41, D42, D44, D45, D46, D47, D49, D53, D56, D61, D62, D67, D69, D78, D82, D90
+3. **Code that only a maintainer meets:** D24, D34, D36, D37, D48
+4. **Larger, each with a design first:** D7, D12, D29, D31, D32, D38, D74, D88
+5. **Not in the queue:** no fix is known, it waits on evidence ctop does not have, or the fix costs more than the fault.
+   Each entry keeps what would change that: D5, D6, D8, D11, D15, D17, D22, D23, D39, D43, D50, D51, D55, D57, D58, D59,
+   D65, D66, D75, D76, D77, D79, D83, D84, D87
 
 ## Behaviour
 
@@ -683,7 +683,9 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
   tag, or with text after it: one of those notifications, a cloud review's, has its findings after the tag. So would one
   whose text holds its own closing tag. `main` counted them all. The other way round, a prompt that is nothing but a
   pasted notification or command output is not counted, nor is a prompt typed while Claude worked that does not say who
-  sent it (no `origin`: 13 of 1,256 on the same machine, from older versions).
+  sent it (no `origin`: 13 of 1,256 on the same machine, from older versions). A prompt typed while Claude worked is known
+  by its exact JSON text, which another spacing would hide and another attachment that quotes it would add (none of 234 on
+  that machine).
 - **Possible fix:** read the entry's own mark of where it came from (`origin`, `promptSource`), once it is documented.
 
 ### D67. Peek keys typed faster than frames come can scroll past the end, or back to an old place
@@ -839,8 +841,8 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 
 ### D84. TURN can still restart partway through a turn
 
-- **Where:** `Update-Scan`, which moves `TurnStart` on every user entry but a tool result, a compaction's summary, a skill's
-  text loaded mid-turn, a stop hook's feedback and a goal's check-in.
+- **Where:** `Update-Scan`, which moves `TurnStart` on every user entry but a tool result, a compaction's summary, and three
+  it knows by their shape: a skill's text with its link to the call, a stop hook's feedback and a goal's check-in as text.
 - **What happens:** a report or a message that arrives before Claude's first reply moves it: the transcript does not say
   which of them started the work. Over 73 transcripts of 14 days on one machine, at most 18 of 163 turns of 10 minutes or
   more read a minute or more short for it.
@@ -858,11 +860,26 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 
 - **Where:** `Update-Scan` and `Load-ScanCache`: saved figures from an older `$script:ScanVer` are dropped, and the first
   poll reads every listed session's transcript, and its subagents', from the beginning.
-- **What happens:** with 371 transcripts, 795 MB in all, the table stayed empty for 17 to 43 s (23 Dec 2026, three starts
+- **What happens:** with 371 transcripts, 795 MB in all, the table stayed empty for 18 to 43 s (23 Dec 2026, three starts
   on a busy machine); a start with its saved figures took 7.7 s. The screen says `(polling…)`, then that the worker is
   busy, not what it reads or how far it is.
 - **Possible fix:** list the rows first and fill in the figures as each transcript is read; or, smaller, say on the screen
   what is being read, and how much is left.
+
+### D89. A resumed session's AGE and RATE are not of the same run
+
+- **Where:** `Build-Rows` for Claude Code, whose start is its process's; `Update-CopilotCliScan`'s `session.resume`, which
+  keeps the first start.
+- **What happens:** a Claude Code session you resume counts AGE from the resume, but its COST is all it ever cost, so RATE is
+  far too high: one that has cost $186.76 read as if it had spent that in 7 minutes, right after VS Code restarted
+  (23 Dec 2026). A Copilot CLI session you resume counts AGE from its first start, the time it was closed included.
+- **Possible fix:** RATE from the cost since this run began, with AGE of the same run in both.
+
+### D90. At 80 columns, Copilot CLI's peek cuts the thinking level
+
+- **Where:** the CTX line of `Build-CopilotCliPeek`, which carries the model and its level.
+- **What happens:** `(high effort)` shows as `high ef` when the context's size and limit and the model fill the line.
+- **Possible fix:** a THINKING line of its own, as the other peeks have.
 
 ## Not yet checked (not bugs)
 

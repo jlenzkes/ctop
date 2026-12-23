@@ -161,10 +161,15 @@ Describe 'Format-Rate (COST per hour since start)' {
   It 'divides cost by hours since start' {
     Format-Rate -Cost 10 -Started $now.AddHours(-2) -Now $now | Should -Be '$5.00'
   }
-  It 'shows - with no cost, no start, or under 3 minutes of age' {
+  It 'shows - with no cost, no start, or in a live session''s first 3 minutes' {
     Format-Rate -Cost 0 -Started $now.AddHours(-2) -Now $now | Should -Be '-'
     Format-Rate -Cost 5 -Started $null -Now $now | Should -Be '-'
-    Format-Rate -Cost 5 -Started $now.AddMinutes(-2) -Now $now | Should -Be '-'
+    Format-Rate -Cost 5 -Started (Get-Date).AddMinutes(-2) -Now $null | Should -Be '-'
+    Format-Rate -Cost 5 -Started (Get-Date).AddMinutes(-4) -Now $null | Should -Not -Be '-'
+  }
+  It 'shows an ended session''s however short it was' {
+    Format-Rate -Cost 5 -Started $now.AddMinutes(-2) -Now $now | Should -Be '$150.00'
+    Format-Rate -Cost 5 -Started $now -Now $now | Should -Be '-'
   }
 }
 

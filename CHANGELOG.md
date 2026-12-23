@@ -6,9 +6,10 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
 
 - Peek's line `IDLE … TURN … TURNS …` is now three, in every agent's peek: `LAST WRITE  4s ago, to its transcript`,
   `TURN  37m so far`, and `TURNS  6  prompts and slash commands you sent`. The line began with IDLE whatever the session was
-  doing. Copilot CLI's MODEL CALLS is on the TURNS line. A subagent's peek has no TURNS: you type to its session.
-- AGE is how long a session has run, and once it has ended, how long it ran. It kept counting on a closed session and on a
-  stopped subagent. RATE divides by the same time, so a closed session's no longer falls while it is listed.
+  doing. Copilot CLI's MODEL CALLS is on the TURNS line. A subagent's peek has no TURNS: you type to its session. Cline's
+  LAST WRITE is to its files: its messages, or its record of the session.
+- AGE stops when a session closes, or a subagent stops: it then says how long it ran. It kept counting. RATE divides by the
+  same time, so a closed session's no longer falls while it is listed. A Copilot chat with a cost has a RATE.
 - TURN no longer starts again when Claude loads a skill in the middle of a turn, or when a stop hook or a goal's check-in
   sends it back to work. A forked subagent has a TURN: it showed `-`.
 - TURNS counts the prompts you type while Claude works. It left them out.
@@ -16,7 +17,7 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
   It was left out.
 - Peek's SUBAGENT JOBS is AGENT JOBS, and lines up with the rest.
 - Peek of a closed session with no transcript says that it is not on disk, not that it no longer is: some save none.
-- Help says what starts a turn, and why a `claude -p --no-session-persistence` run shows `-` for its cost.
+- Help says what starts a turn, and that a `claude -p --no-session-persistence` run saves nothing to read a cost from.
 - On Linux, a subagent's AGE and STARTED count from its first prompt. They counted from its last write.
 - The first start reads each transcript again from its beginning, once, and shows no session until it has: with 800 MB of
   them, 20 to 40 seconds.

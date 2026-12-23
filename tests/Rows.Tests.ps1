@@ -495,7 +495,7 @@ Describe 'Build-Rows: a background job''s row' {
 Describe 'the other agents'' ages' {
   It 'gives a gone <Agent> session the age it had when it ended, and a live one its age so far' -ForEach @(
     @{ Agent = 'Cline'; Make = { param($gone) New-ClineRow @{ M = @{ session_id = 'c1' }; Status = 'idle'; Began = $began; GoneAt = $gone; LastWrite = $ended; Act = @{ Cost = 6.0 } } $false }; Rate = '$12.00' }
-    @{ Agent = 'Copilot chat'; Make = { param($gone) New-CopilotRow @{ Product = 'Code'; Written = $ended; GoneAt = $gone; Act = @{ SessionId = 'c2'; Created = $began; Cost = 6.0 } } $false }; Rate = '-' }
+    @{ Agent = 'Copilot chat'; Make = { param($gone) New-CopilotRow @{ Product = 'Code'; Written = $ended; GoneAt = $gone; Act = @{ SessionId = 'c2'; Created = $began; Cost = 6.0 } } $false }; Rate = '$12.00' }
     @{ Agent = 'Copilot CLI'; Make = { param($gone) New-CopilotCliRow @{ Id = 'c3'; LastWrite = $ended; GoneAt = $gone; Y = @{}; Act = @{ Started = $began; Cost = 6.0 } } $false }; Rate = '$12.00' }
   ) {
     Mock Get-GitInfo { @{} }
@@ -507,6 +507,10 @@ Describe 'the other agents'' ages' {
     Update-GoneRow $r
     $r.AGE | Should -Match '^(30m00s|29m59s)$'
     (& $Make $null).AGE | Should -Be '1h30m'
+  }
+  It 'gives no session an age below zero, when its end is before its start' {
+    $now = [DateTimeOffset]::UtcNow
+    Get-Age $now.ToUnixTimeMilliseconds() $now.LocalDateTime.AddMinutes(-2) | Should -Be '0m00s'
   }
 }
 
@@ -520,11 +524,11 @@ Describe 'peek''s lines on time' {
     }
   }
   It 'has one for each figure, in a <Name> session''s peek' -ForEach @(
-    @{ Name = 'Claude Code'; Agent = ''; More = '' }, @{ Name = 'Cline'; Agent = 'cline'; More = '' }
-    @{ Name = 'Copilot chat'; Agent = 'copilot'; More = '' }, @{ Name = 'Copilot CLI'; Agent = 'copilot-cli'; More = '      MODEL CALLS 12' }
+    @{ Name = 'Claude Code'; Agent = ''; More = ''; To = 'transcript' }, @{ Name = 'Cline'; Agent = 'cline'; More = ''; To = 'files' }   # Cline's time is of its messages or its manifest
+    @{ Name = 'Copilot chat'; Agent = 'copilot'; More = ''; To = 'transcript' }, @{ Name = 'Copilot CLI'; Agent = 'copilot-cli'; More = '      MODEL CALLS 12'; To = 'transcript' }
   ) {
     $lines = Peek @{ _Agent = $Agent }
-    $at = [array]::IndexOf($lines, '  LAST WRITE   4s ago, to its transcript')
+    $at = [array]::IndexOf($lines, "  LAST WRITE   4s ago, to its $To")
     $at | Should -BeGreaterThan 0
     $lines[$at + 1] | Should -BeExactly '  TURN         37m so far'
     $lines[$at + 2] | Should -BeExactly "  TURNS        6       prompts and slash commands you sent$More"
@@ -546,7 +550,9 @@ Describe 'peek''s lines on time' {
     $src | Should -Not -Match 'IDLE climbing|IDLE dim'
     foreach ($l in @([regex]::Matches($src, "(?m)^    '(  [^\r\n]*(?:LAST WRITE climbing|a subagent KIND ·)[^\r\n]*)',") | ForEach-Object { $_.Groups[1].Value })) { Get-CellWidth $l | Should -BeLessOrEqual 79 -Because $l }
     $script:PriceFrom = 'test'
-    @(Get-ColumnDescriptions | Where-Object { $_.Name -eq 'COST' })[0].Meaning -join ' ' | Should -Match '--no-session-persistence'
+    $cost = @(Get-ColumnDescriptions | Where-Object { $_.Name -eq 'COST' })[0].Meaning
+    $cost -join ' ' | Should -Match '- = nothing it can price\. A claude -p .*--no-session-persistence'
+    foreach ($l in $cost[1..3]) { Get-CellWidth $l | Should -BeLessOrEqual 62 -Because $l }
   }
 }
 

@@ -266,6 +266,7 @@ function Get-Age($unixMs, $end = $null) {
   $start = ConvertFrom-UnixMs $unixMs
   if (-not $start) { return '-' }
   $span = $(if ($end) { $end } else { Get-Date }) - $start
+  if ($span.Ticks -lt 0) { $span = [timespan]::Zero }   # as Format-Since
   if ($span.TotalHours -ge 1) { '{0}h{1:00}m' -f [int][math]::Floor($span.TotalHours), $span.Minutes }
   else { '{0}m{1:00}s' -f $span.Minutes, $span.Seconds }
 }
@@ -2031,7 +2032,8 @@ function Get-PeekThinkingLine($act) { $e = Get-ThinkingLevel $act; if ($e) { "  
 # Peek's lines on time, and TURNS, with $more after it. A subagent has no TURNS: you type to its session.
 function Get-PeekTimeLines($r, [string]$more = '') {
   $idle = Get-PlainSessionText $r.IDLE; $turn = Get-PlainSessionText $r.TURN
-  "  LAST WRITE   $(if ($idle -and $idle -ne '-') { "$idle ago, to its transcript" } else { '-' })"
+  $to = if ($r._Agent -eq 'cline') { 'files' } else { 'transcript' }   # Cline's: its messages or its manifest, the later
+  "  LAST WRITE   $(if ($idle -and $idle -ne '-') { "$idle ago, to its $to" } else { '-' })"
   "  TURN         $(if ($turn) { "$(Paint $turn (Cell-Color 'TURN' $r)) so far" } else { '-' })"
   if (-not $r._Parent) { "  TURNS        $((Get-PlainSessionText $r.TURNS).PadRight(7)) prompts and slash commands you sent$more" }
 }
@@ -3648,7 +3650,7 @@ function New-CopilotRow($e, [bool]$sample) {
     MODEL    = $act.Model
     BRANCH   = $(if ($git.Worktree) { 'wt:' + $git.Branch } else { $git.Branch })
     COST     = if ($act.Cost -gt 0) { '${0:N2}' -f $act.Cost } else { '-' }   # dollars: Copilot credits at their price, or tokens on an API key
-    RATE     = '-'
+    RATE     = Format-Rate ([double]$act.Cost) $began $gone
     ACTIVITY = $script:History[$id]
     'LAST ACTION' = $act.Last
     CWD      = $(if ($cwd) { $cwd } else { '-' })
@@ -4662,12 +4664,13 @@ function Test-SampleActivity([bool]$Gone, [string]$History) { -not $Gone -or [bo
 function Format-Rate([double]$Cost, $Started, $Now) {   # $Now: when it ended, $null while it runs
   if ($Cost -le 0 -or -not $Started) { return '-' }
   $h = ($(if ($Now) { $Now } else { Get-Date }) - [datetime]$Started).TotalHours
-  if ($h -gt 0.05) { '${0:N2}' -f ($Cost / $h) } else { '-' }
+  # a live one's first 3 minutes say little of the rate it will have
+  if ($h -gt $(if ($Now) { 0 } else { 0.05 })) { '${0:N2}' -f ($Cost / $h) } else { '-' }
 }
 # Gone rows are rebuilt only when their transcript changes. Their clock-dependent cells (Update-GoneRow)
 # are refreshed only for the rows on screen: RefreshIds holds the ids drawn last frame (and the peeked
 # one), and a row that scrolls into view is caught up before the frame is drawn (main loop), so a
-# visible age is always current and an off-screen row costs next to nothing. sessionId -> @{ Key; Row }
+# visible time is always current and an off-screen row costs next to nothing. sessionId -> @{ Key; Row }
 $script:GoneRows = @{}
 $script:GoneBuildMs = 120   # per frame, for building gone rows not built yet
 $script:GonePending = 0
@@ -4687,7 +4690,7 @@ function Get-ActSignature($act) {
   return $sb.ToString()
 }
 function Update-GoneRow($r) {
-  if ($r._Agent) {   # a Cline session or Copilot chat: only its clock cells
+  if ($r._Agent) {   # another agent's: only its clock cells
     if ($r._Gone) { $r.STATE = 'gone ' + (Get-Since $r._Gone) }
     $w = if ($r._Agent -eq 'cline') { $r._Cline.LastWrite } elseif ($r._Agent -eq 'copilot-cli') { $r._CopilotCli.LastWrite } else { $r._Copilot.Written }
     if ($w) { $r.IDLE = Get-Since $w }
@@ -4722,8 +4725,8 @@ function Get-Feeds {
   return ,$script:Feeds
 }
 # A background job's row, drawn under the session or subagent that launched it, while that owner is waiting
-# on its jobs. A job uses no tokens: COST, CTX and CACHE stay blank. Its age goes in AGE, not TURN (TURN is the
-# time since the last prompt and turns red at 30 min). Its id names its owner after the second '|', so peek,
+# on its jobs. A job uses no tokens: COST, CTX and CACHE stay blank. Its age goes in AGE, not TURN (TURN is how
+# long the current turn has run, and turns red at 30 min). Its id names its owner after the second '|', so peek,
 # copy and the cursor can fall back to the owner when the job row goes (Get-JobOwnerId).
 function New-JobRow($jb, [string]$sessionId, [string]$ownerId, $spawner, [int]$depth) {
   $kindName = switch ($jb.Kind) { 'bash' { 'bash' } 'ps' { 'ps' } default { 'job' } }
@@ -6029,7 +6032,8 @@ function Get-ColumnDescriptions {
       'prompt of yours starts one, and so can a task notification, a',
       'message from another session or a report from a subagent.',
       'Yellow >= 10 min, red >= 30 min') }
-  @{ Source = 'T'; Name = 'LAST WRITE'; Meaning = @('(peek) time since its transcript was last written to') }
+  @{ Source = 'T'; Name = 'LAST WRITE'; Meaning = @('(peek) time since its transcript (Cline: its files) was last',
+      'written to') }
   @{ Source = 'T'; Name = 'CTX'; Meaning = @('context size in K tokens (input + cache tokens on the newest',   # 62 cells a line: whole at 80 columns
       'assistant entry). Under it, /967K: the latest point at which',
       'Claude Code compacts it, or the window you set. By default it',
@@ -6065,8 +6069,8 @@ function Get-ColumnDescriptions {
       'thinking level (effort) the session ran at, where the agent records it: Claude Code, Copilot chats, Copilot',
       'CLI (Cline records none)') }
   @{ Source = 'T'; Name = 'COST'; Meaning = @('session spend at API LIST price from per-turn usage (same basis as /usage; not',
-      'your plan''s billing). - = no transcript to read it from: a',
-      'claude -p run with --no-session-persistence saves none.',
+      'your plan''s billing). - = nothing it can price. A claude -p',
+      'run with --no-session-persistence saves nothing to read.',
       'Yellow >= $100',
       "Prices: $script:PriceFrom") }
   @{ Source = 'T'; Name = 'RATE'; Meaning = @('COST / session age, $ per hour') }
