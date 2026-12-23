@@ -77,7 +77,9 @@ Describe 'Get-LastAction: a call that still runs beside one that is done' {
   }
   It 'is thinking once all have their results, or a prompt came since' {
     Shown (Act @((Call 'npm test' 0 't1' 'one'), (Call 'ls' 0 't2' 'one'), (Result 't2' 1), (Result 't1' 9))) | Should -BeExactly 'thinking | Bash ls | Bash ls'
-    Shown (Act @((Call 'npm test' 0 't1' 'one'), (Call 'ls' 0 't2' 'one'), (Result 't2' 1), (Prompt 'never mind' 9))) | Should -BeExactly 'thinking | Bash ls | Bash ls'
+    $a = Act @((Call 'npm test' 0 't1' 'one'), (Call 'ls' 0 't2' 'one'), (Result 't2' 1), (Prompt 'never mind' 9))
+    Shown $a | Should -BeExactly 'thinking | Bash ls | Bash ls'
+    @($a.OpenCalls).Count | Should -Be 0 -Because 'a session that ended during a call, and was resumed, runs it no more'
   }
   It 'leaves an interrupted one so' {
     Shown (Act @((Call 'npm test' 0 't1' 'one'), (Call 'ls' 0 't2' 'one'), (Result 't2' 1), (Prompt '[Request interrupted by user for tool use]' 9))) | Should -Match '^idle \| interrupted'

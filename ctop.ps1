@@ -2188,22 +2188,8 @@ function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
     # content may be a string or an array of blocks
     if ($content -is [string]) { $t = ((Get-PlainSessionText $content) -replace '\s+', ' ').Trim(); $out.LastFull = 'text: ' + $t; $out.Last = 'text: ' + (Get-LastPreview $t); break }
     $tool = $content | Where-Object { $_.type -eq 'tool_use' } | Select-Object -Last 1
-    # A question for you is waiting until a newer entry answers its call: its tool result (the API ties
-    # every result to its call's id), or a prompt that is not a tool result.
-    $isWaiting = {
-      param($id, [int]$at)
-      if ($interrupted) { return $false }
-      $idRx = '"tool_use_id"\s*:\s*"' + [regex]::Escape([string]$id) + '"'
-      for ($k = $at + 1; $k -lt $lines.Count; $k++) {
-        $lk = $lines[$k]
-        if (-not $lk.Contains('"type":"user"')) { continue }
-        if ((Test-PromptLine $lk) -or ($id -and $lk -match $idRx)) { return $false }
-      }
-      return $true
-    }
     # A reply can make several calls at once, in one line or (as Claude Code writes them) one line per
-    # block, all with the reply's message id. A question among them that is still waiting is what
-    # matters to you, even when another call is newer or has its result already.
+    # block, all with the reply's message id.
     $calls = [Collections.Generic.List[object]]::new()   # the reply's calls, newest first
     foreach ($c in @($content)) { if ($c.type -eq 'tool_use') { $calls.Insert(0, @{ Call = $c; At = $i; Time = $obj.timestamp }) } }
     if ($msg.id) {
@@ -2220,21 +2206,24 @@ function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
         foreach ($c in @($ob.message.content)) { if ($c.type -eq 'tool_use') { $calls.Insert($n, @{ Call = $c; At = $b; Time = $ob.timestamp }) } }
       }
     }
-    $askAt = $i
-    # The model goes on once every call of its reply has a result: one still open beside a finished one is what it does now
-    if ($out.State -eq 'thinking' -and $lastObj.type -eq 'user') {
-      foreach ($a in $calls) { if (& $isWaiting $a.Call.id $a.At) { $tool = $a.Call; $askAt = $a.At; $out.State = 'working'; break } }
-    }
-    foreach ($a in $calls) { if ($a.Call.name -eq 'AskUserQuestion' -and (& $isWaiting $a.Call.id $a.At)) { $tool = $a.Call; $askAt = $a.At; break } }
-    # The calls still open (Get-RunningCalls): running, queued, or waiting for your approval. Only a call's own
-    # result ends it: a background one gets its result as it starts, and a task notification can land meanwhile.
-    if (-not $interrupted) {
-      $out.OpenCalls = @(foreach ($a in $calls) {
-        $has = '"tool_use_id":"' + [string]$a.Call.id + '"'; $open = $true
-        for ($k = $a.At + 1; $k -lt $lines.Count; $k++) { if ($lines[$k].Contains($has) -and $lines[$k].Contains('"type":"user"')) { $open = $false; break } }
-        if ($open) { @{ Tool = [string]$a.Call.name; Cmd = [string]$a.Call.input.command; At = $(try { ([datetime]$a.Time).ToUniversalTime() } catch { $null }) } }
-      })
-    }
+    # Those still open: running, queued, or waiting for you. A call is open until a newer entry is its result (the API
+    # ties every result to its call's id; a background call gets one as it starts) or a prompt: of 10 calls that had a
+    # prompt before a result, 8 never got one (1,058 transcripts, 23 Dec 2026).
+    $open = @(if (-not $interrupted) {
+      foreach ($a in $calls) {
+        $idRx = '"tool_use_id"\s*:\s*"' + [regex]::Escape([string]$a.Call.id) + '"'; $ended = $false
+        for ($k = $a.At + 1; $k -lt $lines.Count -and -not $ended; $k++) {
+          $ended = $lines[$k].Contains('"type":"user"') -and ((Test-PromptLine $lines[$k]) -or ($a.Call.id -and $lines[$k] -match $idRx))
+        }
+        if (-not $ended) { $a }
+      }
+    })
+    $out.OpenCalls = @(foreach ($a in $open) { @{ Tool = [string]$a.Call.name; Cmd = [string]$a.Call.input.command; At = $(try { ([datetime]$a.Time).ToUniversalTime() } catch { $null }) } })
+    # What the session does now: a question that waits is what matters to you, whatever came after it. Else, when a
+    # call's result is the newest entry, a call beside it that is still open: the model goes on once all have theirs.
+    $asks = $open | Where-Object { $_.Call.name -eq 'AskUserQuestion' } | Select-Object -First 1
+    if ($asks) { $tool = $asks.Call }
+    elseif ($open -and $out.State -eq 'thinking' -and $lastObj.type -eq 'user') { $tool = $open[0].Call; $out.State = 'working' }
     if ($tool -and $tool.name -eq 'SubagentHandback') {
       # Claude Code >= 2.1.271: a subagent delivers its report through SubagentHandback, then stops.
       # The report is in input.message. It can hand back again later (e.g. when background work it
@@ -2247,18 +2236,17 @@ function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
     }
     if ($tool -and $tool.name -eq 'AskUserQuestion') {
       # A question for you, from the tool's own input (questions[]: question, header, options[] of label /
-      # description, multiSelect); asks: while it waits (see $isWaiting above), asked: once answered.
+      # description, multiSelect); asks: while it waits, asked: once answered.
       $qs = @(foreach ($q in @($tool.input.questions)) {
         if (-not $q) { continue }
         @{ Text = (Get-ContactText $q.question); Header = (Get-ContactText $q.header); Multi = [bool]$q.multiSelect
            Options = @(foreach ($op in @($q.options)) { if ($op) { (Get-ContactText $op.label) + $(if ($op.description) { ': ' + (Get-ContactText $op.description) }) } }) }
       })
-      $waiting = & $isWaiting $tool.id $askAt
-      $verb = if ($waiting) { 'asks' } else { 'asked' }
+      $verb = if ($asks) { 'asks' } else { 'asked' }
       $first = if ($qs) { $qs[0].Text } else { '(question not recorded)' }
       $out.LastFull = "${verb}: " + $(if ($qs) { ($qs | ForEach-Object { $_.Text }) -join ' / ' } else { $first })
       $out.Last = "${verb}: " + (Limit-Chars $first 110) + $(if ($qs.Count -gt 1) { " (+$($qs.Count - 1) more)" })
-      if ($waiting) { $out.Questions = $qs; $out.State = 'working' }   # as when the question is the newest entry
+      if ($asks) { $out.Questions = $qs; $out.State = 'working' }   # as when the question is the newest entry
       break
     }
     if ($tool) {
