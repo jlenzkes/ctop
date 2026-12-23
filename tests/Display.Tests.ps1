@@ -212,6 +212,14 @@ Describe 'Sort-Rows: a session''s tree cost keeps what the sessions it launched 
     (Get-HoverParts $p 'COST').Value | Should -BeExactly "`$1.00 · whole tree Σ$Want"
     (Strip-Ansi $(foreach ($l in (Build-Peek $p)) { if ($l -is [string] -and $l -match 'TREE COST') { $l } })) | Should -Match "TREE COST\s+$([regex]::Escape($Want)) at list price"
   }
+  It 'draws a total that grew past the next whole dollar anew, though both round to one cent' {   # Sol's round 3 on PR #18
+    $col = @([pscustomobject]@{ Name = 'COST'; Fixed = 7; Width = 7; Align = 'R' }); $script:RowCache = New-RowCache
+    foreach ($step in @(0.001, 'Σ$10+'), @(0.003, 'Σ$11+')) {
+      $script:Launched = $null; $p = Live 'P' 1 10.498; $p._Act = [pscustomobject]@{ Cost = 10.498 }; $p | Add-Member -NotePropertyName COST -NotePropertyValue '$10.50'
+      $c = Live 'C' 2 $step[0] 1; $u = Live 'U' 3 0 1; $u | Add-Member -NotePropertyName _Transcript -NotePropertyValue '-'
+      $null = Sort-Rows @($p, $c, $u); (Strip-Ansi (Get-RowLines $col $p '  ' 2 '')[1]).Trim() | Should -BeExactly $step[1]
+    }
+  }
   It 'has room for all of TREE COST in an 80-column window' {
     Mock Get-WindowWidth { 80 }; $script:Launched = $null; $p = Live 'P' 1 1.0; $p._Act = [pscustomobject]@{ Cost = 1.0 }; $p | Add-Member -NotePropertyName _AgentN -NotePropertyValue 0
     $c = Live 'C' 2 0 1; $d = Live 'D' 3 0 1; $c | Add-Member -NotePropertyName _Transcript -NotePropertyValue '-'; $d | Add-Member -NotePropertyName _Transcript -NotePropertyValue 'd.jsonl'

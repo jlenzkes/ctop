@@ -734,7 +734,7 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   length can leave out the cost.
 - **Also (PR #15's round 1), each estimated under 1% of batches of runs:** two results for one session ID, in two files or
   in two runs, can give the older one's cost; a cost that is no number stops that poll's reading; a cost of $0 is in the
-  total and not in `x`; one under half a cent is in the total and draws no `Σ`; a run that takes another's pid in the
+  total and not in `x`; a run that takes another's pid in the
   poll its registry entry is missing is given the other's kind and peer ID.
 - **Also (its round 2), each estimated under 1%:** ctop reads a file's first 64 KB and last MB, so a result in the middle of a
   longer file that several runs add to is missed; a file read while its last figure is half written gives that half; one
@@ -771,7 +771,8 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 - **Where:** `Read-Keys` and `Step-Wheel`, which take a peek's length from that frame (Sol, round 1 on PR #18).
 - **What happens:** a notch in the moment after the window or the peek changed size, and before the next frame, goes by the size
   before: it can go to the next row's where there was more to read. A fast turn over peeks that fit passes a long one that was
-  not drawn yet. A terminal that reports several notches at once moves one row for them.
+  not drawn yet. A terminal that reports several notches at once moves one row for them. A peek closed and opened again within a
+  frame scrolls by its old length, and then stops for a moment where it could go on (under 1% of peeks, his estimate, round 3).
 - **Also:** the 0.4 s stop at a peek's end is told by the computer's clock: set back in those moments, it ends early or lasts
   up to 0.4 s more (Sol, round 2 on PR #18; under 0.1% of stops, his estimate).
 - **Why kept:** turning back undoes it, or one more notch does, and the length is known only once a peek is built.
@@ -789,7 +790,7 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 - **What happens:** over the 39 live rows of one computer (23 Dec 2026), at 80 columns COST loses its cache figures, and CACHE,
   CACHE USE and ACTIVITY their ends, in all of them; PEER ID, HELPERS, POLLING, PARENT and TRANSCRIPT theirs where a row has
   them. At 120 columns COST still does in 9, and a long path; at 208 nothing is cut. In Copilot CLI's peek the thinking level goes
-  (`high ef`). The wheel cannot reach what is cut.
+  (`high ef`). The wheel cannot reach what is cut. The bottom line of a peek scrolled past line 100 ends in `esc clos`.
 - **Possible fix:** wrap peek's lines to the window when they are drawn, colors kept, and help's with them (D82).
 
 ## Not yet checked (not bugs)

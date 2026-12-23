@@ -4441,7 +4441,8 @@ $script:ProcScript = {
       $null = $p.StandardError.ReadToEndAsync()
       $out = $p.StandardOutput.ReadToEndAsync()
       # its end first: it can close its output and not end, or leave the output to a program that goes on
-      if (-not $p.WaitForExit($ms) -or -not $out.Wait($(if ($ms -lt 0) { -1 } else { [int][math]::Max(0, $ms - $sw.ElapsedMilliseconds) }))) { $p.Kill(); return }
+      $left = { if ($ms -lt 0) { -1 } else { [int][math]::Max(0, $ms - $sw.ElapsedMilliseconds) } }
+      if (-not $p.WaitForExit((& $left)) -or -not $out.Wait((& $left))) { $p.Kill(); return }
       if ($ms -lt 0 -or $p.ExitCode -eq 0) { $out.Result }
     } catch {}
   }
@@ -6040,8 +6041,9 @@ function Row-Key([object[]]$cols, $r, [string]$sig) {
   $ctx = $false
   foreach ($c in $cols) { [void]$sb.Append([char]31).Append([string]$r.($c.Name)); if ($c.Name -eq 'CTX') { $ctx = $true } }
   if ($ctx) { $ceil = Get-RowCeiling $r; if ($ceil) { [void]$sb.Append([char]31).Append($ceil.Tokens) } }   # CTX's second line
-  # with MODEL, the ids CACHE's cold cost is priced by (Get-PriceModel): two ids of one MODEL can be priced apart
-  [void]$sb.Append([char]30).Append("$([bool]$r._Gone)|$(if ($r._Cache) { "$($r._Cache.Ttl)/$($r._Cache.RecacheTokens)" })|$($r._Act.Model)|$($r._Act.CacheModel)|$($r._Act.CacheSpeed)|$($r._Act.CacheFactor)|$($r._Act.ModelId)|$((Minutes $r.IDLE) -ge 2)|$($r._LaunchCwd)|$(Test-CompactedLately $r._Act)|$(Test-CallStarted $r._Act $r._Jobs)|$($r._LiveKids)|$($r._Focus)|$(Get-NameTail $r)|$($r._TreeLast)|$($r._Depth)|$($r._Done)|$($r._Orphaned)|$($r._Parent -ne $null)|$([math]::Round([double]$r._TreeCost, 2))$(Get-TreeMore $r)$([bool]$r._LaunchN)")
+  # with MODEL, the ids CACHE's cold cost is priced by (Get-PriceModel): two ids of one MODEL can be priced apart.
+  # The tree's cost as it is: its cell can be in whole dollars, which round apart where the cents round together.
+  [void]$sb.Append([char]30).Append("$([bool]$r._Gone)|$(if ($r._Cache) { "$($r._Cache.Ttl)/$($r._Cache.RecacheTokens)" })|$($r._Act.Model)|$($r._Act.CacheModel)|$($r._Act.CacheSpeed)|$($r._Act.CacheFactor)|$($r._Act.ModelId)|$((Minutes $r.IDLE) -ge 2)|$($r._LaunchCwd)|$(Test-CompactedLately $r._Act)|$(Test-CallStarted $r._Act $r._Jobs)|$($r._LiveKids)|$($r._Focus)|$(Get-NameTail $r)|$($r._TreeLast)|$($r._Depth)|$($r._Done)|$($r._Orphaned)|$($r._Parent -ne $null)|$($r._TreeCost)$(Get-TreeMore $r)$([bool]$r._LaunchN)")
   return $sb.ToString()
 }
 function Get-RowLines([object[]]$cols, $r, [string]$sep, [int]$maxLines, [string]$sig) {

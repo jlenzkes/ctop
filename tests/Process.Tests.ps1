@@ -323,7 +323,7 @@ Describe 'the process table finds the parent of what a Git Bash script starts' -
     $bash = Find-GitBash
     if (-not $bash) { Set-ItResult -Skipped -Because 'Git Bash is not installed'; return }
     foreach ($a in $ctopAst.FindAll({ param($n) $n.GetType().Name -eq 'AssignmentStatementAst' }, $false)) { if ($a.Left.Extent.Text -eq '$script:ProcScript') { . ([scriptblock]::Create($a.Extent.Text)) } }
-    $psi = [Diagnostics.ProcessStartInfo]::new($bash, ('-c "/usr/bin/bash -c ''' + $Via + '/c/Windows/System32/PING.EXE -n 41 127.0.0.1 >/dev/null; true''; true"'))
+    $psi = [Diagnostics.ProcessStartInfo]::new($bash, ('-c "/usr/bin/bash -c ''' + $Via + '/c/Windows/System32/PING.EXE -n 41 -w ' + $PID + ' 127.0.0.1 >/dev/null; true''; true"'))   # -w: this run's, where another one runs beside it
     $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
     $root = [Diagnostics.Process]::Start($psi); $ping = $null
     try {
@@ -331,7 +331,7 @@ Describe 'the process table finds the parent of what a Git Bash script starts' -
       do {
         Start-Sleep -Milliseconds 300
         $table = @(& $script:ProcScript $null)
-        $ping = $table | Where-Object { $_.Name -eq 'PING.EXE' -and $_.Cmd -match '-n 41 ' } | Select-Object -First 1
+        $ping = $table | Where-Object { $_.Name -eq 'PING.EXE' -and $_.Cmd -match "-n 41 -w $PID " } | Select-Object -First 1
       } while (-not $ping -and $sw.Elapsed.TotalSeconds -lt 15)
       $ping | Should -Not -BeNullOrEmpty
       $by = @{}; foreach ($p in $table) { $by[$p.Pid] = $p }
@@ -360,6 +360,12 @@ Describe 'the process table finds the parent of what a Git Bash script starts' -
       $box = @{}; $sw = [Diagnostics.Stopwatch]::StartNew()
       "$(& $run $box $bash '-c "echo part; exec /usr/bin/sleep 20 >&-"' 2000)" | Should -BeNullOrEmpty
       $sw.Elapsed.TotalSeconds | Should -BeLessThan 12
+    }
+    It 'counts the time until ctop waits for it too' {   # Sol's round 3 on PR #18: only the wait for the output did
+      $bash = Find-GitBash
+      if (-not $bash) { Set-ItResult -Skipped -Because 'Git Bash is not installed'; return }
+      $box = [pscustomobject]@{ Cancel = $false } | Add-Member -PassThru -MemberType ScriptProperty -Name Proc -Value { $script:Kept } -SecondValue { $script:Kept = $args[0]; Start-Sleep -Seconds 2 }
+      "$(& $run $box $bash '-c "echo part; exec /usr/bin/sleep 4 >&-"' 3300)" | Should -BeNullOrEmpty -Because 'it ends after some 4 s'
     }
     It 'says nothing for a program that <Case>' -ForEach @(
       @{ Case = 'does not end in time'; Exe = "$env:SystemRoot\System32\PING.EXE"; Argv = '-n 20 127.0.0.1'; Ms = 700; Want = '' }
