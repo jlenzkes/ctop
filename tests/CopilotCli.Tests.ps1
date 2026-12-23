@@ -251,6 +251,14 @@ Describe 'Update-CopilotCliScan: what a session log says' {
     $a = Scan $p
     $a.State | Should -Be 'idle'; $a.Turns | Should -Be 1
   }
+  It 'is thinking while it compacts with no turn open, and idle once it has' {
+    [IO.File]::WriteAllText($p, ((Start-Ev), (Ev 'user.message' @{ content = 'go' }), (Ev 'assistant.turn_start' @{ turnId = '0' }), (Ev 'assistant.turn_end' @{ turnId = '0' }),
+      (Ev 'session.compaction_start' @{ systemTokens = 1 }) -join "`n") + "`n")
+    (Scan $p).State | Should -Be 'thinking'
+    [IO.File]::AppendAllText($p, (Ev 'session.compaction_complete' @{ success = $false }) + "`n")
+    $a = Scan $p
+    $a.State | Should -Be 'idle' -Because 'a compaction that failed is over too'; $a.Compacts | Should -Be 0
+  }
   It 'notes that a copilot -p run is headless' {
     [IO.File]::WriteAllText($p, ((Start-Ev), (Ev 'system.message' @{ role = 'system'; content = 'You are the GitHub Copilot CLI. You are running in non-interactive mode and have no way to communicate with the user.' }) -join "`n") + "`n")
     (Scan $p).Headless | Should -BeTrue

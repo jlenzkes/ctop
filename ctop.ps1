@@ -3874,7 +3874,7 @@ function Update-CopilotCliScan([IO.FileInfo]$f) {
     }
     if ($type -ceq 'system.message') { if (-not $st.Headless -and $line.Contains('running in non-interactive mode')) { $st.Headless = $true }; continue }
     if ($type -cnotin 'session.start', 'session.resume', 'session.model_change', 'user.message', 'assistant.message', 'assistant.turn_start', 'assistant.turn_end',
-                      'tool.execution_start', 'session.usage_record', 'session.compaction_complete', 'session.shutdown', 'session.error', 'abort',
+                      'tool.execution_start', 'session.usage_record', 'session.compaction_start', 'session.compaction_complete', 'session.shutdown', 'session.error', 'abort',
                       'permission.requested', 'permission.completed') { continue }
     $o = $null; try { $o = ConvertFrom-Json -InputObject $line -ErrorAction Stop } catch { continue }   # cut short: nothing is read from it
     $d = $o.data; if ($null -eq $d) { continue }
@@ -3953,7 +3953,9 @@ function Update-CopilotCliScan([IO.FileInfo]$f) {
         $wRate = if ($ttl -ge 3600) { $p.W1h } else { $p.W5 }
         $st.Cost += ([math]::Max(0L, $in - $cr - $cw) * $p.In + $cw * $wRate + $cr * $p.Read + $out * $p.Out) / 1e6
       }
+      'session.compaction_start' { $st.OpenTurns['compaction'] = $true }   # a model call, in a turn or on its own
       'session.compaction_complete' {
+        $st.OpenTurns.Remove('compaction')
         if ($d.success -ne $false) {
           try { $pre = [long]$d.preCompactionTokens } catch { break }
           $st.Compacts++; $st.LastCompactAt = $at; $st.LastCompactPreTokens = $pre
