@@ -217,7 +217,7 @@ Describe 'Build-Rows: a gone row''s cache' {
   # one bad value stopped ctop: a number is made of each where the record is read
   It 'lists a session whose pid is no number (<Bad>)' -ForEach @(@{ Bad = 'abc' }, @{ Bad = 99999999999 }, @{ Bad = @(1, 2) }) {
     Reset-State (Join-Path $TestDrive ([guid]::NewGuid())); $All = $false
-    Mock Update-TranscriptIndex { $script:TranscriptIndex = @{} }; Mock Start-ProcPoll { }; Mock Write-ClosedLog { }
+    Mock Update-TranscriptIndex { $script:TranscriptIndex = @{} }; Mock Start-ProcPoll { }; Mock Write-ClosedLog { }; Mock Get-Process { }
     $script:Departed = @{}; $script:KeptGone = @(); $script:Launched = $null; $script:ProcTable = @(); $script:Unsaved = @{}
     $script:JobCpuPrev = @{}; $script:ProcCpuPrev = @{}; $modes = $script:SortModes, $script:SortMode
     $script:SortModes = @('activity'); $script:SortMode = 0
