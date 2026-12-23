@@ -2671,13 +2671,13 @@ function Resolve-Keep([string]$Keep, [Nullable[int]]$SubagentWindowSeconds) {
   return 15
 }
 function Test-KeepWindow([datetime]$At, [datetime]$Now, [int]$KeepMinutes) {
-  if ($KeepMinutes -lt 0) { return $true }
   if ($KeepMinutes -eq 0) { return $false }
-  # a future stamp (clock skew) counts as inside; the second time in UTC, for the hour local clocks skip in spring
-  return ($Now - $At).TotalMinutes -le $KeepMinutes -or ($Now.ToUniversalTime() - $At.ToUniversalTime()).TotalMinutes -le $KeepMinutes
+  return $At -ge (Get-KeepCut $Now $KeepMinutes)   # a future stamp (clock skew) counts as inside
 }
-# The same window as one local cut-off time, for lists too long to call Test-KeepWindow on each entry.
+# Where the window starts, in local time: for a list, once for all of it. By the clock or in UTC, whichever is
+# earlier, for the hour local clocks skip in spring.
 function Get-KeepCut([datetime]$Now, [int]$KeepMinutes) {
+  if ($KeepMinutes -lt 0) { return [datetime]::MinValue }
   $a = $Now.AddMinutes(-$KeepMinutes); $b = $Now.ToUniversalTime().AddMinutes(-$KeepMinutes).ToLocalTime()
   if ($b -lt $a) { $b } else { $a }
 }
@@ -2698,7 +2698,7 @@ function Test-SubagentListed([datetime]$LastWrite, [datetime]$Now, [int]$KeepMin
 function Test-KindListed([string]$Kind, [bool]$All) { $All -or $Kind -eq 'interactive' }
 function Get-KeptDeparted([hashtable]$Departed, [datetime]$Now, [int]$KeepMinutes) {
   if ($KeepMinutes -eq 0) { return }
-  $cut = if ($KeepMinutes -gt 0) { Get-KeepCut $Now $KeepMinutes } else { [datetime]::MinValue }
+  $cut = Get-KeepCut $Now $KeepMinutes
   $kept = [object[]]@(foreach ($e in @($Departed.Values)) { if ($e.GoneAt -ge $cut) { $e } })
   $keys = [long[]]::new($kept.Count)
   for ($i = 0; $i -lt $kept.Count; $i++) { $keys[$i] = -([datetime]$kept[$i].GoneAt).Ticks }
@@ -3705,7 +3705,7 @@ function Update-CopilotRoster([scriptblock]$running = ${function:Test-VSCodeRunn
   $activeMin = if ($script:CopilotActiveMin) { $script:CopilotActiveMin } else { 60 }
   # the keep window as one cut-off time: Test-KeepWindow per chat file cost ~0.25 ms a call (150 ms for 600)
   $keepMin = [int]$script:KeepMin
-  $keepCut = if ($keepMin -gt 0) { Get-KeepCut $now $keepMin } else { $null }
+  $keepCut = if ($keepMin) { Get-KeepCut $now $keepMin }
   $activeCut = $now.AddMinutes(-$activeMin)
   $scanCut = $now.AddDays(-$(if ($script:CopilotScanDays) { $script:CopilotScanDays } else { 7 }))
   $sw = [Diagnostics.Stopwatch]::StartNew(); $readOne = $false; $pending = 0; $pendingBytes = 0L; $readBytes = 0L
@@ -3722,7 +3722,7 @@ function Update-CopilotRoster([scriptblock]$running = ${function:Test-VSCodeRunn
       $f = $x.File; $seen[$f.FullName] = $true
       $written = $f.LastWriteTime
       $recent = $written -ge $activeCut
-      $inKeep = $keepMin -lt 0 -or ($keepCut -and $written -ge $keepCut)
+      $inKeep = $keepCut -and $written -ge $keepCut
       # what is listed: live candidates (VS Code up, written in the last hour) and gone rows inside the keep
       # window. While VS Code runs, an older chat is live too if it is unfinished, and only reading it tells:
       # each is read once (within the budget, so a first start catches up over a few calls), and one that is
@@ -4169,7 +4169,7 @@ function Update-CopilotCliRoster([scriptblock]$getStart = ${function:Get-Process
   $dirs = @(); if ($root.Exists) { try { $dirs = $root.GetDirectories() } catch { } }
   # the keep window as one cut-off time ($null: keep 0, no ended session is listed)
   $keepMin = [int]$script:KeepMin
-  $keepCut = if ($keepMin -gt 0) { Get-KeepCut $now $keepMin } elseif ($keepMin -lt 0) { [datetime]::MinValue } else { $null }
+  $keepCut = if ($keepMin) { Get-KeepCut $now $keepMin }
   # A folder's own write time moves when a file is made or deleted in it (a lock taken or let go, the log
   # started), so its locks are listed again only then. A folder with no lock is a session no process has
   # open, and its log is not written to (inference: every writer seen holds a lock): its log's last write
@@ -4949,7 +4949,13 @@ function Format-Rate([double]$Cost, $Started, $Now, [string]$More = '') {   # $N
   if ($Cost -le 0 -or -not $Started) { return '-' }
   $h = ($(if ($Now) { $Now } else { Get-Date }) - [datetime]$Started).TotalHours
   # a live one's first 3 minutes say little of the rate it will have
-  if ($h -gt $(if ($Now) { 0 } else { 0.05 })) { ($(if ($Cost / $h -ge $(if ($More) { 99.995 } else { 999.995 })) { '${0:N0}' } else { '${0:N2}' }) -f ($Cost / $h)) + $More } else { '-' }   # no cents where they do not fit in 7 cells
+  if ($h -gt $(if ($Now) { 0 } else { 0.05 })) { Format-Dollars ($Cost / $h) '$' $More } else { '-' }
+}
+# A dollar amount for a cell of $cells: with its cents, in whole dollars or in thousands, the first of them that fits
+# behind its $sign with its $more ('+' = at least).
+function Format-Dollars([double]$v, [string]$sign, [string]$more = '', [int]$cells = 7) {
+  foreach ($t in ("$sign{0:N2}$more" -f $v), ("$sign{0:N0}$more" -f $v), ("$sign{0:N0}k$more" -f ($v / 1000))) { if ($t.Length -le $cells) { break } }
+  $t
 }
 # What a Claude Code session had cost when its first prompt at $at or later came: all it cost, if none did. A session
 # you resume keeps every run in one transcript: what one run cost is this at its end, less this at its start.
@@ -4958,6 +4964,11 @@ function Get-CostAt($act, [datetime]$at) {
   $ms = ([DateTimeOffset]$at).ToUnixTimeMilliseconds()
   foreach ($p in $act.Prompts) { if ($p.At -ge $ms) { return [double]$p.Cost } }
   return [double]$act.Cost
+}
+# What a session's present run cost, from its $start to its end ($gone; $null while it runs). Its first prompt can come up
+# to 0.05 s before that start (776 of 1,092 runs in a closed log); an earlier run's came 17 s before it and more (the 316 others).
+function Get-RunCost($act, [datetime]$start, $gone) {
+  $(if ($gone) { Get-CostAt $act $gone } else { [double]$act.Cost }) - (Get-CostAt $act $start.AddSeconds(-1))
 }
 # Gone rows are rebuilt only when their transcript changes. Their clock-dependent cells (Update-GoneRow)
 # are refreshed only for the rows on screen: RefreshIds holds the ids drawn last frame (and the peeked
@@ -5077,11 +5088,14 @@ function Get-JobOwnerId([string]$id) {
   if ($id -and $id.StartsWith('job|')) { $p = $id.Split([char]'|', 3); if ($p.Count -eq 3) { return $p[2] } }
   return $id
 }
+# Whether $seconds have passed since $since. Either way: a clock set back, as it is each autumn, must not make a wait an
+# hour longer.
+function Test-Waited($since, [double]$seconds) { [math]::Abs(((Get-Date) - $since).TotalSeconds) -ge $seconds }
 function Build-Rows {
   if ($script:GoneRows.Count -gt $script:Departed.Count) {
     foreach ($id in @($script:GoneRows.Keys)) { if (-not $script:Departed.ContainsKey($id)) { $script:GoneRows.Remove($id) } }
   }
-  $sample = [math]::Abs(((Get-Date) - $script:HistoryAt).TotalSeconds) -ge 2
+  $sample = Test-Waited $script:HistoryAt 2
   if ($sample) { $script:HistoryAt = Get-Date }
   # A gone row is built once (reading its transcript), then reused. Building is capped per frame so a
   # long history (startup, or + widening the window) fills in over a few frames, newest first, instead
@@ -5093,7 +5107,7 @@ function Build-Rows {
   # an off-screen gone row is passed through as built; whether its transcript changed (resumed elsewhere,
   # or deleted by Claude Code's cleanup) is checked every frame for the rows on screen and every 30 s for
   # all of them (a check of 300 rows costs ~60 ms: every roster poll it would be a visible hitch)
-  $validate = [math]::Abs(((Get-Date) - $script:GoneCheckedAt).TotalSeconds) -ge 30
+  $validate = Test-Waited $script:GoneCheckedAt 30
   if ($validate) { $script:GoneCheckedAt = Get-Date }
   $all = [System.Collections.Generic.List[object]]::new()
   foreach ($x in $script:Roster) { $all.Add(@{ S = $x; Gone = $null; Cleared = $false; Successor = '' }) }
@@ -5308,9 +5322,8 @@ function Build-Rows {
       MODEL    = $act.Model
       BRANCH   = $($b = if ($act.GitBranch) { $act.GitBranch } else { $git.Branch }; if ($git.Worktree) { 'wt:' + $b } else { $b })
       COST     = if ($act.Cost -gt 0) { ('${0:N2}' -f $act.Cost) + $more } else { '-' }
-      # of this run, as AGE is, where COST is of every run. A run's first prompt can come up to 0.05 s before its start
-      # (776 of 1,092 runs in a closed log), and an earlier run's came 17 s before it and more (the 316 others)
-      RATE     = $($start = ConvertFrom-UnixMs $s.startedAt; if ($start) { Format-Rate ($(if ($gone) { Get-CostAt $act $gone } else { [double]$act.Cost }) - $(if ($run) { 0 } else { Get-CostAt $act $start.AddSeconds(-1) })) $start $gone $more } else { '-' })
+      # of this run, as AGE is, where COST is of every run (one that saves no transcript has only the one)
+      RATE     = $($start = ConvertFrom-UnixMs $s.startedAt; if (-not $start) { '-' } else { Format-Rate $(if ($run) { $act.Cost } else { Get-RunCost $act $start $gone }) $start $gone $more })
       ACTIVITY = $(if ($sample -and (Test-SampleActivity ([bool]$gone) $script:History[$s.sessionId])) { Add-Sample $s.sessionId $state $act.Compacts }; $script:History[$s.sessionId])
       'LAST ACTION' = $act.Last
       CWD      = $cwd
@@ -5879,7 +5892,7 @@ function Test-SameTitle($r) {
 function Get-TreeMore($r) { if ($r._NoSave -or $r._LaunchMore) { '+' } else { '' } }
 function Get-ShownText([string]$col, $r) {
   if ($col -eq 'TITLE' -and (Test-SameTitle $r)) { return '= NAME' }
-  if ($col -eq 'COST' -and ([string]$r.COST).Length -gt 7) { return ('${0:N0}' -f $r._Act.Cost) + $(if ($r.COST.EndsWith('+')) { '+' }) }   # its cents do not fit; hover and peek show them
+  if ($col -eq 'COST' -and ([string]$r.COST).Length -gt 7) { return Format-Dollars $r._Act.Cost '$' $(if ($r.COST.EndsWith('+')) { '+' }) }   # hover and peek show its cents
   [string]$r.$col
 }
 # The name's lines with its [peer ID] two spaces after the last one; the name gives way, never the ID. When the ID
@@ -5935,8 +5948,7 @@ function Format-Row([object[]]$cols, $r, [string]$sep, [int]$maxLines) {
       $cont = $lead + $cont
     }
     elseif ($c.Name -eq 'COST' -and $maxLines -gt 1 -and -not $r._Parent -and [double]$r._TreeCost -ge [double]$r._Act.Cost + 0.005) {
-      $t = [double]$r._TreeCost; $more = Get-TreeMore $r
-      $sig = $(if ($t -ge 1000) { 'Σ${0:N0}k' -f ($t / 1000) } elseif ($t -ge $(if ($more) { 9.995 } else { 99.995 })) { 'Σ${0:N0}' -f $t } else { 'Σ${0:N2}' -f $t }) + $more
+      $sig = Format-Dollars $r._TreeCost 'Σ$' (Get-TreeMore $r) $c.Width
       $pieces = @(((Fit $v $c.Width $c.Align)).TrimEnd(), ((Fit $sig $c.Width $c.Align)).TrimEnd())
     }
     elseif ($c.Name -eq 'CTX' -and $maxLines -gt 1 -and ($ceil = Get-RowCeiling $r)) {
@@ -7610,19 +7622,17 @@ function Invoke-Frame($view) {
   Set-Theme $view.Theme   # the display process asked the terminal; a worker has none to ask
   if (@($view.Actions) -contains 'poll' -and -not $script:Poll) { Start-RosterPoll }   # r
   $sorted = @()
-  # (Abs, here and at the other waits: a clock set back, as it is each autumn, must not make one an hour longer)
-  if (-not $script:ReadOnly -and [math]::Abs(((Get-Date) - $script:LastSave).TotalSeconds) -ge 60) { Save-ScanCache; $script:LastSave = Get-Date }
+  if (-not $script:ReadOnly -and (Test-Waited $script:LastSave 60)) { Save-ScanCache; $script:LastSave = Get-Date }
 
   # feed: harvest a finished poll, and (re)start one if it's time
   $fresh = Read-Roster
   Read-ProcPoll
   foreach ($feed in (Get-Feeds)) {
     if ((Get-Variable -Scope Script -ValueOnly -Name $feed.Pending -ErrorAction Ignore) -or
-        [math]::Abs(((Get-Date) - (Get-Variable -Scope Script -ValueOnly -Name $feed.At -ErrorAction Ignore)).TotalSeconds) -ge $RosterInterval -or
+        (Test-Waited (Get-Variable -Scope Script -ValueOnly -Name $feed.At -ErrorAction Ignore) $RosterInterval) -or
         @($view.Actions) -contains 'poll') { & $feed.Poll }
   }
-  if (-not $script:Poll -and $script:PollAt -and
-      [math]::Abs(((Get-Date) - $script:PollAt).TotalSeconds) -ge $RosterInterval) { Start-RosterPoll }
+  if (-not $script:Poll -and $script:PollAt -and (Test-Waited $script:PollAt $RosterInterval)) { Start-RosterPoll }
 
   # display
   Import-ClosedHistory $script:KeepMin   # (reads only when the window starts earlier than what was read)

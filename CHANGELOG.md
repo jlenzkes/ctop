@@ -29,7 +29,8 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
 - `-Snapshot` says how many Cline files could not be read.
 
 **Everywhere**
-- COST and RATE of $1,000 and more, and a `Σ` of $99.995 to $99.999, are shown whole.
+- COST and RATE of $1,000 and more, and a `Σ` of $99.995 to $99.999, are shown whole. A `Σ` of $1,000 to $9,999 has all its
+  dollars (`Σ$2,100`, it was `Σ$2k`), unless a `+` takes the place.
 - BRANCH shows git's branch in a repository made with `--ref-format=reftable`.
 - When the clock is set back an hour, as each autumn, ctop no longer stops looking for new and ended sessions for that hour. The keep
   window is right across the spring change too.

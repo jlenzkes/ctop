@@ -214,12 +214,19 @@ Describe 'dollars in seven cells: COST and RATE' {
     @{ Cost = 12.34;    Tree = 99.996;  Want = @(' $12.34', '  Σ$100') }
     @{ Cost = 999.99;   Tree = 999.99;  Want = @('$999.99') }
     @{ Cost = 999.996;  Tree = 999.996; Want = @(' $1,000') }
-    @{ Cost = 1234.56;  Tree = 2100;    Want = @(' $1,235', '   Σ$2k') }
+    @{ Cost = 1234.56;  Tree = 2100;    Want = @(' $1,235', 'Σ$2,100') }
+    @{ Cost = 1234.56;  Tree = 98765.4; Want = @(' $1,235', '  Σ$99k') }
     @{ Cost = 98765.43; Tree = 98765.43; Want = @('$98,765') }
   ) {
     $r = [pscustomobject]@{ COST = '${0:N2}' -f $Cost; _Parent = $null; _TreeCost = $Tree; _Act = @{ Cost = $Cost } }
     $lines = Format-Row $costCol $r '  ' 2
     @($lines | ForEach-Object { Strip-Ansi $_ }) | Should -BeExactly $Want
+  }
+  It 'a total that is a least amount keeps its +: <Tree> is <Want>' -ForEach @(
+    @{ Tree = 9.994; Want = 'Σ$9.99+' }, @{ Tree = 9.996; Want = 'Σ$10+' }, @{ Tree = 999.4; Want = 'Σ$999+' }, @{ Tree = 999.6; Want = 'Σ$1k+' }, @{ Tree = 2100; Want = 'Σ$2k+' }
+  ) {
+    $r = [pscustomobject]@{ COST = '$1.00+'; _Parent = $null; _TreeCost = $Tree; _Act = @{ Cost = 1.0 }; _NoSave = $true }
+    $lines = Format-Row $costCol $r '  ' 2; (Strip-Ansi $lines[1]).Trim() | Should -BeExactly $Want
   }
   It 'a rate of $1,000 an hour and more has no cents' {
     $now = Get-Date
