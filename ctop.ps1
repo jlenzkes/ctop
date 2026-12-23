@@ -3291,7 +3291,7 @@ function Invoke-ChatEntry($state, $e) {
       $cur = Get-ChatNode $parent $last
       $arr = @(if ($null -ne $cur) { $cur })
       if ($null -ne $e.i) { $n = [int]$e.i; $arr = @(if ($n -gt 0) { $arr[0..([math]::Min($n, $arr.Count) - 1)] }) }
-      $new = [Collections.Generic.List[object]]::new(); foreach ($x in $arr) { $new.Add($x) }; foreach ($x in @($e.v)) { if ($null -ne $x) { $new.Add($x) } }
+      $new = [Collections.Generic.List[object]]::new(); foreach ($x in $arr) { $new.Add($x) }; if ($null -ne $e.v) { foreach ($x in @($e.v)) { $new.Add($x) } }   # a null in the list keeps its place
       Set-ChatNode $parent $last $new.ToArray()
     }
   }
