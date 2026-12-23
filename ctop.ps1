@@ -3816,7 +3816,8 @@ function Set-CopilotCliEffort($st, $d, [string]$model, [switch]$ModelSet) {
 function New-CopilotCliScan([IO.FileInfo]$f) {
   @{ Path = $f.FullName; Head = (Get-HeadPrint $f.FullName); Write = 0L; Offset = 0L; PriceVer = $script:PriceVer; Unread = $false
      Started = $null; Model = ''; Effort = ''; EffortModel = ''; Cwd = ''; Branch = ''; Headless = $false; First = ''
-     Turns = 0; Tools = 0; ToolCounts = @{}; OpenTools = @{}; OpenTurns = @{}; OpenPerms = @{}; AfterPrompt = $false
+     Turns = 0; Tools = 0; ToolCounts = @{}; AfterPrompt = $false
+     OpenTools = [hashtable]::new([StringComparer]::Ordinal); OpenTurns = [hashtable]::new([StringComparer]::Ordinal); OpenPerms = [hashtable]::new([StringComparer]::Ordinal)   # ids told apart by case
      Last = ''; LastAt = $null; TurnStart = $null; Cost = 0.0; InTok = 0L; OutTok = 0L; CacheR = 0L; CacheW = 0L
      Calls = 0; Unpriced = 0; UnpricedModels = @{}; Billed = 0; Ctx = 0L; CtxLimit = 0L
      Compacts = 0; LastCompactAt = $null; LastCompactPreTokens = 0L; ShutdownAt = $null; ShutdownType = ''; Error = ''; Aborted = $false }
@@ -3895,7 +3896,7 @@ function Update-CopilotCliScan([IO.FileInfo]$f) {
         # a session opened again: it runs once more, whatever ended it before. Nothing the last run left
         # pending is still out (a prompt, a tool, a turn, a permission): a killed process writes no shutdown
         # (else a prompt, a kill, then a resume would stay thinking)
-        $st.ShutdownAt = $null; $st.ShutdownType = ''; $st.OpenTools = @{}; $st.OpenTurns = @{}; $st.OpenPerms = @{}; $st.AfterPrompt = $false
+        $st.ShutdownAt = $null; $st.ShutdownType = ''; $st.OpenTools.Clear(); $st.OpenTurns.Clear(); $st.OpenPerms.Clear(); $st.AfterPrompt = $false
         # a new run: its level is what this event records, with the model it names or the one shown (none: no level
         # until a call or a model change says one, never the last run's)
         if ($d.selectedModel) { $st.Model = [string]$d.selectedModel }
@@ -3968,8 +3969,8 @@ function Update-CopilotCliScan([IO.FileInfo]$f) {
         }
       }
       'session.error' { $st.Error = [string]$d.message; $st.AfterPrompt = $false }
-      'abort' { $st.OpenTools = @{}; $st.OpenTurns = @{}; $st.OpenPerms = @{}; $st.AfterPrompt = $false; $st.Aborted = $true }
-      'session.shutdown' { $st.ShutdownAt = $at; $st.ShutdownType = [string]$d.shutdownType; $st.OpenTools = @{}; $st.OpenTurns = @{}; $st.OpenPerms = @{}; $st.AfterPrompt = $false }
+      'abort' { $st.OpenTools.Clear(); $st.OpenTurns.Clear(); $st.OpenPerms.Clear(); $st.AfterPrompt = $false; $st.Aborted = $true }
+      'session.shutdown' { $st.ShutdownAt = $at; $st.ShutdownType = [string]$d.shutdownType; $st.OpenTools.Clear(); $st.OpenTurns.Clear(); $st.OpenPerms.Clear(); $st.AfterPrompt = $false }
     }
   }
   return $st

@@ -277,6 +277,15 @@ Describe 'Update-CopilotCliScan: what a session log says' {
     [IO.File]::AppendAllText($p, (Ev 'permission.completed' @{ requestId = 'r1'; result = @{ kind = 'approved' } }) + "`n")
     (Scan $p).State | Should -Be 'thinking'
   }
+  It 'keeps ids that differ only in case apart' {
+    [IO.File]::WriteAllText($p, ((Start-Ev), (Ev 'user.message' @{ content = 'go' }),
+      (Ev 'tool.execution_start' @{ toolCallId = 'call_aB'; toolName = 'shell' }), (Ev 'tool.execution_start' @{ toolCallId = 'call_Ab'; toolName = 'shell' }),
+      '{"type":"tool.execution_complete","data":{"toolCallId":"call_Ab","success":true}}' -join "`n") + "`n")
+    (Scan $p).State | Should -Be 'working' -Because 'call_aB still runs'
+    [IO.File]::AppendAllText($p, (Ev 'session.resume' @{ selectedModel = 'claude-opus-5-5' }) + "`n" + (Ev 'tool.execution_start' @{ toolCallId = 'call_cD'; toolName = 'shell' }) + "`n" +
+      (Ev 'tool.execution_complete' @{ toolCallId = 'call_Cd' }) + "`n")
+    (Scan $p).State | Should -Be 'working' -Because 'after a resume too'
+  }
   It 'notes that a copilot -p run is headless' {
     [IO.File]::WriteAllText($p, ((Start-Ev), (Ev 'system.message' @{ role = 'system'; content = 'You are the GitHub Copilot CLI. You are running in non-interactive mode and have no way to communicate with the user.' }) -join "`n") + "`n")
     (Scan $p).Headless | Should -BeTrue
