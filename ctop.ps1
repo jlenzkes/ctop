@@ -4638,11 +4638,13 @@ function Read-Roster {
     if (-not $res.Ok) { $script:PollFail = $res.Why; $script:PollFails++; return $false }
     # `claude agents --json` does not say what a session runs in, nor the path its peer ID comes from; its registry
     # entry does (entrypoint, messagingSocketPath). While an entry is caught half-written, the last path stands.
+    # Either can be of an ended session that had this pid: then neither its id nor its start is this one's.
+    $same = { param($o) if ($o -and ($o.sessionId -eq $x.sessionId -or -not $o.startedAt -or $o.startedAt -eq $x.startedAt)) { $o } }
     $reg = @{}; foreach ($e in @(Read-SessionRegistry (Join-Path $ConfigDir 'sessions'))) { $reg[[string]$e.pid] = $e }
     foreach ($x in @($res.Sessions)) {
-      $e = $reg[[string]$x.pid]
+      $e = & $same $reg[[string]$x.pid]
       if ($e -and $e.entrypoint -and -not $x.entrypoint) { $x | Add-Member -NotePropertyName entrypoint -NotePropertyValue ([string]$e.entrypoint) -Force }
-      $path = if ($e) { $e.messagingSocketPath } else { @($script:Roster | Where-Object { $_ -and [string]$_.pid -eq [string]$x.pid })[0].messagingSocketPath }
+      $path = if ($e) { $e.messagingSocketPath } else { (& $same @($script:Roster | Where-Object { $_ -and [string]$_.pid -eq [string]$x.pid })[0]).messagingSocketPath }
       if ($path) { $x | Add-Member -NotePropertyName messagingSocketPath -NotePropertyValue ([string]$path) -Force }
     }
   }
