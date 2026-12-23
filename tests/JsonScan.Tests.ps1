@@ -192,6 +192,13 @@ Describe 'Update-Scan reads what JSON.parse reads' {
     $st.OutTok | Should -Be $base.OutTok
     [math]::Round($st.Cost, 9) | Should -Be ([math]::Round($base.Cost, 9))
   }
+  It 'does not let a copy of a reply''s earlier line undo its last one' {
+    $a = $B.Replace('"id":"msg_1"', '"id":"msg_A"')
+    $last = $a.Replace('"output_tokens":5', '"output_tokens":10')
+    $st = Scan @($a, $last, $a)
+    $st.OutTok | Should -Be 10
+    [math]::Round($st.Cost, 9) | Should -Be ([math]::Round((Scan @($last)).Cost, 9))
+  }
   It 'does not let a zeroed line of a reply undo it' {
     function Reply([string]$id, [int]$in, [int]$out) { $B.Replace('"id":"msg_1"', '"id":"' + $id + '"').Replace('"input_tokens":3', '"input_tokens":' + $in).Replace('"output_tokens":5', '"output_tokens":' + $out) }
     $zero = (Reply 'msg_A' 0 0).Replace('"cache_read_input_tokens":1000', '"cache_read_input_tokens":0').Replace('"cache_creation_input_tokens":200', '"cache_creation_input_tokens":0')

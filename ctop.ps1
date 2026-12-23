@@ -1799,6 +1799,7 @@ function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
       $call = $null
       if ($id) { foreach ($x in @($st.RecentCalls)) { if ($x.Id -ceq $id) { $call = $x; break } } }
       if (-not ($in -or $out -or $cr -or $cw)) { }   # no tokens: no call
+      elseif ($call -and $out -lt $call.Out) { }   # a copy of an earlier line of the reply
       elseif ($call) {
         $st.Cost += $c - $call.Cost; $st.CacheSaved += $sv - $call.Saved; $st.OutTok += $out - $call.Out
         $call.Cost = $c; $call.Saved = $sv; $call.Out = $out
