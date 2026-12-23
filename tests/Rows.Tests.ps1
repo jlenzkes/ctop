@@ -239,13 +239,11 @@ Describe 'Build-Rows: a gone row''s cache' {
     $peek | Should -Match '  out 3\+  ' -Because 'they are as each reply began'
     $peek | Should -Not -Match 'resume'
     # several runs in one call, their output not redirected: one file has the records of all, and a row its own run's
-    [IO.File]::AppendAllText($out, (('{"type":"system","subtype":"init","cwd":"/x","session_id":"' + $sid + '"}'), (Say 'msg_8' (Tool 't8' 'theirs') 70000 80) -join "`n").Replace($sid, 'another') + "`n")
+    [IO.File]::AppendAllText($out, (('{"type":"system","subtype":"init","cwd":"/x","session_id":"' + $sid + '"}'), (Say 'msg_8' (Tool 't8' 'theirs') 70000 80), ('{"type":"later","cwd":"/x","session_id":"' + $sid + '"}') -join "`n").Replace($sid, 'another') + "`n")
     $r = Row
     "$($r.STATE) | $($r.'LAST ACTION') | $($r.CTX) | $($r.TOOLS) | $($r._Act.CacheR) | $($r.COST) | $($r.CWD)" | Should -Be "working | Bash test | 52K | 2 | 170000 | `$0.15+ | $(Normalize-Path '/w')"
     # two calls made at once, and the later one done: the first still runs
     [IO.File]::AppendAllText($out, $result.Replace('t1', 't2') + "`n" + (Say 'msg_4' ((Tool 't4' 'make slow') + ',' + (Tool 't5' 'fast')) 60000 70) + "`n" + $result.Replace('t1', 't5') + "`n")
-    "$((Row).STATE) | $((Row).'LAST ACTION')" | Should -Be 'thinking | Bash fast' -Because 'no process of it is known'
-    $script:JobMap = @{ 2147483646 = @{ Jobs = @(@{ Kind = 'bash'; Full = 'make slow'; Label = 'make'; Pid = 7; Since = (Get-Date).AddSeconds(-69) }); Helpers = 0; Hooks = @() } }
     $r = Row
     "$($r.STATE) | $($r.'LAST ACTION') | $($r._Act.LastFull)" | Should -Be 'working | Bash make slow | Bash make slow'
   }
@@ -257,6 +255,9 @@ Describe 'Build-Rows: a gone row''s cache' {
     $peek = @(foreach ($l in (Build-Peek (Row))) { if ($l -is [string]) { Strip-Ansi $l } }) -join "`n"
     $peek | Should -Match '(?m)^  COST         not known yet'
     $peek | Should -Not -Match 'tokens: in'
+    # a reply by a model whose prices are not known: its tokens are
+    [IO.File]::AppendAllText($out, '{"type":"assistant","message":{"id":"m1","role":"assistant","model":"another","content":[{"type":"text","text":"hi"}],"usage":{"input_tokens":1000,"output_tokens":7}},"parent_tool_use_id":null,"session_id":"' + $sid + '","timestamp":"2026-12-23T10:00:00Z"}' + "`n")
+    (@(foreach ($l in (Build-Peek (Row))) { if ($l -is [string]) { Strip-Ansi $l } }) -join "`n") | Should -Match 'tokens: in 1000  out 7\+'
   }
   It 'reads a transcript''s own records, whatever a tool''s input or result in it names' {
     Reset-State (Join-Path $TestDrive 'names'); $script:Departed = @{}; $script:KeptGone = @(); Mock Get-Process { }
