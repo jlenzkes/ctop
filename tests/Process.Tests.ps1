@@ -159,6 +159,12 @@ Describe 'Update-JobMap: a job''s CPU between two polls' {
     @{ Cmd = 'claude -p --model claude-opus-5-6'; Model = $null }
     @{ Cmd = 'claude.exe -p "compare --model haiku options" --model opus --no-session-persistence'; Model = 'opus' }
     @{ Cmd = 'claude.exe -p "say \"hi\" --model haiku" --no-session-persistence'; Model = '-' }
+    # the rest: which model Claude Code 2.1.329 then asks for
+    @{ Cmd = 'claude -p --no-session-persistence --model opus -- --model=haiku'; Model = 'opus' }
+    @{ Cmd = 'claude -p --no-session-persistence -- --model=haiku'; Model = '-' }
+    @{ Cmd = 'claude -p --no-session-persistence --system-prompt --model=haiku --model opus'; Model = 'opus' }
+    @{ Cmd = 'claude -p --no-session-persistence --append-system-prompt --model=haiku'; Model = '-' }
+    @{ Cmd = 'claude -p --no-session-persistence --model sonnet --model opus'; Model = 'opus' }
   ) {
     if (-not ($IsWindows -or $env:OS -eq 'Windows_NT') -and $Cmd -match '"') { Set-ItResult -Skipped -Because 'only a Windows command line keeps its quotes'; return }
     $script:ProcTable = @([pscustomobject]@{ Pid = 10; Ppid = 1; Name = 'claude'; Cmd = $Cmd; Start = $t0; Born = '100'; Cpu = 5.0 })
@@ -171,6 +177,7 @@ Describe 'Update-JobMap: a job''s CPU between two polls' {
     @{ Cmd = 'c -p "say \"hi\" --model x" --n="q r"'; Want = @('c', '-p', 'say "hi" --model x', '--n=q r') }
     @{ Cmd = 'c C:\dir\ "D:\my dir\\" "" z'; Want = @('c', 'C:\dir\', 'D:\my dir\', '', 'z') }
     @{ Cmd = "c -p `"line one`nline two`""; Want = @('c', '-p', "line one`nline two") }
+    @{ Cmd = "c -p one`n--model=x`t--y \`n z"; Want = @('c', '-p', "one`n--model=x", '--y', "\`n", 'z') }   # only spaces and tabs divide them
   ) {
     $got = @(Get-RunArgs ([pscustomobject]@{ Cmd = $Cmd }) $true)
     ($got -join '|') | Should -BeExactly ($Want -join '|')
