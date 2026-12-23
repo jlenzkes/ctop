@@ -863,6 +863,12 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
   in two runs, can give the older one's cost; a cost that is no number stops that poll's reading; a cost of $0 is in the
   total and not in `x`; one under half a cent is in the total and draws no `Σ`; a run that takes another's pid in the
   poll its registry entry is missing is given the other's kind and peer ID.
+- **Also (its round 2), each estimated under 1%:** ctop reads a file's first 64 KB and last MB, so a result in the middle of a
+  longer file that several runs add to is missed; a file read while its last figure is half written gives that half; one
+  that a run adds to after ctop read it for another run of the same poll is not read again. `--no-session-persistence` is
+  looked for in the whole command line: in a prompt's text, it makes a run that saves a transcript read as one that does
+  not until its transcript appears. On macOS, where the words are all there is, an option's text that holds `--model x`
+  can be taken for the model.
 - **Possible fix:** a `stream-json` output says all of it as the run goes on: ctop could read it as it reads a transcript. For
   a `json` or plain-text run, none known: its live CTX, CACHE and TOOLS stay unknown, and a plain-text run's cost is never
   known. Claude Code's OpenTelemetry export gave the prompt, model, effort, tokens, cost and tool calls live (tried 23 Dec
