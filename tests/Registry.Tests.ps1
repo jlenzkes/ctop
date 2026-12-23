@@ -34,6 +34,14 @@ Describe 'Test-RegistryLive (a leftover entry, or its pid given to another proce
   It 'is live when the process started with it (within 5 s after)' { Test-RegistryLive $entry { param($id) $at.AddSeconds(4) } | Should -BeTrue }
   It 'is not live when the process started after the session (the pid was reused)' { Test-RegistryLive $entry { param($id) $at.AddMinutes(10) } | Should -BeFalse }
   It 'is live when the start time cannot be read (the process is there)' { Test-RegistryLive $entry { param($id) 'unknown' } | Should -BeTrue }
+  # procStart as Claude Code writes it on Windows: its process's start as a FILETIME, in text
+  It 'tells its own process from one given its pid within 5 s, by procStart (<Sec> s later: <Live>)' -ForEach @(@{ Sec = 0; Live = $true }, @{ Sec = 0.4; Live = $true }, @{ Sec = 4; Live = $false }, @{ Sec = -60; Live = $false }) {
+    $e = [pscustomobject]@{ pid = 77; sessionId = 's'; startedAt = $entry.startedAt; procStart = [string]$at.ToFileTimeUtc() }
+    Test-RegistryLive $e { param($id) $at.AddSeconds($Sec) } | Should -Be $Live
+    Test-RegistryLive $e { param($id) 'unknown' } | Should -BeTrue
+    $e.procStart = '8123456'   # not a FILETIME (another system's): by its start time, as with none
+    Test-RegistryLive $e { param($id) $at.AddSeconds($Sec) } | Should -BeTrue
+  }
   It 'is live when the entry has no start time' {
     Test-RegistryLive ([pscustomobject]@{ pid = 77; sessionId = 's' }) { param($id) $at } | Should -BeTrue
   }
@@ -106,6 +114,19 @@ Describe 'Get-RegistryRoster: an entry caught half-written is not a session that
     $r = @(Get-RegistryRoster)
     $r.Count | Should -Be 1
     $r[0].sessionId | Should -Be 's-live'
+  }
+  # it kept the status last read for as long as the entry could not be read
+  It 'takes STATE from the transcript once the entry has been unreadable for 30 s, not from the status last read' {
+    [IO.File]::WriteAllText($file, $good)
+    $script:Roster = @(Get-RegistryRoster)
+    [IO.File]::WriteAllText($file, $good.Substring(0, 30))
+    foreach ($poll in @{ After = 0; Want = 'idle' }, @{ After = 20; Want = 'idle' }, @{ After = 31; Want = 'working' }, @{ After = 60; Want = 'working' }) {
+      $script:Ahead = $poll.After; Mock Get-Date { [datetime]::Now.AddSeconds($script:Ahead) }
+      $script:Roster = @(Get-RegistryRoster)
+      Resolve-State $script:Roster[0] @{ State = 'working' } $null | Should -Be $poll.Want -Because "$($poll.After) s after the first miss"
+    }
+    [IO.File]::WriteAllText($file, $good)
+    Resolve-State @(Get-RegistryRoster)[0] @{ State = 'working' } $null | Should -Be 'idle' -Because 'it can be read again'
   }
   It 'drops it once its process is gone, readable or not' {
     $dead = 2147483000

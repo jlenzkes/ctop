@@ -93,11 +93,11 @@ Describe 'Update-JobMap: a job''s CPU between two polls' {
     }
     $t0 = [datetime]'2026-10-31T12:00:00'
     # $shift: seconds a start moved since the poll before; $born: what names the process
-    function Poll([double]$at, [double]$cpu, [double]$shift, [string]$born = '900') {
+    function Poll([double]$at, [double]$cpu, [double]$shift, [string]$born = '900', [string]$job = '800') {
       $script:ProcAt = $t0.AddSeconds($at)
       $script:ProcTable = @(
         [pscustomobject]@{ Pid = 10; Ppid = 1; Name = 'claude'; Cmd = 'claude'; Start = $t0.AddHours(-1); Born = '100'; Cpu = 5.0 }
-        [pscustomobject]@{ Pid = 20; Ppid = 10; Name = 'bash'; Cmd = "bash -c source /x/shell-snapshots/snapshot-bash-1.sh && eval './work'"; Start = $t0.AddSeconds($shift); Born = '800'; Cpu = 0.0 }
+        [pscustomobject]@{ Pid = 20; Ppid = 10; Name = 'bash'; Cmd = "bash -c source /x/shell-snapshots/snapshot-bash-1.sh && eval './work'"; Start = $t0.AddSeconds($shift); Born = $job; Cpu = 0.0 }
         [pscustomobject]@{ Pid = 30; Ppid = 20; Name = 'work'; Cmd = './work'; Start = $t0.AddSeconds($shift); Born = $born; Cpu = $cpu }
       )
       Update-JobMap
@@ -113,6 +113,28 @@ Describe 'Update-JobMap: a job''s CPU between two polls' {
   It 'counts all the CPU of a process born since the last poll, though it took the pid of another' {
     $null = Poll 0 60 0
     Poll 2 1 0 '950' | Should -Be 50
+  }
+  # /proc/<pid>/stat could not be read for one poll: the process read as a new one, then again as it came back
+  It 'gives no rate, not a wrong one, while a start tick is missing or just back (<Case>)' -ForEach @(
+    @{ Case = 'the work''s'; Born = ''; Job = '800' }, @{ Case = 'the job''s own'; Born = '900'; Job = '' }, @{ Case = 'both'; Born = ''; Job = '' }
+  ) {
+    $null = Poll 0 60 0; Poll 2 62 0 | Should -Be 100
+    Poll 4 64 0 $Born $Job | Should -BeNullOrEmpty
+    Poll 6 66 0 | Should -BeNullOrEmpty
+    Poll 8 68 0 | Should -Be 100
+  }
+  It 'gives a rate where no process has a start tick (macOS)' {
+    $null = Poll 0 60 0 '' ''; Poll 2 62 1 '' '' | Should -Be 100
+  }
+  # ps gave 4123168608 for one that had just started (debian:12, 22 Dec 2026): more than an Int32 holds
+  It 'lists a process whose age ps gives as an impossible number, as one that just started' {
+    # the script's own text, with ps's words in the test's hands; no process can have these PIDs
+    $text = $script:ProcScript.ToString() -replace '\$IsWindows -or \$env:OS -eq ''Windows_NT''', '$false' -replace '\(& \$ps ''ps'' ''[^'']+''\)', '$script:PsSays'
+    $script:PsSays = " 99999001       1         60 S           3 bash     bash -c one`n 99999002 99999001 4123168608 R           0 work     ./work`n 99999003 99999001          5 S           1 last     ./last`n"
+    $t = @(& ([scriptblock]::Create($text)) $null)
+    @($t | ForEach-Object { "$($_.Pid) $($_.Name)" }) | Should -Be @('99999001 bash', '99999002 work', '99999003 last')
+    ((Get-Date) - $t[1].Start).TotalSeconds | Should -BeLessThan 5
+    [math]::Round(($t[1].Start - $t[0].Start).TotalSeconds) | Should -Be 60
   }
   # Windows PowerShell 5.1 has no Start-ThreadJob: the process table is read inside Read-Roster
   It 'finds the jobs of a session its first poll lists, where the process table is read at once' {
@@ -237,6 +259,16 @@ Describe 'Update-JobMap: a job''s CPU between two polls' {
     $script:Roster = @([pscustomobject]@{ pid = 10; sessionId = 's-1'; cwd = '/w' }, [pscustomobject]@{ pid = 11; sessionId = 's-2'; cwd = '/w' })
     Update-JobMap
     "$($script:Unsaved[10].Title) $($script:LaunchedBy[10].SessPid) $($script:Unsaved.Count)" | Should -Be 'Say hi 5 1'
+  }
+  # two changes that met here gave two things one name: ctop stopped at its first look at such a run (a live snapshot, 23 Dec 2026)
+  It 'keeps it too when a session listed before the run has a job' {
+    $script:Unsaved = @{ 10 = @{ Id = 's-1'; Title = 'Say hi' } }; $script:LaunchedBy = @{}
+    $script:ProcTable = @(
+      [pscustomobject]@{ Pid = 5; Ppid = 1; Name = 'claude'; Cmd = 'claude'; Start = $t0; Born = '100'; Cpu = 5.0 }
+      [pscustomobject]@{ Pid = 6; Ppid = 5; Name = 'bash'; Cmd = "bash -c source /x/shell-snapshots/snapshot-bash-1.sh && eval './work'"; Start = $t0; Born = '101'; Cpu = 1.0 })
+    $script:Roster = @([pscustomobject]@{ pid = 5; sessionId = 's-5'; cwd = '/w' }, [pscustomobject]@{ pid = 10; sessionId = 's-1'; cwd = '/w' })
+    { Update-JobMap } | Should -Not -Throw
+    "$(@($script:JobMap[5].Jobs).Count) $($script:Unsaved[10].Title)" | Should -Be '1 Say hi'
   }
   It 'reads the arguments of such a run whole on Linux' -Skip:(-not $IsLinux) {
     $p = Start-Process -FilePath 'sleep' -ArgumentList '31' -PassThru

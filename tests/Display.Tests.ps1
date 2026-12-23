@@ -150,6 +150,15 @@ Describe 'Sort-Rows: a session''s tree cost keeps what the sessions it launched 
     Unknown @((Live 'P' 1 1.0), (NoFile (Gone 'D' 3 0))) | Should -Be 0
     Tree @((Live 'P' 1 1.0), (NoFile (Gone 'D' 3 0))) | Should -Be @(4.5, 3.5, 2)
   }
+  It 'keeps the cost last seen of one whose transcript was <Case>' -ForEach @(
+    @{ Case = 'deleted while it runs'; Now = { NoFile (Live 'C' 2 0 1) } }
+    @{ Case = 'emptied while it runs'; Now = { Live 'C' 2 0 1 } }
+    @{ Case = 'emptied, after it ended'; Now = { Gone 'C' 2 0 } }
+  ) {
+    function NoFile($r) { $r | Add-Member -NotePropertyName _Transcript -NotePropertyValue '-' -PassThru }
+    $null = Tree @((Live 'P' 1 1.0), (Live 'C' 2 1.0 1 0.5))
+    foreach ($frame in 1, 2) { Tree @((Live 'P' 1 1.0), (& $Now)) | Should -Be @(2.5, 1.5, 1) -Because "frame $frame" }
+  }
   It 'says so in peek, and gives no $0.00 for them (<Cost>, <Unknown> not known)' -ForEach @(
     @{ N = 2; Unknown = 0; Cost = 3.0; Want = '2 launched sessions $3.00 (with their agents; ended ones count too)' }
     @{ N = 2; Unknown = 1; Cost = 3.0; Want = '2 launched sessions $3.00 (with their agents; ended ones count too; the cost of 1 is not known)' }
@@ -183,6 +192,14 @@ Describe 'Sort-Rows: a session''s tree cost keeps what the sessions it launched 
     $script:Launched['C'].Cost = $null; $script:Launched['C'].Least = $false; (@(Sort-Rows @(Live 'P' 1 1.0))[0])._LaunchMore | Should -Be '+' -Because 'a cost not known is in no total'
     $script:Launched['C'].Cost = 2.0; (@(Sort-Rows @(Live 'P' 1 1.0))[0])._LaunchMore | Should -Be ''
   }
+  # its amount stayed, its + did not: a least amount was shown as the whole (Sol's round 1 on bc4973e)
+  It 'keeps the + when the output of a running one is deleted' {
+    function Run([double]$cost, $file) { $r = Live 'C' 2 $cost 1; $r | Add-Member -NotePropertyName _NoSave -NotePropertyValue $true; $r | Add-Member -NotePropertyName _Transcript -NotePropertyValue $file; $r }
+    foreach ($c in (Run 6.0 'out.jsonl'), (Run 0 '-'), (Run 0 '-')) {
+      $p = @(Sort-Rows @((Live 'P' 1 2.0), $c)) | Where-Object { $_._SessionId -eq 'P' }
+      "$($p._TreeCost)$($p._LaunchMore)" | Should -BeExactly '8+'
+    }
+  }
   It 'leaves a session that launched nothing at its own cost and its agents''' {
     Tree @((Live 'P' 1 1.0 $null 0.5), (Gone 'X' 2 9.0)) | Should -Be @(1.5, 0.0, 0)
   }
@@ -195,6 +212,72 @@ Describe 'Test-SampleActivity (which rows get a sparkline sample)' {
     Test-SampleActivity -Gone $true -History '' | Should -BeFalse
     Test-SampleActivity -Gone $true -History $null | Should -BeFalse
     Test-SampleActivity -Gone $true -History (' ' * 20) | Should -BeFalse
+  }
+}
+
+Describe 'dollars in seven cells: COST and RATE' {
+  BeforeAll { $costCol = @([pscustomobject]@{ Name = 'COST'; Fixed = 7; Width = 7; Align = 'R' }) }
+  It 'a cost of <Cost> and a tree of <Tree> are drawn whole: <Want>' -ForEach @(
+    @{ Cost = 12.34;    Tree = 99.994;  Want = @(' $12.34', 'Σ$99.99') }
+    @{ Cost = 12.34;    Tree = 99.996;  Want = @(' $12.34', '  Σ$100') }
+    @{ Cost = 999.99;   Tree = 999.99;  Want = @('$999.99') }
+    @{ Cost = 999.996;  Tree = 999.996; Want = @(' $1,000') }
+    @{ Cost = 1234.56;  Tree = 2100;    Want = @(' $1,235', 'Σ$2,100') }
+    @{ Cost = 1234.56;  Tree = 98765.4; Want = @(' $1,235', '  Σ$99k') }
+    @{ Cost = 98765.43; Tree = 98765.43; Want = @('$98,765') }
+  ) {
+    $r = [pscustomobject]@{ COST = '${0:N2}' -f $Cost; _Parent = $null; _TreeCost = $Tree; _Act = @{ Cost = $Cost } }
+    $lines = Format-Row $costCol $r '  ' 2
+    @($lines | ForEach-Object { Strip-Ansi $_ }) | Should -BeExactly $Want
+  }
+  It 'a total that is a least amount keeps its +: <Tree> is <Want>' -ForEach @(
+    @{ Tree = 9.994; Want = 'Σ$9.99+' }, @{ Tree = 9.996; Want = 'Σ$10+' }, @{ Tree = 999.4; Want = 'Σ$999+' }, @{ Tree = 999.6; Want = 'Σ$1k+' }, @{ Tree = 2100; Want = 'Σ$2k+' }
+  ) {
+    $r = [pscustomobject]@{ COST = '$1.00+'; _Parent = $null; _TreeCost = $Tree; _Act = @{ Cost = 1.0 }; _NoSave = $true }
+    $lines = Format-Row $costCol $r '  ' 2; (Strip-Ansi $lines[1]).Trim() | Should -BeExactly $Want
+  }
+  It 'a rate of $1,000 an hour and more has no cents' {
+    $now = Get-Date
+    Format-Rate -Cost 0.99999 -Started $now.AddSeconds(-3.6) -Now $now | Should -BeExactly '$999.99'
+    Format-Rate -Cost 5 -Started $now.AddSeconds(-9) -Now $now | Should -BeExactly '$2,000'
+  }
+  It 'a + after the figure is drawn too: no cents from $100 (cost <Cost>)' -ForEach @(
+    @{ Cost = 99.99;   Want = '$99.99+' }
+    @{ Cost = 138.63;  Want = '  $139+' }
+    @{ Cost = 1234.56; Want = '$1,235+' }
+  ) {
+    $r = [pscustomobject]@{ COST = ('${0:N2}' -f $Cost) + '+'; _Parent = $null; _TreeCost = $Cost; _Act = @{ Cost = $Cost } }
+    Strip-Ansi @(Format-Row $costCol $r '  ' 1)[0] | Should -BeExactly $Want
+    $now = Get-Date
+    Format-Rate -Cost $Cost -Started $now.AddHours(-1) -Now $now -More '+' | Should -BeExactly $Want.Trim()
+  }
+}
+
+# In autumn local clocks repeat an hour: from 01:05 to 01:35 can be 90 minutes. In spring they skip one.
+Describe 'how long a run took and what it cost, across a clock change' {
+  BeforeDiscovery {
+    $jump = $fall = $null; $u = [datetime]::new(2026, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
+    for ($h = 0; $h -lt 8760; $h++) {
+      $was, $is = 0, 1 | ForEach-Object { [TimeZoneInfo]::Local.GetUtcOffset($u.AddHours($h + $_)) }
+      if ($is -gt $was -and -not $jump) { $jump = $u.AddHours($h + 1) } elseif ($is -lt $was -and -not $fall) { $fall = $u.AddHours($h + 1) }
+    }
+  }
+  It 'is 90 minutes in AGE and RATE, for one that ended and one that runs' -Skip:(-not $fall) -ForEach @(@{ Fall = $fall }) {
+    $start = $Fall.AddMinutes(-55).ToLocalTime(); $end = $Fall.AddMinutes(35).ToLocalTime(); $ms = ([DateTimeOffset]$start).ToUnixTimeMilliseconds()
+    "$(Get-Age $ms $end) $(Get-Since $start $end) $(Format-Rate -Cost 3 -Started $start -Now $end)" | Should -BeExactly '1h30m 1h $2.00'
+    $script:Clock = $end; Mock Get-Date { $script:Clock }
+    "$(Get-Age $ms) $(Get-Since $start) $(Format-Rate -Cost 3 -Started $start)" | Should -BeExactly '1h30m 1h $2.00'
+  }
+  It 'counts what a run cost that ended at an earlier time by the clock than it began' -Skip:(-not $fall) -ForEach @(@{ Fall = $fall }) {
+    $start = $Fall.AddMinutes(-55).ToLocalTime(); $act = @{ Began = $start; Cost = 3.0; Prompts = @(@{ At = ([DateTimeOffset]$start).ToUnixTimeMilliseconds(); Cost = 0.0 }) }
+    Get-RunCost $act $start $Fall.AddMinutes(2).ToLocalTime() | Should -Be 3.0
+  }
+  # the second allowed before the start was taken off the local time: an hour off there (Sol's round 2 on 7e0cca5)
+  It 'counts what a run cost that was resumed as the clocks changed (<Case>)' -Skip:(-not $jump) -ForEach @(@{ Case = 'spring'; Change = $jump }, @{ Case = 'autumn'; Change = $fall }) {
+    $ms = ([DateTimeOffset]$Change).ToUnixTimeMilliseconds()
+    $act = @{ Began = $Change.AddMinutes(-30).ToLocalTime(); Cost = 7.0; Prompts = @(@{ At = $ms - 1800000; Cost = 0.0 }, @{ At = $ms - 50; Cost = 4.0 }) }
+    Get-RunCost $act $Change.ToLocalTime() $null | Should -Be 3.0
+    Get-RunCost $act $Change.ToLocalTime() $Change.AddMinutes(30).ToLocalTime() | Should -Be 3.0
   }
 }
 
@@ -389,6 +472,13 @@ Describe 'terminal cell widths' {
       Get-CellWidth (Strip-Ansi $line) | Should -Be (12 + 2 + 5) -Because "[$line]"
     }
   }
+  It 'Format-Row keeps a child <Depth> deep to a NAME of 12 cells, with some of its name' -ForEach @(@{ Depth = 1 }, @{ Depth = 3 }, @{ Depth = 4 }, @{ Depth = 7 }) {
+    $cols = @([pscustomobject]@{ Name = 'NAME'; Fixed = 0; Width = 12; Align = 'L' }, [pscustomobject]@{ Name = 'KIND'; Fixed = 8; Width = 8; Align = 'L' })
+    $r = [pscustomobject]@{ NAME = ('  ' * $Depth) + '└ Explore (a1b2c3d4)'; KIND = 'subagent'; _TreeLast = $true; _Parent = 's1'; _Act = @{} }
+    $lines = @(Format-Row $cols $r '  ' 2 | ForEach-Object { $_ } | ForEach-Object { Strip-Ansi $_ })
+    foreach ($l in $lines) { Get-CellWidth $l | Should -Be 22 }
+    $lines[0] | Should -Match '^ +└ Exp.* subagent$'
+  }
   It 'Format-Row keeps a STATE with a +N subagent badge to its column in cells (width <Width>)' -ForEach @(
     @{ Width = 13 }   # the badge fits: own text, badge, padding
     @{ Width = 9 }    # it does not: the cell is cut to the column
@@ -531,7 +621,7 @@ Describe 'BRANCH: at most 14 wide, a longer name on the row''s second line; LAST
   # it narrowed after ~5 s, so the columns moved back and forth as the longest STATE came and went
   It 'widens a column at once, and narrows it 5 minutes after its content last needed the width' {
     $wide = { param($s) Auto-Width 'STATE' 1 @([pscustomobject]@{ STATE = $s; _LiveKids = 0; _Focus = '' }) }
-    $later = { param($m) $script:AutoWidth['STATE'].At = $script:AutoWidth['STATE'].At.AddMinutes(-$m) }
+    $later = { param($m) $script:AutoWidth['STATE'].At -= 60 * $m }
     & $wide 'thinking' | Should -Be 8
     & $wide 'awaiting 2 jobs' | Should -Be 15
     & $later 4.9; & $wide 'thinking' | Should -Be 15
@@ -539,9 +629,18 @@ Describe 'BRANCH: at most 14 wide, a longer name on the row''s second line; LAST
     & $later 4.9; & $wide 'thinking' | Should -Be 15
     & $later 0.2; & $wide 'thinking' | Should -Be 8
   }
+  # the function's own text, with the computer's clock in the test's hands (Sol's round 1 on PR #13)
+  It 'does not narrow a column early, nor late, for a change of the computer''s clock' {
+    $script:Clock = [datetime]'2026-12-23T12:00:00'
+    $text = ${function:Auto-Width}.ToString() -replace '\[datetime\]::(Utc)?Now\b|\(?Get-Date\b\)?', '$script:Clock'
+    ${function:Auto-Width} = [scriptblock]::Create($text)
+    $wide = { param($s) Auto-Width 'STATE' 1 @([pscustomobject]@{ STATE = $s; _LiveKids = 0; _Focus = '' }) }
+    & $wide 'awaiting 2 jobs' | Should -Be 15
+    $script:Clock = $script:Clock.AddHours(1); & $wide 'thinking' | Should -Be 15 -Because 'the clock went on an hour, not the time'
+  }
   It 'keeps BRANCH at its most cells for 5 minutes after a branch last filled them, however long an earlier one was' {
     $lay = { param($b) (Lay @([pscustomobject]@{ NAME = 'n'; BRANCH = $b }) 400)['BRANCH'] }
-    $later = { param($m) $script:AutoWidth['BRANCH'].At = $script:AutoWidth['BRANCH'].At.AddMinutes(-$m) }
+    $later = { param($m) $script:AutoWidth['BRANCH'].At -= 60 * $m }
     & $lay 'claude/display-polish' | Should -Be 14   # 21, cut to 14
     & $later 4.9; & $lay 'feature/fourte' | Should -Be 14
     & $later 0.2; & $lay 'main' | Should -Be 14

@@ -2,6 +2,45 @@
 
 Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build number. Newest first.
 
+## 2026.12.23.4 — queued faults: wrong figures, wrong states and crashes
+
+**Claude Code**
+- A session you resume has a RATE: what it cost since you resumed it, over the time since then.
+- A question waiting for you stays in LAST ACTION and peek when a notification or another call lands beside it; and LAST ACTION and
+  CTX no longer read `-` while more than 256 KB of results come in.
+- STATE, MODEL, EFFORT, CTX and LAST ACTION stay the session's past a subagent's records in its transcript, where older versions of
+  Claude Code wrote them; and a workflow's agents show their CACHE.
+- A dated Fable 5 or Mythos 5 model id (`claude-fable-5-20251221`) is priced as version 5, not 5.2; and COST keeps a reply's final
+  output when an earlier line of it is copied later.
+- A launcher's `Σ` keeps what a launched session cost when that session's transcript is deleted while it runs, or emptied.
+- A compaction recorded with no size or time no longer shows those of the one before it.
+- A new session that gets an ended session's PID no longer shows that session's peer ID.
+- Without the `claude` command: a crashed session is no longer listed as live when Windows gave its PID to a program started within
+  5 seconds of it, and one whose record cannot be read for 30 seconds takes its STATE from its transcript.
+- With brackets in the config folder's path, sessions have their title, cost and subagents.
+- A malformed PID or subagent depth no longer stops ctop.
+
+**GitHub Copilot and Cline**
+- A Copilot CLI session you open again counts AGE, STARTED and RATE from then, not from its first start.
+- Copilot CLI's STATE: `thinking` while it compacts between turns, `idle` once a prompt ended in an error, `waiting` for a
+  permission whose input ctop cannot parse. A log or a lock written anew is noticed.
+- A chat that two VS Codes have open counts once in the title bar.
+- ACTIVITY of an ended session scrolls off, as a Claude Code session's does.
+- `-Snapshot` says how many Cline files could not be read.
+
+**Everywhere**
+- COST and RATE of $1,000 and more, and a `Σ` of $99.995 to $99.999, are shown whole. A `Σ` of $1,000 to $9,999 has all its
+  dollars (`Σ$2,100`, it was `Σ$2k`), unless a `+` takes the place.
+- BRANCH shows git's branch in a repository made with `--ref-format=reftable`.
+- When the clock is set back an hour, as each autumn, ctop no longer stops looking for new and ended sessions for that hour. AGE,
+  IDLE, TURN and RATE are right across both changes, and the keep window across the spring one.
+- One old time in the closed-sessions log no longer hides the ended sessions logged before it, and `+` no longer ends ctop's worker
+  while another program has that log open.
+- A child row nested four deep or more keeps to its column. A very large `-Keep` no longer stops ctop at start.
+- On Linux: a process that has just started is not missed for a poll, a job's CPU is blank for a moment where it was wrong, and two
+  folders whose names differ only in case each show their own BRANCH and title.
+- The first start reads the running sessions' transcripts again, once, before it lists anything: 18 to 43 s on one computer.
+
 ## 2026.12.23.3 — a `claude -p` run that saves no transcript has a row like any other, as far as it can be told
 
 - TITLE is the run's `--name`, or else the first line of its prompt when the command line has it. Peek has its thinking level,

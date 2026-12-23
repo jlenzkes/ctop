@@ -2,6 +2,37 @@
 # from an older scan format is redone.
 BeforeAll { . (Join-Path $PSScriptRoot 'Import-Ctop.ps1') }
 
+# CLAUDE_CONFIG_DIR can be any folder, and [ ] in its name is a pattern to Get-ChildItem -Path
+Describe 'a config folder with brackets in its path' {
+  It 'gives the sessions their transcripts, and their subagents'' files' {
+    $keep = $script:ProjectsDir
+    $script:ProjectsDir = $ProjectsDir = Join-Path $TestDrive 'work [lab]/projects'
+    $dir = Join-Path $ProjectsDir '-w [x]'; $sub = Join-Path $dir 's1/subagents'; [void][IO.Directory]::CreateDirectory($sub)
+    [IO.File]::WriteAllText((Join-Path $dir 's1.jsonl'), "{}`n"); [IO.File]::WriteAllText((Join-Path $sub 'agent-a1.jsonl'), "{}`n")
+    $script:SidecarCache = @{}; $script:AllAgents = @{}; $script:RosterAt = Get-Date
+    try {
+      Update-TranscriptIndex
+      (Find-Transcript 's1').Name | Should -Be 's1.jsonl'
+      @((Get-AgentFiles $null 's1') | ForEach-Object { $_.Name }) | Should -Be @('agent-a1.jsonl')
+    } finally { $script:ProjectsDir = $keep; $script:TranscriptIndex = @{} }
+  }
+}
+
+Describe 'Get-AgentFiles: which folders hold a session''s subagents is looked for again at each roster' {
+  It 'finds the first subagent of a session after the clock was set back, too' {
+    $keep = $script:ProjectsDir; $script:ProjectsDir = $ProjectsDir = Join-Path $TestDrive 'first/projects'
+    $script:SidecarCache = @{}; $script:AllAgents = @{}; $script:RosterAt = Get-Date
+    $sub = Join-Path $ProjectsDir '-w/s1/subagents'; New-Item -ItemType Directory -Force -Path (Join-Path $ProjectsDir '-w') | Out-Null
+    try {
+      @(Get-AgentFiles $null 's1' | ForEach-Object { $_ }).Count | Should -Be 0
+      New-Item -ItemType Directory -Force -Path $sub | Out-Null; [IO.File]::WriteAllText((Join-Path $sub 'agent-a1.jsonl'), "{}`n")
+      @(Get-AgentFiles $null 's1' | ForEach-Object { $_ }).Count | Should -Be 0 -Because 'no roster has landed since'
+      $script:RosterAt = (Get-Date).AddHours(-1)
+      @(Get-AgentFiles $null 's1' | ForEach-Object { $_.Name }) | Should -Be @('agent-a1.jsonl')
+    } finally { $script:ProjectsDir = $keep }
+  }
+}
+
 Describe 'Unescape-Json' {
   It 'turns <Raw> into <Text>' -ForEach @(
     @{ Raw = 'plain text';            Text = 'plain text' }
@@ -246,6 +277,16 @@ Describe 'Update-Scan: a transcript that is replaced, cut, or moves' {
     $st.First | Should -Be 'another opening'
     $st.Turns | Should -Be 2
   }
+  It 'rescans a longer file that replaced one first seen empty' {
+    $f = Join-Path $TestDrive 'empty.jsonl'
+    [IO.File]::WriteAllText($f, '')
+    (Update-Scan (Get-Item -LiteralPath $f) 'empty').Turns | Should -Be 0
+    Write-Lines $f @(Prompt 'first prompt alpha') ([datetime]::UtcNow.AddMinutes(-2))
+    (Update-Scan (Get-Item -LiteralPath $f) 'empty').First | Should -Be 'first prompt alpha'
+    Write-Lines $f @((Prompt 'another opening' '2026-10-31T06:00:00Z'), (Prompt 'and more text here' '2026-10-31T06:01:00Z')) ([datetime]::UtcNow)
+    $st = Update-Scan (Get-Item -LiteralPath $f) 'empty'
+    $st.First | Should -Be 'another opening'; $st.Turns | Should -Be 2
+  }
   It 'keeps counting an appended file without rescanning it' {
     $f = Join-Path $TestDrive 'ap.jsonl'
     Write-Lines $f @(Prompt 'first message') ([datetime]::UtcNow.AddMinutes(-2))   # under 256 bytes: a short head
@@ -449,6 +490,31 @@ Describe 'Get-LastAction: a question for you (AskUserQuestion)' {
     $a = Get-LastAction (Write-T 'moved-on' @($asked, $prompt)) 'q5'
     $a.Last | Should -Match '^asked: Which database'
     @($a.Questions).Count | Should -Be 0
+  }
+  # what must not take a question for answered: a later call of the same reply with "type":"user" in its input, an entry
+  # Claude Code writes in your place, and more results than the 256 KB read from the end first
+  It 'keeps waiting when <Case>' -ForEach @(
+    @{ Case = 'a later call''s input holds "type":"user"'; After = @('typed') }
+    @{ Case = 'one more call follows that one'; After = @('typed', 'plain') }
+    @{ Case = 'a task notification comes in'; After = @('plain', 'note') }
+    @{ Case = 'another session''s message comes in'; After = @('meta') }
+    @{ Case = 'a notification came between it and a later call'; After = @('note', 'plain') }
+    @{ Case = 'the calls beside it brought 300 KB of results'; After = @('plain', 'result', 'result', 'result') }
+  ) {
+    $say = { param($id, $in) @{ type = 'assistant'; sessionId = 's'; timestamp = '2026-10-31T05:19:00Z'; message = @{ id = 'msg_late'; role = 'assistant'; model = 'm'; usage = @{ input_tokens = 50000 }
+             content = @(@{ type = 'tool_use'; id = $id; name = 'Look'; input = $in }) } } }
+    $askLine = & $say 'x' @{}; $askLine.message.content = @($ask)
+    $rest = foreach ($a in $After) {
+      switch ($a) {
+        'typed'  { & $say 'toolu_typed' @{ filter = @{ type = 'user' } } }
+        'plain'  { & $say 'toolu_plain' @{ path = '/x' } }
+        'result' { @{ type = 'user'; sessionId = 's'; message = @{ role = 'user'; content = @(@{ type = 'tool_result'; tool_use_id = 'toolu_plain'; content = 'x' * 100KB }) } } }
+        'note'   { @{ type = 'user'; sessionId = 's'; message = @{ role = 'user'; content = '<task-notification><task-id>b1</task-id></task-notification>' } } }
+        'meta'   { @{ type = 'user'; sessionId = 's'; isMeta = $true; message = @{ role = 'user'; content = 'Another Claude session sent a message: done' } } }
+      }
+    }
+    $a = Get-LastAction (Write-T 'late' (@($askLine) + @($rest))) 'q8'
+    "$($a.Last)  STATE $($a.State)  CTX $($a.Ctx)" | Should -Be 'asks: Which database should the tests use? (+1 more)  STATE working  CTX 50'
   }
   It 'cleans control characters out of question text' {
     $evil = @{ type = 'assistant'; sessionId = 's'; message = @{ role = 'assistant'; model = 'm'; content = @(@{ type = 'tool_use'; id = 'toolu_q3'; name = 'AskUserQuestion'

@@ -113,7 +113,7 @@
   sees. Width: -MaxWidth, else the window's, else 200 columns.
 
 .NOTES
-  VERSION 2026.12.23.3 — calendar versioning: YYYY.MM.DD of the build, then that day's build
+  VERSION 2026.12.23.4 — calendar versioning: YYYY.MM.DD of the build, then that day's build
   number. Shown as "build …" at the end of the instrument strip (line 2), on the help screen and
   on any crash message; -Version prints it.
   Release notes: CHANGELOG.md, beside this script.
@@ -153,7 +153,7 @@ param(
   [switch]$Version,
   [Parameter(DontShow)][switch]$Worker
 )
-$script:CtopVersion = '2026.12.23.3'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
+$script:CtopVersion = '2026.12.23.4'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
 if ($Version) { "ctop $script:CtopVersion"; return }
 # CTOP_TRACE=<file>: each process appends when it reaches a startup phase (Unix ms, ms since its own start,
 # role, phase), to see where startup time goes. Off unless set; failures to write are ignored.
@@ -178,6 +178,8 @@ function Write-SwallowedErrors {
   if (-not $env:CTOP_TRACE) { return }
   $new = [Collections.Generic.List[object]]::new()
   foreach ($e in @($Error)) { if ([object]::ReferenceEquals($e, $script:ErrMark)) { break }; $new.Add($e) }
+  # PowerShell keeps the newest 256 ($MaximumErrorCount): with that many new ones, there can have been more
+  if ($new.Count -ge 256 -and $new.Count -eq $Error.Count) { Write-Trace 'swallowed errors: as many as PowerShell keeps since the last look, so older ones may be missing' }
   if ($Error.Count) { $script:ErrMark = $Error[0] }
   for ($i = $new.Count - 1; $i -ge 0; $i--) {   # oldest first
     $e = $new[$i]
@@ -261,11 +263,13 @@ function ConvertFrom-UnixMs($ms) {
   if (-not [long]::TryParse("$ms", [ref]$n) -or $n -le 0 -or $n -gt 253402300799999) { return $null }
   [DateTimeOffset]::FromUnixTimeMilliseconds($n).LocalDateTime
 }
+# The time from $from to $to (now, if it has none), by UTC: local clocks skip an hour in spring and repeat one in autumn.
+function Get-Elapsed([datetime]$from, $to = $null) { $(if ($to) { [datetime]$to } else { Get-Date }).ToUniversalTime() - $from.ToUniversalTime() }
 # How long it has run; with an end ($end, local time), how long it ran. Get-Since takes one too.
 function Get-Age($unixMs, $end = $null) {
   $start = ConvertFrom-UnixMs $unixMs
   if (-not $start) { return '-' }
-  $span = $(if ($end) { $end } else { Get-Date }) - $start
+  $span = Get-Elapsed $start $end
   if ($span.Ticks -lt 0) { $span = [timespan]::Zero }   # as Format-Since
   if ($span.TotalHours -ge 1) { '{0}h{1:00}m' -f [int][math]::Floor($span.TotalHours), $span.Minutes }
   else { '{0}m{1:00}s' -f $span.Minutes, $span.Seconds }
@@ -274,7 +278,7 @@ function Get-Age($unixMs, $end = $null) {
 function Get-Since($t, $end = $null) {
   if ($null -eq $t -or "$t" -eq '') { return '-' }
   try { $t = [datetime]$t } catch { return '-' }
-  Format-Since ($(if ($end) { $end } else { Get-Date }) - $t)
+  Format-Since (Get-Elapsed $t $end)
 }
 # One unit, two past a day while that is still short: 42s, 5m, 23h, 1d1h, 9d23h, 10d, 400d.
 function Format-Since([timespan]$span) {
@@ -560,8 +564,8 @@ function Normalize-Path([string]$p) {
 # most recently written match.
 function Update-TranscriptIndex {
   $idx = @{}
-  Get-ChildItem -Path $ProjectsDir -Directory | ForEach-Object {
-    Get-ChildItem -Path $_.FullName -Filter '*.jsonl' -File | ForEach-Object {
+  Get-ChildItem -LiteralPath $ProjectsDir -Directory | ForEach-Object {
+    Get-ChildItem -LiteralPath $_.FullName -Filter '*.jsonl' -File | ForEach-Object {
       $id = $_.BaseName
       $cur = $idx[$id]
       if (-not $cur -or $_.LastWriteTimeUtc -gt $cur.LastWriteTimeUtc) { $idx[$id] = $_ }
@@ -582,7 +586,7 @@ function Find-Transcript([string]$sessionId) {
 #   (peer sessions that only ever talked to another session) > first human prompt.
 # Both title records live in the session's own transcript; the incremental scanner captures them.
 # A sessions-index.json next to the transcripts is honored if present (not seen on Windows).
-$script:IndexCache = @{}    # dir -> @{ Write; Map }
+$script:IndexCache = [hashtable]::new([StringComparer]::Ordinal)    # dir -> @{ Write; Map } (by path: Linux tells App from app)
 function Get-SessionTitle([string]$sessionId, [System.IO.FileInfo]$file) {
   if ($file) {
     $ip = Join-Path $file.DirectoryName 'sessions-index.json'
@@ -657,15 +661,15 @@ function Get-AgentFiles([System.IO.FileInfo]$parent, [string]$sessionId) {
   # Which project dirs hold a sidecar for this session is rediscovered only on roster polls
   # (every -RosterInterval s), not every tick: probing 100+ dirs per session per tick is slow.
   $cache = $script:SidecarCache[$sessionId]
-  if (-not $cache -or $cache.At -lt $script:RosterAt) {
+  if (-not $cache -or $cache.At -ne $script:RosterAt) {
     $dirs = @()
     if ($parent) { $dirs += Join-Path $parent.DirectoryName (Join-Path $sessionId 'subagents') }
-    $dirs += @(Get-ChildItem -Path $ProjectsDir -Directory -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.FullName (Join-Path $sessionId 'subagents') })
-    $cache = @{ At = Get-Date; Dirs = @($dirs | Select-Object -Unique | Where-Object { Test-Path -LiteralPath $_ }) }
+    $dirs += @(Get-ChildItem -LiteralPath $ProjectsDir -Directory -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.FullName (Join-Path $sessionId 'subagents') })
+    $cache = @{ At = $script:RosterAt; Dirs = @($dirs | Select-Object -Unique | Where-Object { Test-Path -LiteralPath $_ }) }
     $script:SidecarCache[$sessionId] = $cache
   }
   foreach ($dir in $cache.Dirs) {
-    $found += @(Get-ChildItem -Path $dir -Filter 'agent-*.jsonl' -File -Recurse -ErrorAction SilentlyContinue)
+    $found += @(Get-ChildItem -LiteralPath $dir -Filter 'agent-*.jsonl' -File -Recurse -ErrorAction SilentlyContinue)
   }
   $script:AllAgents[$sessionId] = $found   # every agent file, listed or not: for the tree's Σ cost
   return ,$found
@@ -737,14 +741,14 @@ function Get-RunAgents([string]$sessionId) {
 # Order matters: first regex match wins. MaxPrompt: the row applies only to requests whose prompt
 # (input + cache reads + cache writes) is at most that many tokens (Haiku 5.5 is tiered at 100k).
 # Bump PriceVer whenever this table changes: cached cost totals from an older table are recomputed.
-$script:PriceVer = 6   # the price table's version: raise it with any change to the table
+$script:PriceVer = 7   # the price table's version: raise it with any change to the table
 $script:PriceFrom = 'the built-in table, read 2026-12-21 (-PricingFile for your own)'   # the date in the Source line above; peek and help show it
 # ScanVer: the version of what a scan extracts. Raise it whenever that changes: cached scan state saved under
 # another version is redone once.
-$script:ScanVer = 20
+$script:ScanVer = 21
 $script:Pricing = @(
   @{ Match = '(fable|mythos)-5-2(-\d{8})?-fast'; In = 16; W5 = 20; W1h = 32; Read = 0.4; Out = 80 }   # fast mode: Foundry's id, and speed: "fast" on the standard id
-  @{ Match = 'fable-5-2|mythos-5-2'; In = 8;   W5 = 10;    W1h = 16;  Read = 0.2;  Out = 40 }
+  @{ Match = '(fable|mythos)-5-2\b'; In = 8;   W5 = 10;    W1h = 16;  Read = 0.2;  Out = 40 }
   @{ Match = 'fable-5-1|mythos-5-1'; In = 10;  W5 = 12.5;  W1h = 20;  Read = 0.25; Out = 50 }
   @{ Match = 'fable-5|mythos-5';     In = 10;  W5 = 12.5;  W1h = 20;  Read = 1;    Out = 50 }
   @{ Match = 'opus-5-[56](-\d{8})?-fast'; In = 8;   W5 = 10;    W1h = 16;  Read = 0.4;  Out = 40 }   # fast mode: the same two
@@ -1602,7 +1606,7 @@ function Test-SameHead([string]$path, [string]$head) {
 }
 function New-ScanState([System.IO.FileInfo]$file) {
   @{ Path = $file.FullName; Head = (Get-HeadPrint $file.FullName)
-     PriceVer = $script:PriceVer; ScanVer = $script:ScanVer; Reader = (Get-EntryReader); Offset = 0; Turns = 0; Tools = 0; TurnStart = $null; Began = $null; Cost = 0.0; CacheSaved = 0.0; PricedCalls = 0; UnpricedCalls = 0; InTok = 0; OutTok = 0; CacheR = 0; CacheW = 0;
+     PriceVer = $script:PriceVer; ScanVer = $script:ScanVer; Reader = (Get-EntryReader); Offset = 0; Turns = 0; Tools = 0; TurnStart = $null; Began = $null; Prompts = @(); Cost = 0.0; CacheSaved = 0.0; PricedCalls = 0; UnpricedCalls = 0; InTok = 0; OutTok = 0; CacheR = 0; CacheW = 0;
      RecentCalls = @(); SeenIds = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal); Model = '-'; Effort = ''; AiTitle = ''; Summary = ''; Title = ''; First = ''; MsgSummary = ''; Cwd = ''; GitBranch = ''; ToolCounts = @{}
      Compacts = 0; LastCompactAt = $null; LastCompactTrigger = ''; LastCompactPreTokens = 0; LastCompactPostTokens = 0; ToolLog = @()
      LastCompactKind = ''; LastCompactIdle = 0.0; LastCompactLeft = 0L
@@ -1631,10 +1635,15 @@ function Set-CompactKind($st, $at) {
 }
 # Of the lines of a file that several claude -p runs can write to, one run's ($run: Find-OutputStream's Run).
 function Select-RunLines([string[]]$lines, [string]$run) { foreach ($l in $lines) { if ($l.Contains($run)) { $l } } }
-# Whether a line of a run's output is a subagent's record: it names the call that started it.
-function Test-AgentLine([string]$line) { $line.Contains('"parent_tool_use_id":"') }
+# Whether a line is a subagent's record. In a run's output ($ofRun) it names the call that started the subagent; in a
+# session's transcript, where older versions of Claude Code wrote them (none of 1,058 has one, 23 Dec 2026), it says isSidechain.
+function Test-AgentLine([string]$line, [bool]$ofRun) {
+  if ($ofRun) { return $line.Contains('"parent_tool_use_id":"') }
+  if (-not $line.Contains('"isSidechain":true')) { return $false }   # (a call's input can say it too)
+  try { return [bool]($line | ConvertFrom-Json).isSidechain } catch { return $false }
+}
 function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
-  $isSub = $file.DirectoryName -match '[\\/]subagents$'   # a subagent's own transcript: all of it is sidechain
+  $isSub = $file.DirectoryName -match '[\\/]subagents([\\/]workflows[\\/][^\\/]+)?$'   # a subagent's own transcript: all of it is sidechain
   $st = $script:ScanCache[$key]
   # first use this run of state restored from disk: is it still the same file? (one 256-byte read)
   if ($st -and -not $script:ScanVerified.ContainsKey($key)) {
@@ -1675,6 +1684,7 @@ function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
     if ($n -le 0) { return $st }
     $lastNl = [Array]::LastIndexOf($buf, [byte]10, $n - 1)
     if ($lastNl -lt 0) { return $st }                                 # no complete line yet
+    if (-not $st.Head) { $st.Head = Get-HeadPrint $file.FullName }    # the file was empty when this scan began
     $st.Offset += $lastNl + 1
     $st.Write = $write
     $text = [Text.Encoding]::UTF8.GetString($buf, 0, $lastNl)
@@ -1696,6 +1706,7 @@ function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
       if ($type -ceq 'system') {
         if ($e.Subtype -cne 'compact_boundary') { continue }
         $st.Compacts++
+        $st.LastCompactAt = $null; $st.LastCompactPreTokens = 0   # where this one gives none, not the one before's
         if ($ts) { try { $st.LastCompactAt = [datetime]$ts } catch {} }
         # the cache's mark: from the main thread only, as the cache's other entries are (a subagent's own
         # transcript is all sidechain), and only at a time that reads (the extension marks none at a time it
@@ -1725,7 +1736,7 @@ function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
       if ($type -ceq 'attachment') { if ($line.Contains('"type":"queued_command"') -and $line.Contains('"origin":{"kind":"human"}')) { $st.Turns++ }; continue }
       $isUser = $type -ceq 'user'
       if (-not $isUser -and $type -cne 'assistant') { continue }
-      $ofAgent = $run -and (Test-AgentLine $line)
+      $ofAgent = $run -and (Test-AgentLine $line $true)
       $side = $e.IsSidechain -or $ofAgent
       if ($isUser) {
         if (-not $st.Began -and $ts) { try { $st.Began = [datetime]$ts } catch {} }
@@ -1762,7 +1773,13 @@ function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
           if ($f.Length -ge 4 -and $f -notmatch '^[\[<{]' -and $f -notmatch 'toolu_|hook feedback|^Caveat:|^This session is being continued|^Another Claude session|^\[Request interrupted' -and $f -match '\p{L}{3}') { $st.First = $f }   # three letters in a row, any script ([a-zA-Z] left Hebrew, Chinese, Russian... untitled; marks between letters, as in Hindi, still break the run)
         }
         $midTurn = $e.IsMeta -and ($line.Contains('"sourceToolUseID":"') -or "$($e.ContentText)" -cmatch '^(?:Stop hook feedback|Goal check-in):')
-        if ($ts -and -not $midTurn) { try { $st.TurnStart = [datetime]$ts } catch {} }
+        if ($ts -and -not $midTurn) {
+          try {
+            $st.TurnStart = [datetime]$ts
+            # what the session had cost at each prompt: any one run's cost is read from them (Get-CostAt)
+            if (-not $isSub) { $st.Prompts = @($st.Prompts) + @(@{ At = ([DateTimeOffset]$st.TurnStart).ToUnixTimeMilliseconds(); Cost = $st.Cost }) }
+          } catch {}
+        }
         continue
       }
       # an assistant entry: its tool calls are the tool_use blocks of its message
@@ -1781,7 +1798,9 @@ function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
       }
       $model = [string]$e.Model
       # the thinking level goes with the model of the same entry: a reply that records none clears it
-      if ($model -and $model -ne '<synthetic>') { $st.Model = $model; $st.Effort = ([string]$e.Effort).Trim() }
+      # (a sidechain's reply in a main transcript is a subagent's: priced by its own model, not the session's)
+      $own = $isSub -or -not $side
+      if ($own -and $model -and $model -ne '<synthetic>') { $st.Model = $model; $st.Effort = ([string]$e.Effort).Trim() }
       if (-not $e.HasUsage) { continue }   # no usage object
       $id = [string]$e.Id
       $in = $e.InputTokens; $out = $e.OutputTokens; $cr = $e.CacheReadInputTokens; $cw = $e.CacheCreationInputTokens
@@ -1798,7 +1817,7 @@ function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
       $cw5 = [double][math]::Max([decimal]0, [decimal]$cw - [decimal]$cw1h)
       $w1h = [double][math]::Max([decimal]0, [math]::Min([decimal]$cw1h, [decimal]$cw))
       # priced as the call was billed: at its speed's rates, times its geography's and service tier's factor
-      $price = Get-Price $st.Model (Get-PromptTokens $in $cr $cw) ([string]$e.Speed)
+      $price = Get-Price $(if ($own -or -not $model) { $st.Model } else { $model }) (Get-PromptTokens $in $cr $cw) ([string]$e.Speed)
       $c = if ($price) { (Get-PriceFactor ([string]$e.InferenceGeo) ([string]$e.ServiceTier)) * ([double]$in * $price.In + [double]$out * $price.Out + [double]$cr * $price.Read + $cw5 * $price.W5 + $w1h * $price.W1h) / 1e6 } else { 0.0 }
       # what the prompt cache saved on this call, at the same prices: each token read cost the read price instead
       # of the input price, and each token written cost its write price instead (peek's CACHE USE line)
@@ -1814,6 +1833,7 @@ function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
       $call = $null
       if ($id) { foreach ($x in @($st.RecentCalls)) { if ($x.Id -ceq $id) { $call = $x; break } } }
       if (-not ($in -or $out -or $cr -or $cw)) { }   # no tokens: no call
+      elseif ($call -and $out -lt $call.Out) { }   # a copy of an earlier line of the reply
       elseif ($call) {
         $st.Cost += $c - $call.Cost; $st.CacheSaved += $sv - $call.Saved; $st.OutTok += $out - $call.Out
         $call.Cost = $c; $call.Saved = $sv; $call.Out = $out
@@ -2074,6 +2094,13 @@ function Fit-PeekThinking([object[]]$lines, [int]$rows, [int]$width) {
   }
   return ,$lines
 }
+# Whether a transcript line is a prompt: a user entry that is no tool's result, nor one Claude Code writes in your place
+# (a task notification, another session's message). By the entry's own type: a call's input can hold "type":"user" too.
+function Test-PromptLine([string]$line) {
+  if (-not $line.Contains('"type":"user"') -or $line.Contains('"tool_result"')) { return $false }
+  try { $o = $line | ConvertFrom-Json } catch { return $false }
+  return ($o.type -eq 'user' -and -not $o.isMeta -and [string]$o.message.content -notmatch '^\s*<task-notification>')
+}
 function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
   $out = [ordered]@{ State = '-'; NoteOnly = $false; Last = '-'; LastFull = ''; Questions = @(); OpenCalls = @(); ToolLog = @(); Handback = $false; Synthetic = $null; SysError = $false; Cwd = ''; GitBranch = ''; ToolMix = ''; Compacts = 0; LastCompactAt = $null; LastCompactTrigger = ''; LastCompactPreTokens = 0; Turns = '-'; Model = '-'; Ctx = '-'; Tools = '-'; TurnStart = $null; Cost = 0.0; InTok = 0; OutTok = 0; CacheR = 0; CacheW = 0; CacheAnchor = ''; CacheTtl = ''; RecacheTok = 0; CacheCompactAt = ''; LastCompactPostTokens = 0; Effort = '' }
   if (-not $file) { return $out }
@@ -2092,11 +2119,15 @@ function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
   # The newest prompt/reply can sit behind a wall of other entries: a new subagent's transcript is
   # its prompt followed by ~10 setup attachments (environment, skill_listing, prompt_snapshot, …;
   # seen 2026-10-27), which can fill a 256 KB tail. So widen until the window holds a user or
-  # assistant line, or covers the whole file.
+  # assistant line, or covers the whole file; and an assistant line, when the newest is a user line: the results of
+  # calls made together can fill the window alone.
+  # A subagent's records in its session's transcript, or in a run's output, say nothing of what the session does.
   $lastObj = $null; $lines = @(); $run = $file.Run
   foreach ($win in 262144, 4194304, 16777216) {
     $lines = @(Read-TailLines $file.FullName $win)
-    if ($run) { $lines = @(Select-RunLines $lines $run | Where-Object { -not (Test-AgentLine $_) }) }
+    if ($run) { $lines = @(Select-RunLines $lines $run) }
+    # (none has one, as a rule, and one look at them all says so: a call for each took 3 to 6 ms, 23 Dec 2026)
+    if ($run -or ($sessionId -notlike 'sub:*' -and ($lines -match '"isSidechain":true'))) { $lines = @(foreach ($ln in $lines) { if (-not (Test-AgentLine $ln ([bool]$run))) { $ln } }) }
     for ($j = $lines.Count - 1; $j -ge 0; $j--) {
       $ln = $lines[$j]
       if (-not ($ln.Contains('"type":"user"') -or $ln.Contains('"type":"assistant"'))) { continue }   # cheap: no JSON parse of big attachments
@@ -2104,7 +2135,7 @@ function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
       if ($lastObj -and ($lastObj.type -in 'user','assistant')) { break }
       $lastObj = $null
     }
-    if ($lastObj -or $win -ge $file.Length) { break }
+    if (($lastObj -and ($lastObj.type -eq 'assistant' -or @($lines -match '"type":"assistant"'))) -or $win -ge $file.Length) { break }
   }
   if (-not $lines) { return $out }
   $interrupted = $false
@@ -2166,29 +2197,16 @@ function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
     # content may be a string or an array of blocks
     if ($content -is [string]) { $t = ((Get-PlainSessionText $content) -replace '\s+', ' ').Trim(); $out.LastFull = 'text: ' + $t; $out.Last = 'text: ' + (Get-LastPreview $t); break }
     $tool = $content | Where-Object { $_.type -eq 'tool_use' } | Select-Object -Last 1
-    # A question for you is waiting until a newer entry answers its call: its tool result (the API ties
-    # every result to its call's id), or a prompt that is not a tool result.
-    $isWaiting = {
-      param($id, [int]$at)
-      if ($interrupted) { return $false }
-      $idRx = '"tool_use_id"\s*:\s*"' + [regex]::Escape([string]$id) + '"'
-      for ($k = $at + 1; $k -lt $lines.Count; $k++) {
-        $lk = $lines[$k]
-        if (-not $lk.Contains('"type":"user"')) { continue }
-        if (-not $lk.Contains('"tool_result"') -or ($id -and $lk -match $idRx)) { return $false }
-      }
-      return $true
-    }
     # A reply can make several calls at once, in one line or (as Claude Code writes them) one line per
-    # block, all with the reply's message id. A question among them that is still waiting is what
-    # matters to you, even when another call is newer or has its result already.
+    # block, all with the reply's message id.
     $calls = [Collections.Generic.List[object]]::new()   # the reply's calls, newest first
     foreach ($c in @($content)) { if ($c.type -eq 'tool_use') { $calls.Insert(0, @{ Call = $c; At = $i; Time = $obj.timestamp }) } }
     if ($msg.id) {
       $idText = '"id":"' + [string]$msg.id + '"'
       for ($b = $i - 1; $b -ge 0; $b--) {
         $lb = $lines[$b]
-        if ($lb.Contains('"type":"user"')) { if ($lb.Contains('"tool_result"')) { continue } else { break } }   # a prompt: an earlier turn
+        if ($lb.Contains('"type":"user"') -and $lb.Contains('"tool_result"')) { continue }
+        if (Test-PromptLine $lb) { break }   # an earlier turn
         if (-not $lb.Contains('"type":"assistant"')) { continue }
         if (-not $lb.Contains($idText)) { break }   # another reply (checked as text: no parse of other lines)
         $ob = $null; try { $ob = $lb | ConvertFrom-Json } catch { continue }
@@ -2197,21 +2215,24 @@ function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
         foreach ($c in @($ob.message.content)) { if ($c.type -eq 'tool_use') { $calls.Insert($n, @{ Call = $c; At = $b; Time = $ob.timestamp }) } }
       }
     }
-    $askAt = $i
-    # The model goes on once every call of its reply has a result: one still open beside a finished one is what it does now
-    if ($out.State -eq 'thinking' -and $lastObj.type -eq 'user') {
-      foreach ($a in $calls) { if (& $isWaiting $a.Call.id $a.At) { $tool = $a.Call; $askAt = $a.At; $out.State = 'working'; break } }
-    }
-    foreach ($a in $calls) { if ($a.Call.name -eq 'AskUserQuestion' -and (& $isWaiting $a.Call.id $a.At)) { $tool = $a.Call; $askAt = $a.At; break } }
-    # The calls still open (Get-RunningCalls): running, queued, or waiting for your approval. Only a call's own
-    # result ends it: a background one gets its result as it starts, and a task notification can land meanwhile.
-    if (-not $interrupted) {
-      $out.OpenCalls = @(foreach ($a in $calls) {
-        $has = '"tool_use_id":"' + [string]$a.Call.id + '"'; $open = $true
-        for ($k = $a.At + 1; $k -lt $lines.Count; $k++) { if ($lines[$k].Contains($has) -and $lines[$k].Contains('"type":"user"')) { $open = $false; break } }
-        if ($open) { @{ Tool = [string]$a.Call.name; Cmd = [string]$a.Call.input.command; At = $(try { ([datetime]$a.Time).ToUniversalTime() } catch { $null }) } }
-      })
-    }
+    # Those still open: running, queued, or waiting for you. A call is open until a newer entry is its result (the API
+    # ties every result to its call's id; a background call gets one as it starts) or a prompt: of 10 calls that had a
+    # prompt before a result, 8 never got one (1,058 transcripts, 23 Dec 2026).
+    $open = @(if (-not $interrupted) {
+      foreach ($a in $calls) {
+        $idRx = '"tool_use_id"\s*:\s*"' + [regex]::Escape([string]$a.Call.id) + '"'; $ended = $false
+        for ($k = $a.At + 1; $k -lt $lines.Count -and -not $ended; $k++) {
+          $ended = $lines[$k].Contains('"type":"user"') -and ((Test-PromptLine $lines[$k]) -or ($a.Call.id -and $lines[$k] -match $idRx))
+        }
+        if (-not $ended) { $a }
+      }
+    })
+    $out.OpenCalls = @(foreach ($a in $open) { @{ Tool = [string]$a.Call.name; Cmd = [string]$a.Call.input.command; At = $(try { ([datetime]$a.Time).ToUniversalTime() } catch { $null }) } })
+    # What the session does now: a question that waits is what matters to you, whatever came after it. Else, when a
+    # call's result is the newest entry, a call beside it that is still open: the model goes on once all have theirs.
+    $asks = $open | Where-Object { $_.Call.name -eq 'AskUserQuestion' } | Select-Object -First 1
+    if ($asks) { $tool = $asks.Call }
+    elseif ($open -and $out.State -eq 'thinking' -and $lastObj.type -eq 'user') { $tool = $open[0].Call; $out.State = 'working' }
     if ($tool -and $tool.name -eq 'SubagentHandback') {
       # Claude Code >= 2.1.271: a subagent delivers its report through SubagentHandback, then stops.
       # The report is in input.message. It can hand back again later (e.g. when background work it
@@ -2224,18 +2245,17 @@ function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
     }
     if ($tool -and $tool.name -eq 'AskUserQuestion') {
       # A question for you, from the tool's own input (questions[]: question, header, options[] of label /
-      # description, multiSelect); asks: while it waits (see $isWaiting above), asked: once answered.
+      # description, multiSelect); asks: while it waits, asked: once answered.
       $qs = @(foreach ($q in @($tool.input.questions)) {
         if (-not $q) { continue }
         @{ Text = (Get-ContactText $q.question); Header = (Get-ContactText $q.header); Multi = [bool]$q.multiSelect
            Options = @(foreach ($op in @($q.options)) { if ($op) { (Get-ContactText $op.label) + $(if ($op.description) { ': ' + (Get-ContactText $op.description) }) } }) }
       })
-      $waiting = & $isWaiting $tool.id $askAt
-      $verb = if ($waiting) { 'asks' } else { 'asked' }
+      $verb = if ($asks) { 'asks' } else { 'asked' }
       $first = if ($qs) { $qs[0].Text } else { '(question not recorded)' }
       $out.LastFull = "${verb}: " + $(if ($qs) { ($qs | ForEach-Object { $_.Text }) -join ' / ' } else { $first })
       $out.Last = "${verb}: " + (Limit-Chars $first 110) + $(if ($qs.Count -gt 1) { " (+$($qs.Count - 1) more)" })
-      if ($waiting) { $out.Questions = $qs; $out.State = 'working' }   # as when the question is the newest entry
+      if ($asks) { $out.Questions = $qs; $out.State = 'working' }   # as when the question is the newest entry
       break
     }
     if ($tool) {
@@ -2270,7 +2290,7 @@ function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
   }
   if ($interrupted) { $out.Last = 'interrupted · was ' + $out.Last; $out.LastFull = 'interrupted · was ' + $out.LastFull }
   $sc = Update-Scan $file $sessionId
-  $out.Turns = $sc.Turns; $out.Tools = $sc.Tools; $out.TurnStart = $sc.TurnStart; $out.Began = $sc.Began
+  $out.Turns = $sc.Turns; $out.Tools = $sc.Tools; $out.TurnStart = $sc.TurnStart; $out.Began = $sc.Began; $out.Prompts = $sc.Prompts
   $out.Cost = $sc.Cost; $out.CacheSaved = $sc.CacheSaved; $out.PricedCalls = $sc.PricedCalls; $out.UnpricedCalls = $sc.UnpricedCalls; $out.InTok = $sc.InTok; $out.OutTok = $sc.OutTok; $out.CacheR = $sc.CacheR; $out.CacheW = $sc.CacheW
   $out.Cwd = $sc.Cwd
   $out.ToolLog = @($sc.ToolLog)
@@ -2308,7 +2328,23 @@ $script:ClaudeCmd = Get-Command claude -CommandType Application -ErrorAction Sil
 
 # Git branch of a directory, read from .git/HEAD without spawning git. Follows the
 # "gitdir: <path>" pointer file that worktrees use. Cached per cwd per roster poll.
-$script:BranchCache = @{}
+$script:BranchCache = [hashtable]::new([StringComparer]::Ordinal)
+# What .git/HEAD would say in a repository that keeps its refs in reftables, where that file is a stub: the HEAD record of
+# the newest table that has one (git's reftable.adoc, "Layout" and "ref record"). A record is 0 (HEAD's name shares nothing
+# with the one before), the name's length and the value's type in one byte, the name, a varint, then the value: a ref name
+# behind its length, or a commit id. HEAD sorts before refs/, so it is in the table's first 4 KB.
+function Read-ReftableHead([string]$dir) {
+  $latin1 = [Text.Encoding]::GetEncoding(28591)
+  $tables = @((Read-SharedText (Join-Path $dir 'tables.list')).Split("`n") | Where-Object { $_ })   # the newest is last
+  for ($i = $tables.Count - 1; $i -ge 0; $i--) {
+    $b = [byte[]]::new(4096)
+    $fs = Open-Shared (Join-Path $dir $tables[$i]); try { $n = $fs.Read($b, 0, $b.Length) } finally { $fs.Dispose() }
+    $t = $latin1.GetString($b, 0, $n)
+    if ($t -cmatch '\x00\x23HEAD[\x80-\xFF]*[\x00-\x7F][\x80-\xFF]*[\x00-\x7F](refs/[^\x00-\x1F]+)') { return 'ref: ' + $Matches[1] }
+    $idBytes = if ($b[4] -eq 2) { 32 } else { 20 }   # version 2: a SHA-256 repository
+    if ($t -cmatch "\x00[\x21\x22]HEAD[\x80-\xFF]*[\x00-\x7F]([\s\S]{$idBytes})") { return -join ($latin1.GetBytes($Matches[1]) | ForEach-Object { $_.ToString('x2') }) }
+  }
+}
 function Get-GitInfo([string]$dir) {
   $none = @{ Branch = '-'; Worktree = $false; Main = '' }
   if (-not $dir) { return $none }
@@ -2350,6 +2386,7 @@ function Get-GitInfo([string]$dir) {
           $z = [Array]::IndexOf($b, [byte]0); if ($z -ge 0 -and $z -lt $n) { $n = $z }
           $latin1 = [Text.Encoding]::GetEncoding(28591)   # one character per byte: the checks below are git's, on bytes
           $h = $latin1.GetString($b, 0, $n)
+          if ($h -ceq 'ref: refs/heads/.invalid') { $h = [string](Read-ReftableHead (Join-Path (Split-Path -Parent $headFile) 'reftable')) }
           if ($h.StartsWith('ref:', [StringComparison]::Ordinal)) {
             $t = $h.Substring(4).TrimStart([char[]](32, 9, 10, 13))
             # check_refname_format: no control character, space, ~ ^ : ? * [ \ or DEL; no "..", "@{" or "//";
@@ -2422,7 +2459,11 @@ function Get-SubagentMeta([System.IO.FileInfo]$sf) {
   if ($script:MetaCache.ContainsKey($mp) -and $script:MetaWrite[$mp] -eq $w) { return $script:MetaCache[$mp] }
   if (-not $script:MetaCache.ContainsKey($mp) -and $script:MetaMiss.ContainsKey($mp) -and ((Get-Date) - $script:MetaMiss[$mp]).TotalSeconds -lt 2) { return $null }
   $m = $null
-  try { if ($w.Year -gt 1601) { $m = Read-SharedText $mp | ConvertFrom-Json -ErrorAction Stop } } catch { $m = $null }
+  try {
+    if ($w.Year -gt 1601) { $m = Read-SharedText $mp | ConvertFrom-Json -ErrorAction Stop }
+    # rows are indented by it: one that is no small whole number would stop ctop
+    if ($m.spawnDepth) { $m.spawnDepth = if ([string]$m.spawnDepth -match '^\d\d?$') { [int]$Matches[0] } }
+  } catch { $m = $null }
   if ($m) { $script:MetaCache[$mp] = $m; $script:MetaWrite[$mp] = $w; $script:MetaMiss.Remove($mp) }
   elseif ($script:MetaCache.ContainsKey($mp)) { return $script:MetaCache[$mp] }   # mid-rewrite: keep the last good copy
   else { $script:MetaMiss[$mp] = Get-Date }
@@ -2587,13 +2628,14 @@ function Get-CopyId($r) {
 function ConvertTo-KeepMinutes([string]$Text) {
   $t = "$Text".Trim().ToLowerInvariant()
   if ($t -in 'inf', 'forever', 'all', '∞') { return -1 }
-  if ($t -match '^\d+(\.\d+)?$') { return [int][math]::Round([double]$t) }   # bare number = minutes
+  $most = 1e9   # 1,900 years: a longer window would start before year 1, which stops ctop
+  if ($t -match '^\d+(\.\d+)?$') { return [int][math]::Min($most, [math]::Round([double]$t)) }   # bare number = minutes
   # one or more <number><unit> parts, e.g. 2h, 1d12h, 1h 30m; together they must cover the whole text
   $unit = @{ m = 1; h = 60; d = 1440; w = 10080 }
   $parts = [regex]::Matches($t, '(\d+(?:\.\d+)?)\s*([mhdw])\s*')
   $covered = 0; $sum = 0.0
   foreach ($p in $parts) { $covered += $p.Length; $sum += [double]$p.Groups[1].Value * $unit[$p.Groups[2].Value] }
-  if ($t -and $parts.Count -and $covered -eq $t.Length) { return [int][math]::Round($sum) }
+  if ($t -and $parts.Count -and $covered -eq $t.Length) { return [int][math]::Min($most, [math]::Round($sum)) }
   throw "'$Text' is not a keep duration: use minutes (30), 45m, 2h, 1d12h, 1w, or inf"
 }
 function Format-Keep([int]$Minutes) {
@@ -2626,9 +2668,15 @@ function Resolve-Keep([string]$Keep, [Nullable[int]]$SubagentWindowSeconds) {
   return 15
 }
 function Test-KeepWindow([datetime]$At, [datetime]$Now, [int]$KeepMinutes) {
-  if ($KeepMinutes -lt 0) { return $true }
   if ($KeepMinutes -eq 0) { return $false }
-  return ($Now - $At).TotalMinutes -le $KeepMinutes   # a future stamp (clock skew) counts as inside
+  return $At -ge (Get-KeepCut $Now $KeepMinutes)   # a future stamp (clock skew) counts as inside
+}
+# Where the window starts, in local time: for a list, once for all of it. By the clock or in UTC, whichever is
+# earlier, for the hour local clocks skip in spring.
+function Get-KeepCut([datetime]$Now, [int]$KeepMinutes) {
+  if ($KeepMinutes -lt 0) { return [datetime]::MinValue }
+  $a = $Now.AddMinutes(-$KeepMinutes); $b = $Now.ToUniversalTime().AddMinutes(-$KeepMinutes).ToLocalTime()
+  if ($b -lt $a) { $b } else { $a }
 }
 # A working agent is always listed, however long its tool call runs. A stopped one stays for the keep
 # window. A thinking one that writes nothing for 15 min is a transcript ending ctop misreads rather
@@ -2637,7 +2685,7 @@ function Test-KeepWindow([datetime]$At, [datetime]$Now, [int]$KeepMinutes) {
 function Test-SubagentListed([datetime]$LastWrite, [datetime]$Now, [int]$KeepMinutes, [string]$State, [bool]$Finished) {
   if ($State -eq 'working' -and -not $Finished) { return $true }
   if (Test-KeepWindow $LastWrite $Now $KeepMinutes) { return $true }
-  if ($State -eq 'thinking' -and -not $Finished) { return ($Now - $LastWrite).TotalMinutes -le 15 }
+  if ($State -eq 'thinking' -and -not $Finished) { return (Get-Elapsed $LastWrite $Now).TotalMinutes -le 15 }
   return $false
 }
 # The gone entries inside the window, most recently gone first (the order history rows are built and
@@ -2647,7 +2695,7 @@ function Test-SubagentListed([datetime]$LastWrite, [datetime]$Now, [int]$KeepMin
 function Test-KindListed([string]$Kind, [bool]$All) { $All -or $Kind -eq 'interactive' }
 function Get-KeptDeparted([hashtable]$Departed, [datetime]$Now, [int]$KeepMinutes) {
   if ($KeepMinutes -eq 0) { return }
-  $cut = if ($KeepMinutes -gt 0) { $Now.AddMinutes(-$KeepMinutes) } else { [datetime]::MinValue }
+  $cut = Get-KeepCut $Now $KeepMinutes
   $kept = [object[]]@(foreach ($e in @($Departed.Values)) { if ($e.GoneAt -ge $cut) { $e } })
   $keys = [long[]]::new($kept.Count)
   for ($i = 0; $i -lt $kept.Count; $i++) { $keys[$i] = -([datetime]$kept[$i].GoneAt).Ticks }
@@ -2677,12 +2725,15 @@ function ConvertFrom-ClosedAt($value) {
   try { [DateTimeOffset]::Parse([string]$value, [Globalization.CultureInfo]::InvariantCulture).LocalDateTime } catch {}
 }
 # The closed-sessions log as Departed entries (newest line per session id), so gone rows from
-# earlier runs can be shown. Unreadable lines are skipped. The log is appended to as sessions end, so it is
-# gone through from its end, back to the first line outside the keep window: parsing all of a long one takes seconds.
+# earlier runs can be shown. Unreadable lines are skipped. Parsing all of a long log takes seconds, so lines from over
+# a day before the keep window are left out first, by comparing text: a line starts with its time (the day: that time is
+# local, and zones differ). Not by their place in the log: a clock that was far behind leaves an old time among later ones.
 function Read-ClosedHistory([string]$Path, [int]$KeepMin = -1) {
   $h = @{}; $now = Get-Date
   if (-not $Path -or -not (Test-Path -LiteralPath $Path)) { return $h }
-  $lines = [IO.File]::ReadAllLines($Path)   # (drops a UTF-8 BOM: Windows PowerShell writes one)
+  $cut = if ($KeepMin -ge 0) { '{"closedAt":"' + $now.AddMinutes(-$KeepMin).AddDays(-1).ToString('s') } else { '' }
+  # shared: another ctop can be writing to it (a UTF-8 BOM, which Windows PowerShell writes, is dropped)
+  $lines = @((Read-SharedText $Path).Split([char]10) -cge $cut)
   for ($i = $lines.Count - 1; $i -ge 0; $i--) {
     $l = $lines[$i]
     if (-not $l.TrimStart().StartsWith('{')) { continue }
@@ -2692,7 +2743,7 @@ function Read-ClosedHistory([string]$Path, [int]$KeepMin = -1) {
     $at = ConvertFrom-ClosedAt $r.closedAt
     if ($null -eq $at) { continue }
     if ($at.Kind -eq [DateTimeKind]::Utc) { $at = $at.ToLocalTime() }
-    if (-not (Test-KeepWindow $at $now $KeepMin)) { break }
+    if (-not (Test-KeepWindow $at $now $KeepMin)) { continue }
     if ($h.ContainsKey($id) -and $h[$id].GoneAt -gt $at) { continue }   # at the same time, the first in the file
     $sess = [pscustomobject]@{ sessionId = $id; name = $r.name; title = $r.title; cwd = $r.cwd; pid = $r.pid; startedAt = $r.startedAt
                                kind = $(if ($r.kind) { [string]$r.kind } else { 'interactive' }); entrypoint = $r.entrypoint }   # entrypoint: VIA
@@ -2700,13 +2751,15 @@ function Read-ClosedHistory([string]$Path, [int]$KeepMin = -1) {
   }
   return $h
 }
-# Adds to Departed what the log holds of the keep window, unless that much was read before (HistoryKeep): at the
-# start, and in the frame that widens the window. Left out: sessions that are live, those this run saw end, and,
+# Adds to Departed what the log holds of the keep window, unless that much was read before (HistoryFrom): at the
+# start, in the frame that widens the window, and after the clock was set back. Left out: sessions that are live, those this run saw end, and,
 # by the same rule as for the live roster, background ones without -All, and those of which nothing is left.
 function Import-ClosedHistory([int]$KeepMin) {
-  if ($KeepMin -eq 0 -or $script:HistoryKeep -lt 0 -or ($KeepMin -gt 0 -and $KeepMin -le $script:HistoryKeep)) { return }
-  $script:HistoryKeep = $KeepMin
-  $h = Read-ClosedHistory $script:ClosedLogPath $KeepMin
+  if ($KeepMin -eq 0) { return }
+  $from = Get-KeepCut (Get-Date) $KeepMin
+  if ($from -ge $script:HistoryFrom) { return }
+  try { $h = Read-ClosedHistory $script:ClosedLogPath $KeepMin } catch { return }   # another program keeps it to itself: the next frame tries again
+  $script:HistoryFrom = $from
   foreach ($x in $script:Roster) { $h.Remove([string]$x.sessionId) }
   foreach ($id in $h.Keys) {
     if (-not $script:Departed.ContainsKey($id) -and (Test-KindListed ([string]$h[$id].Session.kind) ([bool]$All)) -and -not (Test-NothingLeft $h[$id].Session)) { $script:Departed[$id] = $h[$id] }
@@ -2897,15 +2950,18 @@ function Read-SessionRegistry([string]$dir) {
 # another process. An entry counts as live only while its pid names a process that started no later than
 # the session did: a process that got the pid afterwards started after it. $getStart: pid -> the process's
 # start time, $null when no process has that pid, or 'unknown' when the start time cannot be read.
-function Test-RegistryLive($entry, [scriptblock]$getStart) { Test-ProcessSince $entry.pid (ConvertFrom-UnixMs $entry.startedAt) $getStart }
+function Test-RegistryLive($entry, [scriptblock]$getStart) { Test-ProcessSince $entry.pid (ConvertFrom-UnixMs $entry.startedAt) $getStart -ProcStart $entry.procStart }
 # $id names a process that started no later than $began (+5 s): the one that wrote the entry, not a later
 # process given the same pid. $began $null, or a start time that cannot be read: the process is enough;
-# with -Verified, a start time that cannot be read is not (the Copilot CLI's locks).
-function Test-ProcessSince($id, $began, [scriptblock]$getStart, [switch]$Verified) {
+# with -Verified, a start time that cannot be read is not (the Copilot CLI's locks). -ProcStart: the start of the
+# process that wrote the entry, as Claude Code records it on Windows, a FILETIME in text (6 of 6 entries equal to
+# Process.StartTime, 2.1.357, 2026-12-23): then only the process that started then. Any other text says nothing.
+function Test-ProcessSince($id, $began, [scriptblock]$getStart, [switch]$Verified, [string]$ProcStart) {
   try { $id = [int]$id } catch { return $false }
   $start = & $getStart $id
   if ($null -eq $start) { return $false }
   if ($start -is [string]) { return (-not $Verified) }   # cannot tell: the process is there
+  if ($ProcStart -match '^[0-9]{18}$') { return ([math]::Abs(([datetime]$start).ToFileTimeUtc() - [long]$ProcStart) -lt 1e7) }   # within a second
   if (-not $began) { return $true }
   # as instants: a process's start time is local, a lock's or a session's start may be UTC, and two local clock
   # readings disagree by an hour across the autumn change back from daylight time
@@ -2922,14 +2978,19 @@ function Get-ProcessStart([int]$id) {
 }
 # An entry that cannot be read this time (Claude Code rewrites it in place, so a read can catch it half-written)
 # is not a session that ended: while its process still runs, the session the last roster had for that pid
-# stays. Dropping it would list it as gone and write a false "closed" line to the closed log.
+# stays. Dropping it would list it as gone and write a false "closed" line to the closed log. After 30 s its status,
+# which can be long out of date by then, is dropped: STATE then comes from the transcript (Resolve-State).
 function Get-RegistryRoster {
   $live = @(Read-SessionRegistry (Join-Path $ConfigDir 'sessions') | Where-Object { Test-RegistryLive $_ ${function:Get-ProcessStart} })
   $have = @{}; foreach ($e in $live) { $have[[string]$e.pid] = $true }
   $kept = @(foreach ($id in @($script:RegistryUnreadable)) {
     if ($have.ContainsKey($id)) { continue }
     $prev = @($script:Roster | Where-Object { $_ -and [string]$_.pid -eq $id }) | Select-Object -First 1
-    if ($prev -and (Test-RegistryLive $prev ${function:Get-ProcessStart})) { $prev }
+    if ($prev -and (Test-RegistryLive $prev ${function:Get-ProcessStart})) {
+      if (-not $prev._Unread) { $prev | Add-Member -NotePropertyName _Unread -NotePropertyValue (Get-Date) -Force }   # an entry read anew has none
+      elseif (((Get-Date) - $prev._Unread).TotalSeconds -ge 30) { foreach ($n in 'status', 'state', 'waitingFor') { $prev | Add-Member -NotePropertyName $n -NotePropertyValue $null -Force } }
+      $prev
+    }
   })
   @($live) + @($kept)
 }
@@ -3344,7 +3405,7 @@ function Invoke-ChatEntry($state, $e) {
       $cur = Get-ChatNode $parent $last
       $arr = @(if ($null -ne $cur) { $cur })
       if ($null -ne $e.i) { $n = [int]$e.i; $arr = @(if ($n -gt 0) { $arr[0..([math]::Min($n, $arr.Count) - 1)] }) }
-      $new = [Collections.Generic.List[object]]::new(); foreach ($x in $arr) { $new.Add($x) }; foreach ($x in @($e.v)) { if ($null -ne $x) { $new.Add($x) } }
+      $new = [Collections.Generic.List[object]]::new(); foreach ($x in $arr) { $new.Add($x) }; if ($null -ne $e.v) { foreach ($x in @($e.v)) { $new.Add($x) } }   # a null in the list keeps its place
       Set-ChatNode $parent $last $new.ToArray()
     }
   }
@@ -3641,7 +3702,7 @@ function Update-CopilotRoster([scriptblock]$running = ${function:Test-VSCodeRunn
   $activeMin = if ($script:CopilotActiveMin) { $script:CopilotActiveMin } else { 60 }
   # the keep window as one cut-off time: Test-KeepWindow per chat file cost ~0.25 ms a call (150 ms for 600)
   $keepMin = [int]$script:KeepMin
-  $keepCut = if ($keepMin -gt 0) { $now.AddMinutes(-$keepMin) } else { $null }
+  $keepCut = if ($keepMin) { Get-KeepCut $now $keepMin }
   $activeCut = $now.AddMinutes(-$activeMin)
   $scanCut = $now.AddDays(-$(if ($script:CopilotScanDays) { $script:CopilotScanDays } else { 7 }))
   $sw = [Diagnostics.Stopwatch]::StartNew(); $readOne = $false; $pending = 0; $pendingBytes = 0L; $readBytes = 0L
@@ -3658,7 +3719,7 @@ function Update-CopilotRoster([scriptblock]$running = ${function:Test-VSCodeRunn
       $f = $x.File; $seen[$f.FullName] = $true
       $written = $f.LastWriteTime
       $recent = $written -ge $activeCut
-      $inKeep = $keepMin -lt 0 -or ($keepCut -and $written -ge $keepCut)
+      $inKeep = $keepCut -and $written -ge $keepCut
       # what is listed: live candidates (VS Code up, written in the last hour) and gone rows inside the keep
       # window. While VS Code runs, an older chat is live too if it is unfinished, and only reading it tells:
       # each is read once (within the budget, so a first start catches up over a few calls), and one that is
@@ -3714,7 +3775,7 @@ function Update-CopilotRoster([scriptblock]$running = ${function:Test-VSCodeRunn
 function New-CopilotRow($e, [bool]$sample) {
   $act = $e.Act; $gone = $e.GoneAt
   $id = if ($act.SessionId) { [string]$act.SessionId } else { $e.File.BaseName }
-  $stale = ((Get-Date) - $e.Written).TotalMinutes -gt $(if ($script:CopilotStallMin) { $script:CopilotStallMin } else { 10 })
+  $stale = (Get-Elapsed $e.Written).TotalMinutes -gt $(if ($script:CopilotStallMin) { $script:CopilotStallMin } else { 10 })
   $state = if ($gone) { 'gone ' + (Get-Since $gone) }
            elseif ($act.ChatState -eq 0) { if ($stale) { 'stalled' } else { 'working' } }
            elseif ($act.ChatState -eq 4) { 'waiting' }
@@ -3835,7 +3896,7 @@ function Read-CopilotCliYaml([string]$path) {
   $h = @{}; $block = $null
   foreach ($line in ($text -split "`r?`n")) {
     if ($block) {
-      if ($line -match '^\s+\S' -or $line -eq '') { $h[$block] = $(if ($h[$block]) { $h[$block] + "`n" }) + $line.Trim(); continue }
+      if ($line -match '^(\s|$)') { $h[$block] = $(if ($h[$block]) { $h[$block] + "`n" }) + $line.Trim(); continue }
       $block = $null
     }
     if ($line -notmatch '^([A-Za-z_][\w-]*):[ \t]*(.*)$') { continue }
@@ -3860,6 +3921,7 @@ function Get-CopilotCliOwner([IO.FileInfo[]]$locks, [scriptblock]$getStart) {
   foreach ($f in $locks) {
     if ($f.Name -notmatch '^inuse\.(\d{1,9})\.lock$') { continue }
     $p = [int]$Matches[1]
+    $f.Refresh()   # the list is kept while the folder is unchanged, and a lock written again in place does not change it
     $k = $f.FullName + '|' + $f.LastWriteTimeUtc.Ticks
     if ($script:CopilotCliDeadLocks.ContainsKey($k)) { continue }
     if (Test-ProcessSince $p $f.LastWriteTimeUtc $getStart -Verified) { return $p }
@@ -3872,7 +3934,7 @@ function Get-CopilotCliOwner([IO.FileInfo[]]$locks, [scriptblock]$getStart) {
 function Get-CopilotCliModel([string]$id) { ((("$id".Trim()) -split '/')[-1]) -replace '^claude-', '' }
 # One events.jsonl, read as it grows: each call reads only the lines appended since the last (as Update-Scan
 # does for a transcript), and starts over when the file was cut, rewritten in place or replaced (its first
-# 256 bytes differ), or the price table changed. Only the event types below are parsed: a tool's result,
+# 256 bytes differ, or no line ends where the last read did), or the price table changed. Only the event types below are parsed: a tool's result,
 # a hook's output and the like are skipped by their type, which every line starts with.
 # A log that can't be opened (held exclusively for a moment) is not a replaced one: the scan comes back
 # unchanged with Unread set, and the roster keeps its last read and tries again.
@@ -3893,8 +3955,9 @@ function Set-CopilotCliEffort($st, $d, [string]$model, [switch]$ModelSet) {
 function New-CopilotCliScan([IO.FileInfo]$f) {
   @{ Path = $f.FullName; Head = (Get-HeadPrint $f.FullName); Write = 0L; Offset = 0L; PriceVer = $script:PriceVer; Unread = $false
      Started = $null; Model = ''; Effort = ''; EffortModel = ''; Cwd = ''; Branch = ''; Headless = $false; First = ''
-     Turns = 0; Tools = 0; ToolCounts = @{}; OpenTools = @{}; OpenTurns = @{}; OpenPerms = @{}; AfterPrompt = $false
-     Last = ''; LastAt = $null; TurnStart = $null; Cost = 0.0; InTok = 0L; OutTok = 0L; CacheR = 0L; CacheW = 0L
+     Turns = 0; Tools = 0; ToolCounts = @{}; AfterPrompt = $false
+     OpenTools = [hashtable]::new([StringComparer]::Ordinal); OpenTurns = [hashtable]::new([StringComparer]::Ordinal); OpenPerms = [hashtable]::new([StringComparer]::Ordinal)   # ids told apart by case
+     Last = ''; LastAt = $null; TurnStart = $null; Cost = 0.0; EarlierCost = 0.0; InTok = 0L; OutTok = 0L; CacheR = 0L; CacheW = 0L
      Calls = 0; Unpriced = 0; UnpricedModels = @{}; Billed = 0; Ctx = 0L; CtxLimit = 0L
      Compacts = 0; LastCompactAt = $null; LastCompactPreTokens = 0L; ShutdownAt = $null; ShutdownType = ''; Error = ''; Aborted = $false }
 }
@@ -3911,6 +3974,12 @@ function Update-CopilotCliScan([IO.FileInfo]$f) {
       $h = Get-HeadPrint $f.FullName $hn
       if ($hn -and -not $h) { $st.Unread = $true; return $st }
       $stale = $h -cne $st.Head
+      if (-not $stale) {
+        # what was read ended a line: with no line end there now, the log was written anew from the same start
+        $fs = $null
+        try { $fs = Open-Shared $f.FullName; $null = $fs.Seek($st.Offset - 1, 'Begin'); $stale = $fs.ReadByte() -ne 10 }
+        catch { $st.Unread = $true; return $st } finally { if ($fs) { $fs.Dispose() } }
+      }
     }
     if ($stale) { $st = $null }
   }
@@ -3945,9 +4014,15 @@ function Update-CopilotCliScan([IO.FileInfo]$f) {
     }
     if ($type -ceq 'system.message') { if (-not $st.Headless -and $line.Contains('running in non-interactive mode')) { $st.Headless = $true }; continue }
     if ($type -cnotin 'session.start', 'session.resume', 'session.model_change', 'user.message', 'assistant.message', 'assistant.turn_start', 'assistant.turn_end',
-                      'tool.execution_start', 'session.usage_record', 'session.compaction_complete', 'session.shutdown', 'session.error', 'abort',
+                      'tool.execution_start', 'session.usage_record', 'session.compaction_start', 'session.compaction_complete', 'session.shutdown', 'session.error', 'abort',
                       'permission.requested', 'permission.completed') { continue }
-    $o = $null; try { $o = ConvertFrom-Json -InputObject $line -ErrorAction Stop } catch { continue }   # cut short: nothing is read from it
+    $o = $null
+    try { $o = ConvertFrom-Json -InputObject $line -ErrorAction Stop } catch {
+      # cut short, or a tool's input it refuses (two keys that differ in case, an empty one): nothing is read from
+      # it but that a permission was asked, whose id comes first
+      if ($line -match '^\{"type":"permission\.requested","data":\{"requestId":"([^"\\]+)"') { $st.OpenPerms[$Matches[1]] = $true }
+      continue
+    }
     $d = $o.data; if ($null -eq $d) { continue }
     $at = ConvertFrom-IsoTime $o.timestamp
     switch -CaseSensitive ($type) {
@@ -3960,7 +4035,9 @@ function Update-CopilotCliScan([IO.FileInfo]$f) {
         # a session opened again: it runs once more, whatever ended it before. Nothing the last run left
         # pending is still out (a prompt, a tool, a turn, a permission): a killed process writes no shutdown
         # (else a prompt, a kill, then a resume would stay thinking)
-        $st.ShutdownAt = $null; $st.ShutdownType = ''; $st.OpenTools = @{}; $st.OpenTurns = @{}; $st.OpenPerms = @{}; $st.AfterPrompt = $false
+        $st.ShutdownAt = $null; $st.ShutdownType = ''; $st.OpenTools.Clear(); $st.OpenTurns.Clear(); $st.OpenPerms.Clear(); $st.AfterPrompt = $false
+        # AGE and RATE are of this run, as a Claude Code session's are; COST stays of every run
+        if ($at) { $st.Started = $at }; $st.EarlierCost = $st.Cost
         # a new run: its level is what this event records, with the model it names or the one shown (none: no level
         # until a call or a model change says one, never the last run's)
         if ($d.selectedModel) { $st.Model = [string]$d.selectedModel }
@@ -3978,7 +4055,7 @@ function Update-CopilotCliScan([IO.FileInfo]$f) {
           $st.Turns++; $st.TurnStart = $at
           if (-not $st.First -and $text.Trim()) { $st.First = $text.Trim() }
         }
-        $st.AfterPrompt = $true; $st.Last = 'prompt: ' + $text; $st.LastAt = $at
+        $st.AfterPrompt = $true; $st.Error = ''; $st.Last = 'prompt: ' + $text; $st.LastAt = $at
       }
       'assistant.turn_start' { $st.OpenTurns["$($d.parentToolCallId)|$($d.turnId)"] = $true; $st.AfterPrompt = $false }
       'assistant.turn_end'   { $st.OpenTurns.Remove("$($d.parentToolCallId)|$($d.turnId)") }
@@ -4024,15 +4101,17 @@ function Update-CopilotCliScan([IO.FileInfo]$f) {
         $wRate = if ($ttl -ge 3600) { $p.W1h } else { $p.W5 }
         $st.Cost += ([math]::Max(0L, $in - $cr - $cw) * $p.In + $cw * $wRate + $cr * $p.Read + $out * $p.Out) / 1e6
       }
+      'session.compaction_start' { $st.OpenTurns['compaction'] = $true }   # a model call, in a turn or on its own
       'session.compaction_complete' {
+        $st.OpenTurns.Remove('compaction')
         if ($d.success -ne $false) {
           try { $pre = [long]$d.preCompactionTokens } catch { break }
           $st.Compacts++; $st.LastCompactAt = $at; $st.LastCompactPreTokens = $pre
         }
       }
-      'session.error' { $st.Error = [string]$d.message }
-      'abort' { $st.OpenTools = @{}; $st.OpenTurns = @{}; $st.OpenPerms = @{}; $st.AfterPrompt = $false; $st.Aborted = $true }
-      'session.shutdown' { $st.ShutdownAt = $at; $st.ShutdownType = [string]$d.shutdownType; $st.OpenTools = @{}; $st.OpenTurns = @{}; $st.OpenPerms = @{}; $st.AfterPrompt = $false }
+      'session.error' { $st.Error = [string]$d.message; $st.AfterPrompt = $false }
+      'abort' { $st.OpenTools.Clear(); $st.OpenTurns.Clear(); $st.OpenPerms.Clear(); $st.AfterPrompt = $false; $st.Aborted = $true }
+      'session.shutdown' { $st.ShutdownAt = $at; $st.ShutdownType = [string]$d.shutdownType; $st.OpenTools.Clear(); $st.OpenTurns.Clear(); $st.OpenPerms.Clear(); $st.AfterPrompt = $false }
     }
   }
   return $st
@@ -4053,7 +4132,7 @@ function Get-CopilotCliSummary($st) {
   $out.Turns = $st.Turns; $out.Tools = $st.Tools; $out.TurnStart = $st.TurnStart
   $out.Model = if ($st.Model) { Get-CopilotCliModel $st.Model } else { '-' }
   $out.Ctx = if ($st.Ctx -gt 0) { [math]::Round($st.Ctx / 1000) } else { '-' }
-  $out.Cost = $st.Cost; $out.InTok = $st.InTok; $out.OutTok = $st.OutTok; $out.CacheR = $st.CacheR; $out.CacheW = $st.CacheW
+  $out.Cost = $st.Cost; $out.EarlierCost = $st.EarlierCost; $out.InTok = $st.InTok; $out.OutTok = $st.OutTok; $out.CacheR = $st.CacheR; $out.CacheW = $st.CacheW
   # the thinking level only for the model it was recorded with: a model change, a resume or a call on another
   # model that records none leaves no level, rather than the last model's
   # (compared as the ids pricing uses: the vendor path dropped, the rest kept)
@@ -4087,7 +4166,7 @@ function Update-CopilotCliRoster([scriptblock]$getStart = ${function:Get-Process
   $dirs = @(); if ($root.Exists) { try { $dirs = $root.GetDirectories() } catch { } }
   # the keep window as one cut-off time ($null: keep 0, no ended session is listed)
   $keepMin = [int]$script:KeepMin
-  $keepCut = if ($keepMin -gt 0) { $now.AddMinutes(-$keepMin) } elseif ($keepMin -lt 0) { [datetime]::MinValue } else { $null }
+  $keepCut = if ($keepMin) { Get-KeepCut $now $keepMin }
   # A folder's own write time moves when a file is made or deleted in it (a lock taken or let go, the log
   # started), so its locks are listed again only then. A folder with no lock is a session no process has
   # open, and its log is not written to (inference: every writer seen holds a lock): its log's last write
@@ -4212,7 +4291,7 @@ function New-CopilotCliRow($e, [bool]$sample) {
     # branch workspace.yaml recorded then, still marked wt: in a worktree
     BRANCH   = $($b = if ($git.Branch -and $git.Branch -ne '-') { $git.Branch } elseif ($y.branch) { [string]$y.branch } else { '-' }; if ($git.Worktree) { 'wt:' + $b } else { $b })
     COST     = if ($act.Cost -gt 0) { '${0:N2}' -f $act.Cost } else { '-' }
-    RATE     = Format-Rate ([double]$act.Cost) $began $gone
+    RATE     = Format-Rate ([double]$act.Cost - [double]$act.EarlierCost) $began $gone
     ACTIVITY = $script:History[$id]
     'LAST ACTION' = $act.Last
     CWD      = $(if ($cwd) { $cwd } else { '-' })
@@ -4340,7 +4419,7 @@ $script:LaunchedBy = @{}
 # else names them. Stream: the file its stream-json output goes to, if it was found.
 $script:Unsaved = @{}
 $script:ProcAt = Get-Date; $script:JobCpuPrev = @{}   # job key -> @{ At } (when the job was last sampled)
-$script:ProcCpuPrev = @{}   # "pid@born" -> CPU seconds at the previous poll, per process
+$script:ProcCpuPrev = @{}   # pid -> @{ Born; Cpu (seconds) } at the previous poll, per process
 # Each process: Pid, Ppid, Name, Cmd, Start, Cpu (seconds used), and Born, which with the pid names it from poll to
 # poll. Born is the creation time on Windows and the start tick in /proc/<pid>/stat on Linux: Start there is now less
 # ps's whole seconds, which moves by a second between polls. '' where neither can be read (then the pid alone does).
@@ -4384,7 +4463,8 @@ $script:ProcScript = {
     (& $ps 'ps' '-ww -eo pid=,ppid=,etimes=,stat=,times=,comm=,args=') -split "`n" | ForEach-Object {
       # stat Z = zombie: exited, just not reaped yet. Finished work is not a running job.
       if ($_ -match '^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(\d+)\s+(\S+)\s+(.*)$' -and $Matches[4] -notlike 'Z*') {
-        $o = [pscustomobject]@{ Pid = [int]$Matches[1]; Ppid = [int]$Matches[2]; Name = $Matches[6]; Cmd = $Matches[7]; Start = $now.AddSeconds(-[int]$Matches[3]); Born = ''; Cpu = [double]$Matches[5]; Args = $null }
+        $age = [double]$Matches[3]; if ($age -gt [int]::MaxValue) { $age = 0 }   # ps gave 4123168608 for one that had just started
+        $o = [pscustomobject]@{ Pid = [int]$Matches[1]; Ppid = [int]$Matches[2]; Name = $Matches[6]; Cmd = $Matches[7]; Start = $now.AddSeconds(-$age); Born = ''; Cpu = [double]$Matches[5]; Args = $null }
         # ps reports CPU in whole seconds: too coarse for a 2 s rate. Linux keeps clock ticks
         # (1/100 s) in /proc/<pid>/stat: utime and stime are fields 14-15, i.e. 12th-13th after ')', and
         # the start, in ticks since boot, is field 22
@@ -4575,12 +4655,9 @@ function Complete-RunAction($act, $run, $began, [object[]]$jobs, [bool]$streams)
   if ($run.Effort) { $act.Effort = $run.Effort }
   $act.Turns = 1; $act.TurnStart = $began   # one prompt, given at its start
   $jobs = @($jobs | Where-Object { $_ } | Sort-Object { $_.Since } -Descending)
-  $text = ''
   if ($jobs -and -not $streams) {   # no record says which calls are open: each of its commands is one, for a run ends with them
     $act.OpenCalls = @(foreach ($jb in $jobs) { @{ Tool = $(if ($jb.Kind -eq 'ps') { 'PowerShell' } else { 'Bash' }); Cmd = $jb.Full; At = $(if ($jb.Since) { ([datetime]$jb.Since).ToUniversalTime() }) } })
     $text = "$($act.OpenCalls[0].Tool) $(if ($jobs[0].Full) { $jobs[0].Full } else { $jobs[0].Label })"
-  }
-  if ($text) {
     $act.State = 'working'; $act.LastFull = ((Get-PlainSessionText $text) -replace '\s+', ' ').Trim()
     $act.Last = if ($act.LastFull.Length -gt 120) { (Limit-Chars $act.LastFull 119) + '…' } else { $act.LastFull }
   }
@@ -4641,7 +4718,7 @@ function Update-JobMap {
         continue
       }
       # label from the deepest descendant that isn't a console host
-      $leaf = $c; $best = 0; $cpuGrow = 0.0; $deep = @{}   # depth -> processes at that depth (not console hosts)
+      $leaf = $c; $best = 0; $cpuGrow = 0.0; $unsure = $false; $deep = @{}   # depth -> processes at that depth (not console hosts)
       $byProg = @{}; $busyN = @{}   # program name -> CPU growth this window / processes of it that used CPU
       $key = "$($c.Pid)@$($c.Born)"; $prev = $script:JobCpuPrev[$key]
       $q = [System.Collections.Generic.Queue[object]]::new(); $q.Enqueue(@($c, 0))
@@ -4652,15 +4729,16 @@ function Update-JobMap {
         # CPU growth per process since the previous poll. Summing totals instead would let a process
         # that exits between polls take its whole history with it and drag the job's rate below zero;
         # a job of many short-lived processes would read 0% exactly when it is busiest.
-        $pk = "$($p.Pid)@$($p.Born)"; $g = 0.0
-        if ($script:ProcCpuPrev.ContainsKey($pk)) { $g = [math]::Max(0.0, [double]$p.Cpu - $script:ProcCpuPrev[$pk]) }   # 0.0, not 0: Max(0, x) picks the integer overload and rounds x away
+        $pp = $script:ProcCpuPrev[$p.Pid]; $g = 0.0
+        if ($pp -and $pp.Born -ceq $p.Born) { $g = [math]::Max(0.0, [double]$p.Cpu - $pp.Cpu) }   # 0.0, not 0: Max(0, x) picks the integer overload and rounds x away
+        elseif ($pp -and -not ($pp.Born -and $p.Born)) { $unsure = $true }   # its start could not be read, then or now: new or not, it cannot be told
         elseif ($prev) { $g = [double]$p.Cpu }   # new since the last poll: all of its CPU was spent in this window
         $cpuGrow += $g
         # which program is doing the work: CPU growth per program name (shells and console hosts aside)
         if ($g -gt 0 -and $p.Name -notmatch $script:ShellRx -and -not ("$($p.Name)" -match '(?i)conhost|openconsole')) {
           $byProg[$p.Name] = [double]$byProg[$p.Name] + $g; $busyN[$p.Name] = [int]$busyN[$p.Name] + 1
         }
-        $script:ProcSeen[$pk] = [double]$p.Cpu
+        $script:ProcSeen[$p.Pid] = @{ Born = $p.Born; Cpu = [double]$p.Cpu }
         if (-not ("$($p.Name) $($p.Cmd)" -match '(?i)conhost|openconsole')) {
           if (-not $deep.ContainsKey($d)) { $deep[$d] = @() }; $deep[$d] += $p
           if ($d -gt $best) { $leaf = $p; $best = $d }
@@ -4669,7 +4747,7 @@ function Update-JobMap {
       }
       # CPU rate across the job's whole process tree since the previous poll (needs two polls)
       $rate = $null
-      if ($prev) { $dt = ($script:ProcAt - $prev.At).TotalSeconds; if ($dt -gt 0.5) { $rate = $cpuGrow / $dt * 100 } }
+      if ($prev -and -not $unsure) { $dt = ($script:ProcAt - $prev.At).TotalSeconds; if ($dt -gt 0.5) { $rate = $cpuGrow / $dt * 100 } }
       $script:JobCpuPrev[$key] = @{ At = $script:ProcAt }
       # Name the job by what the session asked for: a Bash-tool job by the command in its wrapper,
       # which stays put while the work runs. The deepest process changes as it goes (a test script
@@ -4781,10 +4859,12 @@ function Read-Roster {
     if (-not $res.Ok) { $script:PollFail = $res.Why; $script:PollFails++; return $false }
     # `claude agents --json` does not say what a session runs in, nor the path its peer ID comes from; its registry
     # entry does (entrypoint, messagingSocketPath). While an entry is caught half-written, or is gone a poll before its
-    # session, what the last poll knew stands.
+    # session, what the last poll knew stands. Either can be of an ended session that had this pid: then neither its id
+    # nor its start is this one's.
+    $same = { param($o) if ($o -and ($o.sessionId -eq $x.sessionId -or -not $o.startedAt -or $o.startedAt -eq $x.startedAt)) { $o } }
     $reg = @{}; foreach ($e in @(Read-SessionRegistry (Join-Path $ConfigDir 'sessions'))) { $reg[[string]$e.pid] = $e }
     foreach ($x in @($res.Sessions)) {
-      $e = $reg[[string]$x.pid]; if (-not $e) { $e = @($script:Roster | Where-Object { $_ -and [string]$_.pid -eq [string]$x.pid })[0] }
+      $e = & $same $reg[[string]$x.pid]; if (-not $e) { $e = & $same @($script:Roster | Where-Object { $_ -and [string]$_.pid -eq [string]$x.pid })[0] }
       if ($e -and $e.entrypoint -and -not $x.entrypoint) { $x | Add-Member -NotePropertyName entrypoint -NotePropertyValue ([string]$e.entrypoint) -Force }
       if ($e.messagingSocketPath) { $x | Add-Member -NotePropertyName messagingSocketPath -NotePropertyValue ([string]$e.messagingSocketPath) -Force }
     }
@@ -4794,7 +4874,9 @@ function Read-Roster {
   $script:RosterAt = $script:PollAt
   $sessions = $res.Sessions
   $sessions = @($sessions | Where-Object { Test-KindListed ([string]$_.kind) ([bool]$All) })
-  $script:BranchCache = @{}
+  # a pid that is no number would stop ctop wherever a process is looked up by it
+  foreach ($x in $sessions) { if ($x.pid) { try { $x.pid = [int]$x.pid } catch { $x.pid = $null } } }
+  $script:BranchCache = [hashtable]::new([StringComparer]::Ordinal)
   Update-TranscriptIndex
   # One process, one row. After /clear (or a compaction that rolls to a new session id) the
   # supervisor can still list the old session id under the same pid; keep the live one —
@@ -4825,9 +4907,9 @@ function Read-Roster {
     # a launched session can have written since the last frame that showed it, and no later one reads it when ended
     # sessions are hidden: its cost is read once more, for its launcher's Σ (Sort-Rows)
     $x = if ($script:Launched) { $script:Launched[$id] }
-    if ($x -and $x.Pid -ceq [string]$d.Session.pid) {
+    if ($x -and $x.Pid -ceq [string]$d.Session.pid) {   # (never less than was seen: its transcript can have been emptied)
       if ($f) { $null = Get-AgentFiles $f $id; $cost = [double](Update-Scan $f $id).Cost + (Get-AgentCost $id) }
-      if ($null -ne $cost) { $x.Cost = $cost; $x.Least = $false }
+      if ($null -ne $cost) { $x.Cost = if ($x.Least) { $cost } else { [math]::Max([double]$x.Cost, [double]$cost) }; $x.Least = $false }
     }
   }
   $script:Roster = $live
@@ -4860,9 +4942,28 @@ function Resolve-State($s, $act, $gone, $cleared = $false) {
 function Test-SampleActivity([bool]$Gone, [string]$History) { -not $Gone -or [bool]"$History".Trim() }
 function Format-Rate([double]$Cost, $Started, $Now, [string]$More = '') {   # $Now: when it ended, $null while it runs; $More: '+' = at least
   if ($Cost -le 0 -or -not $Started) { return '-' }
-  $h = ($(if ($Now) { $Now } else { Get-Date }) - [datetime]$Started).TotalHours
+  $h = (Get-Elapsed $Started $Now).TotalHours
   # a live one's first 3 minutes say little of the rate it will have
-  if ($h -gt $(if ($Now) { 0 } else { 0.05 })) { ('${0:N2}' -f ($Cost / $h)) + $More } else { '-' }
+  if ($h -gt $(if ($Now) { 0 } else { 0.05 })) { Format-Dollars ($Cost / $h) '$' $More } else { '-' }
+}
+# A dollar amount for a cell of $cells: with its cents, in whole dollars or in thousands, the first of them that fits
+# behind its $sign with its $more ('+' = at least).
+function Format-Dollars([double]$v, [string]$sign, [string]$more = '', [int]$cells = 7) {
+  foreach ($t in ("$sign{0:N2}$more" -f $v), ("$sign{0:N0}$more" -f $v), ("$sign{0:N0}k$more" -f ($v / 1000))) { if ($t.Length -le $cells) { break } }
+  $t
+}
+# What a Claude Code session had cost when its first prompt at $at or later came: all it cost, if none did. A session
+# you resume keeps every run in one transcript: what one run cost is this at its end, less this at its start.
+function Get-CostAt($act, [datetime]$at) {
+  $ms = ([DateTimeOffset]$at).ToUnixTimeMilliseconds()
+  if ($act.Began -and ([DateTimeOffset]$act.Began).ToUnixTimeMilliseconds() -ge $ms) { return 0.0 }   # the first entry need not be a prompt (a summary)
+  foreach ($p in $act.Prompts) { if ($p.At -ge $ms) { return [double]$p.Cost } }
+  return [double]$act.Cost
+}
+# What a session's present run cost, from its $start to its end ($gone; $null while it runs). Its first prompt can come up
+# to 0.05 s before that start (776 of 1,092 runs in a closed log); an earlier run's came 17 s before it and more (the 316 others).
+function Get-RunCost($act, [datetime]$start, $gone) {
+  $(if ($gone) { Get-CostAt $act $gone } else { [double]$act.Cost }) - (Get-CostAt $act $start.ToUniversalTime().AddSeconds(-1))
 }
 # Gone rows are rebuilt only when their transcript changes. Their clock-dependent cells (Update-GoneRow)
 # are refreshed only for the rows on screen: RefreshIds holds the ids drawn last frame (and the peeked
@@ -4891,6 +4992,7 @@ function Update-GoneRow($r) {
     if ($r._Gone) { $r.STATE = 'gone ' + (Get-Since $r._Gone) }
     $w = if ($r._Agent -eq 'cline') { $r._Cline.LastWrite } elseif ($r._Agent -eq 'copilot-cli') { $r._CopilotCli.LastWrite } else { $r._Copilot.Written }
     if ($w) { $r.IDLE = Get-Since $w }
+    $r.ACTIVITY = $script:History[$r._SessionId]
     $r._Dirty = $true
     return
   }
@@ -4981,11 +5083,14 @@ function Get-JobOwnerId([string]$id) {
   if ($id -and $id.StartsWith('job|')) { $p = $id.Split([char]'|', 3); if ($p.Count -eq 3) { return $p[2] } }
   return $id
 }
+# Whether $seconds have passed since $since. Either way: a clock set back, as it is each autumn, must not make a wait an
+# hour longer.
+function Test-Waited($since, [double]$seconds) { [math]::Abs(((Get-Date) - $since).TotalSeconds) -ge $seconds }
 function Build-Rows {
   if ($script:GoneRows.Count -gt $script:Departed.Count) {
     foreach ($id in @($script:GoneRows.Keys)) { if (-not $script:Departed.ContainsKey($id)) { $script:GoneRows.Remove($id) } }
   }
-  $sample = ((Get-Date) - $script:HistoryAt).TotalSeconds -ge 2
+  $sample = Test-Waited $script:HistoryAt 2
   if ($sample) { $script:HistoryAt = Get-Date }
   # A gone row is built once (reading its transcript), then reused. Building is capped per frame so a
   # long history (startup, or + widening the window) fills in over a few frames, newest first, instead
@@ -4997,7 +5102,7 @@ function Build-Rows {
   # an off-screen gone row is passed through as built; whether its transcript changed (resumed elsewhere,
   # or deleted by Claude Code's cleanup) is checked every frame for the rows on screen and every 30 s for
   # all of them (a check of 300 rows costs ~60 ms: every roster poll it would be a visible hitch)
-  $validate = ((Get-Date) - $script:GoneCheckedAt).TotalSeconds -ge 30
+  $validate = Test-Waited $script:GoneCheckedAt 30
   if ($validate) { $script:GoneCheckedAt = Get-Date }
   $all = [System.Collections.Generic.List[object]]::new()
   foreach ($x in $script:Roster) { $all.Add(@{ S = $x; Gone = $null; Cleared = $false; Successor = '' }) }
@@ -5212,9 +5317,8 @@ function Build-Rows {
       MODEL    = $act.Model
       BRANCH   = $($b = if ($act.GitBranch) { $act.GitBranch } else { $git.Branch }; if ($git.Worktree) { 'wt:' + $b } else { $b })
       COST     = if ($act.Cost -gt 0) { ('${0:N2}' -f $act.Cost) + $more } else { '-' }
-      # none for a session resumed: its cost is of every run, its start of this one. A new one's first prompt is at
-      # most 0.05 s before its start (776 of 1,092 runs in a closed log); the 316 others, 17 s and more, had run before
-      RATE     = $($start = ConvertFrom-UnixMs $s.startedAt; if ($start -and $act.Began -and $act.Began -lt $start.AddSeconds(-1)) { '-' } else { Format-Rate ([double]$act.Cost) $start $gone $more })
+      # of this run, as AGE is, where COST is of every run (one that saves no transcript has only the one)
+      RATE     = $($start = ConvertFrom-UnixMs $s.startedAt; if (-not $start) { '-' } else { Format-Rate $(if ($run) { $act.Cost } else { Get-RunCost $act $start $gone }) $start $gone $more })
       ACTIVITY = $(if ($sample -and (Test-SampleActivity ([bool]$gone) $script:History[$s.sessionId])) { Add-Sample $s.sessionId $state $act.Compacts }; $script:History[$s.sessionId])
       'LAST ACTION' = $act.Last
       CWD      = $cwd
@@ -5297,6 +5401,7 @@ function Build-Rows {
         elseif ((Get-ActSignature $ce.Act) -ceq $hit.Sig) { $hit.Act = $ce.Act; $same = $true }
       }
       if ($same) {
+        if ($sample) { $h = $script:History[$id]; if ($h -and $h.Trim()) { Add-Sample $id $hit.Row.STATE ([int]$ce.Act.Compacts) } }   # its activity scrolls off
         if ($script:RefreshIds.Contains($id)) { Update-GoneRow $hit.Row; [void]$script:FreshIds.Add($id) }
         $hit.Row; continue
       }
@@ -5358,7 +5463,8 @@ function Sort-Rows([object[]]$rows) {
   # Σ keeps what a launched session cost after it ends and after its row goes, and when the launcher itself is
   # resumed under another PID. The cost is the last one a row of the same process showed: what the session costs
   # when you resume it yourself is not the launcher's.
-  # session id -> @{ By (the launcher's session id); Pid; Cost (its own and its agents'; $null: not known, for it has no transcript) }
+  # session id -> @{ By (the launcher's session id); Pid; Cost (its own and its agents'; $null: not known, for it has no transcript)
+  #                  Least (it cost that at least) }
   if ($null -eq $script:Launched) { $script:Launched = @{} }
   $launchKids = @{}; $isLaunched = @{}
   foreach ($r in $rows) {
@@ -5368,7 +5474,9 @@ function Sort-Rows([object[]]$rows) {
     if (-not $launchKids.ContainsKey($l._SessionId)) { $launchKids[$l._SessionId] = @() }
     $launchKids[$l._SessionId] += $r; $isLaunched[$r._SessionId] = $true
     $r._Launcher = ([string]$l.NAME).Trim()
-    $script:Launched[[string]$r._SessionId] = @{ By = [string]$l._SessionId; Pid = [string]$r.PID; Cost = $null }
+    $was = $script:Launched[[string]$r._SessionId]
+    if ($was -and $was.Pid -ceq [string]$r.PID) { $was.By = [string]$l._SessionId }   # what is known of its cost stays
+    else { $script:Launched[[string]$r._SessionId] = @{ By = [string]$l._SessionId; Pid = [string]$r.PID; Cost = $null; Least = $false } }
   }
   foreach ($id in @($launchKids.Keys)) {
     $lr = $rows | Where-Object { $_._SessionId -eq $id -and -not $_._Parent } | Select-Object -First 1
@@ -5422,7 +5530,10 @@ function Sort-Rows([object[]]$rows) {
     foreach ($r in $rows) {
       if ($r._Parent) { continue }
       $x = $script:Launched[[string]$r._SessionId]
-      if ($x -and $x.Pid -ceq [string]$r.PID -and $r._Transcript -ne '-') { $x.Cost = [double]$r._Act.Cost + [double]$r._AgentCost; $x.Least = [bool]$r._NoSave }   # Least: until its own result says the whole
+      if ($x -and $x.Pid -ceq [string]$r.PID -and $r._Transcript -ne '-') {
+        $x.Cost = [math]::Max([double]$x.Cost, [double]$r._Act.Cost + [double]$r._AgentCost)   # one emptied since keeps what it had cost
+        $x.Least = [bool]$r._NoSave   # until its own result says the whole
+      }
     }
     foreach ($id in $script:Launched.Keys) { $by = $script:Launched[$id].By; $launchedBy[$by] = @($launchedBy[$by]) + $id }
   }
@@ -5539,7 +5650,7 @@ function Cell-Color([string]$col, $r) {
     'IDLE'     { if ($r.STATE -eq 'idle' -and (Minutes $r.IDLE) -ge 30) { 'dim' } else { '' } }
     'MODEL'    { if ($r.MODEL -match $HighlightModel) { 'magenta' } else { '' } }
     'ACTIVITY' { 'spark' }
-    'CMP'      { if (-not $r.CMP) { '' } elseif ($r._Act.LastCompactAt -and ((Get-Date) - $r._Act.LastCompactAt).TotalMinutes -lt 10) { 'magenta' } else { 'yellow' } }
+    'CMP'      { if (-not $r.CMP) { '' } elseif ($r._Act.LastCompactAt -and (Get-Elapsed $r._Act.LastCompactAt).TotalMinutes -lt 10) { 'magenta' } else { 'yellow' } }
     'TITLE'    { if ($r.TITLE -eq '(untitled)' -or (Test-SameTitle $r)) { 'dim' } else { '' } }
     'BRANCH'   { if ($r.BRANCH -like 'wt:*') { 'cyan' } else { '' } }
     'KIND'     { if ($r.KIND -like 'subagent*') { 'cyan' } else { '' } }
@@ -5641,8 +5752,8 @@ function Auto-Width([string]$name, [int]$floor, [object[]]$rows, [int]$max = 0) 
     if ($l -gt $need) { $need = $l }
   }
   $need = [math]::Max($need, $name.Length); if ($max) { $need = [math]::Min($need, $max) }
-  $st = $script:AutoWidth[$name]; $now = [datetime]::UtcNow
-  if (-not $st -or $need -ge $st.Width -or ($now - $st.At).TotalMinutes -ge 5) { $st = @{ Width = $need; At = $now }; $script:AutoWidth[$name] = $st }
+  $st = $script:AutoWidth[$name]; $now = [Diagnostics.Stopwatch]::GetTimestamp() / [Diagnostics.Stopwatch]::Frequency   # seconds, whatever the clock is set to
+  if (-not $st -or $need -ge $st.Width -or $now - $st.At -ge 300) { $st = @{ Width = $need; At = $now }; $script:AutoWidth[$name] = $st }
   return $st.Width
 }
 
@@ -5778,6 +5889,7 @@ function Test-SameTitle($r) {
 function Get-TreeMore($r) { if ($r._NoSave -or $r._LaunchMore) { '+' } else { '' } }
 function Get-ShownText([string]$col, $r) {
   if ($col -eq 'TITLE' -and (Test-SameTitle $r)) { return '= NAME' }
+  if ($col -eq 'COST' -and ([string]$r.COST).Length -gt 7) { return Format-Dollars $r._Act.Cost '$' $(if ($r.COST.EndsWith('+')) { '+' }) }   # hover and peek show its cents
   [string]$r.$col
 }
 # The name's lines with its [peer ID] two spaces after the last one; the name gives way, never the ID. When the ID
@@ -5823,7 +5935,8 @@ function Format-Row([object[]]$cols, $r, [string]$sep, [int]$maxLines) {
     $cont = ''
     if ($c.Name -eq 'NAME' -and (Get-PlainSessionText $v) -match '^(\s*)[└├] (.*)$') {
       # a child: wrap the name inside its indent, and carry the tree rail down continuation lines
-      $lead = $Matches[1]; $rest = $Matches[2]
+      # deeper than the column has room for: indented less, so 4 cells of the name are left
+      $lead = $Matches[1].Substring(0, [math]::Min($Matches[1].Length, [math]::Max(0, $cw - 6))); $rest = $Matches[2]
       $glyph = if ($r._TreeLast) { '└ ' } else { '├ ' }
       $cont  = if ($r._TreeLast) { '  ' } else { '│ ' }
       $inner = [math]::Max(4, $cw - $lead.Length - 2)
@@ -5832,8 +5945,7 @@ function Format-Row([object[]]$cols, $r, [string]$sep, [int]$maxLines) {
       $cont = $lead + $cont
     }
     elseif ($c.Name -eq 'COST' -and $maxLines -gt 1 -and -not $r._Parent -and [double]$r._TreeCost -ge [double]$r._Act.Cost + 0.005) {
-      $t = [double]$r._TreeCost; $more = Get-TreeMore $r
-      $sig = $(if ($t -ge 1000) { 'Σ${0:N0}k' -f ($t / 1000) } elseif ($t -ge $(if ($more) { 9.995 } else { 100 })) { 'Σ${0:N0}' -f $t } else { 'Σ${0:N2}' -f $t }) + $more
+      $sig = Format-Dollars $r._TreeCost 'Σ$' (Get-TreeMore $r) $c.Width
       $pieces = @(((Fit $v $c.Width $c.Align)).TrimEnd(), ((Fit $sig $c.Width $c.Align)).TrimEnd())
     }
     elseif ($c.Name -eq 'CTX' -and $maxLines -gt 1 -and ($ceil = Get-RowCeiling $r)) {
@@ -5908,7 +6020,7 @@ function Row-Key([object[]]$cols, $r, [string]$sig) {
   foreach ($c in $cols) { [void]$sb.Append([char]31).Append([string]$r.($c.Name)); if ($c.Name -eq 'CTX') { $ctx = $true } }
   if ($ctx) { $ceil = Get-RowCeiling $r; if ($ceil) { [void]$sb.Append([char]31).Append($ceil.Tokens) } }   # CTX's second line
   $cmpRecent = $false
-  if ($r._Act -and $r._Act.LastCompactAt) { try { $cmpRecent = ((Get-Date) - [datetime]$r._Act.LastCompactAt).TotalMinutes -lt 10 } catch {} }
+  if ($r._Act -and $r._Act.LastCompactAt) { try { $cmpRecent = (Get-Elapsed $r._Act.LastCompactAt).TotalMinutes -lt 10 } catch {} }
   # with MODEL, the ids CACHE's cold cost is priced by (Get-PriceModel): two ids of one MODEL can be priced apart
   [void]$sb.Append([char]30).Append("$([bool]$r._Gone)|$(if ($r._Cache) { "$($r._Cache.Ttl)/$($r._Cache.RecacheTokens)" })|$($r._Act.Model)|$($r._Act.CacheModel)|$($r._Act.CacheSpeed)|$($r._Act.CacheFactor)|$($r._Act.ModelId)|$((Minutes $r.IDLE) -ge 2)|$($r._LaunchCwd)|$cmpRecent|$(Test-CallStarted $r._Act $r._Jobs)|$($r._LiveKids)|$($r._Focus)|$(Get-NameTail $r)|$($r._TreeLast)|$($r._Depth)|$($r._Done)|$($r._Orphaned)|$($r._Parent -ne $null)|$([math]::Round([double]$r._TreeCost, 2))$(Get-TreeMore $r)")
   return $sb.ToString()
@@ -6078,7 +6190,7 @@ function Format-Compactions($act) {
   $size = if (-not $act.LastCompactPreTokens) { '' } elseif ($act.LastCompactLeft) { "$(& $k $act.LastCompactPreTokens) → $(& $k $act.LastCompactLeft) tokens" } else { "$(& $k $act.LastCompactPreTokens) tokens" }
   $idle = Format-Since ([timespan]::FromMinutes([double]$act.LastCompactIdle))
   $kind = switch ($act.LastCompactKind) { 'away' { 'while you were away' } 'break' { "after a break of $idle" } 'full' { 'full' } 'manual' { 'by /compact' } default { '' } }
-  $t = "$(Get-PlainSessionText $act.Compacts), $(if ([int]$act.Compacts -gt 1) { 'the last ' })$(Get-Since $act.LastCompactAt) ago"
+  $t = "$(Get-PlainSessionText $act.Compacts), $(if ([int]$act.Compacts -gt 1) { 'the last ' })$(if ($act.LastCompactAt) { "$(Get-Since $act.LastCompactAt) ago" } else { 'at an unknown time' })"
   if ($kind) { $t += ", $kind" }
   if ($size) { $t += $(if ($kind) { ": $size" } else { " at $size" }) }
   if ($act.LastCompactKind -eq 'away') {
@@ -6307,8 +6419,8 @@ function Get-ColumnDescriptions {
       'cost is not known, or not whole.',
       'Yellow >= $100',
       "Prices: $script:PriceFrom") }
-  @{ Source = 'T'; Name = 'RATE'; Meaning = @('COST / session age, $ per hour. - for a Claude Code session you',
-      'resumed: its COST is of every run, its AGE of this one') }
+  @{ Source = 'T'; Name = 'RATE'; Meaning = @('$ per hour since the session was started or last resumed: what',
+      'that run cost over its AGE. COST is of every run') }
 }
 
 # The first page of help: who needs you, what the bar means, the keys. It fits 80x24: at most 21 lines of
@@ -6615,7 +6727,7 @@ if ($PricingFile) {
 try { $script:KeepMin = Resolve-Keep -Keep $Keep -SubagentWindowSeconds $(if ($PSBoundParameters.ContainsKey('SubagentWindow')) { $SubagentWindow } else { $null }) }
 catch { [Console]::Error.WriteLine("ctop: -Keep $($_.Exception.Message)"); exit 2 }
 $script:Departed = @{}      # filled by Import-ClosedHistory and Read-Roster, in whichever process builds frames
-$script:HistoryKeep = 0     # how far back Import-ClosedHistory has read the log: minutes, -1 = all of it
+$script:HistoryFrom = [datetime]::MaxValue   # how far back Import-ClosedHistory has read the log: MinValue = all of it
 $script:FeedOwner = $false
 $script:LastFrameMs = 0
 $script:LastSave = Get-Date
@@ -7237,7 +7349,7 @@ $script:ClaudeHome = $ConfigDir
 $script:ManagedSettingsPath = if ($IsLinux) { '/etc/claude-code/managed-settings.json' }
                               elseif ($IsMacOS) { '/Library/Application Support/ClaudeCode/managed-settings.json' }
                               else { 'C:\Program Files\ClaudeCode\managed-settings.json' }
-$script:CeilingCache = @{}   # settings file path -> @{ At; Write; Data } (re-read when it changes, checked every 5 s)
+$script:CeilingCache = [hashtable]::new([StringComparer]::Ordinal)   # settings file path -> @{ At; Write; Data } (re-read when it changes, checked every 5 s)
 $script:CeilingGen = 0       # counts changes seen in those files: part of the table's row signature
 # Write: the file's write time and length ('' when there is no file), set only by a read that succeeded,
 # so a file that could not be read (locked, half written, empty or blank, no JSON object) is read again at
@@ -7507,27 +7619,27 @@ function Invoke-Frame($view) {
   Set-Theme $view.Theme   # the display process asked the terminal; a worker has none to ask
   if (@($view.Actions) -contains 'poll' -and -not $script:Poll) { Start-RosterPoll }   # r
   $sorted = @()
-  if (-not $script:ReadOnly -and ((Get-Date) - $script:LastSave).TotalSeconds -ge 60) { Save-ScanCache; $script:LastSave = Get-Date }
+  if (-not $script:ReadOnly -and (Test-Waited $script:LastSave 60)) { Save-ScanCache; $script:LastSave = Get-Date }
 
   # feed: harvest a finished poll, and (re)start one if it's time
   $fresh = Read-Roster
   Read-ProcPoll
   foreach ($feed in (Get-Feeds)) {
     if ((Get-Variable -Scope Script -ValueOnly -Name $feed.Pending -ErrorAction Ignore) -or
-        ((Get-Date) - (Get-Variable -Scope Script -ValueOnly -Name $feed.At -ErrorAction Ignore)).TotalSeconds -ge $RosterInterval -or
+        (Test-Waited (Get-Variable -Scope Script -ValueOnly -Name $feed.At -ErrorAction Ignore) $RosterInterval) -or
         @($view.Actions) -contains 'poll') { & $feed.Poll }
   }
-  if (-not $script:Poll -and $script:PollAt -and
-      ((Get-Date) - $script:PollAt).TotalSeconds -ge $RosterInterval) { Start-RosterPoll }
+  if (-not $script:Poll -and $script:PollAt -and (Test-Waited $script:PollAt $RosterInterval)) { Start-RosterPoll }
 
   # display
-  Import-ClosedHistory $script:KeepMin   # (reads only when + has widened the window past what was read)
+  Import-ClosedHistory $script:KeepMin   # (reads only when the window starts earlier than what was read)
   $script:KeptGone = @(Get-KeptDeparted $script:Departed (Get-Date) $script:KeepMin)   # once per frame: rows and the strip's count
   $rows = @(Build-Rows)
   Update-CodeFocus $rows   # ◆ / ◇ on the sessions VS Code's windows show; what f goes to
+  $sorted = @(Sort-Rows $rows)   # before the counts: it drops the older copy of a chat two VS Codes have open
   # one pass (five Where-Object pipelines over a long history cost more than the rest of the header)
   $topL = [System.Collections.Generic.List[object]]::new(); $goneN = 0; $subs = 0; $subsDone = 0; $subsOrph = 0
-  foreach ($r in $rows) {
+  foreach ($r in $sorted) {
     if ($r._Job) { continue }   # a background job's row: its owner already reads awaiting
     if ($r._Parent) { if ($r._Done) { $subsDone++ } else { $subs++ }; if ($r._Orphaned) { $subsOrph++ } }
     elseif ($r._Gone) { $goneN++ }
@@ -7576,7 +7688,6 @@ function Invoke-Frame($view) {
               elseif ($script:PollFail) { "('claude agents --json' failed: $($script:PollFail); retrying every $RosterInterval s)" }
               else { '(polling…)' }
   } else {
-    $sorted = @(Sort-Rows $rows)
     if (-not $selectedId -or -not ($sorted._SessionId -contains $selectedId)) {
       # a job row that went (its job ended, or its owner took a turn) hands the cursor to its owner
       $owner = Get-JobOwnerId $selectedId
@@ -7877,7 +7988,7 @@ function Initialize-Feed {
   # sessionId -> @{ Session; GoneAt; Cleared; Successor }: every session that left, this run or an earlier
   # one (closed log); the keep window picks which are drawn. Sessions that are live again drop out on the
   # first poll.
-  $script:Departed = @{}; $script:HistoryKeep = 0
+  $script:Departed = @{}; $script:HistoryFrom = [datetime]::MaxValue
   Update-TranscriptIndex   # (before the history, which asks it what is left of a session)
   Import-ClosedHistory $script:KeepMin
   Load-ScanCache
@@ -8087,6 +8198,8 @@ try {
       $pending = Get-Variable -Scope Script -ValueOnly -Name $feed.Pending
       if ($pending) { [Console]::Out.WriteLine("note: $pending $($feed.PendingFiles) not read yet: their rows show what was read before") }
     }
+    $unread = @(@($script:ClineManifests.Values) + @($script:ClineMsgCache.Values) | Where-Object { $_.Failed }).Count
+    if ($unread) { [Console]::Out.WriteLine("note: $unread Cline file(s) could not be read: a session is not listed, or its row has no figures") }
   }
   else {
     [Console]::CursorVisible = $false

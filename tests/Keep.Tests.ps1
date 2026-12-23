@@ -34,6 +34,11 @@ Describe 'ConvertTo-KeepMinutes' {
   ) {
     ConvertTo-KeepMinutes $Text | Should -Be $Minutes
   }
+  It 'holds <Text> to a window that starts after year 1' -ForEach @(@{ Text = '1500000000' }, @{ Text = '5000000000' }, @{ Text = '999999w' }) {
+    $m = ConvertTo-KeepMinutes $Text
+    { (Get-Date).AddMinutes(-$m) } | Should -Not -Throw
+    Test-KeepWindow -At (Get-Date).AddDays(-5000) -Now (Get-Date) -KeepMinutes $m | Should -BeTrue
+  }
 
   It 'rejects <Text>' -ForEach @(
     @{ Text = '' }, @{ Text = '   ' }, @{ Text = 'abc' }, @{ Text = '-5' }, @{ Text = '5x' }, @{ Text = 'h' }, @{ Text = '1h30' }
@@ -144,6 +149,38 @@ Describe 'Test-KeepWindow' {
   }
   It 'keeps an entry stamped in the future (clock skew)' {
     Test-KeepWindow -At $now.AddMinutes(5) -Now $now -KeepMinutes 15 | Should -BeTrue
+  }
+}
+
+# Local clocks skip an hour in spring, so 45 minutes across the change read as 1h45m.
+Describe 'the keep window across the spring change to daylight time' {
+  BeforeDiscovery {
+    $jump = $null; $u = [datetime]::new(2026, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
+    for ($h = 0; $h -lt 8760 -and -not $jump; $h++) { if ([TimeZoneInfo]::Local.GetUtcOffset($u.AddHours($h + 1)) -gt [TimeZoneInfo]::Local.GetUtcOffset($u.AddHours($h))) { $jump = $u.AddHours($h + 1) } }
+  }
+  It 'keeps what ended 45 minutes ago in an hour''s window, and not what ended 75 minutes ago' -Skip:(-not $jump) -ForEach @(@{ Jump = $jump }) {
+    $now = $Jump.AddMinutes(30).ToLocalTime(); $in = $now.ToUniversalTime().AddMinutes(-45).ToLocalTime(); $out = $now.ToUniversalTime().AddMinutes(-75).ToLocalTime()
+    Test-KeepWindow -At $in -Now $now -KeepMinutes 60 | Should -BeTrue
+    Test-KeepWindow -At $out -Now $now -KeepMinutes 60 | Should -BeFalse
+    $d = @{ in = @{ Session = [pscustomobject]@{ sessionId = 'in' }; GoneAt = $in }; out = @{ Session = [pscustomobject]@{ sessionId = 'out' }; GoneAt = $out } }
+    @(Get-KeptDeparted -Departed $d -Now $now -KeepMinutes 60 | ForEach-Object { $_.Session.sessionId }) | Should -Be @('in')
+    Get-KeepCut $now 60 | Should -Be $now.ToUniversalTime().AddMinutes(-60).ToLocalTime() -Because 'what the Copilot readers go by'
+  }
+  # The start was worked out apart from the window's, an hour later: what ended before it was never read (Sol's round 1 on bc4973e)
+  It 'reads the closed-sessions log again when a wider window reaches back over the change' -Skip:(-not $jump) -ForEach @(@{ Jump = $jump }) {
+    $script:ClosedLogPath = Join-Path $TestDrive 'spring.jsonl'
+    [IO.File]::WriteAllText($script:ClosedLogPath, '{"closedAt":"' + $Jump.AddMinutes(-40).ToLocalTime().ToString('o') + '","why":"closed","sessionId":"early"}' + "`n")
+    $script:Departed = @{}; $script:Roster = @(); $script:HistoryFrom = [datetime]::MaxValue; $All = $false
+    Mock Get-Date { $script:Clock }
+    $script:Clock = $Jump.AddMinutes(-5).ToLocalTime(); Import-ClosedHistory 15; $script:Departed.Count | Should -Be 0
+    $script:Clock = $Jump.AddMinutes(5).ToLocalTime(); Import-ClosedHistory 60; @($script:Departed.Keys) | Should -Be @('early')
+  }
+  It 'lists a thinking agent that wrote 2 minutes ago, at keep 0' -Skip:(-not $jump) -ForEach @(@{ Jump = $jump }) {
+    Test-SubagentListed -LastWrite $Jump.AddMinutes(-1).ToLocalTime() -Now $Jump.AddMinutes(1).ToLocalTime() -KeepMinutes 0 -State 'thinking' -Finished $false | Should -BeTrue
+  }
+  It 'starts the window the plain way when no clock change falls in it' {
+    $now = [datetime]'2026-07-01T12:00:00'
+    Get-KeepCut $now 60 | Should -Be $now.AddMinutes(-60)
   }
 }
 
@@ -317,13 +354,17 @@ Describe 'Read-ClosedHistory (seeding gone rows from the closed-sessions log)' {
     [IO.File]::WriteAllBytes($log, $bom + $body)
     (Read-ClosedHistory -Path $log).ContainsKey('s1') | Should -BeTrue
   }
-  It 'works back through the lines to the keep window (<Keep> min) and no further' -ForEach @(
-    @{ Keep = 15; Ids = @('m5'); Read = 2 }, @{ Keep = 60; Ids = @('m5', 'm50'); Read = 3 }
-    @{ Keep = 0; Ids = @(); Read = 1 }, @{ Keep = -1; Ids = @('m5', 'm50', 'h5', 'd9'); Read = 4 }
+  It 'lists the sessions logged before a line whose time is long past (the clock was far behind)' {
+    Set-ClosedLog $log ([ordered]@{ m50 = 50; m40 = 40; y1 = 525600; h5 = 300; m5 = 5 })
+    @((Read-ClosedHistory $log 60).Keys | Sort-Object) | Should -Be @('m40', 'm5', 'm50')
+  }
+  It 'parses no line from over a day before the keep window (<Keep> min)' -ForEach @(
+    @{ Keep = 15; Ids = @('m5'); Read = 3 }, @{ Keep = 60; Ids = @('m5', 'm50'); Read = 3 }
+    @{ Keep = 0; Ids = @(); Read = 3 }, @{ Keep = -1; Ids = @('m5', 'm50', 'h5', 'd2', 'd9'); Read = 5 }
   ) {
-    # parsing every line of a long log takes seconds (8,586 lines: 1 s on PowerShell 7, 4 s on 5.1), so the lines
-    # before the first one outside the window are not parsed (the file itself is loaded whole)
-    Set-ClosedLog $log ([ordered]@{ d9 = 12960; h5 = 300; m50 = 50; m5 = 5 })
+    # parsing every line of a long log takes seconds (8,586 lines: 1 s on PowerShell 7, 4 s on 5.1), so of the older
+    # ones only the time is looked at, as text (the file itself is loaded whole)
+    Set-ClosedLog $log ([ordered]@{ d9 = 12960; d2 = 2880; h5 = 300; m50 = 50; m5 = 5 })
     Mock ConvertFrom-ClosedAt { [DateTimeOffset]::Parse([string]$value, [Globalization.CultureInfo]::InvariantCulture).LocalDateTime }
     @((Read-ClosedHistory $log $Keep).Keys | Sort-Object) | Should -Be @($Ids | Sort-Object)
     Should -Invoke ConvertFrom-ClosedAt -Times $Read -Exactly
@@ -334,7 +375,7 @@ Describe 'Import-ClosedHistory (the closed-sessions log, as far back as the keep
   BeforeEach {
     $script:ClosedLogPath = Join-Path $TestDrive "closed-$([guid]::NewGuid()).jsonl"
     Set-ClosedLog $script:ClosedLogPath ([ordered]@{ d9 = 12960; h5 = 300; m50 = 50; m5 = 5 })
-    $script:Departed = @{}; $script:Roster = @(); $script:HistoryKeep = 0; $All = $false
+    $script:Departed = @{}; $script:Roster = @(); $script:HistoryFrom = [datetime]::MaxValue; $All = $false
   }
   It 'reads the rest when the window is widened, and nothing again when it is narrowed' {
     Mock Read-ClosedHistory { & $script:RealRead $Path $KeepMin }
@@ -345,6 +386,20 @@ Describe 'Import-ClosedHistory (the closed-sessions log, as far back as the keep
     Import-ClosedHistory -1; $script:Departed.Count | Should -Be 4
     Import-ClosedHistory 43200; Import-ClosedHistory -1
     Should -Invoke Read-ClosedHistory -Times 3 -Exactly -Because 'after ∞ there is nothing more to read'
+  }
+  It 'reads a log that another program is <Case>, then or in a later frame, and does not stop ctop' -ForEach @(
+    @{ Case = 'writing to'; Share = 'ReadWrite'; First = @('m5') }
+    @{ Case = 'keeping to itself'; Share = 'None'; First = @() }
+  ) {
+    $held = [IO.File]::Open($script:ClosedLogPath, [IO.FileMode]::Open, [IO.FileAccess]::Write, [IO.FileShare]$Share)
+    try { { Import-ClosedHistory 15 } | Should -Not -Throw } finally { $held.Dispose() }
+    @($script:Departed.Keys) | Should -Be $First
+    Import-ClosedHistory 15; @($script:Departed.Keys) | Should -Be @('m5')
+  }
+  It 'reads again when the clock is set back while ctop runs, for the window then starts earlier' {
+    Import-ClosedHistory 60; @($script:Departed.Keys | Sort-Object) | Should -Be @('m5', 'm50')
+    Mock Get-Date { [datetime]::Now.AddHours(-4.5) }
+    Import-ClosedHistory 60; @($script:Departed.Keys | Sort-Object) | Should -Be @('h5', 'm5', 'm50')
   }
   It 'leaves out a session that is live again' {
     $script:Roster = @([pscustomobject]@{ sessionId = 'm50' })
@@ -361,7 +416,7 @@ Describe 'Import-ClosedHistory (the closed-sessions log, as far back as the keep
     Add-Content -LiteralPath $script:ClosedLogPath -Value ('{"closedAt":"' + (Get-Date).AddMinutes(-1).ToString('o') + '","sessionId":"bg","kind":"background"}')
     Import-ClosedHistory 15
     @($script:Departed.Keys) | Should -Be @('m5')
-    $script:HistoryKeep = 0; $All = $true
+    $script:HistoryFrom = [datetime]::MaxValue; $All = $true
     Import-ClosedHistory 15
     @($script:Departed.Keys | Sort-Object) | Should -Be @('bg', 'm5')
   }

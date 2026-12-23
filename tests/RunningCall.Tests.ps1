@@ -71,9 +71,15 @@ Describe 'Get-LastAction: a call that still runs beside one that is done' {
     @{ Case = 'the later one done'; Done = 't2'; Want = 'working | Bash npm test | Bash npm test' }
     @{ Case = 'the earlier one done'; Done = 't1'; Want = 'working | Bash ls | Bash ls' }
   ) { Shown (Act @((Call 'npm test' 0 't1' 'one'), (Call 'ls' 0 't2' 'one'), (Result $Done 1))) | Should -BeExactly $Want }
+  It 'is so though a task notification is the newest record' {
+    $note = Prompt '<task-notification><task-id>b1</task-id></task-notification>' 5
+    Shown (Act @((Call 'npm test' 0 't1'), $note)) | Should -BeExactly 'working | Bash npm test | Bash npm test'
+  }
   It 'is thinking once all have their results, or a prompt came since' {
     Shown (Act @((Call 'npm test' 0 't1' 'one'), (Call 'ls' 0 't2' 'one'), (Result 't2' 1), (Result 't1' 9))) | Should -BeExactly 'thinking | Bash ls | Bash ls'
-    Shown (Act @((Call 'npm test' 0 't1' 'one'), (Call 'ls' 0 't2' 'one'), (Result 't2' 1), (Prompt 'never mind' 9))) | Should -BeExactly 'thinking | Bash ls | Bash ls'
+    $a = Act @((Call 'npm test' 0 't1' 'one'), (Call 'ls' 0 't2' 'one'), (Result 't2' 1), (Prompt 'never mind' 9))
+    Shown $a | Should -BeExactly 'thinking | Bash ls | Bash ls'
+    @($a.OpenCalls).Count | Should -Be 0 -Because 'a session that ended during a call, and was resumed, runs it no more'
   }
   It 'leaves an interrupted one so' {
     Shown (Act @((Call 'npm test' 0 't1' 'one'), (Call 'ls' 0 't2' 'one'), (Result 't2' 1), (Prompt '[Request interrupted by user for tool use]' 9))) | Should -Match '^idle \| interrupted'
@@ -81,6 +87,30 @@ Describe 'Get-LastAction: a call that still runs beside one that is done' {
   It 'keeps a question for you first' {
     $ask = Rec @{ type = 'assistant'; sessionId = 's'; timestamp = (At 0); message = @{ id = 'one'; role = 'assistant'; model = 'm'; content = @(@{ type = 'tool_use'; id = 't0'; name = 'AskUserQuestion'; input = @{ questions = @(@{ question = 'Which?'; options = @() }) } }) } }
     Shown (Act @($ask, (Call 'npm test' 0 't1' 'one'), (Call 'ls' 0 't2' 'one'), (Result 't2' 1))) | Should -Match '^working \| asks: Which\?'
+  }
+}
+
+# Older versions of Claude Code wrote a subagent's records into its session's transcript, marked isSidechain
+Describe 'Get-LastAction: a subagent''s records in the session''s own transcript' {
+  BeforeAll {
+    function Shown($a) { "$($a.State) | $($a.Last) | CTX $($a.Ctx)" }
+    function Side([string]$line) { $line -replace '^\{', '{"isSidechain":true,' }
+    function Reply([string]$tool, $in, [string]$id) {
+      Rec @{ type = 'assistant'; sessionId = 's'; timestamp = (At 0); message = @{ id = 'one'; role = 'assistant'; model = 'm'; usage = @{ input_tokens = 50000 }; content = @(@{ type = 'tool_use'; id = $id; name = $tool; input = $in }) } }
+    }
+    function Long([string]$id, [int]$kb) { Rec @{ type = 'user'; sessionId = 's'; message = @{ role = 'user'; content = @(@{ type = 'tool_result'; tool_use_id = $id; content = 'x' * ($kb * 1KB) }) } } }
+    $ask = Reply 'AskUserQuestion' @{ questions = @(@{ question = 'Which?'; options = @() }) } 't0'
+    $agent = Reply 'Task' @{ description = 'look' } 't1'; $its = Side (Call 'grep x' 1 's1' 'other')
+  }
+  # (its reply ended the search for the session's own; its reply or prompt between two calls of one reply hid the first)
+  It 'says nothing of what the session does: <Case>' -ForEach @(
+    @{ Case = 'its reply is the only one in the last 256 KB'; Lines = { $agent; (Reply 'Bash' @{ command = 'ls' } 't2'); (Long 't2' 160); $its; (Long 't3' 130) }; Want = 'working | Task look | CTX 50' }
+    @{ Case = 'its reply is between a question and a call beside it'; Lines = { $ask; $its; $agent }; Want = 'working | asks: Which? | CTX 50' }
+    @{ Case = 'its prompt is'; Lines = { $ask; (Side (Prompt 'look' 1)); $agent }; Want = 'working | asks: Which? | CTX 50' }
+    @{ Case = 'it ended, and its session goes on'; Lines = { $agent; (Side (Rec @{ type = 'assistant'; sessionId = 's'; message = @{ id = 'other'; role = 'assistant'; model = 'n'; content = @(@{ type = 'text'; text = 'found' }) } })) }; Want = 'working | Task look | CTX 50' }
+  ) { Shown (Act @(& $Lines)) | Should -BeExactly $Want }
+  It 'takes a call whose input says isSidechain for the session''s own' {
+    Shown (Act @(Reply 'Look' @{ path = '/x'; isSidechain = $true } 't1')) | Should -BeExactly 'working | Look /x | CTX 50'
   }
 }
 

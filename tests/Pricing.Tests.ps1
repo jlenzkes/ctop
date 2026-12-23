@@ -115,6 +115,10 @@ Describe 'the built-in price table' {
     $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path (Split-Path -Parent $PSScriptRoot) 'ctop.ps1'), [ref]$null, [ref]$null)
     foreach ($a in $ast.EndBlock.Statements) { if ($a -is [System.Management.Automation.Language.AssignmentStatementAst] -and $a.Left.Extent.Text -eq '$script:Pricing') { . ([scriptblock]::Create($a.Extent.Text)) } }
   }
+  It 'prices a dated id of version 5 as 5, not as 5.2 (<Id>)' -ForEach @(
+    @{ Id = 'claude-fable-5-20251221'; In = 10 }; @{ Id = 'claude-mythos-5-20251221'; In = 10 }
+    @{ Id = 'claude-fable-5-2-20261221'; In = 8 }; @{ Id = 'claude-fable-5-2'; In = 8 }; @{ Id = 'mythos-5-2[1m]'; In = 8 }
+  ) { (Get-Price $Id).In | Should -Be $In }
   It 'prices <Model> at its own rates, not a fallback row''s' -ForEach @(
     @{ Model = 'fable-5-2';  In = 8;  W5 = 10;   W1h = 16; Read = 0.2;  Out = 40 }   # claude-api skill, cached 2026-11-03
     @{ Model = 'mythos-5-2'; In = 8;  W5 = 10;   W1h = 16; Read = 0.2;  Out = 40 }
@@ -187,6 +191,24 @@ Describe 'a pricing file rule on the transcript''s model id' {
     (Get-HoverParts $r 'RECACHE').Value | Should -Match '1\.76'
     $text = (@(Build-Peek $r) | ForEach-Object { if ($_ -is [hashtable]) { $_.Text } else { $_ } }) -join "`n"
     $text | Should -Match ([regex]::Escape('$1.76 cold (220K tokens)'))
+  }
+  # a sidechain's reply in the main transcript is a subagent's: its cost counts, at its own model's price, but MODEL,
+  # EFFORT and CTX stay the session's
+  It 'keeps the session''s MODEL and CTX past a sidechain call, <Name>' -ForEach @(
+    @{ Name = 'the newest reply'; Last = $null }
+    @{ Name = 'and past a notice Claude Code wrote itself'; Last = '{"type":"assistant","timestamp":"2026-11-13T12:02:00Z","message":{"id":"n","model":"<synthetic>","content":[{"type":"text","text":"API Error"}],"usage":{"input_tokens":0,"output_tokens":0}}}' }
+  ) {
+    $script:Pricing = @(@{ Match = '^claude-opus-5-5$'; In = 4; W5 = 5; W1h = 8; Read = 0.2; Out = 20 }
+                        @{ Match = '^claude-haiku-5-5$'; In = 1; W5 = 1; W1h = 1; Read = 1; Out = 1 })
+    $script:ScanCache = @{}; $script:ScanVerified = @{}; $script:TailCache = @{}
+    $f = Join-Path $TestDrive "side-$([guid]::NewGuid().ToString('N')).jsonl"
+    $lines = @('{"type":"assistant","timestamp":"2026-11-13T12:00:00Z","effort":"high","message":{"id":"msg_1","model":"claude-opus-5-5","content":[{"type":"text","text":"done"}],"usage":{"input_tokens":1000000,"output_tokens":0}}}'
+               '{"type":"assistant","isSidechain":true,"timestamp":"2026-11-13T12:01:00Z","effort":"low","message":{"id":"side","model":"claude-haiku-5-5","content":[{"type":"text","text":"reply"}],"usage":{"input_tokens":2000000,"output_tokens":0}}}'
+               $Last | Where-Object { $_ })
+    [IO.File]::WriteAllText($f, ($lines -join "`n") + "`n")
+    $act = Get-LastAction (Get-Item -LiteralPath $f) 'side'
+    $act.Model, $act.Effort, $act.Ctx, $act.Cost | Should -Be @('opus-5-5', 'high', 1000, 6)
+    $script:ScanCache['side'].Model | Should -Be 'claude-opus-5-5'
   }
   # a later line of msg_1 with no model keeps the frame's model, rather than the sidechain's pricing the cache. A new
   # call with no model is priced as the last call that wrote the thread's cache (a policy: the transcript says

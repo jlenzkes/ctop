@@ -41,6 +41,17 @@ Describe 'Write-SwallowedErrors' {
     $t[1] | Should -Match 'second$'
     $t[2] | Should -Match 'third$'
   }
+  # PowerShell keeps the newest 256: of 300 between two looks, 44 were lost without a word
+  It 'says that some are missing when more came than PowerShell keeps, and only then' {
+    $missed = { @(Get-Content -LiteralPath $env:CTOP_TRACE | Where-Object { $_ -match 'older ones may be missing' }).Count }
+    Swallow 'first'; Write-SwallowedErrors
+    1..200 | ForEach-Object { Swallow "burst $_" }; Write-SwallowedErrors
+    & $missed | Should -Be 0
+    1..300 | ForEach-Object { Swallow "burst $_" }; Write-SwallowedErrors
+    & $missed | Should -Be 1
+    Swallow 'last'; Write-SwallowedErrors
+    & $missed | Should -Be 1
+  }
   It 'leaves out errors from before ctop started' {
     Swallow 'from your own session'
     $script:ErrMark = $Error[0]

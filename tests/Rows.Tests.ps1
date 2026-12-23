@@ -29,6 +29,17 @@ Describe 'Build-Rows: a gone row''s cache' {
       $script:Pricing = @(@{ Match = '^m$'; In = 1000000; W5 = 0; W1h = 0; Read = 0; Out = 0 })   # $1 an input token
     }
     function Row { @(Build-Rows) | Where-Object { $_._SessionId -eq $sid } | Select-Object -First 1 }
+    # a transcript of prompts, each with its reply 3 s later: $asks holds minutes from $start, and the reply's cost
+    function Set-Runs([datetime]$start, [object[]]$asks) {
+      $a = Join-Path $script:ProjectsDir "-a/$sid.jsonl"; New-Item -ItemType Directory -Force -Path (Split-Path $a) | Out-Null
+      $lines = foreach ($k in $asks) {
+        $at = $start.AddMinutes($k[0]).ToUniversalTime()
+        @{ type = 'user'; sessionId = $sid; timestamp = $at.ToString('yyyy-MM-ddTHH:mm:ss.fffZ'); message = @{ role = 'user'; content = 'do this' } } | ConvertTo-Json -Compress
+        (Reply 'done' $k[1]).Replace('2026-10-31T05:19:00Z', $at.AddSeconds(3).ToString('yyyy-MM-ddTHH:mm:ss.fffZ'))
+      }
+      [IO.File]::WriteAllText($a, ($lines -join "`n") + "`n")
+      $script:TranscriptIndex = @{ $sid = Get-Item -LiteralPath $a }
+    }
     # (the main script's own value, which Import-Ctop does not run)
     foreach ($a in $ctopAst.FindAll({ param($n) $n.GetType().Name -eq 'AssignmentStatementAst' }, $false)) { if ($a.Left.Extent.Text -eq '$script:PollRx') { . ([scriptblock]::Create($a.Extent.Text)) } }
   }
@@ -50,11 +61,9 @@ Describe 'Build-Rows: a gone row''s cache' {
 
   # the owner, 23 Dec 2026: an age is a lifespan, not a timer that runs on from the start
   It 'gives a gone session the age it had when it closed, and its cost an hour over that time, now and later' {
-    $root = Join-Path $TestDrive 'lifespan'; Reset-State $root
-    $s = $script:KeptGone[0].Session; $s.startedAt = ([DateTimeOffset]$script:KeptGone[0].GoneAt.AddMinutes(-30)).ToUnixTimeMilliseconds()
-    $a = Join-Path $script:ProjectsDir "-a/$sid.jsonl"; New-Item -ItemType Directory -Force -Path (Split-Path $a) | Out-Null
-    [IO.File]::WriteAllText($a, (Reply 'done' 6) + "`n")
-    $script:TranscriptIndex = @{ $sid = Get-Item -LiteralPath $a }
+    Reset-State (Join-Path $TestDrive 'lifespan')
+    $start = $script:KeptGone[0].GoneAt.AddMinutes(-30); $script:KeptGone[0].Session.startedAt = ([DateTimeOffset]$start).ToUnixTimeMilliseconds()
+    Set-Runs $start (, @(1, 6))
     foreach ($time in 'built', 'refreshed') {
       $r = Row
       $r.AGE | Should -Be '30m00s' -Because $time
@@ -77,6 +86,57 @@ Describe 'Build-Rows: a gone row''s cache' {
     $script:TranscriptIndex = @{ $sid = Get-Item -LiteralPath $a }
     $r = Row
     "$($r.AGE) $($r.COST) $($r.RATE)" | Should -Be "30m00s `$6.00 $Rate"
+  }
+
+  # Asks: minutes from this start, and what the reply cost. This run closed 30 minutes after its start.
+  It 'divides what this run cost by the time it ran: <Case>' -ForEach @(
+    @{ Case = 'a session resumed twice'; Asks = @(-300, 100), @(-120, 50), @(1, 2), @(10, 4); Want = '30m00s $156.00 $12.00' }
+    @{ Case = 'its first prompt 0.03 s before its start'; Asks = @(-120, 50), @(-0.0005, 6); Want = '30m00s $56.00 $12.00' }
+    @{ Case = 'run once more after it closed, with no ctop to see it'; Asks = @(1, 6), @(40, 9); Want = '30m00s $15.00 $12.00' }
+    @{ Case = 'nothing asked since it was resumed'; Asks = , @(-120, 50); Want = '30m00s $50.00 -' }
+    @{ Case = 'its start not known'; Asks = @(-120, 50), @(1, 6); NoStart = $true; Want = '- $56.00 -' }
+  ) {
+    $keep = Get-EntryReader
+    try {
+      foreach ($reader in 'cs', 'rx') {
+        if ($reader -eq 'cs' -and $keep -ne 'cs') { continue }   # no C# compiler here
+        $script:EntryReader = $reader
+        Reset-State (Join-Path $TestDrive "runs-$reader")
+        $start = $script:KeptGone[0].GoneAt.AddMinutes(-30)
+        $script:KeptGone[0].Session.startedAt = if (-not $NoStart) { ([DateTimeOffset]$start).ToUnixTimeMilliseconds() }
+        Set-Runs $start $Asks
+        $r = Row
+        "$($r.AGE) $($r.COST) $($r.RATE)" | Should -Be $Want -Because "the $reader reader"
+      }
+    } finally { $script:EntryReader = $keep }
+  }
+
+  It 'gives a session resumed while ctop runs the rate of its new run, from its first cost on' {
+    Reset-State (Join-Path $TestDrive 'resumedlive')
+    $script:KeptGone = @(); $script:Departed = @{}
+    $now = Get-Date; $first = $now.AddMinutes(-120); $second = $now.AddMinutes(-10)
+    $s = [pscustomobject]@{ sessionId = $sid; pid = $PID; cwd = '/w'; kind = 'interactive'; name = 'g-one'; startedAt = ([DateTimeOffset]$first).ToUnixTimeMilliseconds() }
+    $script:Roster = @($s)
+    Set-Runs $second (, @(-109, 50))
+    $r = Row; "$($r.COST) $($r.RATE)" | Should -Match '^\$50\.00 \$(25\.00|24\.99)$'
+    $s = $s.PSObject.Copy(); $s.startedAt = ([DateTimeOffset]$second).ToUnixTimeMilliseconds(); $script:Roster = @($s)
+    $r = Row; "$($r.COST) $($r.RATE)" | Should -Be '$50.00 -'   # resumed, its transcript as it was
+    Set-Runs $second @(-109, 50), @(1, 6)
+    $r = Row; "$($r.COST) $($r.RATE)" | Should -Match '^\$56\.00 \$3[56]\.\d\d$'
+  }
+
+  It 'keeps what each run cost in the saved scan state (<Prompts> prompts)' -ForEach @(
+    @{ Prompts = 1; Asks = , @(1, 6) }, @{ Prompts = 2; Asks = @(-120, 50), @(1, 6) }   # one: a list of one must come back a list
+  ) {
+    Reset-State (Join-Path $TestDrive 'savedruns')
+    $script:CacheDays = 2; $script:ScanCachePath = Join-Path $TestDrive 'savedruns.json'
+    $start = $script:KeptGone[0].GoneAt.AddMinutes(-30); $script:KeptGone[0].Session.startedAt = ([DateTimeOffset]$start).ToUnixTimeMilliseconds()
+    Set-Runs $start $Asks
+    (Row).RATE | Should -Be '$12.00'
+    Save-ScanCache; $script:ScanCache = @{}; $script:ScanVerified = @{}; $script:TailCache = @{}; $script:GoneRows = @{}
+    Load-ScanCache
+    Mock New-ScanState { throw 'read again from the start' }
+    (Row).RATE | Should -Be '$12.00' -Because 'read back'
   }
 
   It 'counts a subagent write that lands while the row is being built, once the row is checked again' {
@@ -130,8 +190,9 @@ Describe 'Build-Rows: a gone row''s cache' {
   It 'reads the cost of a launched session once more as it leaves the roster (<Case>)' -ForEach @(
     @{ Case = 'the process that was launched'; Launched = '42'; Want = 0.54025 }   # (20,000 x $10 + 200,000 x $0.50 + 5 x $25) + (20,000 x $10 + 80,000 x $0.50 + 5 x $25), per million
     @{ Case = 'resumed since, in another process: not the launcher''s'; Launched = '41'; Want = 0.1 }
+    @{ Case = 'its transcript emptied: what was seen last stays'; Launched = '42'; Want = 0.1; Emptied = $true }
   ) {
-    Reset-State (Join-Path $TestDrive "leaves$Launched")
+    Reset-State (Join-Path $TestDrive "leaves$Launched$Emptied")
     $script:Pricing = @(@{ Match = '^m$'; In = 5; W5 = 6.25; W1h = 10; Read = 0.5; Out = 25 }); $All = $false
     function Reply([string]$id, [long]$cr) {
       '{"type":"assistant","sessionId":"' + $sid + '","timestamp":"2026-10-31T05:19:00Z","message":{"id":"' + $id + '","model":"m","usage":{"input_tokens":0,' +
@@ -140,6 +201,7 @@ Describe 'Build-Rows: a gone row''s cache' {
     $t = Join-Path $script:ProjectsDir "-w/$sid.jsonl"; $agent = Join-Path $script:ProjectsDir "-w/$sid/subagents/agent-a1.jsonl"
     New-Item -ItemType Directory -Force -Path (Split-Path $agent) | Out-Null
     [IO.File]::WriteAllText($t, (Reply 'msg_1' 200000) + "`n"); [IO.File]::WriteAllText($agent, (Reply 'msg_2' 80000) + "`n")
+    if ($Emptied) { [IO.File]::WriteAllText($t, ''); [IO.File]::WriteAllText($agent, '') }
     Mock Update-TranscriptIndex { $script:TranscriptIndex = @{ $sid = Get-Item -LiteralPath $t } }
     Mock Write-ClosedLog { }; Mock Start-ProcPoll { }
     $script:ShowGone = $false; $script:Departed = @{}
@@ -150,6 +212,36 @@ Describe 'Build-Rows: a gone row''s cache' {
       Read-Roster | Should -BeTrue
       [math]::Round($script:Launched[$sid].Cost, 6) | Should -Be $Want
     } finally { $script:Launched = $null; $script:Roster = @(); $script:Departed = @{} }
+  }
+
+  # one bad value stopped ctop: a number is made of each where the record is read
+  It 'lists a session whose pid is no number (<Bad>)' -ForEach @(@{ Bad = 'abc' }, @{ Bad = 99999999999 }, @{ Bad = @(1, 2) }) {
+    Reset-State (Join-Path $TestDrive ([guid]::NewGuid())); $All = $false
+    Mock Update-TranscriptIndex { $script:TranscriptIndex = @{} }; Mock Start-ProcPoll { }; Mock Write-ClosedLog { }; Mock Get-Process { }
+    $script:Departed = @{}; $script:KeptGone = @(); $script:Launched = $null; $script:ProcTable = @(); $script:Unsaved = @{}
+    $script:JobCpuPrev = @{}; $script:ProcCpuPrev = @{}; $modes = $script:SortModes, $script:SortMode
+    $script:SortModes = @('activity'); $script:SortMode = 0
+    $script:Poll = @{ Started = [Diagnostics.Stopwatch]::StartNew()
+                      Registry = @([pscustomobject]@{ sessionId = $sid; pid = $Bad; cwd = '/w'; kind = 'interactive'; name = 'one' }
+                                   [pscustomobject]@{ sessionId = 'other'; pid = 2147483646; cwd = '/w'; kind = 'interactive'; name = 'two' }) }
+    try {
+      $null = Read-Roster; Update-JobMap
+      @(Sort-Rows @(Build-Rows) | ForEach-Object { "$($_.NAME) $($_.PID)" } | Sort-Object) | Should -Be @('one -', 'two 2147483646')
+    } finally { $script:Roster = @(); $script:Departed = @{}; $script:Launched = $null; $script:SortModes, $script:SortMode = $modes }
+  }
+  It 'indents a subagent by the depth its metadata gives (<Depth>), and as one the session launched where that is no sensible one' -ForEach @(
+    @{ Depth = '2'; Cells = 4 }, @{ Depth = '"deep"'; Cells = 2 }, @{ Depth = '99999999999'; Cells = 2 }, @{ Depth = '-1'; Cells = 2 }, @{ Depth = '2.5'; Cells = 2 }
+  ) {
+    Reset-State (Join-Path $TestDrive ([guid]::NewGuid()))
+    $script:MetaCache = @{}; $script:MetaWrite = @{}; $script:MetaMiss = @{}; $script:ShowSubagents = $true; $script:KeepMin = 15
+    $script:Roster = @([pscustomobject]@{ sessionId = $sid; cwd = '/w'; kind = 'interactive'; name = 'one'; startedAt = 1793400000000 })
+    $script:Departed = @{}; $script:KeptGone = @()
+    $t = Join-Path $script:ProjectsDir "-w/$sid.jsonl"; $agent = Join-Path $script:ProjectsDir "-w/$sid/subagents/agent-a1.jsonl"
+    New-Item -ItemType Directory -Force -Path (Split-Path $agent) | Out-Null
+    [IO.File]::WriteAllText($t, (Reply 'parent') + "`n"); [IO.File]::WriteAllText($agent, (Reply 'child') + "`n")
+    [IO.File]::WriteAllText(($agent -replace 'jsonl$', 'meta.json'), '{"agentType":"Explore","toolUseId":"toolu_1","spawnDepth":' + $Depth + '}')
+    $script:TranscriptIndex = @{ $sid = Get-Item -LiteralPath $t }
+    @(Build-Rows | ForEach-Object { $_.NAME }) | Should -Be @('one', "$(' ' * $Cells)└ Explore (a1)")
   }
 
   # claude -p --no-session-persistence: every cell a transcript fills was blank, and what the run cost was in no total
@@ -305,11 +397,11 @@ Describe 'Build-Rows: a gone row''s cache' {
       @($log | ForEach-Object { $_.sessionId } | Sort-Object) | Should -Be @($sid, 'other')
       ($log | Where-Object { $_.sessionId -eq $sid }).cost | Should -Be $Cost
       # the next start of ctop reads the log
-      $script:Roster = @(); $script:Departed = @{}; $script:HistoryKeep = 0
+      $script:Roster = @(); $script:Departed = @{}; $script:HistoryFrom = [datetime]::MaxValue
       Import-ClosedHistory 15; @($script:Departed.Keys) | Should -Be @('other')
       # one that saved its transcript is listed as any other
       $t = Join-Path $script:ProjectsDir "$sid.jsonl"; [IO.File]::WriteAllText($t, (Reply 'done') + "`n"); $script:TranscriptIndex = @{ $sid = Get-Item -LiteralPath $t }
-      $script:Departed = @{}; $script:HistoryKeep = 0
+      $script:Departed = @{}; $script:HistoryFrom = [datetime]::MaxValue
       Import-ClosedHistory 15; @($script:Departed.Keys | Sort-Object) | Should -Be @($sid, 'other')
     } finally { $script:Launched = $null; $script:Roster = @(); $script:Departed = @{} }
   }
@@ -801,7 +893,7 @@ Describe 'a job row in the title bar and under the keys' {
   }
 
   It 'reads more of the closed-sessions log in the frame that widens the keep window' {
-    $script:ClosedLogPath = Join-Path $TestDrive 'closed.jsonl'; $script:HistoryKeep = 15; $All = $false
+    $script:ClosedLogPath = Join-Path $TestDrive 'closed.jsonl'; $script:HistoryFrom = (Get-Date).AddMinutes(-15); $All = $false
     [IO.File]::WriteAllText($script:ClosedLogPath, '{"closedAt":"' + (Get-Date).AddHours(-1).ToString('o') + '","sessionId":"old"}')
     try {
       $view = New-View; $view.KeepMin = 15
@@ -810,7 +902,7 @@ Describe 'a job row in the title bar and under the keys' {
       $view.KeepMin = 120
       $null = Frame-With @((SessionRow 's1')) $view
       $script:KeptGone.Session.sessionId | Should -Be 'old'
-    } finally { $script:ClosedLogPath = $null; $script:HistoryKeep = 0 }
+    } finally { $script:ClosedLogPath = $null; $script:HistoryFrom = [datetime]::MaxValue }
   }
 
   # a peek longer than the window: 41 lines (a title, then 1 to 40) in 30 rows, one of them the footer

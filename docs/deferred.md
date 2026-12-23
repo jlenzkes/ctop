@@ -8,42 +8,26 @@ Flaky tests are listed in `CLAUDE.md`.
 
 The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 
-1. **Wrong figures, wrong states and crashes:** D89 first, then D1, D2, D3, D4, D9, D14, D16, D18, D25, D26, D30, D35,
-   D52, D54, D60, D63, D64, D68, D70, D71, D72, D80, D81, D92, D93
-2. **Display and help:** D13, D20, D40, D41, D42, D44, D45, D46, D47, D49, D53, D56, D61, D62, D67, D69, D78, D82, D90, D91
-3. **Code that only a maintainer meets:** D24, D34, D36, D37, D48
+1. **Wrong figures, wrong states and crashes:** D80, D92, D93
+2. **Display and help:** D13, D20, D40, D41, D42, D44, D45, D46, D47, D49, D53, D56, D61, D62, D67, D69, D78, D82, D90
+3. **Code that only a maintainer meets:** D24, D34, D36, D37, D48, D94
 4. **Larger, each with a design first:** D7, D12, D29, D31, D32, D38, D74, D88
 5. **Not in the queue:** no fix is known, it waits on evidence ctop does not have, or the fix costs more than the fault.
-   Each entry keeps what would change that: D5, D6, D8, D11, D15, D17, D22, D23, D39, D43, D50, D51, D55, D57, D58, D59,
-   D65, D66, D75, D76, D77, D79, D83, D84, D87
+   Each entry keeps what would change that: D4, D5, D6, D8, D11, D14, D15, D17, D18, D22, D23, D26, D30, D39, D43,
+   D50, D51, D52, D55, D57, D58, D59, D65, D66, D75, D76, D77, D79, D83, D84, D87, D89, D91
 
 ## Behaviour
 
-### D1. A kept registry session shows a frozen status while its entry stays unreadable
-
-- **Where:** `Get-RegistryRoster`. This only applies without the `claude` command.
-- **What happens:** while a session's `~/.claude/sessions/<pid>.json` can't be read and its process still runs, ctop keeps the last roster's entry for it. Its STATE stays whatever it was last read as, for as long as the file stays unreadable, not just a few seconds. Process liveness is still checked on every poll.
-- **Why kept:** dropping the session instead would log a false "closed" line.
-- **Possible fix:** cap how long a kept entry lasts (say 30 s), or mark its row as unreadable in peek.
-
-### D2. A snapshot doesn't say when a Cline file could not be read
-
-- **Where:** the `-Snapshot` notes at the end of `ctop.ps1`; failed reads in `Read-ClineManifests` and `Read-ClineMessages`.
-- **What happens:** `-Snapshot` notes only files left for later because of the per-frame read limit. A manifest that can't be read or parsed is left out silently. A conversation that can't be read shows its last good read, which in a fresh snapshot process is nothing, so the row has empty cost and tokens with no note.
-- **Possible fix:** count the cache entries marked `Failed`, and print "note: N Cline file(s) could not be read".
-
-### D3. `CTOP_TRACE` loses swallowed errors when over 256 land between two frames
-
-- **Where:** `Write-SwallowedErrors`.
-- **What happens:** PowerShell keeps only the newest `$MaximumErrorCount` (256) errors. If more arrive between two calls, the oldest are gone before ctop reads them: of 300 generated at once, 44 are lost. Nothing in the trace says errors were missed.
-- **Why kept:** a burst that large between two frames would itself be unusual, and the trace is a diagnostic.
-- **Possible fix:** when the remembered mark is no longer in `$Error`, write "errors may have been missed" to the trace.
-
 ### D4. Liveness is a heuristic, not proof of process identity
 
-- **Where:** `Test-ProcessSince`. It is used for Claude registry entries and Cline sessions, and, with `-Verified`, for the Copilot CLI's locks.
-- **What happens:** an entry counts as live while its pid names a process that started no later than the session plus 5 s, compared as instants. For registry entries and Cline sessions, a start time that can't be read also counts as live; for a Copilot CLI lock it does not. A process ctop may not open (another user's, a system one) has no readable start time: seen for pid 4 from an unelevated shell, on PowerShell 7.6.10 and Windows PowerShell 5.1. A pid reused by a process started within those 5 s, or one whose start time is hidden, is taken for the session. An elevated process of the same user is not one of these: an unelevated shell read its start time on both runtimes (2026-11-23).
-- **Possible fix (inference, not checked):** Claude Code's registry entries carry a `procStart` field. Comparing that to the process's real start time could replace the 5 s window for Claude sessions. What `procStart` holds, and in what format, has not been checked.
+- **Where:** `Test-ProcessSince`, for Claude Code's registry entries, Cline sessions and, with `-Verified`, Copilot CLI's
+  locks. On Windows a registry entry is checked by its `procStart` instead, which is the process's own start time.
+- **What happens:** an entry counts as live while its pid names a process that started no later than the session plus 5 s.
+  A pid reused within those 5 s is taken for the session. For registry entries and Cline sessions a start time that cannot
+  be read (another user's process, a system one) counts as live too, whatever `procStart` says; for a Copilot CLI lock it
+  does not. By `procStart`, a process that started within a second of the session's is taken for it. On macOS a job's
+  process has no start tick, so a pid reused within two seconds keeps the last one's CPU.
+- **What would change that:** what `procStart` holds on Linux and macOS: one look at an entry on each.
 
 ### D5. The cache can be fooled by a write that keeps both length and write time
 
@@ -76,13 +60,6 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 - **Why kept:** nothing more exact is on disk.
 - **Possible fix:** none planned. The macOS check needs a real Mac.
 
-### D9. A cached gone Cline or Copilot row stops recording activity
-
-- **Where:** `Build-Rows`, the loop over `ClineRows` and `CopilotRows`.
-- **What happens:** a gone row reused from the cache doesn't add activity samples, so its activity column stops moving, and a Cline row's RATE isn't refreshed.
-- **Why kept:** the session is gone, so there is little activity to show.
-- **Possible fix:** add a sample for reused rows, as Claude's gone rows do (`Add-Sample`).
-
 ### D11. Fedora 45 is untested: PowerShell 7.6.9 cannot install Pester there
 
 - **Where:** not in ctop: PowerShell itself. CI's Fedora job is pinned to `fedora:44`.
@@ -110,12 +87,11 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 ### D14. The CACHE countdown can differ from the extension's by about a second
 
 - **Where:** `Update-Scan` (compact boundary, user and assistant lines) and `Get-CacheState`.
-- **What happens:**
-  - The extension also marks compaction from a user entry with `isCompactSummary`; ctop only from the `compact_boundary` entry. Claude Code writes both together, about a second apart.
-  - While a session is live, the extension times each call by when its window received it; ctop has only the transcript's timestamps.
-  - Either can move a minute boundary or the moment the cache goes cold by about a second.
-- **Why kept:** a second is below what the minute cell can show. 80 of 80 real transcripts agree on anchor, TTL, compaction and tokens with a re-implementation of the extension's rule (`webview/index.js`, extension 2.1.323).
-- **Possible fix:** take the compaction time from whichever of the two entries comes first. The live receive time can't be read from disk.
+- **What happens:** ctop takes a compaction's time from its `compact_boundary` entry, the extension also from the
+  `isCompactSummary` one about a second later; and the extension times a live session's calls by when its window got them.
+  At a minute's edge the cell can say `cold` for `1m`, and peek and CMP's box a second more or less.
+- **Why kept:** 80 of 80 real transcripts agree with the extension's own rule on the cache's start, its length, the
+  compaction and the tokens (extension 2.1.323). The time a window got a call is not on disk.
 
 ### D15. Without a C# compiler, transcripts are read by a regex reader
 
@@ -128,19 +104,6 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 - **Why kept:** CtopJson compiles wherever PowerShell 7 runs (Roslyn ships with it) and on Windows PowerShell 5.1 (the .NET Framework's `csc`); the fallback is for a machine where even that is blocked. A transcript Claude Code writes holds none of the lines above.
 - **Possible fix:** none planned; `CTOP_TRACE` says which reader a process uses.
 
-### D16. A pending question can be hidden from LAST ACTION and peek
-
-- **Where:** `Get-LastAction`'s backward search for where the current turn starts: it tests whole lines with `Contains`, not the entry's own `type`.
-- **What happens:** an unanswered AskUserQuestion is shown, but if a later tool call in the same message has `"type":"user"` anywhere in its input, the search takes that line for a user turn and the question disappears from LAST ACTION. The CACHE column is not affected.
-  Two more ways, both reproduced: a user entry that answers nothing (a task notification, say) written while the
-  question is open makes it read `asked`, with STATE still `waiting`; and more than 256 KB of results from calls made
-  beside the question push it out of the part of the file that is read (LAST ACTION and CTX then read `-`).
-- **Why kept:** no real transcript has been seen to hit it: of 104 questions in 5,735 transcripts on one machine, none
-  had a user entry before its answer, and none was over 256 KB from the end.
-- **Possible fix:** two, since neither covers the other. For the first two ways, classify turn boundaries by the entry's
-  own fields, e.g. with CtopJson (`[CtopJson.Reader]::Read`). For the third, where the question is not in what is read at
-  all, keep the calls still open across the end of the part read, as the Copilot CLI's reader does.
-
 ### D17. A hover box can stay up when the pointer leaves the table without going to another window
 
 - **Where:** `Read-Keys` keeps the last pointer position in `$view.Hover`; `Get-HoverBox` draws from it.
@@ -149,14 +112,14 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 - **Checked:** in the owner's Windows Terminal and in the terminals of two VS Code windows, a program is told its own terminal's window, 81 of 81 points inside it read as over it, and the live pointer read as over the one it was on and as elsewhere for the others. Not checked: a tab dragged out into a window of its own, and the classic console window.
 - **Possible fix:** compare the pointer with the rectangle of the text area. Not worth it unless the rest turns out to be common.
 
-### D18. A Copilot CLI log rewritten with the same start, or appended to with no lock held, is missed
+### D18. A Copilot CLI log appended to with no lock held is missed, and so is one kind of rewrite
 
-- **Where:** `Update-CopilotCliScan` (a log is taken for replaced only when it shrank, kept its length under a new write time, or its first 256 bytes differ), and `Update-CopilotCliRoster` (a folder with no lock whose log was last written before the keep window is not looked at again until the folder's own write time moves).
-- **What happens:** measured as limits, on PowerShell 7.6.10 and Windows PowerShell 5.1:
-  - a log rewritten to a longer one that starts with the same 256 bytes is read as an append: what was read from the old content stays (1 turn kept, 0 on a fresh read);
-  - a session with no lock whose log was last written before the keep window, then appended to, stays unlisted until its folder's write time moves (a lock taken) or ctop starts again (0 rows, 1 on a fresh roster).
-- **Why kept:** both rest on the reader's two assumptions: the CLI only appends to `events.jsonl`, and only a process holding the session's lock writes to it (inference: every writer seen holds one). Whether the CLI ever breaks either is unverified. Statting every old unlocked log each call is the cost the roster avoids.
-- **Possible fix:** for the first, a hash of the bytes up to the offset, as the Copilot chat reader keeps, at the cost of reading the whole log on each change; for the second, stat old unlocked logs every few calls instead of never.
+- **Where:** `Update-CopilotCliRoster` (a folder with no lock whose log was last written before the keep window is not looked
+  at again until the folder's own write time moves) and `Update-CopilotCliScan`.
+- **What happens:** such a session, appended to, stays unlisted until its folder changes or ctop starts again. And a log
+  written anew that is longer, starts with the same bytes and has a line end exactly where ctop had stopped reads as an append.
+- **Why kept:** neither has been seen. Every writer seen holds the lock (inference), and a look at every old log on each
+  poll is the cost the roster avoids.
 
 ### D20. With `-InProcess`, every pointer move builds a frame at once
 
@@ -212,26 +175,14 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 - **Why kept (an argument, not verified):** the harm needs a ctop with no compiler, but the DLL it would lose was published by a ctop of the same runtime on the same machine, which compiled it there; so that runtime has a compiler, and the loser compiles the DLL again on its next start. A machine whose compiler goes away between two ctop starts of the same runtime, or a config folder shared between machines, would break the argument.
 - **Possible fix:** when the file renamed aside is not the damaged one, leave it where it lands as the published DLL (rename back only if the canonical name is still free, else load from the aside copy), and have a lookup that finds no DLL also look for a recent valid `ctop-*-tmp-*` before giving up.
 
-### D25. In a reftable repository, BRANCH does not show git's branch
-
-- **Where:** `Get-GitInfo`.
-- **What happens:** a repository made with `git init --ref-format=reftable` keeps its refs in `.git/reftable/`, and its `.git/HEAD` is a stub, `ref: refs/heads/.invalid`, that git never uses (git's reftable documentation, "Layout"). Git 2.56.1 reports `main` there; ctop shows `-`, because the stub's name fails git's name rules (a part starting with `.`), measured on PowerShell 7.6.10 and Windows PowerShell 5.1. So a Copilot CLI row shows the branch its `workspace.yaml` recorded, a Claude Code row the transcript's `gitBranch`, and a Cline or Copilot chat row `-`; a gone Copilot CLI row there asks git again every roster poll (one read of HEAD).
-- **Why kept:** reading a reftable means parsing its binary blocks (or running git).
-- **Possible fix:** when `.git/reftable/tables.list` exists, read HEAD's record from the newest table it names (the reftable format's ref block), or run `git symbolic-ref --short HEAD` for such repositories only.
-
-### D26. Copilot CLI STATE: cases no real log has shown
+### D26. Copilot CLI STATE: the cases left
 
 - **Where:** `Update-CopilotCliScan` and `Get-CopilotCliSummary`.
-- **What happens:** each was run with a synthetic log on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); none occurs in the 146 real sessions of one Windows machine, replayed line by line through ctop's own reader:
-  - a compaction outside any turn shows `idle`, since `session.compaction_start` is not read (all 42 real compactions ran inside a turn);
-  - a line whose `data` has two keys differing only in letter case, or an empty key, is dropped whole on both runtimes, and one nested deeper than 100 on 5.1, so a permission asked there shows `thinking` (0 of 28,310 real lines);
-  - a `copilot -p` run's permission check shows `waiting` until the CLI denies it unattended: real waits were a median 3 ms and at most 4.7 s;
-  - `session.error` leaves a pending prompt open (`thinking`), and its message stays in peek after later turns succeed (all 12 real errors came after a turn ended; 1 session went on for 5 more prompts);
-  - open tool, turn and permission ids are matched without letter case (no two real ids differ only in case);
-  - a lock rewritten in place by a later process with the same pid is not seen until the folder changes;
-  - `workspace.yaml`: a block value ends at a line of only spaces (no real file has a block value).
-- **Why kept:** none is reached by what the CLI writes.
-- **Possible fix:** read `session.compaction_start`; pick the state-bearing fields out of a line without parsing all of it; clear `Error` on the next prompt; use ordinal maps for the open ids.
+- **What happens:** a `copilot -p` run's permission check shows `waiting` until the CLI denies it unattended: real waits were
+  a median 3 ms and at most 4.7 s. And a line ctop cannot parse is skipped (0 of 28,310 real lines), unless it is a permission
+  whose `requestId` comes before what cannot be parsed. An error with its turn still open leaves `thinking` (0 of 12).
+- **Why kept:** hiding the first could hide a real wait: in 5 of 8 real sessions resumed after `-p`, the log does not say
+  how they were resumed.
 
 ### D29. Long runs: caches grow, and settings files are re-checked for every folder ever seen
 
@@ -242,30 +193,20 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 
 ### D30. Edge cases no real input reaches
 
-Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what real data was counted is in parentheses.
-
-- A Claude Code transcript first seen empty keeps no head, so a longer file replacing it reads as an append, and the scan cache drops it at the next start (no real transcript is empty).
-- A row nested four deep or more (a launched session holding a depth-3 subagent) is wider than NAME in a narrow window (real subagents nest at most 3 deep).
-- COST cuts a session's own cost of $1,000 or more to `$1,234…`, and `Σ` cuts $99.995 to $99.999 (the highest real session cost was $552).
-- Path caches would collide on a case-sensitive file system for two folders differing only in case.
-- A sidechain line in a main transcript sets the session's model (no real transcript has one; pricing is not affected).
-- Peek's CACHE USE line (`Get-PeekCacheUseLine`; Sol's round 2 on PR #16, 1 Dec 2026, not among the cases run on 23 Nov): a token total past 2^53 read back from a saved scan is a double, so the share is exact only from a fresh scan; a row built by hand with a count near `decimal.MaxValue`, or a double of 1e26, overflows the share's arithmetic. And a later line of a recent call can change the call's saving but not its token counts, which are taken at first sight, as COST's are (Claude Code repeats the whole usage on every line of a reply: D23).
+- A `claude` launcher that starts but cannot run Claude Code (an npm `.cmd` whose package an update has moved away: Node
+  exits 1) gives a failed poll, which keeps the last roster instead of reading the registry. Reproduced with a shim npm's own
+  `cmd-shim` generated; a live update not run. A fix changes the rule that a failed poll keeps the roster: the owner's choice.
+- Peek's CACHE USE line: a token total past 2^53, read back from a saved scan, is not exact, and a count near
+  `decimal.MaxValue` overflows. A later line of a recent call can change the call's saving but not its token counts, which
+  are taken at first sight, as COST's are (D23).
+- COST, Claude Code: a reply's later line that comes more than 8 replies after its last one is not counted (none in 4,582 real
+  transcripts, counted 2026-11-23).
 - A copy key queued behind another waits up to one frame tick, 250 ms by default.
-- `-Keep` above about 1.0e9 minutes stops ctop at start.
-- A `claude` launcher that starts but cannot run Claude Code (an npm `.cmd` whose package an update has moved
-  away: Node exits 1) gives a failed poll, which keeps the last roster instead of reading the registry; the same
-  on `main`. Reproduced with a shim npm's own `cmd-shim` generated, on both runtimes; a live update not run.
-- A bad `-Keep` or `-PricingFile` starts a worker that rejects it and exits about 3 s later.
-- A Copilot chat edit that pushes a `null` drops it (none of 4,848 real edits holds one).
-- COST, Claude Code: a reply's later line that comes more than 8 replies after its last one is not counted, so
-  a larger final output then would be lost; and a later copy of only an earlier block of a recent reply replaces
-  its final usage (neither shape is in 4,582 real transcripts, counted 2026-11-23).
-- The keep window compares local clock times: across the spring change to daylight time, a session that ended
-  inside the window can count as an hour older and be left out, for every agent (run on both runtimes with a
-  fixed clock; the same on `main`).
+- A bad `-Keep` or `-PricingFile` starts a worker that rejects it and exits about 3 s later (with D31's checks before the
+  worker starts, it would not).
 - `↑↓ select` and `PgUp/PgDn` in the footer are not clickable.
-- When the `claude` command will not start and no session is found, the empty table still names
-  `claude agents --json` as the source.
+- When the `claude` command will not start and no session is found, the empty table still names `claude agents --json` as the
+  source.
 
 ### D31. Design refactor steps not taken
 
@@ -277,7 +218,7 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
   - footer clicks are rebuilt from the footer's text by regex (`Resolve-Mouse`), so `↑↓ select` is not clickable (D30);
   - the status strip reads the hidden-column count a frame behind, which `-Snapshot` works around by drawing twice;
   - a bad `-Keep` or `-PricingFile` starts a worker before it is rejected (D30);
-  - `Get-LastAction` finds turn boundaries by substring (D16);
+  - `Get-LastAction` finds turn boundaries by substring;
   - the main checkout's path comes from a `.git/worktrees/` path pattern, not from `commondir`;
   - help and the closed-sessions list share one pager (`Show-Pager`, 2026.12.17.1) that reads the input queue
     (`Next-Input`, so the wheel reaches it), but it still drains the queue on opening and blocks the display loop
@@ -315,19 +256,6 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
   its cost.
 - **Possible fix:** `@($column.Meaning)` in `Show-Help`, or a test that every `Meaning` is a `string[]`; find
   `$script:Columns` by its syntax tree in those two tests, as `tests/Display.Tests.ps1:399` does.
-
-### D35. A malformed value in the roster or a subagent's metadata still stops ctop
-
-- **Where:** the roster PID in `Update-JobMap` and the process, job and launch lookups in `Build-Rows`, a PID
-  that overflows in `Sort-Rows`, and subagent `spawnDepth` in `Get-Spawner` and `Build-Rows`.
-- **What happens:** on 29 Nov 2026, the builder reproduced conversion failures with synthetic roster PIDs in
-  `Update-JobMap` and the process lookup in `Build-Rows`, an overflowing PID in `Sort-Rows`, and bad
-  `spawnDepth` in both consumers. Claude's round-1 snapshots showed ctop stopping with malformed roster PIDs
-  and bad `spawnDepth`. Both ran on PowerShell 7 and Windows PowerShell 5.1. Claude Code writes these values
-  itself, and no real file is known to contain a malformed one.
-- **Why kept:** these conversions are outside refactor step 3, which closed the sites listed in D27.
-- **Possible fix:** convert each value once when its record enters ctop, in `Read-Roster` for the roster
-  and where ctop reads the subagent's metadata for `spawnDepth`.
 
 ### D36. Column measuring repeats `Clean`'s test for what it may change
 
@@ -563,13 +491,12 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
   QUESTION. Sol's round 3 on PR #4 (`C:/work/jobs/ctop-pr4-round1/final3.md`).
 - **Possible fix:** say "(peek shows it)" on the cue when the page gains room, or keep LAST ACTION at 80 columns.
 
-### D52. A reused PID can carry the last session's peer ID
+### D52. A reused PID can carry the last session's peer ID, if that session's record has no start time
 
 - **Where:** `Read-Roster`'s registry lookup by PID, on the `claude agents --json` path.
-- **What happens:** a new session given an ended session's PID shows that session's ID until its own record is
-  read. Both states Sol constructed failed; the next good poll corrects it. The ended session is gone, so a
-  message to that ID finds no one rather than the wrong one.
-- **Possible fix:** match the record's start time as well as its PID.
+- **What happens:** a record that names another session and no `startedAt` is taken for a session that began a new
+  conversation in the same process. Every record seen has a start.
+- **Why kept:** without the start, nothing tells the two apart.
 
 ### D53. Narrow windows drop the peer ID key, or the keep item, from a footer
 
@@ -578,12 +505,6 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
   a live peek's later hints are clipped at 80; a job's peek names `p` in its body, not its footer. Every key works.
   Below about 60 columns the keys that never drop are clipped too, and the box over what is left of one, or over the last column, which is never written, names it whole.
 - **Possible fix:** shorter hints, or whole items dropped by priority in the peek footers too.
-
-### D54. A dated Fable 5 or Mythos 5 id would match the 5.2 price
-
-- **Where:** `$script:Pricing`'s `fable-5-2|mythos-5-2` row; the same before 2026.12.21.1.
-- **What happens:** `claude-fable-5-20251221` fits `fable-5-2`. No such id has been seen.
-- **Possible fix:** end each version in the table at a word boundary.
 
 ### D55. A session with a peer ID but no name
 
@@ -626,13 +547,6 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
   these was among 183 compactions on one machine.
 - **Possible fix:** also read Claude Code's own mark, `precomputed`, once it is documented.
 
-### D60. A compaction with a size or time missing shows the one before it
-
-- **Where:** the `compact_boundary` branch of `Update-Scan`.
-- **What happens:** `LastCompactPreTokens` and `LastCompactAt` keep the last value read, so a boundary without one shows the
-  previous compaction's. The same before 2026.12.21.2; no current transcript lacks them.
-- **Possible fix:** clear both at each boundary.
-
 ### D61. A Copilot chat on a model priced by prompt size can be priced at the higher tier
 
 - **Where:** `Get-ChatSummary`, `Get-Price`.
@@ -650,21 +564,6 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
   shows.
 - **Possible fix:** wrap a row to no more lines than the table has.
 
-### D63. Two live copies of one Copilot chat count as two sessions in the title bar
-
-- **Where:** `Invoke-Frame`'s counts, taken before `Sort-Rows` keeps the newest copy.
-- **What happens:** the header says one session more than the table shows. From reading the code; no such pair has been
-  seen on a real machine.
-- **Possible fix:** count after the copies are dropped.
-
-### D64. A config folder with brackets in its path finds no transcripts
-
-- **Where:** `Update-TranscriptIndex` and `Get-AgentFiles`, which pass folders to `Get-ChildItem -Path`, where `[lab]` is a
-  pattern.
-- **What happens:** with `CLAUDE_CONFIG_DIR` set to `C:\work\[lab]`, say, sessions are listed with no title, cost or
-  subagents. From reading the code, not run.
-- **Possible fix:** `-LiteralPath` for the folders.
-
 ### D65. A launched session that is run again elsewhere moves its cost, and what it launches, between launchers
 
 - **Where:** `$script:Launched` in `Sort-Rows`, which knows a launched session by its ID, not by each run of it.
@@ -672,7 +571,7 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
   and none of it for P. If you resume C yourself and it launches D, D's cost is added to P's `Σ` too. C's own later cost
   is not.
 - **Why kept:** none of the 188 sessions on one machine that a program launched was ever resumed.
-- **Possible fix:** remember each run (session ID and PID) with what it cost and what it launched.
+- **Possible fix:** remember each run (session ID, PID and start) with what it cost and what it launched.
 
 ### D66. TURNS counts by the shapes Claude Code writes today
 
@@ -696,48 +595,11 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
   show. The next key puts it right.
 - **Possible fix:** hold the offset to the last frame's peek length in `Apply-Key`, and clear it on every change of row.
 
-### D68. A process whose start tick cannot be read for one poll shows a wrong CPU
-
-- **Where:** `$script:ProcScript` and `Update-JobMap`.
-- **What happens:** when `/proc/<pid>/stat` cannot be read for one poll and can for the next, the process counts as a new
-  one, and its CPU so far as used since the last poll. Seen in a test only. On macOS there is no start tick: a PID reused
-  within two seconds is taken for the same process.
-- **Possible fix:** no rate for a process whose start tick appears or goes.
-
 ### D69. A long job's command is cut in peek though peek scrolls
 
 - **Where:** `Build-Peek`'s job part, which cuts the command to the window's height and says how many lines are left.
 - **What happens:** `PgDn` cannot reach the rest; a taller window shows it, as before 2026.12.21.3.
 - **Possible fix:** give peek the whole command, now that it scrolls.
-
-### D70. A line out of order in the closed-sessions log hides older ones
-
-- **Where:** `Read-ClosedHistory`, which reads the log from its end and stops at the first line outside the keep window.
-- **What happens:** the log is written in the order sessions end. A line written while the computer's clock was far
-  behind has a time long past: gone sessions logged before it are not listed until the window is `∞`, or until that
-  line's own time is inside it. Two copies of ctop that log at the same moment can also write in the wrong order. And
-  if the clock is set back while ctop runs, sessions that come back inside the window are not looked for until it is
-  widened further. None of the 8,586 lines of one log was out of order.
-- **Possible fix:** two, one for each cause. For lines out of order: compare every line's time, without building the
-  records of those outside the window. For a clock set back: read again when the window's start moves back in time
-  (`Import-ClosedHistory` remembers the window's length, not where it started).
-
-### D71. A launched session whose transcript is gone or emptied loses its cost from the launcher's `Σ`
-
-- **Where:** `Read-Roster`, which reads a launched session's cost once more as it leaves, and `Build-Rows`, which records
-  the cost of each row it draws in `$script:Launched`.
-- **What happens:** if the transcript was deleted or emptied by the time the session ends, that read gives $0, and the
-  cost seen until then leaves the launcher's `Σ`. Before 2026.12.21.3 it always left when the session ended.
-- **Possible fix:** keep the cost seen last when the transcript is missing or shorter than what was read.
-
-### D72. `+` can end the worker if another program holds the closed-sessions log open at that moment
-
-- **Where:** `Read-ClosedHistory`, whose `ReadAllLines` does not share the file with a writer; `Import-ClosedHistory`
-  calls it when the keep window is widened. Before 2026.12.21.4 the log was read only at the start.
-- **What happens:** on Windows, a second ctop that is writing a line at that moment (a few milliseconds) makes the read
-  fail; the worker ends, and ctop goes on in one process, or ends if it cannot read the file either. Starting it again
-  is enough. Seen only with a file held open on purpose.
-- **Possible fix:** read it through `Open-Shared`, as transcripts are, and set `HistoryKeep` only after a read that worked.
 
 ### D74. The running command: what telling it apart from the background jobs leaves out
 
@@ -750,15 +612,16 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
     the same reply's can; so does the process of an older call still open. A call that then waits for your approval keeps
     `working` green, and a wait loop reads `polling`, as before. In 14 days on one machine, 411 of 33,508 replies with a
     shell call made both kinds; in 10 the other call was open for 2 minutes or more.
-  - STATE reads `thinking` if a task notification lands while a call runs (none did in those 14 days).
   - A call that starts no process and takes over 2 minutes with nothing wrong (a slow MCP tool) turns red while an older
     job runs, as it already did with no job. In those 14 days no such call was open beside an older job.
   - Two commands that differ only in blanks, `?` or non-ASCII characters count as the same, as do two identical ones: a
     background job that started less than 2 s before the call, or after it, is then taken for the call's.
-  - A call of the newest reply is missed when the reply's earlier lines are outside the tail that is read (256 KB), or
-    when a prompt or notification lies between its lines; its process then stays under JOBS.
+  - A call of the newest reply is missed when the reply's earlier lines are outside the tail that is read (256 KB; up to
+    16 MB while no reply is in it), or when a prompt lies between its lines; its process then stays under JOBS.
+  - A task notification that lands after you interrupted a turn makes STATE `thinking` until the next entry.
   - A call's result is looked for in the record's text: a blank after `"tool_use_id":`, or a user record that names the
-    call in another field, would be misread. Neither was seen. A result read while it is half written ends the call a
+    call in another field, would be misread; so would a subagent's record in an old transcript with a blank after
+    `"isSidechain":`. None was seen. A result read while it is half written ends the call a
     moment early.
   - `ps` on macOS prints a command of several lines as several lines (inference, not run): such a running command would
     stay under JOBS.
@@ -806,20 +669,15 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
   ctop misreads), and the boxes do not say it (Sol's round 2 on PR #12).
 - **Possible fix:** none planned.
 
-### D80. A change of the computer's clock moves the moment a column narrows
+### D80. A clock change makes a few short waits longer or shorter, and the keep window longer
 
-- **Where:** `Auto-Width`, which counts its 5 minutes on the wall clock (UTC).
-- **Problem:** set forward, the clock ends the 5 minutes early; set back, it makes them longer by as much (Sol's round 1 on
-  PR #13, by an injected clock). The column is a few cells too narrow or too wide until then. Time zones do not matter.
-- **Possible fix:** count on a monotonic clock (`Stopwatch`), here and wherever ctop measures a wait.
-
-### D81. On Linux, a process that has just started can be missed by one poll
-
-- **Where:** `$script:ProcScript`, the `ps` branch: `[int]$Matches[3]`, a process's age in seconds (`etimes`).
-- **Problem:** `ps` printed 4123168608 for one on debian:12 (CI run 51190256589, 22 Dec 2026), too large for an Int32. By
-  the code (inference), ctop then lists the process before it twice and leaves this one out, until the next poll, about 2 s
-  later. Inference: `ps` subtracts a start a moment after its own reading of the clock, and the result wraps.
-- **Possible fix:** read the age as a double and take one above `[int]::MaxValue` as 0.
+- **Where:** the waits still counted on the wall clock: a message on the bottom line, the 10 s of a key's box, a few retries of
+  2 to 5 s, and the 30 s after which a session whose registry entry cannot be read takes its STATE from its transcript.
+- **What happens:** set back while one of them runs, the clock makes it longer by as much. A job's CPU is wrong or blank for one
+  poll. In spring, a Copilot chat last written in the half hour before the change reads as ended. In
+  autumn, the hour the clocks repeat counts once: a session that ended 65 minutes ago can stay listed at `keep 15m`.
+- **Possible fix:** ask `Test-Waited` for the waits, as the polls and the samples do, and `Get-KeepCut` for the half hour;
+  and have `Get-KeepCut`, with everything compared to it, go by UTC.
 
 ### D82. At 80 columns, over half of help's reference lines lose their end
 
@@ -912,16 +770,11 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 - **Possible fix:** list the rows first and fill in the figures as each transcript is read; or, smaller, say on the screen
   what is being read, and how much is left.
 
-### D89. What a resumed session cost an hour is not known
+### D89. A resumed session whose transcript has a cost and no prompt has no RATE
 
-- **Where:** `Build-Rows` for Claude Code, whose start is its process's; `Update-CopilotCliScan`'s `session.resume`, which
-  keeps the first start.
-- **What happens:** a Claude Code session you resume counts AGE from the resume, and its COST is all it ever cost, so it has
-  no RATE. That is common: 316 of 1,092 runs in one closed-sessions log (23 Dec 2026). A Copilot CLI session you resume
-  counts AGE and RATE from its first start, the time it was closed included. ctop knows a resumed one by its first
-  prompt, over a second before this start: one whose transcript holds a cost and no prompt would get a RATE (none in 129
-  transcripts).
-- **Possible fix:** RATE from the cost since this run began, with AGE of the same run in both.
+- **Where:** `Get-CostAt`, which tells the runs in a transcript apart by their first prompts.
+- **What happens:** with none, what the present run cost reads as nothing. None of 129 transcripts was so (23 Dec 2026).
+- **Why kept:** nothing else in the transcript says where one run ends and the next begins.
 
 ### D90. At 80 columns, Copilot CLI's peek cuts the thinking level
 
@@ -929,12 +782,11 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 - **What happens:** `(high effort)` shows as `high ef` when the context's size and limit and the model fill the line.
 - **Possible fix:** a THINKING line of its own, as the other peeks have.
 
-### D91. A RATE of $1,000 an hour or more is cut in its cell
+### D91. A million dollars is cut in its cell
 
-- **Where:** the RATE column, 7 cells wide.
-- **What happens:** `$21,600.00` shows as `$21,60…`. Mostly a short run's, now that an ended one has a RATE however short.
-  The hover box shows it whole, on Windows; so does peek, except a Copilot chat's, which leaves RATE out.
-- **Possible fix:** leave out the cents from $1,000.
+- **Where:** `Format-Dollars`, for COST, RATE and `Σ`, 7 cells wide.
+- **What happens:** `$1,000k+` ends in an ellipsis. The highest COST seen is $552 (23 Dec 2026).
+- **Why kept:** no session comes near it.
 
 ### D92. A run that itself starts runs can be shown under the wrong one, and its unknown costs are not told further up
 
@@ -953,6 +805,14 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
   good, and a job or a hook goes unseen for that poll. One that never ends would stop the table from being read again, and
   on Windows PowerShell 5.1 the whole poll. Neither has been seen; estimated well under 1% of polls (PR #15's round 1).
 - **Possible fix:** a deadline for `ps`, and Windows' parent kept unless `ps` ended well and names a listed one.
+
+### D94. Three places where the code says less than it could
+
+- **Where and what:** `Update-JobMap` finds runs, jobs, their CPU and their names in one scope of over 100 lines, where one
+  name stood for two things and stopped ctop (23 Dec 2026, repaired). `Read-Roster` uses `$x` for a session, then for a launch.
+  `Cell-Color` and `Row-Key` each decide whether a compaction is under 10 minutes old.
+- **Possible fix:** a function for each of the things `Update-JobMap` finds, with D92; a name of its own for the launch; one
+  function that says whether a compaction is recent.
 
 ## Not yet checked (not bugs)
 
