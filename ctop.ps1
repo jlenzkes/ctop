@@ -562,8 +562,8 @@ function Normalize-Path([string]$p) {
 # most recently written match.
 function Update-TranscriptIndex {
   $idx = @{}
-  Get-ChildItem -Path $ProjectsDir -Directory | ForEach-Object {
-    Get-ChildItem -Path $_.FullName -Filter '*.jsonl' -File | ForEach-Object {
+  Get-ChildItem -LiteralPath $ProjectsDir -Directory | ForEach-Object {
+    Get-ChildItem -LiteralPath $_.FullName -Filter '*.jsonl' -File | ForEach-Object {
       $id = $_.BaseName
       $cur = $idx[$id]
       if (-not $cur -or $_.LastWriteTimeUtc -gt $cur.LastWriteTimeUtc) { $idx[$id] = $_ }
@@ -662,12 +662,12 @@ function Get-AgentFiles([System.IO.FileInfo]$parent, [string]$sessionId) {
   if (-not $cache -or $cache.At -ne $script:RosterAt) {
     $dirs = @()
     if ($parent) { $dirs += Join-Path $parent.DirectoryName (Join-Path $sessionId 'subagents') }
-    $dirs += @(Get-ChildItem -Path $ProjectsDir -Directory -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.FullName (Join-Path $sessionId 'subagents') })
+    $dirs += @(Get-ChildItem -LiteralPath $ProjectsDir -Directory -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.FullName (Join-Path $sessionId 'subagents') })
     $cache = @{ At = $script:RosterAt; Dirs = @($dirs | Select-Object -Unique | Where-Object { Test-Path -LiteralPath $_ }) }
     $script:SidecarCache[$sessionId] = $cache
   }
   foreach ($dir in $cache.Dirs) {
-    $found += @(Get-ChildItem -Path $dir -Filter 'agent-*.jsonl' -File -Recurse -ErrorAction SilentlyContinue)
+    $found += @(Get-ChildItem -LiteralPath $dir -Filter 'agent-*.jsonl' -File -Recurse -ErrorAction SilentlyContinue)
   }
   $script:AllAgents[$sessionId] = $found   # every agent file, listed or not: for the tree's Σ cost
   return ,$found
