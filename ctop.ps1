@@ -4963,7 +4963,7 @@ function Get-CostAt($act, [datetime]$at) {
 # What a session's present run cost, from its $start to its end ($gone; $null while it runs). Its first prompt can come up
 # to 0.05 s before that start (776 of 1,092 runs in a closed log); an earlier run's came 17 s before it and more (the 316 others).
 function Get-RunCost($act, [datetime]$start, $gone) {
-  $(if ($gone) { Get-CostAt $act $gone } else { [double]$act.Cost }) - (Get-CostAt $act $start.AddSeconds(-1))
+  $(if ($gone) { Get-CostAt $act $gone } else { [double]$act.Cost }) - (Get-CostAt $act $start.ToUniversalTime().AddSeconds(-1))
 }
 # Gone rows are rebuilt only when their transcript changes. Their clock-dependent cells (Update-GoneRow)
 # are refreshed only for the rows on screen: RefreshIds holds the ids drawn last frame (and the peeked

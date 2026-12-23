@@ -10,7 +10,7 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 
 1. **Wrong figures, wrong states and crashes:** D80, D92, D93
 2. **Display and help:** D13, D20, D40, D41, D42, D44, D45, D46, D47, D49, D53, D56, D61, D62, D67, D69, D78, D82, D90
-3. **Code that only a maintainer meets:** D24, D34, D36, D37, D48
+3. **Code that only a maintainer meets:** D24, D34, D36, D37, D48, D94
 4. **Larger, each with a design first:** D7, D12, D29, D31, D32, D38, D74, D88
 5. **Not in the queue:** no fix is known, it waits on evidence ctop does not have, or the fix costs more than the fault.
    Each entry keeps what would change that: D4, D5, D6, D8, D11, D14, D15, D17, D18, D22, D23, D26, D30, D39, D43,
@@ -571,7 +571,7 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   and none of it for P. If you resume C yourself and it launches D, D's cost is added to P's `Σ` too. C's own later cost
   is not.
 - **Why kept:** none of the 188 sessions on one machine that a program launched was ever resumed.
-- **Possible fix:** remember each run (session ID and PID) with what it cost and what it launched.
+- **Possible fix:** remember each run (session ID, PID and start) with what it cost and what it launched.
 
 ### D66. TURNS counts by the shapes Claude Code writes today
 
@@ -620,7 +620,8 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
     16 MB while no reply is in it), or when a prompt lies between its lines; its process then stays under JOBS.
   - A task notification that lands after you interrupted a turn makes STATE `thinking` until the next entry.
   - A call's result is looked for in the record's text: a blank after `"tool_use_id":`, or a user record that names the
-    call in another field, would be misread. Neither was seen. A result read while it is half written ends the call a
+    call in another field, would be misread; so would a subagent's record in an old transcript with a blank after
+    `"isSidechain":`. None was seen. A result read while it is half written ends the call a
     moment early.
   - `ps` on macOS prints a command of several lines as several lines (inference, not run): such a running command would
     stay under JOBS.
@@ -668,13 +669,15 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   ctop misreads), and the boxes do not say it (Sol's round 2 on PR #12).
 - **Possible fix:** none planned.
 
-### D80. A clock change makes a few short waits longer, or ends one early
+### D80. A clock change makes a few short waits longer or shorter, and the keep window longer
 
 - **Where:** the waits still counted on the wall clock: a message on the bottom line, the 10 s of a key's box, a few retries of
   2 to 5 s, and the 30 s after which a session whose registry entry cannot be read takes its STATE from its transcript.
 - **What happens:** set back while one of them runs, the clock makes it longer by as much. A job's CPU is wrong or blank for one
-  poll. In spring, a Copilot chat last written in the half hour before the change reads as ended.
-- **Possible fix:** ask `Test-Waited` for the waits, as the polls and the samples do, and `Get-KeepCut` for the half hour.
+  poll. In spring, a Copilot chat last written in the half hour before the change reads as ended. In
+  autumn, the hour the clocks repeat counts once: a session that ended 65 minutes ago can stay listed at `keep 15m`.
+- **Possible fix:** ask `Test-Waited` for the waits, as the polls and the samples do, and `Get-KeepCut` for the half hour;
+  and have `Get-KeepCut`, with everything compared to it, go by UTC.
 
 ### D82. At 80 columns, over half of help's reference lines lose their end
 
@@ -802,6 +805,14 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   good, and a job or a hook goes unseen for that poll. One that never ends would stop the table from being read again, and
   on Windows PowerShell 5.1 the whole poll. Neither has been seen; estimated well under 1% of polls (PR #15's round 1).
 - **Possible fix:** a deadline for `ps`, and Windows' parent kept unless `ps` ended well and names a listed one.
+
+### D94. Three places where the code says less than it could
+
+- **Where and what:** `Update-JobMap` finds runs, jobs, their CPU and their names in one scope of over 100 lines, where one
+  name stood for two things and stopped ctop (23 Dec 2026, repaired). `Read-Roster` uses `$x` for a session, then for a launch.
+  `Cell-Color` and `Row-Key` each decide whether a compaction is under 10 minutes old.
+- **Possible fix:** a function for each of the things `Update-JobMap` finds, with D92; a name of its own for the launch; one
+  function that says whether a compaction is recent.
 
 ## Not yet checked (not bugs)
 

@@ -33,7 +33,7 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
   dollars (`Σ$2,100`, it was `Σ$2k`), unless a `+` takes the place.
 - BRANCH shows git's branch in a repository made with `--ref-format=reftable`.
 - When the clock is set back an hour, as each autumn, ctop no longer stops looking for new and ended sessions for that hour. AGE,
-  IDLE, TURN, RATE and the keep window are right across both changes.
+  IDLE, TURN and RATE are right across both changes, and the keep window across the spring one.
 - One old time in the closed-sessions log no longer hides the ended sessions logged before it, and `+` no longer ends ctop's worker
   while another program has that log open.
 - A child row nested four deep or more keeps to its column. A very large `-Keep` no longer stops ctop at start.

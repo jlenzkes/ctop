@@ -253,11 +253,14 @@ Describe 'dollars in seven cells: COST and RATE' {
   }
 }
 
-# In autumn local clocks repeat an hour: from 01:05 to 01:35 can be 90 minutes
-Describe 'how long a run took, across the autumn change' {
+# In autumn local clocks repeat an hour: from 01:05 to 01:35 can be 90 minutes. In spring they skip one.
+Describe 'how long a run took and what it cost, across a clock change' {
   BeforeDiscovery {
-    $fall = $null; $u = [datetime]::new(2026, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
-    for ($h = 0; $h -lt 8760 -and -not $fall; $h++) { if ([TimeZoneInfo]::Local.GetUtcOffset($u.AddHours($h + 1)) -lt [TimeZoneInfo]::Local.GetUtcOffset($u.AddHours($h))) { $fall = $u.AddHours($h + 1) } }
+    $jump = $fall = $null; $u = [datetime]::new(2026, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
+    for ($h = 0; $h -lt 8760; $h++) {
+      $was, $is = 0, 1 | ForEach-Object { [TimeZoneInfo]::Local.GetUtcOffset($u.AddHours($h + $_)) }
+      if ($is -gt $was -and -not $jump) { $jump = $u.AddHours($h + 1) } elseif ($is -lt $was -and -not $fall) { $fall = $u.AddHours($h + 1) }
+    }
   }
   It 'is 90 minutes in AGE and RATE, for one that ended and one that runs' -Skip:(-not $fall) -ForEach @(@{ Fall = $fall }) {
     $start = $Fall.AddMinutes(-55).ToLocalTime(); $end = $Fall.AddMinutes(35).ToLocalTime(); $ms = ([DateTimeOffset]$start).ToUnixTimeMilliseconds()
@@ -268,6 +271,13 @@ Describe 'how long a run took, across the autumn change' {
   It 'counts what a run cost that ended at an earlier time by the clock than it began' -Skip:(-not $fall) -ForEach @(@{ Fall = $fall }) {
     $start = $Fall.AddMinutes(-55).ToLocalTime(); $act = @{ Began = $start; Cost = 3.0; Prompts = @(@{ At = ([DateTimeOffset]$start).ToUnixTimeMilliseconds(); Cost = 0.0 }) }
     Get-RunCost $act $start $Fall.AddMinutes(2).ToLocalTime() | Should -Be 3.0
+  }
+  # the second allowed before the start was taken off the local time: an hour off there (Sol's round 2 on 7e0cca5)
+  It 'counts what a run cost that was resumed as the clocks changed (<Case>)' -Skip:(-not $jump) -ForEach @(@{ Case = 'spring'; Change = $jump }, @{ Case = 'autumn'; Change = $fall }) {
+    $ms = ([DateTimeOffset]$Change).ToUnixTimeMilliseconds()
+    $act = @{ Began = $Change.AddMinutes(-30).ToLocalTime(); Cost = 7.0; Prompts = @(@{ At = $ms - 1800000; Cost = 0.0 }, @{ At = $ms - 50; Cost = 4.0 }) }
+    Get-RunCost $act $Change.ToLocalTime() $null | Should -Be 3.0
+    Get-RunCost $act $Change.ToLocalTime() $Change.AddMinutes(30).ToLocalTime() | Should -Be 3.0
   }
 }
 
