@@ -4518,7 +4518,7 @@ function Get-RunArgs($p, [bool]$winArgv = ($IsWindows -or $env:OS -eq 'Windows_N
   if ($p.Args) { return $p.Args }
   $cmd = [string]$p.Cmd
   if ($winArgv) {
-    foreach ($m in [regex]::Matches($cmd, '(?s)(?:[^\s"\\]|\\\S|\\(?=\s|$)|"(?>(?:[^"\\]+|\\.)*)(?:"|$))+')) {
+    foreach ($m in [regex]::Matches($cmd, '(?s)(?:[^ \t"\\]|\\[^ \t]|\\(?=[ \t]|$)|"(?>(?:[^"\\]+|\\.)*)(?:"|$))+')) {
       [regex]::Replace($m.Value, '(\\*)"', { param($q) $n = $q.Groups[1].Length; ('\' * [math]::Floor($n / 2)) + $(if ($n % 2) { '"' }) })
     }
     return
@@ -4527,12 +4527,16 @@ function Get-RunArgs($p, [bool]$winArgv = ($IsWindows -or $env:OS -eq 'Windows_N
   # none), is none of them the prompt's.
   if ($cmd -match '^(\S*node\S*\s+)?\S+(\s+(-p|--print)(?=\s+-|\s*$)|\s+-(?!(p|-print)(\s|$))\S+(\s+[^-\s]\S*)?)*\s*$') { return $cmd.Trim() -split '\s+' }
 }
-# The value an option was given, as --name value or --name=value; $null when it was not.
+# The value an option was given last, as --name value or --name=value; $null when it was not. As Claude Code reads
+# them (2.1.329, tried): what follows an option that takes text is its value, whatever it says, and -- ends the options.
 function Get-RunOption([string[]]$argv, [string]$name) {
-  for ($i = 1; $i -lt $argv.Count; $i++) {
-    if ($argv[$i] -ceq $name) { return $argv[$i + 1] }
-    if ($argv[$i].StartsWith("$name=", [StringComparison]::Ordinal)) { return $argv[$i].Substring($name.Length + 1) }
+  $v = $null
+  for ($i = 1; $i -lt $argv.Count -and $argv[$i] -cne '--'; $i++) {
+    if ($argv[$i] -ceq $name) { $i++; $v = $argv[$i] }
+    elseif ($argv[$i].StartsWith("$name=", [StringComparison]::Ordinal)) { $v = $argv[$i].Substring($name.Length + 1) }
+    elseif ($argv[$i] -cin '--system-prompt', '--append-system-prompt') { $i++ }
   }
+  $v
 }
 # What to call a claude -p run: its --name, else its prompt's first line. The prompt is the argument that is no option
 # and no option's value, if it is there at all (it can come by stdin). An option not known here may take a value.
