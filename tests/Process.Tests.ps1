@@ -86,6 +86,10 @@ Describe 'Get-ProcessDescendants (which processes a stopped poll takes with it)'
 # as a new one, and all the CPU it had ever used went into one window (195% to 1883% for a one-core job, 6 of 54
 # readings on Ubuntu 24.04), or its job as a new job, with no rate.
 Describe 'Update-JobMap: a job''s CPU between two polls' {
+  BeforeDiscovery {
+    $back = $null; $u = [datetime]::new(2026, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
+    for ($h = 0; $h -lt 8760 -and -not $back; $h++) { if ([TimeZoneInfo]::Local.GetUtcOffset($u.AddHours($h + 1)) -lt [TimeZoneInfo]::Local.GetUtcOffset($u.AddHours($h))) { $back = $u.AddHours($h + 1) } }
+  }
   BeforeAll {
     # (the main script's own values, which Import-Ctop does not run)
     foreach ($a in $ctopAst.FindAll({ param($n) $n.GetType().Name -eq 'AssignmentStatementAst' }, $false)) {
@@ -93,8 +97,8 @@ Describe 'Update-JobMap: a job''s CPU between two polls' {
     }
     $t0 = [datetime]'2026-10-31T12:00:00'
     # $shift: seconds a start moved since the poll before; $born: what names the process
-    function Poll([double]$at, [double]$cpu, [double]$shift, [string]$born = '900', [string]$job = '800') {
-      $script:ProcAt = $t0.AddSeconds($at)
+    function Poll($at, [double]$cpu, [double]$shift, [string]$born = '900', [string]$job = '800') {
+      $script:ProcAt = if ($at -is [datetime]) { $at } else { $t0.AddSeconds($at) }
       $script:ProcTable = @(
         [pscustomobject]@{ Pid = 10; Ppid = 1; Name = 'claude'; Cmd = 'claude'; Start = $t0.AddHours(-1); Born = '100'; Cpu = 5.0 }
         [pscustomobject]@{ Pid = 20; Ppid = 10; Name = 'bash'; Cmd = "bash -c source /x/shell-snapshots/snapshot-bash-1.sh && eval './work'"; Start = $t0.AddSeconds($shift); Born = $job; Cpu = 0.0 }
@@ -109,6 +113,10 @@ Describe 'Update-JobMap: a job''s CPU between two polls' {
     Poll 0 60 0 | Should -BeNullOrEmpty -Because 'one poll gives no rate'
     Poll 2 62 1 | Should -Be 100
     Poll 4 64 0 | Should -Be 100
+  }
+  It 'gives the rate as the clock is set back an hour in autumn' -Skip:(-not $back) -ForEach @(@{ Back = $back }) {
+    $null = Poll $Back.AddSeconds(-1).ToLocalTime() 60 0
+    Poll $Back.AddSeconds(1).ToLocalTime() 62 0 | Should -Be 100
   }
   It 'counts all the CPU of a process born since the last poll, though it took the pid of another' {
     $null = Poll 0 60 0

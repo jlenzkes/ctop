@@ -893,7 +893,7 @@ Describe 'a job row in the title bar and under the keys' {
   }
 
   It 'reads more of the closed-sessions log in the frame that widens the keep window' {
-    $script:ClosedLogPath = Join-Path $TestDrive 'closed.jsonl'; $script:HistoryFrom = (Get-Date).AddMinutes(-15); $All = $false
+    $script:ClosedLogPath = Join-Path $TestDrive 'closed.jsonl'; $script:HistoryFrom = [datetime]::UtcNow.AddMinutes(-15); $All = $false
     [IO.File]::WriteAllText($script:ClosedLogPath, '{"closedAt":"' + (Get-Date).AddHours(-1).ToString('o') + '","sessionId":"old"}')
     try {
       $view = New-View; $view.KeepMin = 15

@@ -506,8 +506,14 @@ Describe 'Read-Keys and Show-Packet with a hover' {
     Mock Write-Frame { }
     $e = [char]27; $text = "two windows show a${e}[49mb${e}[mc${e}[1md"
     $p = [pscustomobject]@{ Lines = @('x'); Footer = '  q quit'; Ids = @(); BodyMap = @(); BodyY0 = 0 }
-    $script:Flash = $text; $script:FlashUntil = (Get-Date).AddMinutes(1); Show-Packet $p
+    Set-Flash $text; Show-Packet $p
     $script:ShownFooter | Should -BeExactly '  ► two windows show abcd'
+  }
+  It 'takes a message off the bottom line on time after the clock was set back an hour, as it is each autumn' {
+    Mock Write-Frame { }; $p = [pscustomobject]@{ Lines = @('x'); Footer = '  q quit'; Ids = @(); BodyMap = @(); BodyY0 = 0 }
+    Set-Flash 'copied' 0.05; Show-Packet $p; $script:ShownFooter | Should -Be '  ► copied'
+    Start-Sleep -Milliseconds 80; $real = Get-Date; Mock Get-Date { $real.AddHours(-1) }
+    Show-Packet $p; $script:ShownFooter | Should -Be '  q quit'
   }
   It 'closes the box over the bottom line while that line shows a message in place of the keys' {
     Mock Write-Frame { }; Mock Get-WindowHeight { 40 }; Mock Next-Input { $null }

@@ -99,6 +99,10 @@ Describe 'Read-ClosedHistory keeps what a gone session ran in (VIA after a resta
 }
 
 Describe 'Get-RegistryRoster: an entry caught half-written is not a session that ended' {
+  BeforeDiscovery {
+    $back = $null; $u = [datetime]::new(2026, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
+    for ($h = 0; $h -lt 8760 -and -not $back; $h++) { if ([TimeZoneInfo]::Local.GetUtcOffset($u.AddHours($h + 1)) -lt [TimeZoneInfo]::Local.GetUtcOffset($u.AddHours($h))) { $back = $u.AddHours($h + 1) } }
+  }
   BeforeAll {
     $script:ConfigDir = Join-Path $TestDrive 'cfg-half'; $ConfigDir = $script:ConfigDir
     $reg = Join-Path $ConfigDir 'sessions'; New-Item -ItemType Directory -Force -Path $reg | Out-Null
@@ -127,6 +131,17 @@ Describe 'Get-RegistryRoster: an entry caught half-written is not a session that
     }
     [IO.File]::WriteAllText($file, $good)
     Resolve-State @(Get-RegistryRoster)[0] @{ State = 'working' } $null | Should -Be 'idle' -Because 'it can be read again'
+  }
+  It 'takes it as soon in autumn, when the clock is set back an hour meanwhile' -Skip:(-not $back) -ForEach @(@{ Back = $back }) {
+    [IO.File]::WriteAllText($file, $good)
+    $script:Roster = @(Get-RegistryRoster)
+    [IO.File]::WriteAllText($file, $good.Substring(0, 30))
+    Mock Test-RegistryLive { $true }; Mock Get-Date { $script:Clock }
+    foreach ($poll in @{ After = -5; Want = 'idle' }, @{ After = 10; Want = 'idle' }, @{ After = 40; Want = 'working' }) {
+      $script:Clock = $Back.AddSeconds($poll.After).ToLocalTime()
+      $script:Roster = @(Get-RegistryRoster)
+      Resolve-State $script:Roster[0] @{ State = 'working' } $null | Should -Be $poll.Want -Because "$($poll.After + 5) s after the first miss"
+    }
   }
   It 'drops it once its process is gone, readable or not' {
     $dead = 2147483000

@@ -2457,7 +2457,7 @@ function Get-SubagentMeta([System.IO.FileInfo]$sf) {
   $mp = [IO.Path]::ChangeExtension($sf.FullName, '.meta.json')
   $w = [IO.File]::GetLastWriteTimeUtc($mp)   # 1601-01-01 when the file doesn't exist
   if ($script:MetaCache.ContainsKey($mp) -and $script:MetaWrite[$mp] -eq $w) { return $script:MetaCache[$mp] }
-  if (-not $script:MetaCache.ContainsKey($mp) -and $script:MetaMiss.ContainsKey($mp) -and ((Get-Date) - $script:MetaMiss[$mp]).TotalSeconds -lt 2) { return $null }
+  if (-not $script:MetaCache.ContainsKey($mp) -and $script:MetaMiss.ContainsKey($mp) -and -not (Test-Waited $script:MetaMiss[$mp] 2)) { return $null }
   $m = $null
   try {
     if ($w.Year -gt 1601) { $m = Read-SharedText $mp | ConvertFrom-Json -ErrorAction Stop }
@@ -2479,7 +2479,10 @@ function Test-Finished([System.IO.FileInfo]$sf, $meta) {
 }
 
 # ---- clipboard ------------------------------------------------------------------
-$script:Flash = ''; $script:FlashUntil = [datetime]::MinValue
+# A message on the bottom line, in the keys' place, for a few seconds.
+$script:Flash = ''; $script:FlashUntil = [datetime]::MinValue   # in UTC
+function Set-Flash([string]$text, [double]$seconds = 3) { $script:Flash = $text; $script:FlashUntil = [datetime]::UtcNow.AddSeconds($seconds) }
+function Test-Flash { [datetime]::UtcNow -lt $script:FlashUntil }
 # Windows: Set-Clipboard. Elsewhere PowerShell's Set-Clipboard needs xclip and a display; without them it
 # keeps the text inside this pwsh process and still reports success (PowerShell 7.6.9, Clipboard.cs), so
 # the text is also sent to the terminal as OSC 52, which reaches the machine you are looking at, over
@@ -2509,8 +2512,7 @@ function Copy-Text([string]$text, [string]$what) {
       $used += $m
     } catch { $err = $_.Exception.Message }
   }
-  $script:Flash = if ($used) { Format-CopyFlash $what $used } else { "clipboard unavailable: $err" }
-  $script:FlashUntil = (Get-Date).AddSeconds(3)
+  Set-Flash $(if ($used) { Format-CopyFlash $what $used } else { "clipboard unavailable: $err" })
 }
 
 # n: a session's contact, as text to paste into another Claude session, which can then reach it with
@@ -2669,14 +2671,13 @@ function Resolve-Keep([string]$Keep, [Nullable[int]]$SubagentWindowSeconds) {
 }
 function Test-KeepWindow([datetime]$At, [datetime]$Now, [int]$KeepMinutes) {
   if ($KeepMinutes -eq 0) { return $false }
-  return $At -ge (Get-KeepCut $Now $KeepMinutes)   # a future stamp (clock skew) counts as inside
+  return $At.ToUniversalTime() -ge (Get-KeepCut $Now $KeepMinutes)   # a future stamp (clock skew) counts as inside
 }
-# Where the window starts, in local time: for a list, once for all of it. By the clock or in UTC, whichever is
-# earlier, for the hour local clocks skip in spring.
+# Where the window starts: for a list, once for all of it. In UTC, and so is what is compared to it: local clocks skip an
+# hour in spring and repeat one in autumn.
 function Get-KeepCut([datetime]$Now, [int]$KeepMinutes) {
   if ($KeepMinutes -lt 0) { return [datetime]::MinValue }
-  $a = $Now.AddMinutes(-$KeepMinutes); $b = $Now.ToUniversalTime().AddMinutes(-$KeepMinutes).ToLocalTime()
-  if ($b -lt $a) { $b } else { $a }
+  return $Now.ToUniversalTime().AddMinutes(-$KeepMinutes)
 }
 # A working agent is always listed, however long its tool call runs. A stopped one stays for the keep
 # window. A thinking one that writes nothing for 15 min is a transcript ending ctop misreads rather
@@ -2696,9 +2697,9 @@ function Test-KindListed([string]$Kind, [bool]$All) { $All -or $Kind -eq 'intera
 function Get-KeptDeparted([hashtable]$Departed, [datetime]$Now, [int]$KeepMinutes) {
   if ($KeepMinutes -eq 0) { return }
   $cut = Get-KeepCut $Now $KeepMinutes
-  $kept = [object[]]@(foreach ($e in @($Departed.Values)) { if ($e.GoneAt -ge $cut) { $e } })
+  $kept = [object[]]@(foreach ($e in @($Departed.Values)) { if (([datetime]$e.GoneAt).ToUniversalTime() -ge $cut) { $e } })
   $keys = [long[]]::new($kept.Count)
-  for ($i = 0; $i -lt $kept.Count; $i++) { $keys[$i] = -([datetime]$kept[$i].GoneAt).Ticks }
+  for ($i = 0; $i -lt $kept.Count; $i++) { $keys[$i] = -([datetime]$kept[$i].GoneAt).ToUniversalTime().Ticks }
   # [Array] casts pick the non-generic, in-place Sort(Array, Array): without them PowerShell 7.6 binds the
   # generic overload to converted copies; [Array]::Sort[long, object](…) needs PowerShell 7.3+
   [Array]::Sort([Array]$keys, [Array]$kept)
@@ -2988,7 +2989,7 @@ function Get-RegistryRoster {
     $prev = @($script:Roster | Where-Object { $_ -and [string]$_.pid -eq $id }) | Select-Object -First 1
     if ($prev -and (Test-RegistryLive $prev ${function:Get-ProcessStart})) {
       if (-not $prev._Unread) { $prev | Add-Member -NotePropertyName _Unread -NotePropertyValue (Get-Date) -Force }   # an entry read anew has none
-      elseif (((Get-Date) - $prev._Unread).TotalSeconds -ge 30) { foreach ($n in 'status', 'state', 'waitingFor') { $prev | Add-Member -NotePropertyName $n -NotePropertyValue $null -Force } }
+      elseif (Test-Waited $prev._Unread 30) { foreach ($n in 'status', 'state', 'waitingFor') { $prev | Add-Member -NotePropertyName $n -NotePropertyValue $null -Force } }
       $prev
     }
   })
@@ -3051,9 +3052,10 @@ $script:ClineManifests = @{}   # manifest path -> @{ Length; Write; M; Began; En
 # is read again when it changes. A file that could not be opened at all (locked: RetryAt) is retried after
 # a few seconds even if unchanged.
 $script:ClineRetrySec = 5
+function Get-RetryAt { [datetime]::UtcNow.AddSeconds($(if ($script:ClineRetrySec) { $script:ClineRetrySec } else { 5 })) }
 function Test-ClineFresh($c, [IO.FileInfo]$f) {
   if (-not $c -or $c.Length -ne $f.Length -or $c.Write -ne $f.LastWriteTimeUtc) { return $false }
-  return (-not $c.RetryAt -or (Get-Date) -lt $c.RetryAt)
+  return (-not $c.RetryAt -or [datetime]::UtcNow -lt $c.RetryAt)
 }
 $script:ClineManifestPending = 0
 function Read-ClineManifests([string]$dir, [int]$budgetMs = [int]::MaxValue) {
@@ -3077,7 +3079,7 @@ function Read-ClineManifests([string]$dir, [int]$budgetMs = [int]::MaxValue) {
       else {
         $parsed++
         $text = $null; $m = $null; $retry = $null
-        try { $text = Read-SharedText $f.FullName } catch { $retry = (Get-Date).AddSeconds($script:ClineRetrySec) }
+        try { $text = Read-SharedText $f.FullName } catch { $retry = Get-RetryAt }
         if ($null -ne $text) { try { $m = ConvertFrom-Json -InputObject $text -ErrorAction Stop } catch { } }
         if ($null -ne $m -and $m.session_id -and $null -ne $m.pid -and $m.status) {
           $c = @{ Length = $f.Length; Write = $f.LastWriteTimeUtc; M = $m; Began = (ConvertFrom-IsoTime $m.started_at); Ended = (ConvertFrom-IsoTime $m.ended_at) }
@@ -3109,7 +3111,7 @@ function Read-ClineMessages([string]$path, [switch]$CachedOnly) {
   if ($CachedOnly) { if ($c -and $c.Result) { return $c.Result } else { return $null } }
   if ($f.Length -gt 64MB) { $out.Last = '(conversation file over 64 MB: not read)'; $script:ClineMsgCache[$f.FullName] = @{ Length = $f.Length; Write = $f.LastWriteTimeUtc; Result = $out }; return $out }
   $text = $null; $o = $null; $retry = $null
-  try { $text = Read-SharedText $f.FullName } catch { $retry = (Get-Date).AddSeconds($script:ClineRetrySec) }
+  try { $text = Read-SharedText $f.FullName } catch { $retry = Get-RetryAt }
   if ($null -ne $text) { try { $o = ConvertFrom-Json -InputObject $text -ErrorAction Stop } catch { } }
   if ($null -eq $o) {
     # caught mid-write, or not readable: the last good read stands, and this version is not tried again
@@ -3605,7 +3607,7 @@ function Read-CopilotChat([IO.FileInfo]$f, [switch]$CachedOnly) {
     # could not be opened (locked): try again in a few seconds; anything else (not JSON): when it changes
     $io = $false; $ex = $_.Exception
     while ($ex) { if ($ex -is [IO.IOException] -or $ex -is [UnauthorizedAccessException]) { $io = $true }; $ex = $ex.InnerException }
-    return (& $fail $(if ($io) { (Get-Date).AddSeconds($(if ($script:ClineRetrySec) { $script:ClineRetrySec } else { 5 })) } else { $null }))
+    return (& $fail $(if ($io) { Get-RetryAt } else { $null }))
   }
 }
 
@@ -3651,7 +3653,7 @@ function Format-CopilotScan {
   $inv = [Globalization.CultureInfo]::InvariantCulture
   $mb = { param($b) $v = $b / 1MB; [string]::Format($inv, $(if ($v -lt 10) { '{0:0.#}' } else { '{0:0}' }), $v) }
   $text = "$(& $mb $s.Done)/$(& $mb $s.Total)MB"
-  $secs = ((Get-Date) - $s.Started).TotalSeconds
+  $secs = (Get-Elapsed $s.Started).TotalSeconds
   if ($s.Done -gt 0 -and $secs -gt 0) {
     $left = ($s.Total - $s.Done) / ($s.Done / $secs)
     $text += if ($left -ge 90) { [string]::Format($inv, ' ~{0:0}m', $left / 60) } else { [string]::Format($inv, ' ~{0:0}s', $left) }
@@ -3703,8 +3705,8 @@ function Update-CopilotRoster([scriptblock]$running = ${function:Test-VSCodeRunn
   # the keep window as one cut-off time: Test-KeepWindow per chat file cost ~0.25 ms a call (150 ms for 600)
   $keepMin = [int]$script:KeepMin
   $keepCut = if ($keepMin) { Get-KeepCut $now $keepMin }
-  $activeCut = $now.AddMinutes(-$activeMin)
-  $scanCut = $now.AddDays(-$(if ($script:CopilotScanDays) { $script:CopilotScanDays } else { 7 }))
+  $activeCut = Get-KeepCut $now $activeMin
+  $scanCut = $now.ToUniversalTime().AddDays(-$(if ($script:CopilotScanDays) { $script:CopilotScanDays } else { 7 }))
   $sw = [Diagnostics.Stopwatch]::StartNew(); $readOne = $false; $pending = 0; $pendingBytes = 0L; $readBytes = 0L
   $list = [Collections.Generic.List[object]]::new()
   $seen = @{}
@@ -3717,9 +3719,9 @@ function Update-CopilotRoster([scriptblock]$running = ${function:Test-VSCodeRunn
     [Array]::Sort([Array]$keys, [Array]$arr)   # newest first, in place (the casts: see Get-KeptDeparted)
     foreach ($x in $arr) {
       $f = $x.File; $seen[$f.FullName] = $true
-      $written = $f.LastWriteTime
-      $recent = $written -ge $activeCut
-      $inKeep = $keepCut -and $written -ge $keepCut
+      $written = $f.LastWriteTime; $at = $f.LastWriteTimeUtc
+      $recent = $at -ge $activeCut
+      $inKeep = $keepCut -and $at -ge $keepCut
       # what is listed: live candidates (VS Code up, written in the last hour) and gone rows inside the keep
       # window. While VS Code runs, an older chat is live too if it is unfinished, and only reading it tells:
       # each is read once (within the budget, so a first start catches up over a few calls), and one that is
@@ -3728,7 +3730,7 @@ function Update-CopilotRoster([scriptblock]$running = ${function:Test-VSCodeRunn
       $fresh = Test-ClineFresh $cached $f
       $old = -not ($up -and $recent) -and -not $inKeep
       if ($old) {
-        if (-not $up -or $written -lt $scanCut) { continue }   # older than the 7 days looked through
+        if (-not $up -or $at -lt $scanCut) { continue }   # older than the 7 days looked through
         if ($fresh -and -not ($cached.Result -and $cached.Result.ChatState -in 0, 4)) { continue }
       }
       if ($fresh -or -not $readOne -or $sw.ElapsedMilliseconds -lt $budgetMs) {
@@ -3752,7 +3754,7 @@ function Update-CopilotRoster([scriptblock]$running = ${function:Test-VSCodeRunn
       if ($null -eq $act.ChatState -and -not $act.Turns) { continue }   # an empty chat: nothing asked yet
       # an unanswered chat stays live for 7 days; an older one is gone, shown only once the keep window reaches
       # it (else, with -Keep inf, chats unanswered for weeks would be listed as live)
-      $live = $up -and ($recent -or ($unfinished -and $written -ge $scanCut))
+      $live = $up -and ($recent -or ($unfinished -and $at -ge $scanCut))
       $goneAt = if ($live) { $null } else { $written }
       if ($goneAt -and -not $inKeep) { continue }
       if (-not (Test-KindListed 'interactive' ([bool]$All))) { continue }
@@ -4187,9 +4189,9 @@ function Update-CopilotCliRoster([scriptblock]$getStart = ${function:Get-Process
     if (-not $c.Locks.Length -and $null -ne $c.EvWrite -and -not ($keepCut -and $c.EvWrite -ge $keepCut)) { continue }
     $ev = [IO.FileInfo]::new([IO.Path]::Combine($d.FullName, 'events.jsonl'))
     if (-not $ev.Exists) { $c.EvWrite = [datetime]::MinValue; continue }
-    $c.EvWrite = $ev.LastWriteTime
+    $c.EvWrite = $ev.LastWriteTimeUtc
     if ($ev.Length -eq 0) { continue }
-    if (-not $c.Locks.Length -and -not ($keepCut -and $ev.LastWriteTime -ge $keepCut)) { continue }
+    if (-not $c.Locks.Length -and -not ($keepCut -and $ev.LastWriteTimeUtc -ge $keepCut)) { continue }
     $cands.Add(@{ Dir = $d; Ev = $ev; Locks = $c.Locks })
   }
   if ($script:CopilotCliDirs.Count -gt $dirSeen.Count) { foreach ($k in @($script:CopilotCliDirs.Keys)) { if (-not $dirSeen.ContainsKey($k)) { $script:CopilotCliDirs.Remove($k) } } }
@@ -4202,7 +4204,7 @@ function Update-CopilotCliRoster([scriptblock]$getStart = ${function:Get-Process
     $owner = if ($x.Locks.Length) { Get-CopilotCliOwner $x.Locks $getStart } else { $null }
     $lastWrite = $ev.LastWriteTime
     $prev = $script:CopilotCliActs[$ev.FullName]
-    if ($null -eq $owner -and -not ($keepCut -and $lastWrite -ge $keepCut)) { continue }   # ended before the window (its lock was stale)
+    if ($null -eq $owner -and -not ($keepCut -and $ev.LastWriteTimeUtc -ge $keepCut)) { continue }   # ended before the window (its lock was stale)
     $seen[$ev.FullName] = $true
     $fresh = $prev -and $prev.Length -eq $ev.Length -and $prev.Write -eq $ev.LastWriteTimeUtc -and $prev.PriceVer -eq $script:PriceVer
     if ($fresh) { $act = $prev.Act }
@@ -4232,7 +4234,7 @@ function Update-CopilotCliRoster([scriptblock]$getStart = ${function:Get-Process
     $goneAt = $null
     if ($null -eq $owner) {
       $goneAt = if ($act.ShutdownAt) { $act.ShutdownAt } else { $lastWrite }
-      if (-not ($keepCut -and $goneAt -ge $keepCut)) { continue }
+      if (-not ($keepCut -and ([datetime]$goneAt).ToUniversalTime() -ge $keepCut)) { continue }
     }
     # workspace.yaml as it is now: read again when its length or write time changes, dropped when it is
     # deleted. One that can't be read keeps the last read, not recorded as read, so the next call tries
@@ -4748,7 +4750,7 @@ function Update-JobMap {
       }
       # CPU rate across the job's whole process tree since the previous poll (needs two polls)
       $rate = $null
-      if ($prev -and -not $unsure) { $dt = ($script:ProcAt - $prev.At).TotalSeconds; if ($dt -gt 0.5) { $rate = $cpuGrow / $dt * 100 } }
+      if ($prev -and -not $unsure) { $dt = (Get-Elapsed $prev.At $script:ProcAt).TotalSeconds; if ($dt -gt 0.5) { $rate = $cpuGrow / $dt * 100 } }
       $script:JobCpuPrev[$key] = @{ At = $script:ProcAt }
       # Name the job by what the session asked for: a Bash-tool job by the command in its wrapper,
       # which stays put while the work runs. The deepest process changes as it goes (a test script
@@ -5084,9 +5086,8 @@ function Get-JobOwnerId([string]$id) {
   if ($id -and $id.StartsWith('job|')) { $p = $id.Split([char]'|', 3); if ($p.Count -eq 3) { return $p[2] } }
   return $id
 }
-# Whether $seconds have passed since $since. Either way: a clock set back, as it is each autumn, must not make a wait an
-# hour longer.
-function Test-Waited($since, [double]$seconds) { [math]::Abs(((Get-Date) - $since).TotalSeconds) -ge $seconds }
+# Whether $seconds have passed since $since. Either way: a clock set back by hand must not make a wait longer.
+function Test-Waited($since, [double]$seconds) { [math]::Abs((Get-Elapsed $since).TotalSeconds) -ge $seconds }
 function Build-Rows {
   if ($script:GoneRows.Count -gt $script:Departed.Count) {
     foreach ($id in @($script:GoneRows.Keys)) { if (-not $script:Departed.ContainsKey($id)) { $script:GoneRows.Remove($id) } }
@@ -7892,7 +7893,7 @@ function Complete-PendingCopies($packet, $view) {
     $head = @($view.PendingCopies)[0]
     if ($packet.Copy -and [string]$packet.Copy.Id -eq [string]$head.Id) { Copy-From $head.What $packet.Copy }
     elseif (@($packet.Ids) -notcontains [string]$head.Id) {
-      $script:Flash = "not copied: that session is no longer listed"; $script:FlashUntil = (Get-Date).AddSeconds(3)
+      Set-Flash 'not copied: that session is no longer listed'
     }
     else { break }   # its data has not come yet
     $view.PendingCopies = @(@($view.PendingCopies) | Select-Object -Skip 1)
@@ -7906,8 +7907,7 @@ function Complete-Front($packet, $view) {
   $view.FrontFor = $null
   $front = [string]$packet.Front
   if (-not $front -or @($packet.Ids) -notcontains $front) {
-    $script:Flash = if ($packet.FrontWhy) { [string]$packet.FrontWhy } else { 'the VS Code window used last shows no session listed here' }
-    $script:FlashUntil = (Get-Date).AddSeconds(3); return
+    Set-Flash $(if ($packet.FrontWhy) { [string]$packet.FrontWhy } else { 'the VS Code window used last shows no session listed here' }); return
   }
   if ([string]$view.SelectedId -ceq $front -and (-not $view.PeekId -or [string]$view.PeekId -ceq $front)) { return }
   $view.SelectedId = $front; if ($view.PeekId) { $view.PeekId = $front }; $view.Rev++
@@ -7934,17 +7934,17 @@ function Get-ResumeCommand($r) {
 }
 function Copy-From([string]$what, $c) {
   switch ($what) {
-    'p' { if ($c.PeerId) { Copy-Text $c.PeerId "peer ID $($c.PeerId)" } else { $script:Flash = 'no peer ID: only a running Claude Code session that other sessions can message has one'; $script:FlashUntil = (Get-Date).AddSeconds(3) } }
+    'p' { if ($c.PeerId) { Copy-Text $c.PeerId "peer ID $($c.PeerId)" } else { Set-Flash 'no peer ID: only a running Claude Code session that other sessions can message has one' } }
     't' { if ($c.Transcript) { Copy-Text $c.Transcript 'transcript path' } }
-    'y' { if ($c.Resume) { Copy-Text $c.Resume 'resume command' } else { $script:Flash = 'no resume command for this session (Cline, Copilot chats and claude -p runs that save nothing have none)'; $script:FlashUntil = (Get-Date).AddSeconds(3) } }
+    'y' { if ($c.Resume) { Copy-Text $c.Resume 'resume command' } else { Set-Flash 'no resume command for this session (Cline, Copilot chats and claude -p runs that save nothing have none)' } }
     'n' { Copy-Text $c.Contact 'contact' }
-    'd' { if ($c.IdText) { Copy-Text $c.IdText $c.IdWhat } else { $script:Flash = 'that job has ended: no PID to copy'; $script:FlashUntil = (Get-Date).AddSeconds(3) } }
+    'd' { if ($c.IdText) { Copy-Text $c.IdText $c.IdWhat } else { Set-Flash 'that job has ended: no PID to copy' } }
   }
 }
 # Draw a frame (with a copy flash in the footer while it lasts) and keep what the mouse needs.
 function Show-Packet($packet, [string]$note = '') {
   if (-not $script:TracedRows -and @($packet.Ids).Count) { $script:TracedRows = $true; Write-Trace 'first frame with sessions drawn' }
-  $foot = if ((Get-Date) -lt $script:FlashUntil) { "  ► $(Get-PlainSessionText $script:Flash)" } elseif ($note) { $note } else { [string]$packet.Footer }
+  $foot = if (Test-Flash) { "  ► $(Get-PlainSessionText $script:Flash)" } elseif ($note) { $note } else { [string]$packet.Footer }
   $script:ShownFooter = $foot
   $script:ShownItems = if ($foot -ceq [string]$packet.Footer) { $foot } else { '' }   # a click presses a key only on these
   $script:BodyMap = @($packet.BodyMap); $script:BodyY0 = [int]$packet.BodyY0
@@ -8153,7 +8153,7 @@ function Invoke-FrontendLoop {
       elseif ($null -ne $keyRev -and -not $noted -and $keySw.ElapsedMilliseconds -ge 300) {
         Show-Packet $packet '  updating…   (the worker is busy: keys are taken, q quits)'; $noted = $true   # a key, acknowledged
       }
-      elseif ((Get-Date) -ge $script:FlashUntil -and $script:ShownFooter -like '  ►*') { Show-Packet $packet }   # a flash ran out
+      elseif (-not (Test-Flash) -and $script:ShownFooter -like '  ►*') { Show-Packet $packet }   # a flash ran out
       Start-Sleep -Milliseconds 10
     }
   } finally { Stop-Worker $w }
@@ -8174,7 +8174,7 @@ function Read-WorkerFrame([string]$line) {
 function Invoke-Fallback($view, [string]$why, $w = $null) {
   Stop-Worker $w
   $script:Mode = 'InProcess'
-  $script:Flash = "$why; running in one process"; $script:FlashUntil = (Get-Date).AddSeconds(10)
+  Set-Flash "$why; running in one process" 10
   Initialize-Feed
   Invoke-InProcessLoop $view
 }
