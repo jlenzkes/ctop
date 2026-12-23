@@ -199,6 +199,19 @@ Describe 'Sort-Rows: a session''s tree cost keeps what the sessions it launched 
     $script:Launched['C'].Cost = $null; $script:Launched['C'].Least = $false; (@(Sort-Rows @(Live 'P' 1 1.0))[0])._LaunchMore | Should -Be '+' -Because 'a cost not known is in no total'
     $script:Launched['C'].Cost = 2.0; (@(Sort-Rows @(Live 'P' 1 1.0))[0])._LaunchMore | Should -Be ''
   }
+  # peek said $1.00+, and the table a plain $1.00, as if that were all
+  It 'shows a total beside a launched session whose cost is not known, or is $0.00, in the cell, peek and hover (<Want>)' -ForEach @(
+    @{ File = '-'; Want = '$1.00+' }, @{ File = 'c.jsonl'; Want = '$1.00' }
+  ) {
+    Mock Get-WindowWidth { 200 }; $col = @([pscustomobject]@{ Name = 'COST'; Fixed = 7; Width = 7; Align = 'R' })
+    $script:Launched = $null; $p = Live 'P' 1 1.0; $p._Act = [pscustomobject]@{ Cost = 1.0 }; $c = Live 'C' 2 0 1; $c | Add-Member -NotePropertyName _Transcript -NotePropertyValue $File
+    $p | Add-Member -NotePropertyName COST -NotePropertyValue '$1.00'; $p | Add-Member -NotePropertyName _AgentN -NotePropertyValue 0
+    $null = Sort-Rows @($p); $alone = Row-Key $col $p ''; (Strip-Ansi (Format-Row $col $p '  ' 2)[1]).Trim() | Should -Be ''
+    $null = Sort-Rows @($p, $c); Row-Key $col $p '' | Should -Not -Be $alone -Because 'else the row keeps the lines it had'
+    (Strip-Ansi (Format-Row $col $p '  ' 2)[1]).Trim() | Should -BeExactly "Σ$Want"
+    (Get-HoverParts $p 'COST').Value | Should -BeExactly "`$1.00 · whole tree Σ$Want"
+    (Strip-Ansi $(foreach ($l in (Build-Peek $p)) { if ($l -is [string] -and $l -match 'TREE COST') { $l } })) | Should -Match "TREE COST\s+$([regex]::Escape($Want)) at list price"
+  }
   # its amount stayed, its + did not: a least amount was shown as the whole (Sol's round 1 on bc4973e)
   It 'keeps the + when the output of a running one is deleted' {
     function Run([double]$cost, $file) { $r = Live 'C' 2 $cost 1; $r | Add-Member -NotePropertyName _NoSave -NotePropertyValue $true; $r | Add-Member -NotePropertyName _Transcript -NotePropertyValue $file; $r }

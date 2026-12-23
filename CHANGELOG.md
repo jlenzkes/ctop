@@ -12,6 +12,8 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
 - Going to another row's peek and back starts at the top. A peek that was scrolled, and got shorter since, pages from what it shows.
 - TREE COST counts every session below this one: those it launched, and those they launched in their turn. Its dollars already did;
   how many there are, and how many have no known cost, were of the first level alone. It is shown whatever they cost, $0.00 too.
+- The table shows a `Σ` with a `+` as soon as a session has launched one whose cost is not known, as peek does. It showed the
+  session's own cost alone, as if that were all.
 
 **Wrong figures and states**
 - A `claude -p` run started by another run is listed under that run, not at times under the session that started the first.
