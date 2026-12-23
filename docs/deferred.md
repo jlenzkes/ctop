@@ -856,16 +856,22 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 - **What happens:** the cost of the rest is not known (output in another folder, read by a program, plain text, UTF-16, or
   written over a minute before the end was seen), and peek says so of the launcher's total. The launcher itself is not
   known when the shell that started the run has ended (`nohup … &`), nor of a run that ended before ctop started; `x`
-  lists only the ends ctop saw, with the cost, and no total holds it. While one runs, CTX and COST show `-`. One that
+  lists only the ends ctop saw, with the cost, and no total holds it. While one with `json` or plain-text output runs,
+  CTX, CACHE, TOOLS and COST show `-`. Without `--name`, any such run whose prompt came by stdin has no TITLE, and on macOS
+  none has (`ps` does not say there where one argument ends). One that
   ends within a poll or two of its start (about 5 s) may never be known for a `claude -p` run: it stays in the table as
   a closed session with nothing in its row.
 - **Also (PR #15's round 1), each estimated under 1% of batches of runs:** two results for one session ID, in two files or
   in two runs, can give the older one's cost; a cost that is no number stops that poll's reading; a cost of $0 is in the
   total and not in `x`; one under half a cent is in the total and draws no `Σ`; a run that takes another's pid in the
   poll its registry entry is missing is given the other's kind and peer ID.
-- **Possible fix:** a `stream-json` output says all of it as the run goes on: ctop could read it as it reads a transcript. For
-  a `json` or plain-text run, none known: its live CTX, CACHE and TOOLS stay unknown, and a plain-text run's cost is never
-  known. Claude Code's OpenTelemetry export gave the prompt, model, effort, tokens, cost and tool calls live (tried 23 Dec
+- **A `stream-json` output is read as the run goes on (2026.12.23.3), with these limits:** it gives a reply's output tokens as
+  they were when the reply began (20 in the records against 94 in the result, one real run), so COST is a least amount until the
+  end, and a run that is killed leaves that least amount in its launcher's total, with no word that it is one. Two runs
+  that write into one file at the same time would be mixed. A run given several prompts (`--input-format stream-json`)
+  counts as one prompt.
+- **Possible fix:** for a `json` or plain-text run, none known: its live CTX, CACHE and TOOLS stay unknown, and a plain-text
+  run's cost is never known. Claude Code's OpenTelemetry export gave the prompt, model, effort, tokens, cost and tool calls live (tried 23 Dec
   2026 on 2.1.329, against a stand-in API), but it is off unless a user turns it on, and a run with `--setting-sources ""`
   does not read it from the user's settings. The owner decided the same day that ctop cannot rely on users having it.
   Leaving out `--no-session-persistence` gives a run an ordinary row.

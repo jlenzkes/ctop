@@ -363,8 +363,11 @@ Cline uses its own recorded cost without the table.
   without it, ctop reads the registry `~/.claude/sessions/` itself. Each row is filled in from the
   session's transcript under `~/.claude/projects/` and the OS process table.
 - **`claude -p` runs** that a session's script starts are drawn under that session. One run with
-  `--no-session-persistence` writes no transcript: while it runs, its row has its model (from `--model`) and says
-  `one prompt, saves no transcript`; as it ends it leaves the table, and `x` lists it. What it cost is taken
+  `--no-session-persistence` writes no transcript. While it runs, its row has what its command line tells
+  (TITLE from `--name` or the prompt's first line, MODEL, and the thinking level in peek) and the command it is
+  running, or else `one prompt, saves no transcript`. If it runs with `--output-format stream-json` into a file (which
+  files, below), ctop reads that as it would a transcript, and the rest of the row is live too; COST then ends in
+  `+`, for the output tokens it gives only at the end. As a run ends it leaves the table, and `x` lists it. What it cost is taken
   from its own output (`--output-format json` or `stream-json`) if that went to a file in its folder or the one above,
   and counts in the launcher's `Σ`; peek says how many launched sessions have no known cost. The file is one written in
   the last minute, in UTF-8, that ends in `.json`, `.jsonl`, `.ndjson`, `.txt`, `.log` or `.out`, or has no extension:

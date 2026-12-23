@@ -2,6 +2,19 @@
 
 Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build number. Newest first.
 
+## 2026.12.23.3 — a `claude -p` run that saves no transcript has a row like any other, as far as it can be told
+
+- TITLE is the run's `--name`, or else the first line of its prompt when the command line has it. Peek has its thinking level,
+  from `--effort`.
+- While one of the run's own commands runs, STATE is `working` and LAST ACTION is that command, taken from its processes. Both
+  said the same thing whatever it did.
+- A run with `--output-format stream-json` whose output goes to a file in its folder or the one above is read as it runs, as a
+  transcript is: CTX, CACHE, TOOLS, tokens, COST, RATE and LAST ACTION are live. COST and RATE end in `+`: the output gives
+  each reply's output tokens as it begins, and the whole count only at the end. `x` and the launcher's `Σ` have the final cost.
+- Peek says that such a run saves nothing, and which file it is read from; it no longer says that a run whose cost is not
+  known yet cost `-` for 0 tokens. It gives no `claude --resume` line: there is nothing to resume. `y` says so too.
+- A run with `json` or plain-text output still shows no CTX, CACHE, TOOLS or COST while it runs: nothing on disk has them.
+
 ## 2026.12.23.2 — `claude -p` runs: whose they are, and what they cost
 
 - A `claude -p` run that a session's script starts is drawn under that session on Windows too when the script runs in Git Bash:
