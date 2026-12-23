@@ -708,9 +708,15 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   there where one argument ends). A run given several prompts (`--input-format stream-json`) counts as one. Its row is empty
   until the first look at the processes, some 5 s. A command that one of its subagents runs shows as the run's own.
 - **A `stream-json` output** gives a reply's output tokens as they were when the reply began (20 in the records against 94 in the
-  result, one real run). So COST is a least amount until the end, and a run that is killed leaves that amount in its
-  launcher's total, with no word that it is one. Two runs that write into one file at the same time would be mixed, and of
-  several runs in one call, not redirected, only the first is read live.
+  result, one real run). So COST is a least amount until the end, with a `+`; a run that is killed leaves that amount, and the
+  `+`, in its launcher's total. The amount is rounded to the cent as any other, up as well as down.
+- **Which stream is found (PR #16's round 1), each estimated under 1%:** the run's first record has to be whole within the
+  file's first 4 KB. So of several runs that write into one file, as several in one call that is not redirected do, only the
+  first is read live; the others' rows are as a `json` run's. MODEL is the one asked for until the first reply. A run that
+  ends in an error reads `working` for its last poll. Files are looked through again on each poll until a stream is found.
+- **The cost taken from the launcher's transcript** is the last figure there beside the run's session ID: a later message that
+  quotes another figure for the same ID is taken for it (under 1%, his estimate). A run started with `--resume` and
+  `--no-session-persistence` has an old transcript: ctop reads that, and not the run's output (a fixture; not tried).
 - **Its subagents** show no CTX, TOOLS or COST. In a `stream-json` run the output has their records, by the ID of the call that
   started them: ctop counts those in the run's cost and shows them nowhere else. How long one ran is known only if ctop saw it
   running, for Claude Code makes its `.meta.json` anew as it ends.
@@ -723,10 +729,9 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   poll its registry entry is missing is given the other's kind and peer ID.
 - **Also (its round 2), each estimated under 1%:** ctop reads a file's first 64 KB and last MB, so a result in the middle of a
   longer file that several runs add to is missed; a file read while its last figure is half written gives that half; one
-  that a run adds to after ctop read it for another run of the same poll is not read again. `--no-session-persistence` is
-  looked for in the whole command line: in a prompt's text, it makes a run that saves a transcript read as one that does
-  not until its transcript appears. On macOS, where the words are all there is, an option's text that holds `--model x`
-  can be taken for the model.
+  that a run adds to after ctop read it for another run of the same poll is not read again. On macOS, where the words are all
+  there is, an option's text that holds `--model x` can be taken for the model, and a prompt's `--no-session-persistence`
+  for the option, until that run's transcript appears.
 - **Possible fix:** a subagent's figures from the run's `stream-json` records; `x` could say of a killed run's cost that it is at
   least that. For the live figures of a `json` or plain-text run, none known.
 

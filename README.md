@@ -104,7 +104,7 @@ The columns that matter most:
 | **AGE** | How long the session has run; once it has ended, how long it ran. |
 | **CTX** / **CMP** | Context size in thousands of tokens, and under it the latest point at which Claude Code compacts it (Claude Code rows; by default a 1M model is compacted sooner, at about 367K); compactions so far. |
 | **LAST ACTION** | The newest tool call and its main argument, the start of the last reply (`text:`), a question for you (`asks:`), or a subagent's report (`handback:`). |
-| **COST** | Spend at API list price, per session; `Σ` sums the session with its subagents and the sessions its jobs launched, ended ones too; ctop knows of a launch only while it runs, so after a restart it leaves out those that ended before. A `claude -p` run that saves no transcript counts with the cost its own output gives (below). Yellow at $100. |
+| **COST** | Spend at API list price, per session; `Σ` sums the session with its subagents and the sessions its jobs launched, ended ones too; ctop knows of a launch only while it runs, so after a restart it leaves out those that ended before. A `claude -p` run that saves no transcript counts with the cost its own output gives (below); a `+` after `Σ`'s figure means that a launched session's cost is not known, or not whole yet. Yellow at $100. |
 
 Subagents are listed under the session that started them (`└ Explore`), with their own STATE and COST.
 A job is a background command; Claude Code lists it under background tasks, as "shell".

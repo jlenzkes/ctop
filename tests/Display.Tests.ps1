@@ -171,6 +171,27 @@ Describe 'Sort-Rows: a session''s tree cost keeps what the sessions it launched 
     $line.Count | Should -Be 1
     $line[0].EndsWith(" · $Want") | Should -BeTrue -Because $line[0]
   }
+  # what is known of a running one's cost is a least amount, and of one killed it stays so
+  It 'marks a total that is only a least amount with a +, in the cell, peek and hover' {
+    Mock Get-WindowWidth { 200 }
+    function Shown($p) {
+      $lines = Format-Row @([pscustomobject]@{ Name = 'COST'; Fixed = 7; Width = 7; Align = 'R' }) $p '  ' 2; $cell = Strip-Ansi $lines[1]
+      $peek = @(foreach ($l in (Build-Peek $p)) { if ($l -is [string] -and $l -match 'TREE COST') { (Strip-Ansi $l) -replace '\s+', ' ' } })[0]
+      "$($cell.Trim()) | $($peek -replace '^ TREE COST (\S+) .* 1 launched session (\S+) .*$', '$1 $2') | $((Get-HoverParts $p 'COST').Value -replace '^.*Σ', '')"
+    }
+    function Tree-Row([double]$own, [double]$run, $least) {
+      $script:Launched = $null; $p = Live 'P' 1 $own; $c = Live 'C' 2 $run 1; $c | Add-Member -NotePropertyName _NoSave -NotePropertyValue $least
+      $p._Act = [pscustomobject]@{ Cost = $own }; $p | Add-Member -NotePropertyName COST -NotePropertyValue ('${0:N2}' -f $own); $p | Add-Member -NotePropertyName _AgentN -NotePropertyValue 0
+      @(Sort-Rows @($p, $c)) | Where-Object { $_._SessionId -eq 'P' }
+    }
+    Shown (Tree-Row 1.0 1.5 $true) | Should -BeExactly 'Σ$2.50+ | $2.50+ $1.50+ | $2.50+'
+    Shown (Tree-Row 1.0 1.5 $false) | Should -BeExactly 'Σ$2.50 | $2.50 $1.50 | $2.50'
+    Shown (Tree-Row 11.1 1.5 $true) | Should -BeExactly 'Σ$13+ | $12.60+ $1.50+ | $12.60+' -Because 'the cell has seven places'
+    $script:Launched['C'].Least | Should -BeTrue
+    Shown (Tree-Row 1.0 1.5 $true) | Should -Match '\+'; $p = @(Sort-Rows @(Live 'P' 1 1.0))[0]; $p._LaunchMore | Should -Be '+' -Because 'one that was killed gave no result'
+    $script:Launched['C'].Cost = $null; $script:Launched['C'].Least = $false; (@(Sort-Rows @(Live 'P' 1 1.0))[0])._LaunchMore | Should -Be '+' -Because 'a cost not known is in no total'
+    $script:Launched['C'].Cost = 2.0; (@(Sort-Rows @(Live 'P' 1 1.0))[0])._LaunchMore | Should -Be ''
+  }
   It 'leaves a session that launched nothing at its own cost and its agents''' {
     Tree @((Live 'P' 1 1.0 $null 0.5), (Gone 'X' 2 9.0)) | Should -Be @(1.5, 0.0, 0)
   }

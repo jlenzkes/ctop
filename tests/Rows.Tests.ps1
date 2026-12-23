@@ -317,7 +317,7 @@ Describe 'Build-Rows: a gone row''s cache' {
     $result = '{"type":"user","message":{"role":"user","content":[{"tool_use_id":"t1","type":"tool_result","content":"ok"}]},"parent_tool_use_id":null,"session_id":"' + $sid + '","timestamp":"' + (At 200) + '"}'
     [IO.File]::WriteAllText($out, '{"type":"system","subtype":"init","cwd":"/w","session_id":"' + $sid + '","model":"claude-m"}' + "`n" + (Say 'msg_1' (Tool 't1' 'make') 30000 250) + "`n")
     $script:Roster = @([pscustomobject]@{ sessionId = $sid; pid = 2147483646; cwd = '/w'; kind = 'interactive'; name = 'run-1'; entrypoint = 'sdk-cli'; status = 'busy'; startedAt = [DateTimeOffset]::UtcNow.AddSeconds(-300).ToUnixTimeMilliseconds() })
-    $script:Unsaved = @{ 2147483646 = @{ Model = 'opus'; Title = 'Say which is best'; Effort = 'high'; Stream = [IO.FileInfo]::new($out) } }
+    $script:Unsaved = @{ 2147483646 = @{ Model = 'opus'; Title = 'Say which is best'; Effort = 'high'; Stream = (Find-OutputStream $sid (Split-Path $out) (Get-Date).AddMinutes(-9)) } }
     $r = Row
     "$($r.TITLE) | $($r.STATE) | $($r.'LAST ACTION') | $($r.CTX) | $($r.CACHE) | $($r.TOOLS) | $($r.TURNS) | $($r.TURN) | $($r.MODEL) | $($r.COST)" | Should -Be 'Say which is best | working | Bash make | 32K | 56m | 1 | 1 | 5m | m | $0.04+'
     $r.RATE | Should -Match '^\$0\.4\d\+$'
@@ -328,7 +328,36 @@ Describe 'Build-Rows: a gone row''s cache' {
     $peek = @(foreach ($l in (Build-Peek $r)) { if ($l -is [string]) { Strip-Ansi $l } }) -join "`n"
     $peek | Should -Match 'LAST WRITE +\S+ ago, to its output'
     $peek | Should -Match ([regex]::Escape('out.jsonl'))
+    $peek | Should -Match '  out 3\+  ' -Because 'they are as each reply began'
     $peek | Should -Not -Match 'resume'
+    # several runs in one call, their output not redirected: one file has the records of all, and a row its own run's
+    [IO.File]::AppendAllText($out, (('{"type":"system","subtype":"init","cwd":"/x","session_id":"' + $sid + '"}'), (Say 'msg_8' (Tool 't8' 'theirs') 70000 80) -join "`n").Replace($sid, 'another') + "`n")
+    $r = Row
+    "$($r.STATE) | $($r.'LAST ACTION') | $($r.CTX) | $($r.TOOLS) | $($r._Act.CacheR) | $($r.COST) | $($r.CWD)" | Should -Be "working | Bash test | 52K | 2 | 170000 | `$0.15+ | $(Normalize-Path '/w')"
+    # two calls made at once, and the later one done: the first still runs
+    [IO.File]::AppendAllText($out, $result.Replace('t1', 't2') + "`n" + (Say 'msg_4' ((Tool 't4' 'make slow') + ',' + (Tool 't5' 'fast')) 60000 70) + "`n" + $result.Replace('t1', 't5') + "`n")
+    "$((Row).STATE) | $((Row).'LAST ACTION')" | Should -Be 'thinking | Bash fast' -Because 'no process of it is known'
+    $script:JobMap = @{ 2147483646 = @{ Jobs = @(@{ Kind = 'bash'; Full = 'make slow'; Label = 'make'; Pid = 7; Since = (Get-Date).AddSeconds(-69) }); Helpers = 0; Hooks = @() } }
+    $r = Row
+    "$($r.STATE) | $($r.'LAST ACTION') | $($r._Act.LastFull)" | Should -Be 'working | Bash make slow | Bash make slow'
+  }
+  It 'says of a claude -p run whose stream has no reply yet that its cost is not known, not that it is nothing' {
+    Reset-State (Join-Path $TestDrive 'early'); $script:TranscriptIndex = @{}; $script:Departed = @{}; $script:KeptGone = @(); Mock Get-Process { }; Mock Get-WindowWidth { 160 }
+    $out = Join-Path $TestDrive 'early/out.jsonl'; [IO.File]::WriteAllText($out, '{"type":"system","subtype":"init","cwd":"/w","session_id":"' + $sid + '"}' + "`n")
+    $script:Roster = @([pscustomobject]@{ sessionId = $sid; pid = 2147483646; cwd = '/w'; kind = 'interactive'; name = 'run-1'; entrypoint = 'sdk-cli'; status = 'busy' })
+    $script:Unsaved = @{ 2147483646 = @{ Model = 'opus'; Title = 'Say which is best'; Stream = (Find-OutputStream $sid (Split-Path $out) (Get-Date).AddMinutes(-9)) } }
+    $peek = @(foreach ($l in (Build-Peek (Row))) { if ($l -is [string]) { Strip-Ansi $l } }) -join "`n"
+    $peek | Should -Match '(?m)^  COST         not known yet'
+    $peek | Should -Not -Match 'tokens: in'
+  }
+  It 'reads a transcript''s own records, whatever a tool''s input or result in it names' {
+    Reset-State (Join-Path $TestDrive 'names'); $script:Departed = @{}; $script:KeptGone = @(); Mock Get-Process { }
+    $t = Join-Path $script:ProjectsDir "-w/$sid.jsonl"; New-Item -ItemType Directory -Force -Path (Split-Path $t) | Out-Null
+    [IO.File]::WriteAllText($t, '{"type":"assistant","sessionId":"' + $sid + '","message":{"id":"m1","role":"assistant","model":"claude-m","content":[{"type":"tool_use","id":"t1","name":"Relay","input":{"parent_tool_use_id":"x","session_id":"y"}}],"usage":{"input_tokens":33000,"output_tokens":3}},"timestamp":"2026-12-23T10:00:00Z"}' + "`n")
+    $script:TranscriptIndex = @{ $sid = Get-Item -LiteralPath $t }
+    $script:Roster = @([pscustomobject]@{ sessionId = $sid; pid = 42; cwd = '/w'; kind = 'interactive'; name = 'one'; entrypoint = 'cli'; status = 'busy' })
+    $r = Row
+    "$($r.'LAST ACTION') | $($r.CTX) | $($r.TOOLS)" | Should -Match '^Relay.* \| 33K \| 1$'
   }
   # `claude agents` still lists a run that has just ended, with its registry entry gone already (3 of 3 in a trial on
   # 23 Dec 2026): it lost its entrypoint in its last poll, and with it, that it was a claude -p run
@@ -355,13 +384,14 @@ Describe 'Build-Rows: a gone row''s cache' {
     $script:Departed = @{}
     $script:Roster = @([pscustomobject]@{ sessionId = $sid; pid = 42; cwd = '/w'; kind = 'interactive'; name = 'run-1'; entrypoint = 'sdk-cli' }
                        [pscustomobject]@{ sessionId = 'other'; pid = 43; cwd = '/w'; kind = 'interactive'; name = 'two'; entrypoint = 'cli' })
-    $script:Launched = @{ $sid = @{ By = 'launcher'; Pid = '42'; Cost = $null } }
+    $script:Launched = @{ $sid = @{ By = 'launcher'; Pid = '42'; Cost = $null; Least = $true } }
     $script:Poll = @{ Started = [Diagnostics.Stopwatch]::StartNew(); Registry = @() }
     try {
       Read-Roster | Should -BeTrue
       @($script:Departed.Keys) | Should -Be @('other') -Because 'nothing is left of the run to read or resume'
       Should -Invoke Get-OutputCost -Times 1 -Exactly
       $script:Launched[$sid].Cost | Should -Be $Cost
+      [bool]$script:Launched[$sid].Least | Should -Be ($null -eq $Cost) -Because 'its own result is the whole of it'
       $log = @(Read-ClosedLog)
       @($log | ForEach-Object { $_.sessionId } | Sort-Object) | Should -Be @($sid, 'other')
       ($log | Where-Object { $_.sessionId -eq $sid }).cost | Should -Be $Cost

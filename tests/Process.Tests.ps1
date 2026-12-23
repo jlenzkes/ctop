@@ -165,6 +165,8 @@ Describe 'Update-JobMap: a job''s CPU between two polls' {
     @{ Cmd = 'claude -p --no-session-persistence --system-prompt --model=haiku --model opus'; Model = 'opus' }
     @{ Cmd = 'claude -p --no-session-persistence --append-system-prompt --model=haiku'; Model = '-' }
     @{ Cmd = 'claude -p --no-session-persistence --model sonnet --model opus'; Model = 'opus' }
+    @{ Cmd = 'claude -p --no-session-persistence --model opus --name --model=haiku'; Model = 'opus' }
+    @{ Cmd = 'claude.exe -p "what does --no-session-persistence do"'; Model = $null }
   ) {
     if (-not ($IsWindows -or $env:OS -eq 'Windows_NT') -and $Cmd -match '"') { Set-ItResult -Skipped -Because 'only a Windows command line keeps its quotes'; return }
     $script:ProcTable = @([pscustomobject]@{ Pid = 10; Ppid = 1; Name = 'claude'; Cmd = $Cmd; Start = $t0; Born = '100'; Cpu = 5.0 })
@@ -199,11 +201,14 @@ Describe 'Update-JobMap: a job''s CPU between two polls' {
     @{ Argv = @('claude', '-p', '--output-format', 'json', 'Say hi'); Want = 'Say hi' }
     @{ Argv = @('claude', '-p', 'Say hi', '--name', 'round one'); Want = 'round one' }
     @{ Argv = @('claude', '-p', '-n', 'two', '--model=opus', 'Say hi'); Want = 'two' }
+    @{ Argv = @('claude', '-p', '--name', 'one', '-n', 'two'); Want = 'two' }
+    @{ Argv = @('claude', '-p', '--name', '--effort=high', 'Say hi'); Want = '--effort=high' }
+    @{ Argv = @('claude', '-p', '--', '--bold or not?', 'more'); Want = '--bold or not?' }
     @{ Argv = @('claude', '-p', '--model', 'opus', '--allowedTools', 'Bash(git *)', 'Read'); Want = '' }
     @{ Argv = @('claude', '-p', '--append-system-prompt', 'Be brief', '--tools', 'Read'); Want = '' }
     @{ Argv = @('claude', '-p', '--an-option-of-later', 'its value'); Want = '' }
     @{ Argv = @(); Want = '' }
-  ) { "$(Get-RunTitle $Argv)" | Should -BeExactly $Want }
+  ) { "$((Read-RunArgs $Argv).Title)" | Should -BeExactly $Want }
   It 'finds the file a stream-json run writes, while it grows, and no other (<Case>)' -ForEach @(
     @{ Case = 'in its folder'; Where = 'run/out.jsonl'; Text = '{"type":"system","subtype":"init","cwd":"/w","session_id":"ID","tools":[]}'; Found = $true }
     @{ Case = 'in the one above, after a hook''s record'; Where = 'out'; Text = '{"type":"system","subtype":"hook_started","session_id":"ID"}' + "`n" + '{"type":"system"}'; Found = $true }
@@ -216,6 +221,11 @@ Describe 'Update-JobMap: a job''s CPU between two polls' {
     $got = Find-OutputStream 's-1' $cwd (Get-Date).AddMinutes(-2)
     $(if ($got) { $got.FullName }) | Should -Be $(if ($Found) { (Get-Item -LiteralPath $f).FullName })
   }
+  It 'finds one after a record that names no session, or another' {
+    $cwd = Join-Path $TestDrive ([guid]::NewGuid()); New-Item -ItemType Directory -Force -Path $cwd | Out-Null
+    [IO.File]::WriteAllText("$cwd/out", '{"type":"system","subtype":"x"}' + "`n" + '{"type":"system","subtype":"init","session_id":"s-0"}' + "`n" + '{"type":"system","subtype":"init","session_id":"s-1"}')
+    (Find-OutputStream 's-1' $cwd (Get-Date).AddMinutes(-2)).Name | Should -Be 'out'
+  }
   It 'finds one in the launcher''s tasks folder, after a line of errors' {
     $top = Join-Path $TestDrive ([guid]::NewGuid()); $tasks = Join-Path $top 'tasks'; New-Item -ItemType Directory -Force -Path $tasks | Out-Null
     [IO.File]::WriteAllText("$tasks/b1.output", "[a warning]`n" + '{"type":"system","subtype":"init","session_id":"s-1"}'); Mock Get-TaskDirs { if ($launcher -eq 'l-1') { $tasks } }
@@ -224,7 +234,7 @@ Describe 'Update-JobMap: a job''s CPU between two polls' {
   }
   It 'looks for a stream only of a run that has one, once' {
     $cmd = 'claude -p "Say hi" --effort high --no-session-persistence --verbose --output-format '
-    if (-not ($IsWindows -or $env:OS -eq 'Windows_NT')) { $argv = @('claude', '-p', 'Say hi', '--effort', 'high') }
+    if (-not ($IsWindows -or $env:OS -eq 'Windows_NT')) { $argv = @('claude', '-p', 'Say hi', '--effort', 'high', '--no-session-persistence') }
     Mock Find-OutputStream { [IO.FileInfo]::new((Join-Path $TestDrive 'found')) }
     $script:Unsaved = @{}; $script:Roster = @([pscustomobject]@{ pid = 10; sessionId = 's-1'; cwd = '/w' })
     foreach ($form in 'json', 'stream-json', 'stream-json') {
