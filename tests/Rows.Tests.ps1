@@ -184,7 +184,7 @@ Describe 'Build-Rows: a gone row''s cache' {
   }
   # its subagents write no transcript either, but their .meta.json is there (3 of 3 in free runs, 23 Dec 2026)
   It 'lists the subagents of a claude -p run that saves no transcript' {
-    Reset-State (Join-Path $TestDrive 'agents'); $script:TranscriptIndex = @{}; $script:Departed = @{}; $script:KeptGone = @(); $script:MetaCache = @{}; $script:KeepMin = 15; Mock Get-Process { }; Mock Get-WindowWidth { 160 }
+    Reset-State (Join-Path $TestDrive 'agents'); $script:TranscriptIndex = @{}; $script:Departed = @{}; $script:KeptGone = @(); $script:MetaCache = @{}; $script:AgentBorn = @{}; $script:KeepMin = 15; Mock Get-Process { }; Mock Get-WindowWidth { 160 }
     $script:ShowSubagents = $true; $dir = Join-Path $script:ProjectsDir "p/$sid/subagents"; New-Item -ItemType Directory -Force -Path $dir | Out-Null
     function Agent([string]$id, [string]$more, [int]$ago) {
       $f = Join-Path $dir "agent-$id.meta.json"; [IO.File]::WriteAllText($f, '{"agentType":"Explore","description":"Look at ' + $id[0] + '","spawnDepth":1,"requestShape":"foreground","model":"claude-opus-5-6"' + $more + '}')
@@ -196,7 +196,12 @@ Describe 'Build-Rows: a gone row''s cache' {
     $kids = @(Build-Rows | Where-Object { $_._Parent } | Sort-Object NAME)
     @($kids | ForEach-Object { "$(([string]$_.NAME).Trim()) | $($_.TITLE) | $($_.STATE) | $($_.MODEL) | $($_.'LAST ACTION') | $($_.CTX) | $($_.TOOLS) | $($_.COST)" }) |
       Should -Be @('└ Explore (aaaaaaaa) | Look at a | thinking | opus-5-6 | saves no transcript | - | - | -', '└ Explore (bbbbbbbb) | Look at b | stopped | opus-5-6 | saves no transcript | - | - | -')
-    if (-not $IsLinux) { $kids[1].AGE | Should -Be '1m' }   # .NET gives no creation time there
+    if (-not $IsLinux) { "$($kids[0].AGE) $($kids[0].TURN)" | Should -Be '41m 41m' }   # .NET gives no creation time there
+    # Claude Code makes the file anew as the agent ends: how long it ran is known only of one seen running
+    "$($kids[1].AGE) $($kids[1].TURN)" | Should -Be '- '
+    Agent 'bbbbbbbbbb1' '' 5; $null = Build-Rows; Agent 'bbbbbbbbbb1' ',"finished":true' 2
+    $was = @(Build-Rows | Where-Object { $_.NAME -like '*bbbbbbbb*' })[0]
+    if (-not $IsLinux) { "$($was.STATE) $($was.AGE)" | Should -Be 'stopped 4m' }
     $peek = @(foreach ($l in (Build-Peek $kids[0])) { if ($l -is [string]) { Strip-Ansi $l } }) -join "`n"
     $peek | Should -Match '(?m)^  TRANSCRIPT   none: '
     $peek | Should -Match '(?m)^  COST         not known: it is in its run''s'

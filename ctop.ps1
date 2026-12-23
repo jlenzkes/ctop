@@ -2405,6 +2405,7 @@ function Add-Sample([string]$key, [string]$state, [int]$compacts = 0) {
 # true on every stopped agent of a 35-agent run, absent on the one still running), so a cached copy
 # is re-read whenever the file's write time changes (one stat per agent per tick).
 $script:MetaCache = @{}; $script:MetaMiss = @{}; $script:MetaWrite = @{}
+$script:AgentBorn = @{}   # a subagent with no transcript -> when its sidecar was first made (Build-Rows)
 function Get-SubagentMeta([System.IO.FileInfo]$sf) {
   $mp = [IO.Path]::ChangeExtension($sf.FullName, '.meta.json')
   $w = [IO.File]::GetLastWriteTimeUtc($mp)   # 1601-01-01 when the file doesn't exist
@@ -4583,6 +4584,8 @@ function Update-JobMap {
       }
       $script:Unsaved[$sp] = @{ Id = [string]$s.sessionId; Model = $(if ($model) { $model -replace '^claude-', '' } else { '-' }); Effort = [string](Get-RunOption $argv '--effort')
                                 Title = [string](Get-RunTitle $argv); Stream = $stream }
+    } elseif (-not $root -and $was[$sp].Id -ceq [string]$s.sessionId) {   # it has ended, and the roster lists it for one more poll
+      $script:Unsaved[$sp] = $was[$sp]; if ($script:LaunchedBy[$sp]) { $launched[$sp] = $script:LaunchedBy[$sp] }
     }
     if (-not $root -or -not $kids.ContainsKey($sp)) { continue }
     $jobs = @(); $helpers = 0; $hooks = @()
@@ -5029,7 +5032,9 @@ function Build-Rows {
         $stat = $sf   # whose times are the agent's
         if (-not $sf.Exists) {
           $stat = [IO.FileInfo]::new([IO.Path]::ChangeExtension($sf.FullName, '.meta.json'))
-          $sact.State = 'thinking'; $sact.Last = 'saves no transcript'; $sact.TurnStart = $stat.CreationTime
+          $sact.State = 'thinking'; $sact.Last = 'saves no transcript'
+          if (-not $meta.finished) { $script:AgentBorn[$sid] = $stat.CreationTime }   # the file is made anew as the agent ends
+          $sact.TurnStart = $script:AgentBorn[$sid]
         }
         # the transcript's verdict, overruled to stopped when Claude Code has marked the agent finished
         # (a kill, or an ending ctop can't read, would otherwise leave it "working"/"thinking")
@@ -5050,7 +5055,7 @@ function Build-Rows {
         $depth = if ($meta.spawnDepth) { [int]$meta.spawnDepth } else { 1 }
         # its first prompt, within a second of the file's creation; not that time itself, which .NET on Linux gives
         # as the last write
-        $began = if ($sact.Began) { $sact.Began } else { $stat.CreationTime }
+        $began = if ($sact.Began) { $sact.Began } elseif ($sf.Exists) { $sf.CreationTime } else { $sact.TurnStart }
         $kids += [pscustomobject]@{
           NAME     = ('  ' * $depth) + '└ ' + $(if ($meta.agentType) { "$($meta.agentType) ($shortId)" } else { $shortId })
           TITLE    = if ($meta.description) { [string]$meta.description } else { '' }
@@ -6265,11 +6270,11 @@ function Get-ColumnDescriptions {
   @{ Source = 'T'; Name = 'COST'; Meaning = @('session spend at API LIST price from per-turn usage (same basis as /usage; not',
       'your plan''s billing). - = nothing it can price. A claude -p',
       'run with --no-session-persistence saves nothing to read: as',
-      'it ends, its cost is taken from the file its output went to',
-      '(in its folder or the one above), into its launcher''s Σ. If',
-      'that is --output-format stream-json, its row is filled from',
-      'it as it runs: a + is for output tokens it counts only at',
-      'its end.',
+      'it ends, its cost is taken from its output (back in its',
+      'launcher, or in a file in its folder or the one above), into',
+      'its launcher''s Σ. If that is --output-format stream-json, its',
+      'row is filled from it as it runs: a + is for output tokens',
+      'it counts only at its end.',
       'Yellow >= $100',
       "Prices: $script:PriceFrom") }
   @{ Source = 'T'; Name = 'RATE'; Meaning = @('COST / session age, $ per hour. - for a Claude Code session you',

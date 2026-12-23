@@ -848,33 +848,44 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
   more read a minute or more short for it.
 - **Possible fix:** none known.
 
-### D87. What some `claude -p` runs that save no transcript cost is in no total
+### D87. What a `claude -p` run that saves no transcript can show, and what some of them cost
 
-- **Where:** `Get-OutputCost`. `--no-session-persistence` writes no transcript, so ctop takes the run's cost from its own
-  output as it ends, if that went to a file in the run's folder or the one above: 107 of 113 such runs on one computer
-  (23 Dec 2026).
-- **What happens:** the cost of the rest is not known (output in another folder, read by a program, plain text, UTF-16, or
-  written over a minute before the end was seen), and peek says so of the launcher's total. The launcher itself is not
-  known when the shell that started the run has ended (`nohup … &`), nor of a run that ended before ctop started; `x`
-  lists only the ends ctop saw, with the cost, and no total holds it. While one with `json` or plain-text output runs,
-  CTX, CACHE, TOOLS and COST show `-`. Without `--name`, any such run whose prompt came by stdin has no TITLE, and on macOS
-  none has (`ps` does not say there where one argument ends). One that
-  ends within a poll or two of its start (about 5 s) may never be known for a `claude -p` run: it stays in the table as
-  a closed session with nothing in its row.
+- **Where:** `Get-OutputCost`, `Find-OutputStream`, `Complete-RunAction`, `Get-RunAgents`. `--no-session-persistence` writes no
+  transcript. ctop takes what the run's command line, its processes and its subagents' `.meta.json` tell, and what its own
+  output says: in a file in the run's folder or the one above (107 of 113 such runs on one computer, 23 Dec 2026), or back in
+  the session that launched it.
+- **A `json` or plain-text run has no live CTX, CACHE, TOOLS or COST, and no way to them is known.** Checked 23 Dec 2026 on Windows
+  with Claude Code 2.1.329, in free runs against a stand-in API: between its start and its end such a run writes no token,
+  context or cost figure anywhere, and with Read, Grep and Glob as its only tools it writes nothing at all; its registry entry
+  says busy throughout; `~/.claude.json` gets no figures from it; no request its message pipe takes returns any; its byte
+  counters leave out the network. Linux and macOS not checked. Claude Code's OpenTelemetry export gave the prompt,
+  model, effort, tokens, cost and tool calls live, but it is off unless a user turns it on, and a run with
+  `--setting-sources ""` does not read it from the user's settings: the owner decided the same day that ctop cannot rely
+  on users having it. Leaving out `--no-session-persistence` gives a run an ordinary row.
+- **The cost is not known** of a run with plain-text output, or whose output goes to another folder, to a program, into
+  UTF-16, or into a file last written over a minute before the end was seen; peek says so of the launcher's total. Nor is
+  the launcher known when the shell that started the run has ended (`nohup … &`), nor a run that ended before ctop started;
+  `x` lists only the ends ctop saw, with the cost, and no total holds it. One that ends within a poll or two of its start
+  (about 5 s) may never be known for a `claude -p` run: it stays in the table as a closed session with nothing in its row.
+- **Other cells:** without `--name`, a run whose prompt came by stdin has no TITLE, and on macOS none has (`ps` does not say
+  there where one argument ends). A run given several prompts (`--input-format stream-json`) counts as one. Its row is empty
+  until the first look at the processes, some 5 s. A command that one of its subagents runs shows as the run's own.
+- **A `stream-json` output** gives a reply's output tokens as they were when the reply began (20 in the records against 94 in the
+  result, one real run). So COST is a least amount until the end, and a run that is killed leaves that amount in its
+  launcher's total, with no word that it is one. Two runs that write into one file at the same time would be mixed, and of
+  several runs in one call, not redirected, only the first is read live.
+- **Its subagents** show no CTX, TOOLS or COST. In a `stream-json` run the output has their records, by the ID of the call that
+  started them: ctop counts those in the run's cost and shows them nowhere else. How long one ran is known only if ctop saw it
+  running, for Claude Code makes its `.meta.json` anew as it ends.
+- **The launcher's tasks folder** is `<temp>/claude/<hash>/<session ID>/tasks` (seen on Windows). Elsewhere ctop looks in
+  `/tmp/claude-…`, as Claude Code's own code names it: not tested there. A call's result that Claude Code cuts short for its
+  length can leave out the cost.
 - **Also (PR #15's round 1), each estimated under 1% of batches of runs:** two results for one session ID, in two files or
   in two runs, can give the older one's cost; a cost that is no number stops that poll's reading; a cost of $0 is in the
   total and not in `x`; one under half a cent is in the total and draws no `Σ`; a run that takes another's pid in the
   poll its registry entry is missing is given the other's kind and peer ID.
-- **A `stream-json` output is read as the run goes on (2026.12.23.3), with these limits:** it gives a reply's output tokens as
-  they were when the reply began (20 in the records against 94 in the result, one real run), so COST is a least amount until the
-  end, and a run that is killed leaves that least amount in its launcher's total, with no word that it is one. Two runs
-  that write into one file at the same time would be mixed. A run given several prompts (`--input-format stream-json`)
-  counts as one prompt.
-- **Possible fix:** for a `json` or plain-text run, none known: its live CTX, CACHE and TOOLS stay unknown, and a plain-text
-  run's cost is never known. Claude Code's OpenTelemetry export gave the prompt, model, effort, tokens, cost and tool calls live (tried 23 Dec
-  2026 on 2.1.329, against a stand-in API), but it is off unless a user turns it on, and a run with `--setting-sources ""`
-  does not read it from the user's settings. The owner decided the same day that ctop cannot rely on users having it.
-  Leaving out `--no-session-persistence` gives a run an ordinary row.
+- **Possible fix:** a subagent's figures from the run's `stream-json` records; `x` could say of a killed run's cost that it is at
+  least that. For the live figures of a `json` or plain-text run, none known.
 
 ### D88. The first start after an update that reads transcripts differently shows no session until it has read the live ones
 

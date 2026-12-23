@@ -207,6 +207,13 @@ Describe 'Update-JobMap: a job''s CPU between two polls' {
     $script:Roster[0].sessionId = 's-2'; Update-JobMap   # another session on the same process
     Should -Invoke Find-OutputStream -Times 2 -Exactly
   }
+  It 'keeps what it knows of such a run while the roster still lists it after its end' {
+    $script:Unsaved = @{ 10 = @{ Id = 's-1'; Title = 'Say hi' }; 11 = @{ Id = 's-0'; Title = 'Old' } }; $script:LaunchedBy = @{ 10 = @{ SessPid = 5; JobPid = 6; Label = 'x' } }
+    $script:ProcTable = @([pscustomobject]@{ Pid = 5; Ppid = 1; Name = 'claude'; Cmd = 'claude'; Start = $t0; Born = '100'; Cpu = 5.0 })
+    $script:Roster = @([pscustomobject]@{ pid = 10; sessionId = 's-1'; cwd = '/w' }, [pscustomobject]@{ pid = 11; sessionId = 's-2'; cwd = '/w' })
+    Update-JobMap
+    "$($script:Unsaved[10].Title) $($script:LaunchedBy[10].SessPid) $($script:Unsaved.Count)" | Should -Be 'Say hi 5 1'
+  }
   It 'reads the arguments of such a run whole on Linux' -Skip:(-not $IsLinux) {
     $p = Start-Process -FilePath 'sleep' -ArgumentList '31' -PassThru
     $q = Start-Process -FilePath 'bash' -ArgumentList '-c', '"sleep 31; true"', '--no-session-persistence', '"a b"' -PassThru
