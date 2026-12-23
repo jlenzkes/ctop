@@ -4736,6 +4736,7 @@ function Update-GoneRow($r) {
     if ($r._Gone) { $r.STATE = 'gone ' + (Get-Since $r._Gone) }
     $w = if ($r._Agent -eq 'cline') { $r._Cline.LastWrite } elseif ($r._Agent -eq 'copilot-cli') { $r._CopilotCli.LastWrite } else { $r._Copilot.Written }
     if ($w) { $r.IDLE = Get-Since $w }
+    $r.ACTIVITY = $script:History[$r._SessionId]
     $r._Dirty = $true
     return
   }
@@ -5128,6 +5129,7 @@ function Build-Rows {
         elseif ((Get-ActSignature $ce.Act) -ceq $hit.Sig) { $hit.Act = $ce.Act; $same = $true }
       }
       if ($same) {
+        if ($sample) { $h = $script:History[$id]; if ($h -and $h.Trim()) { Add-Sample $id $hit.Row.STATE ([int]$ce.Act.Compacts) } }   # its activity scrolls off
         if ($script:RefreshIds.Contains($id)) { Update-GoneRow $hit.Row; [void]$script:FreshIds.Add($id) }
         $hit.Row; continue
       }
