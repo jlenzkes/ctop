@@ -4729,9 +4729,9 @@ function Update-JobMap {
         # CPU growth per process since the previous poll. Summing totals instead would let a process
         # that exits between polls take its whole history with it and drag the job's rate below zero;
         # a job of many short-lived processes would read 0% exactly when it is busiest.
-        $was = $script:ProcCpuPrev[$p.Pid]; $g = 0.0
-        if ($was -and $was.Born -ceq $p.Born) { $g = [math]::Max(0.0, [double]$p.Cpu - $was.Cpu) }   # 0.0, not 0: Max(0, x) picks the integer overload and rounds x away
-        elseif ($was -and -not ($was.Born -and $p.Born)) { $unsure = $true }   # its start could not be read, then or now: new or not, it cannot be told
+        $pp = $script:ProcCpuPrev[$p.Pid]; $g = 0.0
+        if ($pp -and $pp.Born -ceq $p.Born) { $g = [math]::Max(0.0, [double]$p.Cpu - $pp.Cpu) }   # 0.0, not 0: Max(0, x) picks the integer overload and rounds x away
+        elseif ($pp -and -not ($pp.Born -and $p.Born)) { $unsure = $true }   # its start could not be read, then or now: new or not, it cannot be told
         elseif ($prev) { $g = [double]$p.Cpu }   # new since the last poll: all of its CPU was spent in this window
         $cpuGrow += $g
         # which program is doing the work: CPU growth per program name (shells and console hosts aside)
