@@ -126,6 +126,16 @@ Describe 'Update-JobMap: a job''s CPU between two polls' {
   It 'gives a rate where no process has a start tick (macOS)' {
     $null = Poll 0 60 0 '' ''; Poll 2 62 1 '' '' | Should -Be 100
   }
+  # ps gave 4123168608 for one that had just started (debian:12, 22 Dec 2026): more than an Int32 holds
+  It 'lists a process whose age ps gives as an impossible number, as one that just started' {
+    # the script's own text, with ps's words in the test's hands; no process can have these PIDs
+    $text = $script:ProcScript.ToString() -replace '\$IsWindows -or \$env:OS -eq ''Windows_NT''', '$false' -replace '\(& \$ps ''ps'' ''[^'']+''\)', '$script:PsSays'
+    $script:PsSays = " 99999001       1         60 S           3 bash     bash -c one`n 99999002 99999001 4123168608 R           0 work     ./work`n 99999003 99999001          5 S           1 last     ./last`n"
+    $t = @(& ([scriptblock]::Create($text)) $null)
+    @($t | ForEach-Object { "$($_.Pid) $($_.Name)" }) | Should -Be @('99999001 bash', '99999002 work', '99999003 last')
+    ((Get-Date) - $t[1].Start).TotalSeconds | Should -BeLessThan 5
+    [math]::Round(($t[1].Start - $t[0].Start).TotalSeconds) | Should -Be 60
+  }
   # Windows PowerShell 5.1 has no Start-ThreadJob: the process table is read inside Read-Roster
   It 'finds the jobs of a session its first poll lists, where the process table is read at once' {
     Mock Get-Command { } -ParameterFilter { $Name -eq 'Start-ThreadJob' }
