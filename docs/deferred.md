@@ -848,13 +848,17 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
   more read a minute or more short for it.
 - **Possible fix:** none known.
 
-### D87. The cost of a `claude -p` run that saves no transcript is in no total
+### D87. What some `claude -p` runs that save no transcript cost is in no total
 
-- **Where:** a row's CTX, CMP, LAST ACTION, MODEL and COST come from its transcript; `--no-session-persistence` writes none.
-  Its row shows `-`, and help says why.
-- **What happens:** its cost is not in the launcher's `Σ` or any total, and nothing marks that. Five such runs
-  seen on 23 Dec 2026 cost $5.14 by their own JSON output.
-- **Possible fix:** none in ctop: nothing it reads holds the figure.
+- **Where:** `Get-OutputCost`. `--no-session-persistence` writes no transcript, so ctop takes the run's cost from its own
+  output as it ends, if that went to a file in the run's folder or the one above: 107 of 113 such runs on one computer
+  (23 Dec 2026).
+- **What happens:** the cost of the rest is not known (output in another folder, read by a program, or plain text), and peek
+  says so of the launcher's total. The launcher itself is not known when the shell that started the run has ended
+  (`nohup … &`), nor of a run that ended before ctop started; `x` then shows the cost, and no total holds it. While
+  one runs, CTX and COST show `-`.
+- **Possible fix:** a `stream-json` output says all of it as the run goes on: ctop could read it as it reads a transcript. For
+  the rest, none: nothing ctop reads holds the figure. Leaving out `--no-session-persistence` gives a run an ordinary row.
 
 ### D88. The first start after an update that reads transcripts differently shows no session until it has read the live ones
 

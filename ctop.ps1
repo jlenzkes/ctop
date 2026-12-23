@@ -113,7 +113,7 @@
   sees. Width: -MaxWidth, else the window's, else 200 columns.
 
 .NOTES
-  VERSION 2026.12.23.1 — calendar versioning: YYYY.MM.DD of the build, then that day's build
+  VERSION 2026.12.23.2 — calendar versioning: YYYY.MM.DD of the build, then that day's build
   number. Shown as "build …" at the end of the instrument strip (line 2), on the help screen and
   on any crash message; -Version prints it.
   Release notes: CHANGELOG.md, beside this script.
@@ -153,7 +153,7 @@ param(
   [switch]$Version,
   [Parameter(DontShow)][switch]$Worker
 )
-$script:CtopVersion = '2026.12.23.1'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
+$script:CtopVersion = '2026.12.23.2'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
 if ($Version) { "ctop $script:CtopVersion"; return }
 # CTOP_TRACE=<file>: each process appends when it reaches a startup phase (Unix ms, ms since its own start,
 # role, phase), to see where startup time goes. Off unless set; failures to write are ignored.
@@ -2678,14 +2678,31 @@ function Read-ClosedHistory([string]$Path, [int]$KeepMin = -1) {
 }
 # Adds to Departed what the log holds of the keep window, unless that much was read before (HistoryKeep): at the
 # start, and in the frame that widens the window. Left out: sessions that are live, those this run saw end, and,
-# by the same rule as for the live roster, background ones without -All.
+# by the same rule as for the live roster, background ones without -All, and those of which nothing is left.
 function Import-ClosedHistory([int]$KeepMin) {
   if ($KeepMin -eq 0 -or $script:HistoryKeep -lt 0 -or ($KeepMin -gt 0 -and $KeepMin -le $script:HistoryKeep)) { return }
   $script:HistoryKeep = $KeepMin
   $h = Read-ClosedHistory $script:ClosedLogPath $KeepMin
   foreach ($x in $script:Roster) { $h.Remove([string]$x.sessionId) }
   foreach ($id in $h.Keys) {
-    if (-not $script:Departed.ContainsKey($id) -and (Test-KindListed ([string]$h[$id].Session.kind) ([bool]$All))) { $script:Departed[$id] = $h[$id] }
+    if (-not $script:Departed.ContainsKey($id) -and (Test-KindListed ([string]$h[$id].Session.kind) ([bool]$All)) -and -not (Test-NothingLeft $h[$id].Session)) { $script:Departed[$id] = $h[$id] }
+  }
+}
+# An ended claude -p run that saved no transcript (--no-session-persistence): there is nothing to show of it, nor to
+# resume, so only the closed-sessions list (x) keeps it. Scripts start them by the dozen.
+function Test-NothingLeft($sess) { [string]$sess.entrypoint -eq 'sdk-cli' -and -not (Find-Transcript $sess.sessionId) }
+# What such a run cost, by its own output (--output-format json or stream-json), where a script sent that to a file in
+# the run's folder or the one above: of 113 runs on one computer, 107 had it there, written 0.3 to 3.1 s before the end
+# was seen. $null where there is none.
+function Get-OutputCost([string]$id, [string]$cwd) {
+  $rx = [regex]('"session_id":\s*"' + [regex]::Escape($id) + '"[^{}]*?"total_cost_usd":\s*(\d[\d.eE+-]*)')
+  $dir = Normalize-Path $cwd; $since = [datetime]::UtcNow.AddSeconds(-60)
+  foreach ($d in $(if ($dir) { $dir; Split-Path $dir })) {
+    foreach ($f in $(try { [IO.DirectoryInfo]::new($d).GetFiles() } catch {})) {
+      if ($f.LastWriteTimeUtc -lt $since -or $f.Extension -notin '.json', '.jsonl', '.ndjson', '.txt', '.log', '.out') { continue }
+      $m = $rx.Matches((Read-TailLines $f.FullName 1MB) -join "`n")   # the end is enough: a result is the last thing written
+      if ($m.Count) { return [double]::Parse($m[$m.Count - 1].Groups[1].Value, [Globalization.CultureInfo]::InvariantCulture) }
+    }
   }
 }
 # Peek's line for a gone row. Claude Code deletes transcripts after cleanupPeriodDays (30 by default),
@@ -2726,7 +2743,7 @@ function ConvertFrom-RosterPoll([int]$ExitCode, [string]$Stdout, [string]$Stderr
 
 # ---- closed-sessions log ----------------------------------------------------------
 # Appended whenever a session leaves the roster; survives ctop restarts. Shown with 'x'.
-function Write-ClosedLog($sess, [datetime]$when, [string]$why = 'closed', [string]$successor = '') {
+function Write-ClosedLog($sess, [datetime]$when, [string]$why = 'closed', [string]$successor = '', $cost = $null) {
   if ($script:ReadOnly) { return }   # a snapshot writes nothing
   try {
     $file  = Find-Transcript $sess.sessionId
@@ -2734,6 +2751,7 @@ function Write-ClosedLog($sess, [datetime]$when, [string]$why = 'closed', [strin
     $rec = [ordered]@{ closedAt = $when.ToString('o'); why = $why; name = $sess.name; title = $title; sessionId = $sess.sessionId
                        cwd = $sess.cwd; pid = $sess.pid; startedAt = $sess.startedAt; kind = $sess.kind; successor = $successor
                        entrypoint = $sess.entrypoint }
+    if ($null -ne $cost) { $rec.cost = $cost }   # only of a run that saved no transcript to read it from (Get-OutputCost)
     Add-Content -LiteralPath $script:ClosedLogPath -Value ($rec | ConvertTo-Json -Compress) -Encoding UTF8
   } catch {}
 }
@@ -2765,11 +2783,13 @@ function Get-ClosedLines([object[]]$recs) {
     $t = $at.ToString('MM-dd HH:mm')
     $nm = Get-PlainSessionText $rec.name; $nm += ' ' * [math]::Max(0, 14 - (Get-CellWidth $nm))   # cells, not characters
     $lines += "  $t  $(if ((Get-PlainSessionText $rec.why) -eq 'cleared') { 'clr' } else { '   ' })  $nm  $(Get-PlainSessionText $rec.title)"
-    $lines += "                              $(Get-PlainSessionText (Get-ResumeCommand @{ _SessionId = $rec.sessionId }))     $(Get-PlainSessionText $rec.cwd)"
+    $how = if (Find-Transcript $rec.sessionId) { Get-ResumeCommand @{ _SessionId = $rec.sessionId } }
+           else { "no transcript on disk: nothing to resume$(if ($rec.cost) { "; it cost `${0:N2}" -f [double]$rec.cost })" }
+    $lines += "                              $(Get-PlainSessionText $how)     $(Get-PlainSessionText $rec.cwd)"
   }
   return $lines   # one line each, unrolled: Show-Closed pages them
 }
-function Show-Closed { Show-Pager @(Get-ClosedLines @(Read-ClosedLog)) }
+function Show-Closed { Update-TranscriptIndex; Show-Pager @(Get-ClosedLines @(Read-ClosedLog)) }
 
 # ---- Claude Code's live-session registry --------------------------------------
 # Every running Claude Code session keeps <config>/sessions/<pid>.json: pid, sessionId, name, kind, cwd,
@@ -2836,14 +2856,15 @@ function Get-RegistryRoster {
   })
   @($live) + @($kept)
 }
-# What a session runs in, from its registry entrypoint: cli, vscode (Claude Code's VS Code extension), sdk
-# (the Claude Agent SDK: VS Code's own Claude agent, or any other program built on it), remote (Claude Code
-# on the web); anything else as it is, cleaned and cut short. '-' when unknown.
+# What a session runs in, from its registry entrypoint: cli, vscode (Claude Code's VS Code extension), claude -p
+# (one prompt, as scripts run it), sdk (the Claude Agent SDK: VS Code's own Claude agent, or any other program built
+# on it), remote (Claude Code on the web); anything else as it is, cleaned and cut short. '-' when unknown.
 function Get-EntrypointLabel([string]$entrypoint) {
   $e = (Get-ContactText $entrypoint).Trim()
   if (-not $e) { return '-' }
   switch -Regex ($e) {
     '^claude-vscode$' { return 'vscode' }
+    '^sdk-cli$'       { return 'claude -p' }
     '^sdk-'           { return 'sdk' }
     default           { if ($e.Length -gt 12) { return $e.Substring(0, 12) } else { return $e } }
   }
@@ -3134,7 +3155,7 @@ function New-ClineRow($e, [bool]$sample) {
     _StartedAt  = $e.Began
     _Src        = [pscustomobject]@{ sessionId = $id; startedAt = $startMs; cwd = [string]$m.cwd; pid = $m.pid; kind = $e.Kind; title = $title }
     _LiveKids   = 0
-    _Group = $null; _TreeCost = $null; _LaunchCost = $null; _LaunchN = $null; _Launcher = $null; _LaunchedNames = $null; _TreeLast = $null
+    _Group = $null; _TreeCost = $null; _LaunchCost = $null; _LaunchN = $null; _LaunchUnk = $null; _Launcher = $null; _LaunchedNames = $null; _TreeLast = $null
     _Lines = $null; _LinesSig = $null; _Dirty = $true; _Widths = $null
   }
 }
@@ -3676,7 +3697,7 @@ function New-CopilotRow($e, [bool]$sample) {
     _StartedAt  = $began
     _Src        = [pscustomobject]@{ sessionId = $id; startedAt = $startMs; cwd = $cwd; pid = $null; kind = 'interactive'; title = $act.Title }
     _LiveKids   = 0
-    _Group = $null; _TreeCost = $null; _LaunchCost = $null; _LaunchN = $null; _Launcher = $null; _LaunchedNames = $null; _TreeLast = $null
+    _Group = $null; _TreeCost = $null; _LaunchCost = $null; _LaunchN = $null; _LaunchUnk = $null; _Launcher = $null; _LaunchedNames = $null; _TreeLast = $null
     _Lines = $null; _LinesSig = $null; _Dirty = $true; _Widths = $null
   }
 }
@@ -4140,7 +4161,7 @@ function New-CopilotCliRow($e, [bool]$sample) {
     _StartedAt  = $began
     _Src        = [pscustomobject]@{ sessionId = $id; startedAt = $startMs; cwd = $cwd; pid = $e.Pid; kind = $kind; title = $title }
     _LiveKids   = 0
-    _Group = $null; _TreeCost = $null; _LaunchCost = $null; _LaunchN = $null; _Launcher = $null; _LaunchedNames = $null; _TreeLast = $null
+    _Group = $null; _TreeCost = $null; _LaunchCost = $null; _LaunchN = $null; _LaunchUnk = $null; _Launcher = $null; _LaunchedNames = $null; _TreeLast = $null
     _Lines = $null; _LinesSig = $null; _Dirty = $true; _Widths = $null
   }
 }
@@ -4238,6 +4259,7 @@ $script:ProcJob = $null; $script:ProcTable = @(); $script:JobMap = @{}
 # pid -> @{ SessPid; JobPid; Label } for every process inside some session's job: a roster session
 # whose own process is in there was launched by that session (e.g. a script that runs claude -p)
 $script:LaunchedBy = @{}
+$script:Unsaved = @{}   # pid -> @{ Model } for a session run with --no-session-persistence: nothing else names its model
 $script:ProcAt = Get-Date; $script:JobCpuPrev = @{}   # job key -> @{ At } (when the job was last sampled)
 $script:ProcCpuPrev = @{}   # "pid@born" -> CPU seconds at the previous poll, per process
 # Each process: Pid, Ppid, Name, Cmd, Start, Cpu (seconds used), and Born, which with the pid names it from poll to
@@ -4248,24 +4270,39 @@ $script:ProcCpuPrev = @{}   # "pid@born" -> CPU seconds at the previous poll, pe
 # Stop-Job waits for the command to finish.
 $script:ProcScript = {
   param($box)
-  if ($IsWindows -or $env:OS -eq 'Windows_NT') {
-    Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, Name, CommandLine, CreationDate, KernelModeTime, UserModeTime -OperationTimeoutSec 20 -ErrorAction SilentlyContinue |
-      ForEach-Object { [pscustomobject]@{ Pid = [int]$_.ProcessId; Ppid = [int]$_.ParentProcessId; Name = [string]$_.Name; Cmd = [string]$_.CommandLine; Start = $_.CreationDate; Born = [string]$_.CreationDate
-                                          Cpu = ([double]$_.KernelModeTime + [double]$_.UserModeTime) / 1e7 } }   # 100 ns units -> seconds
-  } else {
-    $now = Get-Date
-    # -ww: never cut args to the terminal width (ps honors COLUMNS; a cut line loses the tool-wrapper marker)
-    $psi = [Diagnostics.ProcessStartInfo]::new('ps')
-    foreach ($a in '-ww', '-eo', 'pid=,ppid=,etimes=,stat=,times=,comm=,args=') { $psi.ArgumentList.Add($a) }
-    $psi.UseShellExecute = $false; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
-    $out = ''
+  $ps = {   # what a ps prints
+    param([string]$exe, [string]$argv)
+    $psi = [Diagnostics.ProcessStartInfo]::new($exe, $argv)
+    $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
     try {
       $p = [Diagnostics.Process]::Start($psi)
       if ($box) { $box.Proc = $p; if ($box.Cancel) { try { $p.Kill($true) } catch {} } }
       $null = $p.StandardError.ReadToEndAsync()
-      $out = $p.StandardOutput.ReadToEnd(); $p.WaitForExit()
+      $p.StandardOutput.ReadToEnd(); $p.WaitForExit()
     } catch {}
-    $out -split "`n" | ForEach-Object {
+  }
+  if ($IsWindows -or $env:OS -eq 'Windows_NT') {
+    $byPid = @{}; $gitPs = ''
+    foreach ($w in @(Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, Name, CommandLine, CreationDate, KernelModeTime, UserModeTime, ExecutablePath -OperationTimeoutSec 20 -ErrorAction SilentlyContinue)) {
+      $byPid[[int]$w.ProcessId] = [pscustomobject]@{ Pid = [int]$w.ProcessId; Ppid = [int]$w.ParentProcessId; Name = [string]$w.Name; Cmd = [string]$w.CommandLine; Start = $w.CreationDate; Born = [string]$w.CreationDate
+                                                     Cpu = ([double]$w.KernelModeTime + [double]$w.UserModeTime) / 1e7 }   # 100 ns units -> seconds
+      if (-not $gitPs -and [string]$w.ExecutablePath -match '^(.+\\usr\\bin)\\[^\\]+$' -and [IO.File]::Exists("$($Matches[1])\ps.exe")) { $gitPs = "$($Matches[1])\ps.exe" }
+    }
+    # What one Git Bash program starts from another has a parent id that names no process, or a later one. Git's own ps
+    # knows the parent (columns PID PPID PGID WINPID: its own ids, then Windows'); 1: the shell that started it is gone.
+    if ($gitPs) {
+      $win = @{}; $up = @{}
+      foreach ($l in (& $ps $gitPs '-e') -split "`n") { if ($l -match '^[A-Z]?\s*(\d+)\s+(\d+)\s+\d+\s+(\d+)\s') { $win[$Matches[1]] = [int]$Matches[3]; $up[$Matches[1]] = $Matches[2] } }
+      foreach ($k in $up.Keys) {
+        $c = $byPid[$win[$k]]; $to = $win[$up[$k]]
+        if ($c -and $to -and -not ($byPid[$c.Ppid] -and $byPid[$c.Ppid].Start -le $c.Start)) { $c.Ppid = $to }
+      }
+    }
+    $byPid.Values
+  } else {
+    $now = Get-Date
+    # -ww: never cut args to the terminal width (ps honors COLUMNS; a cut line loses the tool-wrapper marker)
+    (& $ps 'ps' '-ww -eo pid=,ppid=,etimes=,stat=,times=,comm=,args=') -split "`n" | ForEach-Object {
       # stat Z = zombie: exited, just not reaped yet. Finished work is not a running job.
       if ($_ -match '^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(\d+)\s+(\S+)\s+(.*)$' -and $Matches[4] -notlike 'Z*') {
         $o = [pscustomobject]@{ Pid = [int]$Matches[1]; Ppid = [int]$Matches[2]; Name = $Matches[6]; Cmd = $Matches[7]; Start = $now.AddSeconds(-[int]$Matches[3]); Born = ''; Cpu = [double]$Matches[5] }
@@ -4415,10 +4452,13 @@ function Update-JobMap {
     if (-not $kids.ContainsKey($p.Ppid)) { $kids[$p.Ppid] = [System.Collections.Generic.List[object]]::new() }
     $kids[$p.Ppid].Add($p)
   }
-  $map = @{}; $launched = @{}
+  $map = @{}; $launched = @{}; $script:Unsaved = @{}
   foreach ($s in $script:Roster) {
     if (-not $s.pid) { continue }
     $sp = [int]$s.pid; $root = $byPid[$sp]
+    if ($root.Cmd -match '\s--no-session-persistence(\s|$)') {
+      $script:Unsaved[$sp] = @{ Model = $(if ($root.Cmd -match '\s--model[\s=]+"?([^\s"]+)') { $Matches[1] -replace '^claude-', '' } else { '-' }) }
+    }
     if (-not $root -or -not $kids.ContainsKey($sp)) { continue }
     $jobs = @(); $helpers = 0; $hooks = @()
     foreach ($c in $kids[$sp]) {
@@ -4624,13 +4664,15 @@ function Read-Roster {
   $i = 0; foreach ($x in $live) { $x | Add-Member -NotePropertyName _order -NotePropertyValue $i -Force; $i++ }
   # departed: anything we knew last poll that isn't in this one; listed while inside the keep window
   foreach ($d in @(Update-Departed -Departed $script:Departed -OldRoster @($script:Roster) -Live $live -Now (Get-Date))) {
-    Write-ClosedLog $d.Session (Get-Date) $d.Why $d.Successor
+    $id = [string]$d.Session.sessionId; $f = Find-Transcript $id; $cost = $null
+    if (Test-NothingLeft $d.Session) { $cost = Get-OutputCost $id ([string]$d.Session.cwd); $script:Departed.Remove($id) }
+    Write-ClosedLog $d.Session (Get-Date) $d.Why $d.Successor $cost
     # a launched session can have written since the last frame that showed it, and no later one reads it when ended
     # sessions are hidden: its cost is read once more, for its launcher's Σ (Sort-Rows)
-    $id = [string]$d.Session.sessionId; $x = if ($script:Launched) { $script:Launched[$id] }
-    if ($x -and $x.Pid -ceq [string]$d.Session.pid -and ($f = Find-Transcript $id)) {
-      $null = Get-AgentFiles $f $id
-      $x.Cost = [double](Update-Scan $f $id).Cost + (Get-AgentCost $id)
+    $x = if ($script:Launched) { $script:Launched[$id] }
+    if ($x -and $x.Pid -ceq [string]$d.Session.pid) {
+      if ($f) { $null = Get-AgentFiles $f $id; $cost = [double](Update-Scan $f $id).Cost + (Get-AgentCost $id) }
+      if ($null -ne $cost) { $x.Cost = $cost }
     }
   }
   $script:Roster = $live
@@ -4775,7 +4817,7 @@ function New-JobRow($jb, [string]$sessionId, [string]$ownerId, $spawner, [int]$d
     _Transcript = '-'
     _JobRec     = $jb   # its peek page reads the job itself
     _StartedAt  = $(if ($since) { $since } else { [datetime]::MaxValue })
-    _Group = $null; _TreeCost = $null; _LaunchCost = $null; _LaunchN = $null; _Launcher = $null; _LaunchedNames = $null; _TreeLast = $null
+    _Group = $null; _TreeCost = $null; _LaunchCost = $null; _LaunchN = $null; _LaunchUnk = $null; _Launcher = $null; _LaunchedNames = $null; _TreeLast = $null
     _Lines = $null; _LinesSig = $null; _Dirty = $true; _Widths = $null
   }
 }
@@ -4837,6 +4879,7 @@ function Build-Rows {
     $proc = if ($s.pid -and -not $gone) { Get-Process -Id $s.pid } else { $null }
     $file = if ($gone) { $gf } else { Find-Transcript $s.sessionId }   # a gone row reads the file its key names
     $act  = Get-LastAction $file $s.sessionId
+    if (-not $file -and -not $gone -and [string]$s.entrypoint -eq 'sdk-cli' -and ($run = $script:Unsaved[[int]$s.pid])) { $act.Model = $run.Model; $act.Last = 'one prompt, saves no transcript' }
     $cwd  = Normalize-Path $(if ($act.Cwd) { $act.Cwd } else { [string]$s.cwd })   # transcript knows where the session is now
     $git  = Get-GitInfo $cwd
     $state = Resolve-State $s $act $gone $cleared
@@ -4914,7 +4957,7 @@ function Build-Rows {
           _Transcript = $sf.FullName
           _StartedAt  = $began
           _LastWrite  = $sf.LastWriteTime
-          _Group = $null; _TreeCost = $null; _LaunchCost = $null; _LaunchN = $null; _Launcher = $null; _LaunchedNames = $null; _TreeLast = $null   # Sort-Rows / Render-Table fill these
+          _Group = $null; _TreeCost = $null; _LaunchCost = $null; _LaunchN = $null; _LaunchUnk = $null; _Launcher = $null; _LaunchedNames = $null; _TreeLast = $null   # Sort-Rows / Render-Table fill these
       _Lines = $null; _LinesSig = $null; _Dirty = $true; _Widths = $null   # Render-Table's formatted lines and cell widths, reused while the row is unchanged
         }
       }
@@ -5029,7 +5072,7 @@ function Build-Rows {
       _Transcript = if ($file) { $file.FullName } else { '-' }
       _StartedAt  = ConvertFrom-UnixMs $s.startedAt
       _Src        = $s
-      _Group = $null; _TreeCost = $null; _LaunchCost = $null; _LaunchN = $null; _Launcher = $null; _LaunchedNames = $null; _TreeLast = $null   # Sort-Rows / Render-Table fill these
+      _Group = $null; _TreeCost = $null; _LaunchCost = $null; _LaunchN = $null; _LaunchUnk = $null; _Launcher = $null; _LaunchedNames = $null; _TreeLast = $null   # Sort-Rows / Render-Table fill these
       _Lines = $null; _LinesSig = $null; _Dirty = $true; _Widths = $null   # Render-Table's formatted lines and cell widths, reused while the row is unchanged
       _Focus = ''   # a VS Code window shows it (Update-CodeFocus): the mark after STATE, ◆ (the window used last) or ◇
     }
@@ -5112,7 +5155,7 @@ function Sort-Rows([object[]]$rows) {
   # elsewhere (tests) get them here.
   foreach ($r in $rows) {
     if ($r.PSObject.Properties['_Group']) { continue }
-    foreach ($n in '_Group', '_TreeCost', '_LaunchCost', '_LaunchN', '_Launcher', '_LaunchedNames', '_TreeLast') { if (-not $r.PSObject.Properties[$n]) { $r.PSObject.Properties.Add([psnoteproperty]::new($n, $null)) } }
+    foreach ($n in '_Group', '_TreeCost', '_LaunchCost', '_LaunchN', '_LaunchUnk', '_Launcher', '_LaunchedNames', '_TreeLast') { if (-not $r.PSObject.Properties[$n]) { $r.PSObject.Properties.Add([psnoteproperty]::new($n, $null)) } }
   }
   $mode = $script:SortModes[$script:SortMode]
   # one clock reading for the whole sort: rows with the same cache deadline get the same key, and the tiebreaks
@@ -5146,7 +5189,8 @@ function Sort-Rows([object[]]$rows) {
   # Σ keeps what a launched session cost after it ends and after its row goes, and when the launcher itself is
   # resumed under another PID. The cost is the last one a row of the same process showed: what the session costs
   # when you resume it yourself is not the launcher's.
-  if ($null -eq $script:Launched) { $script:Launched = @{} }   # session id -> @{ By (the launcher's session id); Pid; Cost (its own and its agents') }
+  # session id -> @{ By (the launcher's session id); Pid; Cost (its own and its agents'; $null: not known, for it has no transcript) }
+  if ($null -eq $script:Launched) { $script:Launched = @{} }
   $launchKids = @{}; $isLaunched = @{}
   foreach ($r in $rows) {
     if ($r._Parent -or -not $r._LaunchedBy) { continue }
@@ -5155,7 +5199,7 @@ function Sort-Rows([object[]]$rows) {
     if (-not $launchKids.ContainsKey($l._SessionId)) { $launchKids[$l._SessionId] = @() }
     $launchKids[$l._SessionId] += $r; $isLaunched[$r._SessionId] = $true
     $r._Launcher = ([string]$l.NAME).Trim()
-    $script:Launched[[string]$r._SessionId] = @{ By = [string]$l._SessionId; Pid = [string]$r.PID; Cost = 0.0 }
+    $script:Launched[[string]$r._SessionId] = @{ By = [string]$l._SessionId; Pid = [string]$r.PID; Cost = $null }
   }
   foreach ($id in @($launchKids.Keys)) {
     $lr = $rows | Where-Object { $_._SessionId -eq $id -and -not $_._Parent } | Select-Object -First 1
@@ -5209,20 +5253,21 @@ function Sort-Rows([object[]]$rows) {
     foreach ($r in $rows) {
       if ($r._Parent) { continue }
       $x = $script:Launched[[string]$r._SessionId]
-      if ($x -and $x.Pid -ceq [string]$r.PID) { $x.Cost = [double]$r._Act.Cost + [double]$r._AgentCost }
+      if ($x -and $x.Pid -ceq [string]$r.PID -and $r._Transcript -ne '-') { $x.Cost = [double]$r._Act.Cost + [double]$r._AgentCost }
     }
     foreach ($id in $script:Launched.Keys) { $by = $script:Launched[$id].By; $launchedBy[$by] = @($launchedBy[$by]) + $id }
   }
   function Sum-Launched([string]$by, [hashtable]$seen) {   # $seen: two sessions can have launched each other (one resumed the other)
     $seen[$by] = $true; $sum = 0.0
-    foreach ($id in $launchedBy[$by]) { if ($id -and -not $seen.ContainsKey($id)) { $sum += $script:Launched[$id].Cost + (Sum-Launched $id $seen) } }
+    foreach ($id in $launchedBy[$by]) { if ($id -and -not $seen.ContainsKey($id)) { $sum += [double]$script:Launched[$id].Cost + (Sum-Launched $id $seen) } }
     return $sum
   }
   foreach ($r in $rows) {
     if ($r._Parent) { continue }
-    $own = [double]$r._Act.Cost + [double]$r._AgentCost; $r._LaunchCost = 0.0; $r._LaunchN = 0
+    $own = [double]$r._Act.Cost + [double]$r._AgentCost; $r._LaunchCost = 0.0; $r._LaunchN = $r._LaunchUnk = 0
     if ($launchedBy.ContainsKey([string]$r._SessionId)) {   # (no call for the rest: a long history is most of the rows)
-      $r._LaunchCost = Sum-Launched ([string]$r._SessionId) @{}; $r._LaunchN = @($launchedBy[[string]$r._SessionId] | Where-Object { $_ }).Count
+      $r._LaunchCost = Sum-Launched ([string]$r._SessionId) @{}
+      foreach ($id in $launchedBy[[string]$r._SessionId]) { if ($id) { $r._LaunchN++; if ($null -eq $script:Launched[$id].Cost) { $r._LaunchUnk++ } } }
     }
     $r._TreeCost = $own + $r._LaunchCost
   }
@@ -5378,7 +5423,7 @@ $script:Columns = @(
   @{ Name = 'TURNS';       Fixed = 5;  Align = 'R'; Priority = 35 }
   @{ Name = 'TOOLS';       Fixed = 5;  Align = 'R'; Priority = 30 }
   @{ Name = 'MODEL';       Fixed = 5;  Auto = $true; Align = 'L'; Priority = 78 }   # visible by default: catches an unintended model
-  @{ Name = 'VIA';         Fixed = 3;  Auto = $true; Align = 'L'; Priority = 57 }   # what the session runs in: cli, vscode, sdk
+  @{ Name = 'VIA';         Fixed = 3;  Auto = $true; Align = 'L'; Priority = 57 }   # what the session runs in: cli, vscode, claude -p, sdk
   @{ Name = 'KIND';        Fixed = 4;  Auto = $true; Align = 'L'; Priority = 20 }
   @{ Name = 'CPU(s)';      Fixed = 7;  Align = 'R'; Priority = 15 }
   @{ Name = 'MEM(MB)';     Fixed = 7;  Align = 'R'; Priority = 10 }
@@ -5921,10 +5966,13 @@ function Build-Peek([object]$r, [object]$owner = $null) {
     $(if ($r._Git.Worktree) { "  WORKTREE     yes — branch $(Get-PlainSessionText $r._Git.Branch); main repo $(Get-PlainSessionText $r._Git.Main)" } else { $null }),
     $(if ($launchCwd -and -not [string]::Equals($launchCwd, $cwd, [StringComparison]::OrdinalIgnoreCase)) { "  LAUNCHED IN  $launchCwd   (session has since moved)" } else { $null }),
     $(if ($r._Parent) { "  PARENT       session $(Get-PlainSessionText $r._Parent)" + $(if ($r._Depth) { "   depth $(Get-PlainSessionText $r._Depth)" }) + $(if ($r._Spawner) { "   spawned by agent " + $spawner.Substring(0, [math]::Min(8, $spawner.Length)) } else { '   spawned by the session' }) } else { "  SESSION ID   $(Get-PlainSessionText $r._SessionId)" }),
-    $(if (-not $r._Parent -and [double]$r._TreeCost -ge [double]$r._Act.Cost + 0.005) {
+    $(if (-not $r._Parent -and ($r._LaunchUnk -or [double]$r._TreeCost -ge [double]$r._Act.Cost + 0.005)) {
         "  TREE COST    " + ('${0:N2}' -f [double]$r._TreeCost) + " at list price:  this session " + ('${0:N2}' -f [double]$r._Act.Cost) +
         " · $(Get-PlainSessionText $r._AgentN) subagent$(if ($r._AgentN -ne 1) { 's' }) " + ('${0:N2}' -f [double]$r._AgentCost) +
-        $(if ($r._LaunchN) { " · $(Get-PlainSessionText $r._LaunchN) launched session$(if ($r._LaunchN -ne 1) { 's' }) " + ('${0:N2}' -f [double]$r._LaunchCost) + ' (with their agents; ended ones count too)' } else { '' }) } else { $null }),
+        $(if ($r._LaunchN) {
+            " · $(Get-PlainSessionText $r._LaunchN) launched session$(if ($r._LaunchN -ne 1) { 's' })" +
+            $(if ($r._LaunchUnk -and -not [double]$r._LaunchCost) { ', cost not known' }
+              else { ' ${0:N2} (with their agents; ended ones count too{1})' -f [double]$r._LaunchCost, $(if ($r._LaunchUnk) { "; the cost of $($r._LaunchUnk) is not known" }) }) }) } else { $null }),
     $(if ($r._Launcher) { Peek-Block 'LAUNCHED BY' "$($r._Launcher), from its job (pid $($r._LaunchedBy.JobPid)): $($r._LaunchedBy.Label)" $pw } else { $null }),
     $(if ($r._LaunchedNames) { Peek-Block 'LAUNCHED' $r._LaunchedNames $pw } else { $null }),
     "  TRANSCRIPT   $(Get-PlainSessionText $r._Transcript)",
@@ -6021,10 +6069,11 @@ function Get-ColumnDescriptions {
       'error, waiting, gone, cleared, stopped, running Nm (a job row); from its transcript and the supervisor''s status',
       '(J). Each is explained under STATE in help (h)') }
   @{ Source = 'J'; Name = 'KIND'; Meaning = @('interactive (terminal / VS Code), background (agent view), subagent, subagent·bg; job for', 'a background job''s row (see JOB ROWS in help)') }
-  @{ Source = 'R'; Name = 'VIA'; Meaning = @('what the session runs in: cli, vscode (the Claude Code extension), sdk (the Claude',
-      'Agent SDK: VS Code''s own Claude agent, or another program built on it), remote,',
-      'cline (a Cline session), copilot (a GitHub Copilot chat in VS Code), copilot-cli',
-      '(a GitHub Copilot CLI session: the copilot command, or VS Code''s Copilot CLI agent)') }
+  @{ Source = 'R'; Name = 'VIA'; Meaning = @('what the session runs in: cli, vscode (the Claude Code extension), claude -p (one',
+      'prompt, as scripts run it), sdk (the Claude Agent SDK: VS Code''s own Claude agent,',
+      'or another program built on it), remote, cline (a Cline session), copilot (a GitHub',
+      'Copilot chat in VS Code), copilot-cli (a GitHub Copilot CLI session: the copilot',
+      'command, or VS Code''s Copilot CLI agent)') }
   @{ Source = 'T'; Name = 'CACHE'; Meaning = @('prompt cache: minutes left while warm (yellow near the end), cold once expired, - unknown;',
       'the rule of the Claude Code extension for VS Code. In peek: the next turn warm and cold') }
   @{ Source = 'T'; Name = 'RECACHE'; Meaning = @('what the next turn costs once the cache is cold: the whole context written back at the',
@@ -6072,7 +6121,9 @@ function Get-ColumnDescriptions {
       'CLI (Cline records none)') }
   @{ Source = 'T'; Name = 'COST'; Meaning = @('session spend at API LIST price from per-turn usage (same basis as /usage; not',
       'your plan''s billing). - = nothing it can price. A claude -p',
-      'run with --no-session-persistence saves nothing to read.',
+      'run with --no-session-persistence saves nothing to read: as',
+      'it ends, its cost is taken from the file its output went to',
+      '(in its folder or the one above), into its launcher''s Σ.',
       'Yellow >= $100',
       "Prices: $script:PriceFrom") }
   @{ Source = 'T'; Name = 'RATE'; Meaning = @('COST / session age, $ per hour. - for a Claude Code session you',
@@ -6227,6 +6278,7 @@ function Show-Help {
     '  ├ / └ are its subagents (└ marks the last); a deeper one is an agent spawned by the agent above it.',
     '  A whole session drawn under another was launched by it: its process runs inside one of that',
     '  session''s jobs (a script running claude -p, say). Peek shows LAUNCHED BY / LAUNCHED.',
+    '  A claude -p run that saves no transcript leaves the table as it ends; x lists it.',
     '  A faint ╌╌╌ rule separates session groups while subagent rows are shown. Dimmed rows are history',
     '  (gone / cleared sessions, stopped subagents). The tinted row is the cursor (↑/↓, Enter to peek).',
     '',
@@ -7644,8 +7696,8 @@ function Initialize-Feed {
   # one (closed log); the keep window picks which are drawn. Sessions that are live again drop out on the
   # first poll.
   $script:Departed = @{}; $script:HistoryKeep = 0
+  Update-TranscriptIndex   # (before the history, which asks it what is left of a session)
   Import-ClosedHistory $script:KeepMin
-  Update-TranscriptIndex
   Load-ScanCache
   $script:LastSave = Get-Date
   $script:FeedOwner = $true

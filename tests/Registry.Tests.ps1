@@ -69,6 +69,7 @@ Describe 'Get-EntrypointLabel (VIA)' {
     @{ In = 'sdk-ts';        Out = 'sdk' }
     @{ In = 'sdk-py';        Out = 'sdk' }
     @{ In = 'cli';           Out = 'cli' }
+    @{ In = 'sdk-cli';       Out = 'claude -p' }
     @{ In = 'remote';        Out = 'remote' }
     @{ In = '';              Out = '-' }
     @{ In = "evil$([char]27)[31mred"; Out = 'evilred' }

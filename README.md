@@ -104,7 +104,7 @@ The columns that matter most:
 | **AGE** | How long the session has run; once it has ended, how long it ran. |
 | **CTX** / **CMP** | Context size in thousands of tokens, and under it the latest point at which Claude Code compacts it (Claude Code rows; by default a 1M model is compacted sooner, at about 367K); compactions so far. |
 | **LAST ACTION** | The newest tool call and its main argument, the start of the last reply (`text:`), a question for you (`asks:`), or a subagent's report (`handback:`). |
-| **COST** | Spend at API list price, per session; `Σ` sums the session with its subagents and the sessions its jobs launched, ended ones too; ctop knows of a launch only while it runs, so after a restart it leaves out those that ended before. Yellow at $100. |
+| **COST** | Spend at API list price, per session; `Σ` sums the session with its subagents and the sessions its jobs launched, ended ones too; ctop knows of a launch only while it runs, so after a restart it leaves out those that ended before. A `claude -p` run that saves no transcript counts with the cost its own output gives (below). Yellow at $100. |
 
 Subagents are listed under the session that started them (`└ Explore`), with their own STATE and COST.
 A job is a background command; Claude Code lists it under background tasks, as "shell".
@@ -124,7 +124,7 @@ resume it. On a job row, peek shows the job: its whole command, PID, CPU, start 
 
 | Agent | VIA | Where ctop reads it |
 |---|---|---|
-| **Claude Code**, CLI or VS Code extension | `cli`, `vscode` | `claude agents --json`, or the session registry `~/.claude/sessions/` when there's no `claude` command; transcripts under `~/.claude/projects/` |
+| **Claude Code**, CLI or VS Code extension | `cli`, `vscode`, `claude -p` | `claude agents --json`, or the session registry `~/.claude/sessions/` when there's no `claude` command; transcripts under `~/.claude/projects/` |
 | **GitHub Copilot's Claude agent** in VS Code | `sdk` | the same: it runs Claude Code underneath |
 | **GitHub Copilot chats** in VS Code (any model, your own Claude API key included) | `copilot` | VS Code's chat files |
 | **GitHub Copilot CLI**: `copilot`, `copilot -p` runs, VS Code's Copilot CLI agent | `copilot-cli` | `~/.copilot/session-state/` |
@@ -225,7 +225,7 @@ once, with the script line it happened on, so a column stuck at `-` can be trace
 | `s`                  | Toggle subagent rows |
 | `j`                  | Toggle background job rows |
 | `g`                  | Toggle gone / cleared rows |
-| `x`                  | Closed-sessions log, newest first, with resume commands. Here and in help: any key pages on, `↑` `↓` `PgUp` `PgDn` and the wheel scroll, `q` closes |
+| `x`                  | Closed-sessions log, newest first, with a resume command where the transcript is still on disk. Here and in help: any key pages on, `↑` `↓` `PgUp` `PgDn` and the wheel scroll, `q` closes |
 | `f`                  | Windows: go to the session the VS Code window you used last shows (see [VS Code's session](#vs-codes-session)) |
 | `r`                  | Poll the roster now |
 | `+` / `-`            | Widen / narrow the keep window |
@@ -362,6 +362,13 @@ Cline uses its own recorded cost without the table.
 - **Claude Code** (CLI or VS Code extension). With `claude` on `PATH`, ctop runs `claude agents --json`;
   without it, ctop reads the registry `~/.claude/sessions/` itself. Each row is filled in from the
   session's transcript under `~/.claude/projects/` and the OS process table.
+- **`claude -p` runs** that a session's script starts are drawn under that session. One run with
+  `--no-session-persistence` writes no transcript: while it runs, its row has its model (from `--model`) and says
+  `one prompt, saves no transcript`; as it ends it leaves the table, and `x` lists it. What it cost is taken
+  from its own output (`--output-format json` or `stream-json`) if that went to a file in its folder or the one above,
+  and counts in the launcher's `Σ`; peek says how many launched sessions have no known cost. On Windows, Git Bash
+  hides which program started which, so ctop asks Git's own `ps`; a run whose starting shell has ended
+  (`nohup … &`) has no launcher.
 - **GitHub Copilot's Claude agent** (Claude, in the chat's list of harnesses). It runs Claude Code
   through the Claude Agent SDK, which registers each session and writes its transcript as the CLI does.
   VIA reads `sdk`. Tested on Windows with nothing from Anthropic installed.
