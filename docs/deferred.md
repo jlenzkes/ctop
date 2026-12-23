@@ -871,8 +871,10 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 - **Where:** `Build-Rows` for Claude Code, whose start is its process's; `Update-CopilotCliScan`'s `session.resume`, which
   keeps the first start.
 - **What happens:** a Claude Code session you resume counts AGE from the resume, and its COST is all it ever cost, so it has
-  no RATE. That is common: 318 of 1,103 runs in one closed-sessions log (23 Dec 2026). A Copilot CLI session you resume
-  counts AGE and RATE from its first start, the time it was closed included.
+  no RATE. That is common: 316 of 1,092 runs in one closed-sessions log (23 Dec 2026). A Copilot CLI session you resume
+  counts AGE and RATE from its first start, the time it was closed included. ctop knows a resumed one by its first
+  prompt, over a second before this start: one whose transcript holds a cost and no prompt would get a RATE (none in 129
+  transcripts).
 - **Possible fix:** RATE from the cost since this run began, with AGE of the same run in both.
 
 ### D90. At 80 columns, Copilot CLI's peek cuts the thinking level
@@ -885,12 +887,14 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 
 - **Where:** the RATE column, 7 cells wide.
 - **What happens:** `$21,600.00` shows as `$21,60…`. Mostly a short run's, now that an ended one has a RATE however short.
-  Peek, and the hover box on Windows, show it whole.
+  The hover box shows it whole, on Windows; so does peek, except a Copilot chat's, which leaves RATE out.
 - **Possible fix:** leave out the cents from $1,000.
 
 ## Not yet checked (not bugs)
 
 - **Cline's `cost`:** that it is in dollars is inference. Whether it equals the manifest's `metadata.totalCost` is unverified. A run that prints both would settle it.
+- **AGE and RATE after a /clear:** whether Claude Code gives the new session a start of its own is not known: no such pair in
+  the closed-sessions log here. If it keeps the process's, both count the time before the /clear.
 - **The `cli` VIA label:** never seen from a real terminal `claude` session.
 - **A Copilot chat that VS Code moves between workspaces:** not yet seen on a real machine; ctop keys chat rows on the chat's id across every chat folder, so a copy should show as one row.
 - **A Copilot chat after File > Add Folder to Workspace:** its workspace is then an untitled multi-root workspace, whose `workspace.json` names a `.code-workspace` file rather than a folder, so CWD would show that file's path (inference, not run).

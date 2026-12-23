@@ -5001,9 +5001,9 @@ function Build-Rows {
       MODEL    = $act.Model
       BRANCH   = $($b = if ($act.GitBranch) { $act.GitBranch } else { $git.Branch }; if ($git.Worktree) { 'wt:' + $b } else { $b })
       COST     = if ($act.Cost -gt 0) { '${0:N2}' -f $act.Cost } else { '-' }
-      # none for a session resumed: its cost is of every run, its start of this one. A new one's first prompt comes
-      # after its start: of 1,103 runs in a closed log, 785 began at most 29 s before it, 318 over 170 s (23 Dec 2026)
-      RATE     = $($start = ConvertFrom-UnixMs $s.startedAt; if ($start -and $act.Began -and $act.Began -lt $start.AddMinutes(-1)) { '-' } else { Format-Rate ([double]$act.Cost) $start $gone })
+      # none for a session resumed: its cost is of every run, its start of this one. A new one's first prompt is at
+      # most 0.05 s before its start (776 of 1,092 runs in a closed log); the 316 others, 17 s and more, had run before
+      RATE     = $($start = ConvertFrom-UnixMs $s.startedAt; if ($start -and $act.Began -and $act.Began -lt $start.AddSeconds(-1)) { '-' } else { Format-Rate ([double]$act.Cost) $start $gone })
       ACTIVITY = $(if ($sample -and (Test-SampleActivity ([bool]$gone) $script:History[$s.sessionId])) { Add-Sample $s.sessionId $state $act.Compacts }; $script:History[$s.sessionId])
       'LAST ACTION' = $act.Last
       CWD      = $cwd
@@ -6075,8 +6075,8 @@ function Get-ColumnDescriptions {
       'run with --no-session-persistence saves nothing to read.',
       'Yellow >= $100',
       "Prices: $script:PriceFrom") }
-  @{ Source = 'T'; Name = 'RATE'; Meaning = @('COST / session age, $ per hour. - for a session you resumed:',
-      'its cost is of every run, its age of this one') }
+  @{ Source = 'T'; Name = 'RATE'; Meaning = @('COST / session age, $ per hour. - for a Claude Code session you',
+      'resumed: its COST is of every run, its AGE of this one') }
 }
 
 # The first page of help: who needs you, what the bar means, the keys. It fits 80x24: at most 21 lines of

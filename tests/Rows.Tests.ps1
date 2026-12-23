@@ -64,6 +64,8 @@ Describe 'Build-Rows: a gone row''s cache' {
   # Sol's round 2 on 0c853aa: $187 spent before a resume, over the 2 minutes since, read $5,640 an hour
   It 'gives a session that ran before this start no RATE, for its cost is not all of this run (first prompt <Min> min from the start)' -ForEach @(
     @{ Min = -120; Rate = '-' }, @{ Min = 0.2; Rate = '$12.00' }
+    @{ Min = -0.42; Rate = '-' }        # reopened 25 s after its first prompt (his round 3, on 8e4723f)
+    @{ Min = -0.0005; Rate = '$12.00' } # a new one's first prompt can be stamped 0.03 s before its start
   ) {
     Reset-State (Join-Path $TestDrive "resumed$Min")
     $start = $script:KeptGone[0].GoneAt.AddMinutes(-30); $script:KeptGone[0].Session.startedAt = ([DateTimeOffset]$start).ToUnixTimeMilliseconds()
