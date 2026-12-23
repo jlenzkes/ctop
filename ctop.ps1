@@ -1764,7 +1764,9 @@ function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
       }
       $model = [string]$e.Model
       # the thinking level goes with the model of the same entry: a reply that records none clears it
-      if ($model -and $model -ne '<synthetic>') { $st.Model = $model; $st.Effort = ([string]$e.Effort).Trim() }
+      # (a sidechain's reply in a main transcript is a subagent's: priced by its own model, not the session's)
+      $own = $isSub -or -not $side
+      if ($own -and $model -and $model -ne '<synthetic>') { $st.Model = $model; $st.Effort = ([string]$e.Effort).Trim() }
       if (-not $e.HasUsage) { continue }   # no usage object
       $id = [string]$e.Id
       $in = $e.InputTokens; $out = $e.OutputTokens; $cr = $e.CacheReadInputTokens; $cw = $e.CacheCreationInputTokens
@@ -1781,7 +1783,7 @@ function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
       $cw5 = [double][math]::Max([decimal]0, [decimal]$cw - [decimal]$cw1h)
       $w1h = [double][math]::Max([decimal]0, [math]::Min([decimal]$cw1h, [decimal]$cw))
       # priced as the call was billed: at its speed's rates, times its geography's and service tier's factor
-      $price = Get-Price $st.Model (Get-PromptTokens $in $cr $cw) ([string]$e.Speed)
+      $price = Get-Price $(if ($own -or -not $model) { $st.Model } else { $model }) (Get-PromptTokens $in $cr $cw) ([string]$e.Speed)
       $c = if ($price) { (Get-PriceFactor ([string]$e.InferenceGeo) ([string]$e.ServiceTier)) * ([double]$in * $price.In + [double]$out * $price.Out + [double]$cr * $price.Read + $cw5 * $price.W5 + $w1h * $price.W1h) / 1e6 } else { 0.0 }
       # what the prompt cache saved on this call, at the same prices: each token read cost the read price instead
       # of the input price, and each token written cost its write price instead (peek's CACHE USE line)
@@ -2130,6 +2132,7 @@ function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
     try { $obj = $lines[$i] | ConvertFrom-Json } catch { continue }
     if (-not $obj) { continue }
     if ($obj.type -ne 'assistant') { continue }
+    if ($obj.isSidechain -and $sessionId -notlike 'sub:*') { continue }   # a subagent's reply in a main transcript
     $msg = $obj.message
     # Claude Code writes some assistant messages itself (usage-limit notices, API errors) with
     # model "<synthetic>" and no API call behind them. Never show that as the model.
@@ -2262,7 +2265,7 @@ function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
   if ($out.Synthetic -and $out.Ctx -eq '-') {
     for ($j = $lines.Count - 1; $j -ge 0; $j--) {
       $o2 = $null; try { $o2 = $lines[$j] | ConvertFrom-Json } catch { continue }
-      if (-not $o2 -or $o2.type -ne 'assistant' -or $o2.message.model -eq '<synthetic>' -or -not $o2.message.usage) { continue }
+      if (-not $o2 -or $o2.type -ne 'assistant' -or $o2.message.model -eq '<synthetic>' -or -not $o2.message.usage -or ($o2.isSidechain -and $sessionId -notlike 'sub:*')) { continue }
       $u2 = $o2.message.usage; $c2 = [long]0
       foreach ($k in 'input_tokens','cache_read_input_tokens','cache_creation_input_tokens') { if ($u2.$k) { try { $c2 += [long]$u2.$k } catch { } } }
       if ($c2 -gt 0) { $out.Ctx = [math]::Round($c2 / 1000); break }
