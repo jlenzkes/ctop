@@ -61,6 +61,20 @@ Describe 'Build-Rows: a gone row''s cache' {
     }
   }
 
+  # Sol's round 2 on 0c853aa: $187 spent before a resume, over the 2 minutes since, read $5,640 an hour
+  It 'gives a session that ran before this start no RATE, for its cost is not all of this run (first prompt <Min> min from the start)' -ForEach @(
+    @{ Min = -120; Rate = '-' }, @{ Min = 0.2; Rate = '$12.00' }
+  ) {
+    Reset-State (Join-Path $TestDrive "resumed$Min")
+    $start = $script:KeptGone[0].GoneAt.AddMinutes(-30); $script:KeptGone[0].Session.startedAt = ([DateTimeOffset]$start).ToUnixTimeMilliseconds()
+    $a = Join-Path $script:ProjectsDir "-a/$sid.jsonl"; New-Item -ItemType Directory -Force -Path (Split-Path $a) | Out-Null
+    $ask = @{ type = 'user'; sessionId = $sid; timestamp = $start.AddMinutes($Min).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ'); message = @{ role = 'user'; content = 'do this' } } | ConvertTo-Json -Compress
+    [IO.File]::WriteAllText($a, $ask + "`n" + (Reply 'done' 6) + "`n")
+    $script:TranscriptIndex = @{ $sid = Get-Item -LiteralPath $a }
+    $r = Row
+    "$($r.AGE) $($r.COST) $($r.RATE)" | Should -Be "30m00s `$6.00 $Rate"
+  }
+
   It 'counts a subagent write that lands while the row is being built, once the row is checked again' {
     Reset-State (Join-Path $TestDrive 'race')
     $t = Join-Path $script:ProjectsDir "-w/$sid.jsonl"

@@ -10,7 +10,7 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 
 1. **Wrong figures, wrong states and crashes:** D89 first, then D1, D2, D3, D4, D9, D14, D16, D18, D25, D26, D30, D35,
    D52, D54, D60, D63, D64, D68, D70, D71, D72, D80, D81
-2. **Display and help:** D13, D20, D40, D41, D42, D44, D45, D46, D47, D49, D53, D56, D61, D62, D67, D69, D78, D82, D90
+2. **Display and help:** D13, D20, D40, D41, D42, D44, D45, D46, D47, D49, D53, D56, D61, D62, D67, D69, D78, D82, D90, D91
 3. **Code that only a maintainer meets:** D24, D34, D36, D37, D48
 4. **Larger, each with a design first:** D7, D12, D29, D31, D32, D38, D74, D88
 5. **Not in the queue:** no fix is known, it waits on evidence ctop does not have, or the fix costs more than the fault.
@@ -856,23 +856,23 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
   seen on 23 Dec 2026 cost $5.14 by their own JSON output.
 - **Possible fix:** none in ctop: nothing it reads holds the figure.
 
-### D88. The first start after an update that reads transcripts differently shows no session until it has read them all
+### D88. The first start after an update that reads transcripts differently shows no session until it has read the live ones
 
 - **Where:** `Update-Scan` and `Load-ScanCache`: saved figures from an older `$script:ScanVer` are dropped, and the first
-  poll reads every listed session's transcript, and its subagents', from the beginning.
+  poll reads every live session's transcript, and its subagents', from the beginning. Ended ones can wait for later frames.
 - **What happens:** with 371 transcripts, 795 MB in all, the table stayed empty for 18 to 43 s (23 Dec 2026, three starts
   on a busy machine); a start with its saved figures took 7.7 s. The screen says `(polling…)`, then that the worker is
   busy, not what it reads or how far it is.
 - **Possible fix:** list the rows first and fill in the figures as each transcript is read; or, smaller, say on the screen
   what is being read, and how much is left.
 
-### D89. A resumed session's AGE and RATE are not of the same run
+### D89. What a resumed session cost an hour is not known
 
 - **Where:** `Build-Rows` for Claude Code, whose start is its process's; `Update-CopilotCliScan`'s `session.resume`, which
   keeps the first start.
-- **What happens:** a Claude Code session you resume counts AGE from the resume, but its COST is all it ever cost, so RATE is
-  far too high: one that has cost $186.76 read as if it had spent that in 7 minutes, right after VS Code restarted
-  (23 Dec 2026). A Copilot CLI session you resume counts AGE from its first start, the time it was closed included.
+- **What happens:** a Claude Code session you resume counts AGE from the resume, and its COST is all it ever cost, so it has
+  no RATE. That is common: 318 of 1,103 runs in one closed-sessions log (23 Dec 2026). A Copilot CLI session you resume
+  counts AGE and RATE from its first start, the time it was closed included.
 - **Possible fix:** RATE from the cost since this run began, with AGE of the same run in both.
 
 ### D90. At 80 columns, Copilot CLI's peek cuts the thinking level
@@ -880,6 +880,13 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 - **Where:** the CTX line of `Build-CopilotCliPeek`, which carries the model and its level.
 - **What happens:** `(high effort)` shows as `high ef` when the context's size and limit and the model fill the line.
 - **Possible fix:** a THINKING line of its own, as the other peeks have.
+
+### D91. A RATE of $1,000 an hour or more is cut in its cell
+
+- **Where:** the RATE column, 7 cells wide.
+- **What happens:** `$21,600.00` shows as `$21,60…`. Mostly a short run's, now that an ended one has a RATE however short.
+  Peek, and the hover box on Windows, show it whole.
+- **Possible fix:** leave out the cents from $1,000.
 
 ## Not yet checked (not bugs)
 

@@ -729,7 +729,7 @@ $script:PriceVer = 6   # the price table's version: raise it with any change to 
 $script:PriceFrom = 'the built-in table, read 2026-12-21 (-PricingFile for your own)'   # the date in the Source line above; peek and help show it
 # ScanVer: the version of what a scan extracts. Raise it whenever that changes: cached scan state saved under
 # another version is redone once.
-$script:ScanVer = 19
+$script:ScanVer = 20
 $script:Pricing = @(
   @{ Match = '(fable|mythos)-5-2(-\d{8})?-fast'; In = 16; W5 = 20; W1h = 32; Read = 0.4; Out = 80 }   # fast mode: Foundry's id, and speed: "fast" on the standard id
   @{ Match = 'fable-5-2|mythos-5-2'; In = 8;   W5 = 10;    W1h = 16;  Read = 0.2;  Out = 40 }
@@ -821,7 +821,7 @@ function Get-PriceFactor([string]$geo, [string]$tier) {
 # Reads only bytes appended since the last scan, so a large busy transcript costs one
 # small read per tick, never a full-file grep. Each line is one entry, read as JSON.parse reads it:
 #   user entry without a tool_result block -> the turn's start (TurnStart), and a turn when the user sent it (TURNS)
-#   a subagent's first user entry          -> when it started (Began)
+#   the first user entry                   -> when it began (Began): a subagent's start, a session's first run
 #   a prompt queued while Claude works     -> a turn (TURNS), of the same TurnStart (an attachment entry)
 #   tool_use blocks of an assistant entry  -> TOOLS
 #   assistant entry with usage             -> tokens + cost, deduped on message id (Claude Code writes
@@ -1503,7 +1503,7 @@ function Load-ScanCache {
         if ($v -is [DateTimeOffset]) { $v = $v.UtcDateTime }
         if ($v -is [datetime]) { $e[$tf] = Format-CacheTime $(if ($v.Kind -eq 'Unspecified') { [datetime]::SpecifyKind($v, 'Utc') } else { $v.ToUniversalTime() }) }
       }
-      # The turn start, a subagent's start and the last compaction are local DateTimes in a scan; Windows PowerShell 5.1 saves one as
+      # The turn start, the first entry's time and the last compaction are local DateTimes in a scan; Windows PowerShell 5.1 saves one as
       # "\/Date(<ms, UTC>)\/", which both runtimes read back as a UTC DateTime, and TURN and CMP subtract it from
       # local time: back to local, as an instant
       foreach ($tf in 'TurnStart', 'Began', 'LastCompactAt') {
@@ -1710,7 +1710,7 @@ function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
       if (-not $isUser -and $type -cne 'assistant') { continue }
       $side = $e.IsSidechain
       if ($isUser) {
-        if ($isSub -and -not $st.Began -and $ts) { try { $st.Began = [datetime]$ts } catch {} }
+        if (-not $st.Began -and $ts) { try { $st.Began = [datetime]$ts } catch {} }
         # the prompt cache's request time, as the extension keeps it: the latest main-thread user entry
         # (a prompt, a tool result, a compact summary) since the last recorded call
         if ($isSub -or -not $side) {
@@ -5001,7 +5001,9 @@ function Build-Rows {
       MODEL    = $act.Model
       BRANCH   = $($b = if ($act.GitBranch) { $act.GitBranch } else { $git.Branch }; if ($git.Worktree) { 'wt:' + $b } else { $b })
       COST     = if ($act.Cost -gt 0) { '${0:N2}' -f $act.Cost } else { '-' }
-      RATE     = Format-Rate ([double]$act.Cost) (ConvertFrom-UnixMs $s.startedAt) $gone
+      # none for a session resumed: its cost is of every run, its start of this one. A new one's first prompt comes
+      # after its start: of 1,103 runs in a closed log, 785 began at most 29 s before it, 318 over 170 s (23 Dec 2026)
+      RATE     = $($start = ConvertFrom-UnixMs $s.startedAt; if ($start -and $act.Began -and $act.Began -lt $start.AddMinutes(-1)) { '-' } else { Format-Rate ([double]$act.Cost) $start $gone })
       ACTIVITY = $(if ($sample -and (Test-SampleActivity ([bool]$gone) $script:History[$s.sessionId])) { Add-Sample $s.sessionId $state $act.Compacts }; $script:History[$s.sessionId])
       'LAST ACTION' = $act.Last
       CWD      = $cwd
@@ -6073,7 +6075,8 @@ function Get-ColumnDescriptions {
       'run with --no-session-persistence saves nothing to read.',
       'Yellow >= $100',
       "Prices: $script:PriceFrom") }
-  @{ Source = 'T'; Name = 'RATE'; Meaning = @('COST / session age, $ per hour') }
+  @{ Source = 'T'; Name = 'RATE'; Meaning = @('COST / session age, $ per hour. - for a session you resumed:',
+      'its cost is of every run, its age of this one') }
 }
 
 # The first page of help: who needs you, what the bar means, the keys. It fits 80x24: at most 21 lines of

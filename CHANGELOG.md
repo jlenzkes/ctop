@@ -10,6 +10,8 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
   LAST WRITE is to its files: its messages, or its record of the session.
 - AGE stops when a session closes, or a subagent stops: it then says how long it ran. It kept counting. RATE divides by the
   same time, so a closed session's no longer falls while it is listed. A Copilot chat with a cost has a RATE.
+- A Claude Code session you resumed has no RATE. It divided all the session ever cost by the time since you resumed it:
+  $187 over 7 minutes, after a restart of VS Code.
 - TURN no longer starts again when Claude loads a skill in the middle of a turn, or when a stop hook or a goal's check-in
   sends it back to work. A forked subagent has a TURN: it showed `-`.
 - TURNS counts the prompts you type while Claude works. It left them out.
@@ -19,8 +21,8 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
 - Peek of a closed session with no transcript says that it is not on disk, not that it no longer is: some save none.
 - Help says what starts a turn, and that a `claude -p --no-session-persistence` run saves nothing to read a cost from.
 - On Linux, a subagent's AGE and STARTED count from its first prompt. They counted from its last write.
-- The first start reads each transcript again from its beginning, once, and shows no session until it has: with 800 MB of
-  them, 20 to 40 seconds.
+- The first start reads each transcript again from its beginning, once, and shows no session until it has read those of the
+  live ones and their subagents: 20 to 40 seconds with 800 MB of transcripts.
 
 ## 2026.12.22.4 — columns that hold still, and no tooltip left behind
 
