@@ -153,7 +153,7 @@ Describe 'Build-Rows: a gone row''s cache' {
   # claude -p --no-session-persistence: every cell a transcript fills was blank, and what the run cost was in no total
   It 'says of a running claude -p that saves no transcript what its command line tells' {
     Reset-State (Join-Path $TestDrive 'unsaved'); $script:TranscriptIndex = @{}
-    $script:Departed = @{}; $script:KeptGone = @()
+    $script:Departed = @{}; $script:KeptGone = @(); Mock Get-Process { }
     $script:Roster = @([pscustomobject]@{ sessionId = $sid; pid = 0; cwd = '/w'; kind = 'interactive'; name = 'run-1'; entrypoint = 'sdk-cli'; status = 'busy' })
     $script:Roster[0].pid = 2147483646; $script:Unsaved = @{ 2147483646 = @{ Model = 'opus-5-6' } }
     $r = Row
