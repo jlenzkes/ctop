@@ -711,6 +711,18 @@ function Find-Subagents([System.IO.FileInfo]$parent, [string]$sessionId) {
   return ,$found
 }
 
+# The subagents of a claude -p run that saves no transcript: they write none either, but Claude Code writes their
+# .meta.json. Each is the FileInfo of the transcript it does not have. A stopped one is listed as others are. The
+# folders are those Get-AgentFiles found.
+function Get-RunAgents([string]$sessionId) {
+  foreach ($dir in $script:SidecarCache[$sessionId].Dirs) {
+    foreach ($m in @(Get-ChildItem -Path $dir -Filter 'agent-*.meta.json' -File -Recurse -ErrorAction SilentlyContinue)) {
+      $f = [IO.FileInfo]::new(($m.FullName -replace '\.meta\.json$', '.jsonl'))
+      if (-not $f.Exists -and (-not (Get-SubagentMeta $f).finished -or (Test-KeepWindow $m.LastWriteTime (Get-Date) $script:KeepMin))) { $f }
+    }
+  }
+}
+
 # ---- pricing (USD per million tokens) --------------------------------------------
 # Source: platform.claude.com/docs/en/about-claude/pricing, read 2026-12-21, every row (Haiku 3.5's, since dropped
 # from that page, on 2026-10-20). The -fast rows: that page's fast mode prices ($16/$80 Fable / Mythos 5.2, $8/$40
@@ -2458,7 +2470,7 @@ function Format-Contact($r, [string]$machine = [Environment]::MachineName) {
   $lines = [Collections.Generic.List[string]]::new()
   $row = { param($label, $value) $lines.Add(('{0,-16}{1}' -f ($label + ':'), $value)) }
   if ($r._Parent) {
-    $agentId = [IO.Path]::GetFileNameWithoutExtension([string]$r._Transcript) -replace '^agent-', ''
+    $agentId = (Get-CopyId $r).Text
     $lines.Add('Claude Code subagent')
     & $row 'Agent' (& $c (([string]$r.NAME) -replace '^[\s└├│]+', ''))
     & $row 'Agent ID' (& $c $agentId)
@@ -2551,7 +2563,7 @@ function Get-RegistryFile([string]$pidNo) {
 }
 # d: the id to copy: a session's full id, or a subagent's agent id
 function Get-CopyId($r) {
-  if ($r._Parent) { return @{ Text = ([IO.Path]::GetFileNameWithoutExtension([string]$r._Transcript) -replace '^agent-', ''); What = 'agent ID' } }
+  if ($r._Parent) { return @{ Text = ([IO.Path]::GetFileNameWithoutExtension([string]$(if ($r._NoSave) { $r._SessionId } else { $r._Transcript })) -replace '^agent-', ''); What = 'agent ID' } }
   return @{ Text = [string]$r._SessionId; What = 'session ID' }
 }
 
@@ -2703,35 +2715,56 @@ function Read-FileEnds([string]$path) {
     return $head + [Text.Encoding]::UTF8.GetString($buf, 0, $fs.Read($buf, 0, $buf.Length))
   } catch { return '' } finally { if ($fs) { $fs.Dispose() } }
 }
-# The files a run's output can be in: written since $since (local time), in the run's folder or the one above.
-function Get-OutputFiles([string]$cwd, $since) {
+# Where Claude Code keeps the output of a session's running commands: <temp>/claude/<some hash>/<session id>/tasks on
+# Windows (seen in 2.1.329); elsewhere, by that version's code, /tmp/claude-<user id>. Not tested there.
+function Get-TempRoot { if ($env:CLAUDE_CODE_TMPDIR) { $env:CLAUDE_CODE_TMPDIR } elseif ($IsWindows -or $env:OS -eq 'Windows_NT') { [IO.Path]::GetTempPath() } else { '/tmp' } }
+function Get-TaskDirs([string]$launcher) {
+  if (-not $launcher) { return }
+  try {
+    foreach ($c in [IO.Directory]::GetDirectories((Get-TempRoot), 'claude*')) {
+      foreach ($d in $(try { [IO.Directory]::GetDirectories($c) } catch {})) { $t = [IO.Path]::Combine($d, $launcher, 'tasks'); if ([IO.Directory]::Exists($t)) { $t } }
+    }
+  } catch {}
+}
+# The files a run's output can be in: written since $since (local time), in the run's folder, the one above, or the
+# tasks folder of the session that launched it.
+function Get-OutputFiles([string]$cwd, $since, [string]$launcher) {
   $dir = Normalize-Path $cwd; $since = ([datetime]$since).ToUniversalTime()
-  foreach ($d in $(if ($dir) { $dir; Split-Path $dir })) {
+  foreach ($d in @(if ($dir) { $dir; Split-Path $dir }) + @(Get-TaskDirs $launcher)) {
+    if (-not $d) { continue }
     foreach ($f in $(try { [IO.DirectoryInfo]::new($d).GetFiles() } catch {})) {
-      if ($f.Extension -notin '', '.json', '.jsonl', '.ndjson', '.txt', '.log', '.out') { continue }
+      if ($f.Extension -notin '', '.json', '.jsonl', '.ndjson', '.txt', '.log', '.out', '.output') { continue }
       $f.Refresh()   # Windows lists a file still being written as it was when it was opened
       if ($f.Exists -and $f.LastWriteTimeUtc -ge $since) { $f }
     }
   }
 }
+# The session that launched one, as Sort-Rows saw it last.
+function Get-LauncherId([string]$id) { if ($script:Launched -and $script:Launched[$id]) { [string]$script:Launched[$id].By } }
 # What such a run cost, by its own output (--output-format json or stream-json), where a script sent that to a file in
 # the run's folder or the one above: of 113 runs on one computer, 107 had it there, written 0.3 to 3.1 s before the end
-# was seen. $null where there is none. $read: the files read so far, for the runs that end in one poll.
-function Get-OutputCost([string]$id, [string]$cwd, [hashtable]$read = @{}) {
+# was seen. Not redirected, it goes to the session that launched the run ($launcher, its ID): into its tasks folder
+# while the call runs, and then into its transcript, as the call's result. $null where there is none. $read: the files
+# read so far, for the runs that end in one poll.
+function Get-OutputCost([string]$id, [string]$cwd, [hashtable]$read = @{}, [string]$launcher) {
   $rx = [regex]('"session_id":\s*"' + [regex]::Escape($id) + '"[^{}]*?"total_cost_usd":\s*(\d[\d.eE+-]*)')
-  foreach ($f in @(Get-OutputFiles $cwd (Get-Date).AddSeconds(-60))) {
+  $said = Find-Transcript $launcher
+  foreach ($f in @(Get-OutputFiles $cwd (Get-Date).AddSeconds(-60) $launcher) + @($said)) {
+    if (-not $f) { continue }
     if (-not $read.ContainsKey($f.FullName)) { $read[$f.FullName] = Read-FileEnds $f.FullName }
-    if ($read[$f.FullName].IndexOf($id, [StringComparison]::Ordinal) -lt 0) { continue }   # the pattern alone took 100 ms a file
-    $m = $rx.Matches($read[$f.FullName])
+    $text = $read[$f.FullName]
+    if ($text.IndexOf($id, [StringComparison]::Ordinal) -lt 0) { continue }   # the pattern alone took 100 ms a file
+    if ($f -eq $said) { $text = $text.Replace('\"', '"') }   # the output is a string in the call's record
+    $m = $rx.Matches($text)
     if ($m.Count) { return [double]::Parse($m[$m.Count - 1].Groups[1].Value, [Globalization.CultureInfo]::InvariantCulture) }
   }
 }
 # The file a running stream-json run writes: its records are a transcript's, one a line as they come, and the first
-# names the session.
-function Find-OutputStream([string]$id, [string]$cwd, $since) {
-  foreach ($f in @(Get-OutputFiles $cwd $since)) {
-    $first = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String((Get-HeadPrint $f.FullName 4096))).Split("`n")[0]
-    if ($first -match '^\{"type":"system"' -and $first.Contains('"session_id":"' + $id + '"')) { return $f }
+# names the session. (A line of errors can come before it: a launcher's tasks folder has both outputs in one file.)
+function Find-OutputStream([string]$id, [string]$cwd, $since, [string]$launcher) {
+  foreach ($f in @(Get-OutputFiles $cwd $since $launcher)) {
+    $first = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String((Get-HeadPrint $f.FullName 4096))).Split("`n") | Where-Object { $_.StartsWith('{"type":"system"') } | Select-Object -First 1
+    if ("$first".Contains('"session_id":"' + $id + '"')) { return $f }
   }
 }
 # Peek's line for a gone row. Claude Code deletes transcripts after cleanupPeriodDays (30 by default),
@@ -4546,7 +4579,7 @@ function Update-JobMap {
       $argv = @(Get-RunArgs $root); $model = Get-RunOption $argv '--model'; $stream = $null
       if ($root.Cmd -match 'stream-json') {
         if ($was[$sp].Id -ceq [string]$s.sessionId) { $stream = $was[$sp].Stream }
-        if (-not $stream -and $root.Start) { $stream = Find-OutputStream $s.sessionId ([string]$s.cwd) ([datetime]$root.Start).AddSeconds(-2) }   # -2: ps gives whole seconds
+        if (-not $stream -and $root.Start) { $stream = Find-OutputStream $s.sessionId ([string]$s.cwd) ([datetime]$root.Start).AddSeconds(-2) (Get-LauncherId $s.sessionId) }   # -2: ps gives whole seconds
       }
       $script:Unsaved[$sp] = @{ Id = [string]$s.sessionId; Model = $(if ($model) { $model -replace '^claude-', '' } else { '-' }); Effort = [string](Get-RunOption $argv '--effort')
                                 Title = [string](Get-RunTitle $argv); Stream = $stream }
@@ -4758,7 +4791,7 @@ function Read-Roster {
   $read = @{}
   foreach ($d in @(Update-Departed -Departed $script:Departed -OldRoster @($script:Roster) -Live $live -Now (Get-Date))) {
     $id = [string]$d.Session.sessionId; $f = Find-Transcript $id; $cost = $null
-    if (Test-NothingLeft $d.Session) { $cost = Get-OutputCost $id ([string]$d.Session.cwd) $read; $script:Departed.Remove($id) }
+    if (Test-NothingLeft $d.Session) { $cost = Get-OutputCost $id ([string]$d.Session.cwd) $read (Get-LauncherId $id); $script:Departed.Remove($id) }
     Write-ClosedLog $d.Session (Get-Date) $d.Why $d.Successor $cost
     # a launched session can have written since the last frame that showed it, and no later one reads it when ended
     # sessions are hidden: its cost is read once more, for its launcher's Σ (Sort-Rows)
@@ -4988,10 +5021,16 @@ function Build-Rows {
     $kids = @()
     if (-not $gone) {
       $agentFiles = @(Find-Subagents $(if (-not $run) { $file }) $s.sessionId | ForEach-Object { $_ } | Where-Object { $_ -is [System.IO.FileInfo] })
+      if ($run) { $agentFiles += @(Get-RunAgents $s.sessionId) }
       foreach ($sf in $agentFiles) {
         $sid  = 'sub:' + $sf.FullName
-        $sact = Get-LastAction $sf $sid
+        $sact = Get-LastAction $(if ($sf.Exists) { $sf }) $sid
         $meta = Get-SubagentMeta $sf
+        $stat = $sf   # whose times are the agent's
+        if (-not $sf.Exists) {
+          $stat = [IO.FileInfo]::new([IO.Path]::ChangeExtension($sf.FullName, '.meta.json'))
+          $sact.State = 'thinking'; $sact.Last = 'saves no transcript'; $sact.TurnStart = $stat.CreationTime
+        }
         # the transcript's verdict, overruled to stopped when Claude Code has marked the agent finished
         # (a kill, or an ending ctop can't read, would otherwise leave it "working"/"thinking")
         $sst0 = if (Test-Finished $sf $meta) { 'idle' } else { $sact.State }
@@ -5011,7 +5050,7 @@ function Build-Rows {
         $depth = if ($meta.spawnDepth) { [int]$meta.spawnDepth } else { 1 }
         # its first prompt, within a second of the file's creation; not that time itself, which .NET on Linux gives
         # as the last write
-        $began = if ($sact.Began) { $sact.Began } else { $sf.CreationTime }
+        $began = if ($sact.Began) { $sact.Began } else { $stat.CreationTime }
         $kids += [pscustomobject]@{
           NAME     = ('  ' * $depth) + '└ ' + $(if ($meta.agentType) { "$($meta.agentType) ($shortId)" } else { $shortId })
           TITLE    = if ($meta.description) { [string]$meta.description } else { '' }
@@ -5021,7 +5060,7 @@ function Build-Rows {
           'CPU(s)' = '-'
           'MEM(MB)'= '-'
           AGE      = Get-Since $began
-          IDLE     = Get-Since $sf.LastWriteTime
+          IDLE     = if ($sf.Exists) { Get-Since $sf.LastWriteTime } else { '-' }
           _Cache   = ($scache = Get-CacheState $sact (Get-Date))
           CACHE    = Format-CacheCell $scache
           RECACHE  = Format-CacheCost $scache (Get-PriceModel $sact)
@@ -5030,7 +5069,7 @@ function Build-Rows {
           TOOLS    = $sact.Tools
           CTX      = if ($sact.Ctx -ne '-') { "$($sact.Ctx)K" } else { '-' }
           CMP      = if ($sact.Compacts) { [string]$sact.Compacts } else { '' }
-          MODEL    = $(if ($sact.Model -and $sact.Model -ne '-') { $sact.Model } elseif ($meta.model) { [string]$meta.model } else { '-' })   # meta holds the requested model when no reply ever came
+          MODEL    = $(if ($sact.Model -and $sact.Model -ne '-') { $sact.Model } elseif ($meta.model) { [string]$meta.model -replace '^claude-', '' } else { '-' })   # meta holds the requested model when no reply ever came
           BRANCH   = ''
           COST     = if ($sact.Cost -gt 0) { '${0:N2}' -f $sact.Cost } else { '-' }
           RATE     = ''
@@ -5050,9 +5089,10 @@ function Build-Rows {
           _Gone       = $null
           _Act        = $sact
           _Desc       = if ($meta.description) { [string]$meta.description } else { '' }
-          _Transcript = $sf.FullName
+          _Transcript = if ($sf.Exists) { $sf.FullName } else { '-' }
+          _NoSave     = -not $sf.Exists
           _StartedAt  = $began
-          _LastWrite  = $sf.LastWriteTime
+          _LastWrite  = $stat.LastWriteTime
           _Group = $null; _TreeCost = $null; _LaunchCost = $null; _LaunchN = $null; _LaunchUnk = $null; _Launcher = $null; _LaunchedNames = $null; _TreeLast = $null   # Sort-Rows / Render-Table fill these
       _Lines = $null; _LinesSig = $null; _Dirty = $true; _Widths = $null   # Render-Table's formatted lines and cell widths, reused while the row is unchanged
         }
@@ -6050,7 +6090,7 @@ function Build-Peek([object]$r, [object]$owner = $null) {
     "  CTX          $(Get-PlainSessionText $r.CTX) tokens in context      MODEL $(Paint (Get-PlainSessionText $r.MODEL) (Cell-Color 'MODEL' $r))      BRANCH $(Get-PlainSessionText $r.BRANCH)",
     $(Get-PeekThinkingLine $r._Act),
     $(Peek-Block 'COMPACTIONS' $(if ($r._Act.Compacts) { "$(Format-Compactions $r._Act). The context now holds a summary, not the full history" } else { 'none' }) $pw),
-    $(if ($r._NoSave -and $r._Transcript -eq '-') { Peek-Block 'COST' 'not known while it runs: its output gives it as it ends, if that is json or stream-json in a file in its folder or the one above' $pw }
+    $(if ($r._NoSave -and $r._Transcript -eq '-') { Peek-Block 'COST' $(if ($r._Parent) { 'not known: it is in its run''s' } else { 'not known while it runs: its output gives it as it ends, if that is json or stream-json' }) $pw }
       else { "  COST         $(Get-PlainSessionText $r.COST) at list price$(if ($r.RATE -and $r.RATE -ne '-') { "   ($(Get-PlainSessionText $r.RATE)/h)" })     tokens: in $(Get-PlainSessionText $r._Act.InTok)  out $(Get-PlainSessionText $r._Act.OutTok)  cache read $(Get-PlainSessionText $r._Act.CacheR)  cache write $(Get-PlainSessionText $r._Act.CacheW)" }),
     $(Get-PeekCacheUseLine $r._Act),
     "  PRICES       $(Get-PlainSessionText $script:PriceFrom)",
@@ -6077,8 +6117,9 @@ function Build-Peek([object]$r, [object]$owner = $null) {
     $(if (-not $r._NoSave) { "  TRANSCRIPT   $(Get-PlainSessionText $r._Transcript)" }
       else { Peek-Block 'TRANSCRIPT' ('none: the run was started with --no-session-persistence, so nothing is saved' + $(if ($r._Transcript -ne '-') { ". Read from its output, $($r._Transcript): a + is for output tokens it counts only as it ends" })) $pw }),
     '',
-    $(if ($r._Parent) { "  (subagents run inside the parent session; resume the parent:  $(Get-PlainSessionText (Get-ResumeCommand $r)))" }
-      elseif ($r._NoSave -or ($r._Gone -and -not ($r._Transcript -and $r._Transcript -ne '-'))) { $null }
+    $(if ($r._NoSave) { $null }
+      elseif ($r._Parent) { "  (subagents run inside the parent session; resume the parent:  $(Get-PlainSessionText (Get-ResumeCommand $r)))" }
+      elseif ($r._Gone -and -not ($r._Transcript -and $r._Transcript -ne '-')) { $null }
       else { "  resume in a terminal:   $(Get-PlainSessionText (Get-ResumeCommand $r))" })
   )
   $flat = @(); foreach ($l in $lines) { foreach ($x in $l) { if ($null -ne $x) { $flat += $x } } }   # two jobs are a list of two lists of lines

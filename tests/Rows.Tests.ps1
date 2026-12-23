@@ -182,6 +182,32 @@ Describe 'Build-Rows: a gone row''s cache' {
     if ($Jobs) { $peek | Should -Match '(?m)^  LAST ACTION  running .*pid 7'; $peek | Should -Not -Match '(?m)^  JOBS' }
     Get-ResumeCommand $r | Should -Be ''
   }
+  # its subagents write no transcript either, but their .meta.json is there (3 of 3 in free runs, 23 Dec 2026)
+  It 'lists the subagents of a claude -p run that saves no transcript' {
+    Reset-State (Join-Path $TestDrive 'agents'); $script:TranscriptIndex = @{}; $script:Departed = @{}; $script:KeptGone = @(); $script:MetaCache = @{}; $script:KeepMin = 15; Mock Get-Process { }; Mock Get-WindowWidth { 160 }
+    $script:ShowSubagents = $true; $dir = Join-Path $script:ProjectsDir "p/$sid/subagents"; New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    function Agent([string]$id, [string]$more, [int]$ago) {
+      $f = Join-Path $dir "agent-$id.meta.json"; [IO.File]::WriteAllText($f, '{"agentType":"Explore","description":"Look at ' + $id[0] + '","spawnDepth":1,"requestShape":"foreground","model":"claude-opus-5-6"' + $more + '}')
+      [IO.File]::SetCreationTimeUtc($f, [datetime]::UtcNow.AddMinutes(-$ago - 1)); [IO.File]::SetLastWriteTimeUtc($f, [datetime]::UtcNow.AddMinutes(-$ago))
+    }
+    Agent 'aaaaaaaaaa1' '' 40; Agent 'bbbbbbbbbb1' ',"finished":true' 2; Agent 'cccccccccc1' ',"finished":true' 40
+    $script:Roster = @([pscustomobject]@{ sessionId = $sid; pid = 2147483646; cwd = '/w'; kind = 'interactive'; name = 'run-1'; entrypoint = 'sdk-cli'; status = 'busy'; startedAt = [DateTimeOffset]::UtcNow.AddSeconds(-3000).ToUnixTimeMilliseconds() })
+    $script:Unsaved = @{ 2147483646 = @{ Model = 'opus-5-6'; Title = 'Say which is best'; Effort = 'high' } }
+    $kids = @(Build-Rows | Where-Object { $_._Parent } | Sort-Object NAME)
+    @($kids | ForEach-Object { "$(([string]$_.NAME).Trim()) | $($_.TITLE) | $($_.STATE) | $($_.MODEL) | $($_.'LAST ACTION') | $($_.CTX) | $($_.TOOLS) | $($_.COST)" }) |
+      Should -Be @('└ Explore (aaaaaaaa) | Look at a | thinking | opus-5-6 | saves no transcript | - | - | -', '└ Explore (bbbbbbbb) | Look at b | stopped | opus-5-6 | saves no transcript | - | - | -')
+    if (-not $IsLinux) { $kids[1].AGE | Should -Be '1m' }   # .NET gives no creation time there
+    $peek = @(foreach ($l in (Build-Peek $kids[0])) { if ($l -is [string]) { Strip-Ansi $l } }) -join "`n"
+    $peek | Should -Match '(?m)^  TRANSCRIPT   none: '
+    $peek | Should -Match '(?m)^  COST         not known: it is in its run''s'
+    $peek | Should -Match '(?m)^  LAST WRITE   -'
+    $peek | Should -Not -Match 'resume|\.jsonl|tokens: in'
+    Get-ResumeCommand $kids[0] | Should -Be ''
+    (Format-Contact $kids[0] 'box') | Should -Match '(?m)^Agent ID: +aaaaaaaaaa1$'; (Format-Contact $kids[0] 'box') | Should -Not -Match 'Transcript'
+    # with a transcript, it is an agent like any other, once
+    [IO.File]::WriteAllText((Join-Path $dir 'agent-aaaaaaaaaa1.jsonl'), '{"type":"user","message":{"role":"user","content":"go"},"timestamp":"2026-12-23T10:00:00Z"}' + "`n")
+    @(Build-Rows | Where-Object { $_._Parent -and $_.NAME -like '*aaaaaaaa*' }).Count | Should -Be 1
+  }
   It 'fills a claude -p run''s row from its stream-json output, as it grows' {
     Reset-State (Join-Path $TestDrive 'stream'); $script:TranscriptIndex = @{}; $script:Departed = @{}; $script:KeptGone = @(); Mock Get-Process { }; Mock Get-WindowWidth { 160 }
     $script:Pricing = @(@{ Match = '^claude-m$'; In = 5; W5 = 6.25; W1h = 10; Read = 0.5; Out = 25 })

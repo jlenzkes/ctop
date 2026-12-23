@@ -187,6 +187,12 @@ Describe 'Update-JobMap: a job''s CPU between two polls' {
     $got = Find-OutputStream 's-1' $cwd (Get-Date).AddMinutes(-2)
     $(if ($got) { $got.FullName }) | Should -Be $(if ($Found) { (Get-Item -LiteralPath $f).FullName })
   }
+  It 'finds one in the launcher''s tasks folder, after a line of errors' {
+    $top = Join-Path $TestDrive ([guid]::NewGuid()); $tasks = Join-Path $top 'tasks'; New-Item -ItemType Directory -Force -Path $tasks | Out-Null
+    [IO.File]::WriteAllText("$tasks/b1.output", "[a warning]`n" + '{"type":"system","subtype":"init","session_id":"s-1"}'); Mock Get-TaskDirs { if ($launcher -eq 'l-1') { $tasks } }
+    (Find-OutputStream 's-1' '/no/such' (Get-Date).AddMinutes(-2) 'l-1').Name | Should -Be 'b1.output'
+    Find-OutputStream 's-1' '/no/such' (Get-Date).AddMinutes(-2) '' | Should -BeNullOrEmpty
+  }
   It 'looks for a stream only of a run that has one, once' {
     $cmd = 'claude -p "Say hi" --effort high --no-session-persistence --verbose --output-format '
     if (-not ($IsWindows -or $env:OS -eq 'Windows_NT')) { $argv = @('claude', '-p', 'Say hi', '--effort', 'high') }
@@ -289,6 +295,16 @@ Describe 'Get-OutputCost (what a run that saved no transcript cost, by its own o
     @{ Case = 'a file of another kind'; File = '.env'; Text = { Result $id '3' }; Ago = 2 }
   ) {
     Put "$dir/$File" (& $Text) $Ago; Get-OutputCost $id $dir | Should -BeNullOrEmpty
+  }
+  # not redirected, it goes to the launcher: into a file of its tasks folder while the call runs, and then its transcript
+  It 'reads it from the launcher''s tasks folder' {
+    Put "$top/tmp/claude/0a1b/l-1/tasks/b1.output" ("[a warning]`n" + (Result $id '0.5')); Mock Get-TempRoot { "$top/tmp" }
+    Get-OutputCost $id $dir @{} 'l-1' | Should -Be 0.5; Get-OutputCost $id $dir @{} 'l-2' | Should -BeNullOrEmpty; Get-OutputCost $id $dir @{} '' | Should -BeNullOrEmpty
+  }
+  It 'reads it from the call''s result in the launcher''s transcript' {
+    $rec = @{ type = 'user'; message = @{ role = 'user'; content = @(@{ type = 'tool_result'; tool_use_id = 't1'; content = "[a warning]`n" + (Result $id '0.75') }) } } | ConvertTo-Json -Compress -Depth 9
+    Put "$top/l-1.jsonl" $rec; Mock Get-TaskDirs { }; Mock Find-Transcript { if ($sessionId -eq 'l-1') { Get-Item "$top/l-1.jsonl" } }
+    Get-OutputCost $id $dir @{} 'l-1' | Should -Be 0.75; Get-OutputCost $other $dir @{} 'l-1' | Should -BeNullOrEmpty; Get-OutputCost $id $dir @{} '' | Should -BeNullOrEmpty
   }
   It 'finds none where the folder is gone' { Get-OutputCost $id (Join-Path $top 'no/such') | Should -BeNullOrEmpty; Get-OutputCost $id '' | Should -BeNullOrEmpty }
 }
