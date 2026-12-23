@@ -164,6 +164,9 @@ Describe 'Update-JobMap: a job''s CPU between two polls' {
     @{ Cmd = 'claude -p --no-session-persistence -- --model=haiku'; Model = '-' }
     @{ Cmd = 'claude -p --no-session-persistence --system-prompt --model=haiku --model opus'; Model = 'opus' }
     @{ Cmd = 'claude -p --no-session-persistence --append-system-prompt --model=haiku'; Model = '-' }
+    @{ Cmd = 'claude -p --no-session-persistence --model opus --append-subagent-system-prompt --model=haiku'; Model = 'opus' }
+    @{ Cmd = 'claude -p --no-session-persistence --model opus --system-prompt-file --model=haiku'; Model = 'opus' }
+    @{ Cmd = 'claude -p --model opus --append-subagent-system-prompt --no-session-persistence'; Model = $null }
     @{ Cmd = 'claude -p --no-session-persistence --model sonnet --model opus'; Model = 'opus' }
     @{ Cmd = 'claude -p --no-session-persistence --model opus --name --model=haiku'; Model = 'opus' }
     @{ Cmd = 'claude.exe -p "what does --no-session-persistence do"'; Model = $null }
@@ -199,6 +202,7 @@ Describe 'Update-JobMap: a job''s CPU between two polls' {
     @{ Argv = @('claude', 'Say hi', '-p', '--model', 'opus'); Want = 'Say hi' }
     @{ Argv = @('node.exe', 'C:\x\cli.js', '-p', '--no-session-persistence', "`n  Say hi`nnow"); Want = 'Say hi' }
     @{ Argv = @('claude', '-p', '--output-format', 'json', 'Say hi'); Want = 'Say hi' }
+    @{ Argv = @('claude', '-p', '--init', 'Say hi'); Want = 'Say hi' }
     @{ Argv = @('claude', '-p', 'Say hi', '--name', 'round one'); Want = 'round one' }
     @{ Argv = @('claude', '-p', '-n', 'two', '--model=opus', 'Say hi'); Want = 'two' }
     @{ Argv = @('claude', '-p', '--name', 'one', '-n', 'two'); Want = 'two' }
@@ -221,9 +225,9 @@ Describe 'Update-JobMap: a job''s CPU between two polls' {
     $got = Find-OutputStream 's-1' $cwd (Get-Date).AddMinutes(-2)
     $(if ($got) { $got.FullName }) | Should -Be $(if ($Found) { (Get-Item -LiteralPath $f).FullName })
   }
-  It 'finds one after a record that names no session, or another' {
+  It 'finds one after a record that names no session, or another, whose own is as long as real ones are' {
     $cwd = Join-Path $TestDrive ([guid]::NewGuid()); New-Item -ItemType Directory -Force -Path $cwd | Out-Null
-    [IO.File]::WriteAllText("$cwd/out", '{"type":"system","subtype":"x"}' + "`n" + '{"type":"system","subtype":"init","session_id":"s-0"}' + "`n" + '{"type":"system","subtype":"init","session_id":"s-1"}')
+    [IO.File]::WriteAllText("$cwd/out", '{"type":"system","subtype":"x"}' + "`n" + '{"type":"system","subtype":"init","session_id":"s-0","tools":["' + ('x' * 5900) + '"]}' + "`n" + '{"type":"system","subtype":"init","session_id":"s-1"}')
     (Find-OutputStream 's-1' $cwd (Get-Date).AddMinutes(-2)).Name | Should -Be 'out'
   }
   It 'finds one in the launcher''s tasks folder, after a line of errors' {

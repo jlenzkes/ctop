@@ -63,6 +63,31 @@ Describe 'Get-LastAction: the newest reply''s open calls' {
   }
 }
 
+# A reply's calls run together, and the model goes on once all have their results: in 12,789 of 28,337 replies with two
+# calls or more (23 Dec 2026), the results came 2 s or more apart
+Describe 'Get-LastAction: a call that still runs beside one that is done' {
+  BeforeAll { function Shown($a) { "$($a.State) | $($a.Last) | $($a.LastFull)" } }
+  It 'is the action, and STATE is working (<Case>)' -ForEach @(
+    @{ Case = 'the later one done'; Done = 't2'; Want = 'working | Bash npm test | Bash npm test' }
+    @{ Case = 'the earlier one done'; Done = 't1'; Want = 'working | Bash ls | Bash ls' }
+  ) { Shown (Act @((Call 'npm test' 0 't1' 'one'), (Call 'ls' 0 't2' 'one'), (Result $Done 1))) | Should -BeExactly $Want }
+  It 'is so though a task notification is the newest record' {
+    $note = Prompt '<task-notification><task-id>b1</task-id></task-notification>' 5
+    Shown (Act @((Call 'npm test' 0 't1'), $note)) | Should -BeExactly 'working | Bash npm test | Bash npm test'
+  }
+  It 'is thinking once all have their results, or a prompt came since' {
+    Shown (Act @((Call 'npm test' 0 't1' 'one'), (Call 'ls' 0 't2' 'one'), (Result 't2' 1), (Result 't1' 9))) | Should -BeExactly 'thinking | Bash ls | Bash ls'
+    Shown (Act @((Call 'npm test' 0 't1' 'one'), (Call 'ls' 0 't2' 'one'), (Result 't2' 1), (Prompt 'never mind' 9))) | Should -BeExactly 'thinking | Bash ls | Bash ls'
+  }
+  It 'leaves an interrupted one so' {
+    Shown (Act @((Call 'npm test' 0 't1' 'one'), (Call 'ls' 0 't2' 'one'), (Result 't2' 1), (Prompt '[Request interrupted by user for tool use]' 9))) | Should -Match '^idle \| interrupted'
+  }
+  It 'keeps a question for you first' {
+    $ask = Rec @{ type = 'assistant'; sessionId = 's'; timestamp = (At 0); message = @{ id = 'one'; role = 'assistant'; model = 'm'; content = @(@{ type = 'tool_use'; id = 't0'; name = 'AskUserQuestion'; input = @{ questions = @(@{ question = 'Which?'; options = @() }) } }) } }
+    Shown (Act @($ask, (Call 'npm test' 0 't1' 'one'), (Call 'ls' 0 't2' 'one'), (Result 't2' 1))) | Should -Match '^working \| asks: Which\?'
+  }
+}
+
 Describe 'Get-RunningCalls: which process is an open call''s' {
   It 'finds it by its command among background jobs, one of them started nearer to the call' {
     $act = Act @((Call 'sleep 900' 0 't1' 'one'), (Call 'npm test' 0 't2' 'one'), (Result 't1' 1))

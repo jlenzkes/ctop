@@ -592,11 +592,8 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
     shows the job's time on that call. Of 40,222 shell calls on one machine in 14 days, none was the PowerShell tool's.
   - A background job that started after the call was written, or less than 2 s before, counts as the call's process, as
     the same reply's can; so does the process of an older call still open. A call that then waits for your approval keeps
-    `working` green, and a wait loop reads `polling`, as before. If that job's own result is written after the call, STATE
-    reads `thinking` from then on. In 14 days on one machine, 411 of 33,508 replies with a shell call made both kinds; in
-    10 the other call was open for 2 minutes or more.
-  - STATE reads `thinking`, as before, whenever one of a reply's calls has its result and another still runs, while LAST
-    ACTION says `running`; or if a task notification lands meanwhile (none did in those 14 days).
+    `working` green, and a wait loop reads `polling`, as before. In 14 days on one machine, 411 of 33,508 replies with a
+    shell call made both kinds; in 10 the other call was open for 2 minutes or more.
   - A call that starts no process and takes over 2 minutes with nothing wrong (a slow MCP tool) turns red while an older
     job runs, as it already did with no job. In those 14 days no such call was open beside an older job.
   - Two commands that differ only in blanks, `?` or non-ASCII characters count as the same, as do two identical ones: a
@@ -608,8 +605,7 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   - `ps` on macOS prints a command of several lines as several lines (inference, not run): such a running command would
     stay under JOBS.
 - **Possible fix:** let `Build-Rows`, which gives a process to the open call whose command it runs, keep that pairing on
-  the row, for peek, STATE and its color to read instead of asking again. And take STATE as `working` while any call of the newest reply is open, unless a prompt came after it (a session ended during a call
-  and resumed).
+  the row, for peek, STATE and its color to read instead of asking again.
 
 ### D75. In a very small window, JOBS and the marks' hover box lose their text
 
@@ -710,10 +706,16 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 - **A `stream-json` output** gives a reply's output tokens as they were when the reply began (20 in the records against 94 in the
   result, one real run). So COST is a least amount until the end, with a `+`; a run that is killed leaves that amount, and the
   `+`, in its launcher's total. The amount is rounded to the cent as any other, up as well as down.
-- **Which stream is found (PR #16's round 1), each estimated under 1%:** the run's first record has to be whole within the
-  file's first 4 KB. So of several runs that write into one file, as several in one call that is not redirected do, only the
-  first is read live; the others' rows are as a `json` run's. MODEL is the one asked for until the first reply. A run that
-  ends in an error reads `working` for its last poll. Files are looked through again on each poll until a stream is found.
+- **Which stream is found (PR #16's rounds 1 and 2):** a run's first record has to start within the file's first 64 KB. Runs
+  started together into one file, as several in one call that is not redirected are, write theirs at once, some 6 KB each.
+  Of runs that follow one another into it, one that starts after 64 KB has a row like a `json` run's. MODEL is the one asked
+  for until the first reply. A run that ends in an error reads `working` for its last poll. Files are looked through again on
+  each poll until a stream is found.
+- **Whose a record is** goes by the text of its line: it has the run's `"session_id"`, and a subagent's has a
+  `"parent_tool_use_id"`. A tool whose own input has a field of either name would mislead that: none of 1,475,691 lines of
+  6,190 transcripts on one computer has one (23 Dec 2026).
+- **The command line:** `-nName`, a name written onto its option, gives no TITLE. An option newer than ctop's lists that takes
+  a value which looks like an option (`--later --model=x`) has that value read as the option.
 - **The cost taken from the launcher's transcript** is the last figure there beside the run's session ID: a later message that
   quotes another figure for the same ID is taken for it (under 1%, his estimate). A run started with `--resume` and
   `--no-session-persistence` has an old transcript: ctop reads that, and not the run's output (a fixture; not tried).

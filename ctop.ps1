@@ -1631,6 +1631,10 @@ function Set-CompactKind($st, $at) {
   } else { $st.LastCompactKind = 'away' }
   $st.LastCompactIdle = ($at - $last).TotalMinutes
 }
+# Of the lines of a file that several claude -p runs can write to, one run's ($run: Find-OutputStream's Run).
+function Select-RunLines([string[]]$lines, [string]$run) { foreach ($l in $lines) { if ($l.Contains($run)) { $l } } }
+# Whether a line of a run's output is a subagent's record: it names the call that started it.
+function Test-AgentLine([string]$line) { $line.Contains('"parent_tool_use_id":"') }
 function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
   $isSub = $file.DirectoryName -match '[\\/]subagents([\\/]workflows[\\/][^\\/]+)?$'   # a subagent's own transcript: all of it is sidechain
   $st = $script:ScanCache[$key]
@@ -1679,9 +1683,9 @@ function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
     $text = [Text.Encoding]::UTF8.GetString($buf, 0, $lastNl)
     $cs = (Get-EntryReader) -eq 'cs'; $run = $file.Run
     $lines = $text.Split("`n"); $cwdAt = -1; $branchAt = -1
+    if ($run) { $lines = @(Select-RunLines $lines $run) }
     for ($li = 0; $li -lt $lines.Length; $li++) {
       $line = $lines[$li]
-      if ($run -and -not $line.Contains($run)) { continue }   # another run's, in the same file
       $e = if ($cs) { [CtopJson.Reader]::Read($line) } else { Read-EntryRx $line }
       if ($null -eq $e) { continue }   # not exactly one JSON object (cut short, say): nothing is read from it
       # the newest entry's cwd and branch win, whatever its kind (a session that moved into a worktree, by /cd
@@ -1725,7 +1729,7 @@ function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
       if ($type -ceq 'attachment') { if ($line.Contains('"type":"queued_command"') -and $line.Contains('"origin":{"kind":"human"}')) { $st.Turns++ }; continue }
       $isUser = $type -ceq 'user'
       if (-not $isUser -and $type -cne 'assistant') { continue }
-      $ofAgent = $run -and $line.Contains('"parent_tool_use_id":"')   # a subagent's record
+      $ofAgent = $run -and (Test-AgentLine $line)
       $side = $e.IsSidechain -or $ofAgent
       if ($isUser) {
         if (-not $st.Began -and $ts) { try { $st.Began = [datetime]$ts } catch {} }
@@ -2113,7 +2117,7 @@ function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
   $lastObj = $null; $lines = @(); $run = $file.Run
   foreach ($win in 262144, 4194304, 16777216) {
     $lines = @(Read-TailLines $file.FullName $win)
-    if ($run) { $lines = @($lines | Where-Object { $_.Contains($run) -and -not $_.Contains('"parent_tool_use_id":"') }) }   # as in Update-Scan
+    if ($run) { $lines = @(Select-RunLines $lines $run | Where-Object { -not (Test-AgentLine $_) }) }
     for ($j = $lines.Count - 1; $j -ge 0; $j--) {
       $ln = $lines[$j]
       if (-not ($ln.Contains('"type":"user"') -or $ln.Contains('"type":"assistant"'))) { continue }   # cheap: no JSON parse of big attachments
@@ -2217,6 +2221,10 @@ function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
       }
     }
     $askAt = $i
+    # The model goes on once every call of its reply has a result: one still open beside a finished one is what it does now
+    if ($out.State -eq 'thinking' -and $lastObj.type -eq 'user') {
+      foreach ($a in $calls) { if (& $isWaiting $a.Call.id $a.At) { $tool = $a.Call; $askAt = $a.At; $out.State = 'working'; break } }
+    }
     foreach ($a in $calls) { if ($a.Call.name -eq 'AskUserQuestion' -and (& $isWaiting $a.Call.id $a.At)) { $tool = $a.Call; $askAt = $a.At; break } }
     # The calls still open (Get-RunningCalls): running, queued, or waiting for your approval. Only a call's own
     # result ends it: a background one gets its result as it starts, and a task notification can land meanwhile.
@@ -2824,7 +2832,9 @@ function Get-OutputCost([string]$id, [string]$cwd, [hashtable]$read = @{}, [stri
 function Find-OutputStream([string]$id, [string]$cwd, $since, [string]$launcher) {
   $run = '"session_id":"' + $id + '"'
   foreach ($f in @(Get-OutputFiles $cwd $since $launcher)) {
-    $first = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String((Get-HeadPrint $f.FullName 4096))).Split("`n") | Where-Object { $_.StartsWith('{"type":"system"') -and $_.Contains($run) } | Select-Object -First 1
+    # 64 KB: a run's first record is some 6 KB long, and runs started together write theirs first
+    $head = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String((Get-HeadPrint $f.FullName 65536))).Split("`n")
+    $first = Select-RunLines $head $run | Where-Object { $_.StartsWith('{"type":"system"') } | Select-Object -First 1
     if ($first) { return ($f | Add-Member -NotePropertyName Run -NotePropertyValue $run -PassThru) }
   }
 }
@@ -4616,11 +4626,12 @@ function Get-RunArgs($p, [bool]$winArgv = ($IsWindows -or $env:OS -eq 'Windows_N
 }
 # What a claude -p run was told: each option with the value it was given last ($true for one that takes none), and
 # Title, what to call the run: its --name, else its prompt's first line. The prompt is the first argument that is no
-# option and no option's value; it can come by stdin instead. As Claude Code reads them (2.1.329, tried): what follows
-# an option that takes text is its value, whatever it says, and -- ends the options. One not known here may take a value.
+# option and no option's value; it can come by stdin instead. As Claude Code reads them (2.1.329, tried with --model, --name
+# and --system-prompt): what follows an option that needs a value is its value, whatever it says, and -- ends the options.
+# The lists are its --help and its CLI reference (23 Dec 2026). One not known here may take a value.
 function Read-RunArgs([string[]]$argv) {
-  $plain = '^(-[pcv]+|--(print|verbose|bare|brief|chrome|no-chrome|ide|restricted|safe-mode|continue|fork-session|no-session-persistence|strict-mcp-config|disable-slash-commands|(allow-)?dangerously-skip-permissions|exclude-dynamic-system-prompt-sections|forward-subagent-text|include-hook-events|include-partial-messages|replay-user-messages|ax-screen-reader))$'
-  $text = '^(-n|--(name|model|effort|(append-)?system-prompt))$'
+  $plain = '^(-[pcv]+|--(print|verbose|bare|brief|chrome|no-chrome|ide|restricted|safe-mode|continue|fork-session|no-session-persistence|strict-mcp-config|disable-slash-commands|(allow-)?dangerously-skip-permissions|exclude-dynamic-system-prompt-sections|forward-subagent-text|include-hook-events|include-partial-messages|replay-user-messages|ax-screen-reader|init|maintenance))$'
+  $text = '^(-n|--(name|model|effort|(append-(subagent-)?)?system-prompt(-file)?|system-prompt-snapshot|advisor|agents?|autocompact|correlation-id|debug-file|environment|fallback-model|(in|out)put-format|json-schema|max-budget-usd|max-turns|metadata|permission-(mode|prompts|prompt-tool)|plugin-(dir|url)|ref|remote-control-session-name-prefix|session-id|setting-sources|settings|teammate-mode))$'
   $many = '^--(add-dir|(dis)?allowed-?tools|betas|file|mcp-config|tools)$'   # these take every word up to the next option
   $o = @{}; $opt = ''; $prompt = ''; $end = $false
   for ($i = $(if ("$($argv | Select-Object -First 1)" -match '(^|[\\/])node(\.exe)?$') { 2 } else { 1 }); $i -lt $argv.Count; $i++) {
@@ -4640,16 +4651,14 @@ function Read-RunArgs([string[]]$argv) {
   $o
 }
 # What a row shows of a claude -p run that saves no transcript, beyond its stream's records ($act; none if $streams is
-# $false): what its command line says, and the commands it is running ($jobs). With a stream, the newest record can be
-# the result of a call made beside one that still runs.
+# $false): what its command line says and, with no stream, the commands it is running ($jobs).
 function Complete-RunAction($act, $run, $began, [object[]]$jobs, [bool]$streams) {
   if ($act.Model -eq '-') { $act.Model = $run.Model }
   if ($run.Effort) { $act.Effort = $run.Effort }
   $act.Turns = 1; $act.TurnStart = $began   # one prompt, given at its start
   $jobs = @($jobs | Where-Object { $_ } | Sort-Object { $_.Since } -Descending)
   $text = ''
-  if ($streams) { if ($act.State -eq 'thinking') { $text = [string]@(Get-RunningCalls $act $jobs)[0].Text } }
-  elseif ($jobs) {   # no record says which calls are open: each of its commands is one, for a run ends with them
+  if ($jobs -and -not $streams) {   # no record says which calls are open: each of its commands is one, for a run ends with them
     $act.OpenCalls = @(foreach ($jb in $jobs) { @{ Tool = $(if ($jb.Kind -eq 'ps') { 'PowerShell' } else { 'Bash' }); Cmd = $jb.Full; At = $(if ($jb.Since) { ([datetime]$jb.Since).ToUniversalTime() }) } })
     $text = "$($act.OpenCalls[0].Tool) $(if ($jobs[0].Full) { $jobs[0].Full } else { $jobs[0].Label })"
   }
@@ -6218,7 +6227,7 @@ function Build-Peek([object]$r, [object]$owner = $null) {
     "  CTX          $(Get-PlainSessionText $r.CTX) tokens in context      MODEL $(Paint (Get-PlainSessionText $r.MODEL) (Cell-Color 'MODEL' $r))      BRANCH $(Get-PlainSessionText $r.BRANCH)",
     $(Get-PeekThinkingLine $r._Act),
     $(Peek-Block 'COMPACTIONS' $(if ($r._Act.Compacts) { "$(Format-Compactions $r._Act). The context now holds a summary, not the full history" } else { 'none' }) $pw),
-    $(if ($r._NoSave -and ($r._Transcript -eq '-' -or -not $r._Act.Cost)) { Peek-Block 'COST' $(if ($r._Parent) { 'not known: it is in its run''s' } elseif ($r._Transcript -ne '-') { 'not known yet' } else { 'not known while it runs: its output gives it as it ends, if that is json or stream-json' }) $pw }
+    $(if ($r._NoSave -and ($r._Transcript -eq '-' -or -not $r._Act.OutTok)) { Peek-Block 'COST' $(if ($r._Parent) { 'not known: it is in its run''s' } elseif ($r._Transcript -ne '-') { 'not known yet' } else { 'not known while it runs: its output gives it as it ends, if that is json or stream-json' }) $pw }
       else { "  COST         $(Get-PlainSessionText $r.COST) at list price$(if ($r.RATE -and $r.RATE -ne '-') { "   ($(Get-PlainSessionText $r.RATE)/h)" })     tokens: in $(Get-PlainSessionText $r._Act.InTok)  out $(Get-PlainSessionText $r._Act.OutTok)$(if ($r._NoSave) { '+' })  cache read $(Get-PlainSessionText $r._Act.CacheR)  cache write $(Get-PlainSessionText $r._Act.CacheW)" }),
     $(Get-PeekCacheUseLine $r._Act),
     "  PRICES       $(Get-PlainSessionText $script:PriceFrom)",

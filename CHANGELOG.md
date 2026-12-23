@@ -56,6 +56,8 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
   they save nothing either. Their cost is in the run's.
 - Peek says that such a run saves nothing, and which file it is read from; it no longer says that a run whose cost is not
   known yet cost `-` for 0 tokens. It gives no `claude --resume` line: there is nothing to resume. `y` says so too.
+- For every session: while one call of a reply still runs and another made with it is done, STATE is `working` and LAST ACTION
+  names the one that runs. It was `thinking`, with the one that was done.
 - In its last few seconds, a run that had ended was drawn blank and on its own. It keeps its row until it goes.
 - A run with `json` or plain-text output still shows no CTX, CACHE, TOOLS or COST while it runs: nothing on disk has them.
 
