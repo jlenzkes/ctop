@@ -4740,7 +4740,7 @@ function Format-Rate([double]$Cost, $Started, $Now) {   # $Now: when it ended, $
   if ($Cost -le 0 -or -not $Started) { return '-' }
   $h = ($(if ($Now) { $Now } else { Get-Date }) - [datetime]$Started).TotalHours
   # a live one's first 3 minutes say little of the rate it will have
-  if ($h -gt $(if ($Now) { 0 } else { 0.05 })) { '${0:N2}' -f ($Cost / $h) } else { '-' }
+  if ($h -gt $(if ($Now) { 0 } else { 0.05 })) { $(if ($Cost / $h -ge 999.995) { '${0:N0}' } else { '${0:N2}' }) -f ($Cost / $h) } else { '-' }   # no cents in the thousands: 7 cells
 }
 # Gone rows are rebuilt only when their transcript changes. Their clock-dependent cells (Update-GoneRow)
 # are refreshed only for the rows on screen: RefreshIds holds the ids drawn last frame (and the peeked
@@ -5641,6 +5641,7 @@ function Test-SameTitle($r) {
 }
 function Get-ShownText([string]$col, $r) {
   if ($col -eq 'TITLE' -and (Test-SameTitle $r)) { return '= NAME' }
+  if ($col -eq 'COST' -and [double]$r._Act.Cost -ge 999.995) { return '${0:N0}' -f $r._Act.Cost }   # its cents do not fit; hover and peek show them
   [string]$r.$col
 }
 # The name's lines with its [peer ID] two spaces after the last one; the name gives way, never the ID. When the ID
@@ -5696,7 +5697,7 @@ function Format-Row([object[]]$cols, $r, [string]$sep, [int]$maxLines) {
     }
     elseif ($c.Name -eq 'COST' -and $maxLines -gt 1 -and -not $r._Parent -and [double]$r._TreeCost -ge [double]$r._Act.Cost + 0.005) {
       $t = [double]$r._TreeCost
-      $sig = if ($t -ge 1000) { 'Σ${0:N0}k' -f ($t / 1000) } elseif ($t -ge 100) { 'Σ${0:N0}' -f $t } else { 'Σ${0:N2}' -f $t }
+      $sig = if ($t -ge 1000) { 'Σ${0:N0}k' -f ($t / 1000) } elseif ($t -ge 99.995) { 'Σ${0:N0}' -f $t } else { 'Σ${0:N2}' -f $t }
       $pieces = @(((Fit $v $c.Width $c.Align)).TrimEnd(), ((Fit $sig $c.Width $c.Align)).TrimEnd())
     }
     elseif ($c.Name -eq 'CTX' -and $maxLines -gt 1 -and ($ceil = Get-RowCeiling $r)) {
