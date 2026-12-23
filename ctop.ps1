@@ -2062,6 +2062,13 @@ function Fit-PeekThinking([object[]]$lines, [int]$rows, [int]$width) {
   }
   return ,$lines
 }
+# Whether a transcript line is a prompt: a user entry that is no tool's result, nor one Claude Code writes in your place
+# (a task notification, another session's message). By the entry's own type: a call's input can hold "type":"user" too.
+function Test-PromptLine([string]$line) {
+  if (-not $line.Contains('"type":"user"') -or $line.Contains('"tool_result"')) { return $false }
+  try { $o = $line | ConvertFrom-Json } catch { return $false }
+  return ($o.type -eq 'user' -and -not $o.isMeta -and [string]$o.message.content -notmatch '^\s*<task-notification>')
+}
 function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
   $out = [ordered]@{ State = '-'; NoteOnly = $false; Last = '-'; LastFull = ''; Questions = @(); OpenCalls = @(); ToolLog = @(); Handback = $false; Synthetic = $null; SysError = $false; Cwd = ''; GitBranch = ''; ToolMix = ''; Compacts = 0; LastCompactAt = $null; LastCompactTrigger = ''; LastCompactPreTokens = 0; Turns = '-'; Model = '-'; Ctx = '-'; Tools = '-'; TurnStart = $null; Cost = 0.0; InTok = 0; OutTok = 0; CacheR = 0; CacheW = 0; CacheAnchor = ''; CacheTtl = ''; RecacheTok = 0; CacheCompactAt = ''; LastCompactPostTokens = 0; Effort = '' }
   if (-not $file) { return $out }
@@ -2080,7 +2087,8 @@ function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
   # The newest prompt/reply can sit behind a wall of other entries: a new subagent's transcript is
   # its prompt followed by ~10 setup attachments (environment, skill_listing, prompt_snapshot, …;
   # seen 2026-10-27), which can fill a 256 KB tail. So widen until the window holds a user or
-  # assistant line, or covers the whole file.
+  # assistant line, or covers the whole file; and an assistant line, when the newest is a user line: the results of
+  # calls made together can fill the window alone.
   $lastObj = $null; $lines = @()
   foreach ($win in 262144, 4194304, 16777216) {
     $lines = @(Read-TailLines $file.FullName $win)
@@ -2091,7 +2099,7 @@ function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
       if ($lastObj -and ($lastObj.type -in 'user','assistant')) { break }
       $lastObj = $null
     }
-    if ($lastObj -or $win -ge $file.Length) { break }
+    if (($lastObj -and ($lastObj.type -eq 'assistant' -or @($lines -match '"type":"assistant"'))) -or $win -ge $file.Length) { break }
   }
   if (-not $lines) { return $out }
   $interrupted = $false
@@ -2162,7 +2170,7 @@ function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
       for ($k = $at + 1; $k -lt $lines.Count; $k++) {
         $lk = $lines[$k]
         if (-not $lk.Contains('"type":"user"')) { continue }
-        if (-not $lk.Contains('"tool_result"') -or ($id -and $lk -match $idRx)) { return $false }
+        if ((Test-PromptLine $lk) -or ($id -and $lk -match $idRx)) { return $false }
       }
       return $true
     }
@@ -2175,7 +2183,8 @@ function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
       $idText = '"id":"' + [string]$msg.id + '"'
       for ($b = $i - 1; $b -ge 0; $b--) {
         $lb = $lines[$b]
-        if ($lb.Contains('"type":"user"')) { if ($lb.Contains('"tool_result"')) { continue } else { break } }   # a prompt: an earlier turn
+        if ($lb.Contains('"type":"user"') -and $lb.Contains('"tool_result"')) { continue }
+        if (Test-PromptLine $lb) { break }   # an earlier turn
         if (-not $lb.Contains('"type":"assistant"')) { continue }
         if (-not $lb.Contains($idText)) { break }   # another reply (checked as text: no parse of other lines)
         $ob = $null; try { $ob = $lb | ConvertFrom-Json } catch { continue }

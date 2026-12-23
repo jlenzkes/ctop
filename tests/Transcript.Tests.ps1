@@ -450,6 +450,31 @@ Describe 'Get-LastAction: a question for you (AskUserQuestion)' {
     $a.Last | Should -Match '^asked: Which database'
     @($a.Questions).Count | Should -Be 0
   }
+  # what must not take a question for answered: a later call of the same reply with "type":"user" in its input, an entry
+  # Claude Code writes in your place, and more results than the 256 KB read from the end first
+  It 'keeps waiting when <Case>' -ForEach @(
+    @{ Case = 'a later call''s input holds "type":"user"'; After = @('typed') }
+    @{ Case = 'one more call follows that one'; After = @('typed', 'plain') }
+    @{ Case = 'a task notification comes in'; After = @('plain', 'note') }
+    @{ Case = 'another session''s message comes in'; After = @('meta') }
+    @{ Case = 'a notification came between it and a later call'; After = @('note', 'plain') }
+    @{ Case = 'the calls beside it brought 300 KB of results'; After = @('plain', 'result', 'result', 'result') }
+  ) {
+    $say = { param($id, $in) @{ type = 'assistant'; sessionId = 's'; timestamp = '2026-10-31T05:19:00Z'; message = @{ id = 'msg_late'; role = 'assistant'; model = 'm'; usage = @{ input_tokens = 50000 }
+             content = @(@{ type = 'tool_use'; id = $id; name = 'Look'; input = $in }) } } }
+    $askLine = & $say 'x' @{}; $askLine.message.content = @($ask)
+    $rest = foreach ($a in $After) {
+      switch ($a) {
+        'typed'  { & $say 'toolu_typed' @{ filter = @{ type = 'user' } } }
+        'plain'  { & $say 'toolu_plain' @{ path = '/x' } }
+        'result' { @{ type = 'user'; sessionId = 's'; message = @{ role = 'user'; content = @(@{ type = 'tool_result'; tool_use_id = 'toolu_plain'; content = 'x' * 100KB }) } } }
+        'note'   { @{ type = 'user'; sessionId = 's'; message = @{ role = 'user'; content = '<task-notification><task-id>b1</task-id></task-notification>' } } }
+        'meta'   { @{ type = 'user'; sessionId = 's'; isMeta = $true; message = @{ role = 'user'; content = 'Another Claude session sent a message: done' } } }
+      }
+    }
+    $a = Get-LastAction (Write-T 'late' (@($askLine) + @($rest))) 'q8'
+    "$($a.Last)  STATE $($a.State)  CTX $($a.Ctx)" | Should -Be 'asks: Which database should the tests use? (+1 more)  STATE working  CTX 50'
+  }
   It 'cleans control characters out of question text' {
     $evil = @{ type = 'assistant'; sessionId = 's'; message = @{ role = 'assistant'; model = 'm'; content = @(@{ type = 'tool_use'; id = 'toolu_q3'; name = 'AskUserQuestion'
                input = @{ questions = @(@{ question = "pick$([char]27)]52;c;eA==$([char]7) one"; header = 'h'; options = @(@{ label = "a$([char]10)b"; description = '' }) }) } }) } }
