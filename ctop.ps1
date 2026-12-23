@@ -178,6 +178,8 @@ function Write-SwallowedErrors {
   if (-not $env:CTOP_TRACE) { return }
   $new = [Collections.Generic.List[object]]::new()
   foreach ($e in @($Error)) { if ([object]::ReferenceEquals($e, $script:ErrMark)) { break }; $new.Add($e) }
+  # PowerShell keeps the newest 256 ($MaximumErrorCount): with that many new ones, there can have been more
+  if ($new.Count -ge 256 -and $new.Count -eq $Error.Count) { Write-Trace 'swallowed errors: as many as PowerShell keeps since the last look, so older ones may be missing' }
   if ($Error.Count) { $script:ErrMark = $Error[0] }
   for ($i = $new.Count - 1; $i -ge 0; $i--) {   # oldest first
     $e = $new[$i]
