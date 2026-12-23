@@ -34,6 +34,14 @@ Describe 'Test-RegistryLive (a leftover entry, or its pid given to another proce
   It 'is live when the process started with it (within 5 s after)' { Test-RegistryLive $entry { param($id) $at.AddSeconds(4) } | Should -BeTrue }
   It 'is not live when the process started after the session (the pid was reused)' { Test-RegistryLive $entry { param($id) $at.AddMinutes(10) } | Should -BeFalse }
   It 'is live when the start time cannot be read (the process is there)' { Test-RegistryLive $entry { param($id) 'unknown' } | Should -BeTrue }
+  # procStart as Claude Code writes it on Windows: its process's start as a FILETIME, in text
+  It 'tells its own process from one given its pid within 5 s, by procStart (<Sec> s later: <Live>)' -ForEach @(@{ Sec = 0; Live = $true }, @{ Sec = 0.4; Live = $true }, @{ Sec = 4; Live = $false }, @{ Sec = -60; Live = $false }) {
+    $e = [pscustomobject]@{ pid = 77; sessionId = 's'; startedAt = $entry.startedAt; procStart = [string]$at.ToFileTimeUtc() }
+    Test-RegistryLive $e { param($id) $at.AddSeconds($Sec) } | Should -Be $Live
+    Test-RegistryLive $e { param($id) 'unknown' } | Should -BeTrue
+    $e.procStart = '8123456'   # not a FILETIME (another system's): by its start time, as with none
+    Test-RegistryLive $e { param($id) $at.AddSeconds($Sec) } | Should -BeTrue
+  }
   It 'is live when the entry has no start time' {
     Test-RegistryLive ([pscustomobject]@{ pid = 77; sessionId = 's' }) { param($id) $at } | Should -BeTrue
   }

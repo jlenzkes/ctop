@@ -2835,15 +2835,18 @@ function Read-SessionRegistry([string]$dir) {
 # another process. An entry counts as live only while its pid names a process that started no later than
 # the session did: a process that got the pid afterwards started after it. $getStart: pid -> the process's
 # start time, $null when no process has that pid, or 'unknown' when the start time cannot be read.
-function Test-RegistryLive($entry, [scriptblock]$getStart) { Test-ProcessSince $entry.pid (ConvertFrom-UnixMs $entry.startedAt) $getStart }
+function Test-RegistryLive($entry, [scriptblock]$getStart) { Test-ProcessSince $entry.pid (ConvertFrom-UnixMs $entry.startedAt) $getStart -ProcStart $entry.procStart }
 # $id names a process that started no later than $began (+5 s): the one that wrote the entry, not a later
 # process given the same pid. $began $null, or a start time that cannot be read: the process is enough;
-# with -Verified, a start time that cannot be read is not (the Copilot CLI's locks).
-function Test-ProcessSince($id, $began, [scriptblock]$getStart, [switch]$Verified) {
+# with -Verified, a start time that cannot be read is not (the Copilot CLI's locks). -ProcStart: the start of the
+# process that wrote the entry, as Claude Code records it on Windows, a FILETIME in text (6 of 6 entries equal to
+# Process.StartTime, 2.1.357, 2026-12-23): then only the process that started then. Any other text says nothing.
+function Test-ProcessSince($id, $began, [scriptblock]$getStart, [switch]$Verified, [string]$ProcStart) {
   try { $id = [int]$id } catch { return $false }
   $start = & $getStart $id
   if ($null -eq $start) { return $false }
   if ($start -is [string]) { return (-not $Verified) }   # cannot tell: the process is there
+  if ($ProcStart -match '^[0-9]{18}$') { return ([math]::Abs(([datetime]$start).ToFileTimeUtc() - [long]$ProcStart) -lt 1e7) }   # within a second
   if (-not $began) { return $true }
   # as instants: a process's start time is local, a lock's or a session's start may be UTC, and two local clock
   # readings disagree by an hour across the autumn change back from daylight time
