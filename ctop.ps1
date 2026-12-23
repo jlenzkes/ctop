@@ -4924,7 +4924,7 @@ function Format-Rate([double]$Cost, $Started, $Now, [string]$More = '') {   # $N
   if ($Cost -le 0 -or -not $Started) { return '-' }
   $h = ($(if ($Now) { $Now } else { Get-Date }) - [datetime]$Started).TotalHours
   # a live one's first 3 minutes say little of the rate it will have
-  if ($h -gt $(if ($Now) { 0 } else { 0.05 })) { ($(if ($Cost / $h -ge 999.995) { '${0:N0}' } else { '${0:N2}' }) -f ($Cost / $h)) + $More } else { '-' }   # no cents in the thousands: 7 cells
+  if ($h -gt $(if ($Now) { 0 } else { 0.05 })) { ($(if ($Cost / $h -ge $(if ($More) { 99.995 } else { 999.995 })) { '${0:N0}' } else { '${0:N2}' }) -f ($Cost / $h)) + $More } else { '-' }   # no cents where they do not fit in 7 cells
 }
 # What a Claude Code session had cost when its first prompt at $at or later came: all it cost, if none did. A session
 # you resume keeps every run in one transcript: what one run cost is this at its end, less this at its start.
@@ -5848,7 +5848,7 @@ function Test-SameTitle($r) {
 }
 function Get-ShownText([string]$col, $r) {
   if ($col -eq 'TITLE' -and (Test-SameTitle $r)) { return '= NAME' }
-  if ($col -eq 'COST' -and [double]$r._Act.Cost -ge 999.995) { return '${0:N0}' -f $r._Act.Cost }   # its cents do not fit; hover and peek show them
+  if ($col -eq 'COST' -and ([string]$r.COST).Length -gt 7) { return ('${0:N0}' -f $r._Act.Cost) + $(if ($r.COST.EndsWith('+')) { '+' }) }   # its cents do not fit; hover and peek show them
   [string]$r.$col
 }
 # The name's lines with its [peer ID] two spaces after the last one; the name gives way, never the ID. When the ID

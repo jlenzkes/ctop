@@ -205,6 +205,16 @@ Describe 'dollars in seven cells: COST and RATE' {
     Format-Rate -Cost 0.99999 -Started $now.AddSeconds(-3.6) -Now $now | Should -BeExactly '$999.99'
     Format-Rate -Cost 5 -Started $now.AddSeconds(-9) -Now $now | Should -BeExactly '$2,000'
   }
+  It 'a + after the figure is drawn too: no cents from $100 (cost <Cost>)' -ForEach @(
+    @{ Cost = 99.99;   Want = '$99.99+' }
+    @{ Cost = 138.63;  Want = '  $139+' }
+    @{ Cost = 1234.56; Want = '$1,235+' }
+  ) {
+    $r = [pscustomobject]@{ COST = ('${0:N2}' -f $Cost) + '+'; _Parent = $null; _TreeCost = $Cost; _Act = @{ Cost = $Cost } }
+    Strip-Ansi @(Format-Row $costCol $r '  ' 1)[0] | Should -BeExactly $Want
+    $now = Get-Date
+    Format-Rate -Cost $Cost -Started $now.AddHours(-1) -Now $now -More '+' | Should -BeExactly $Want.Trim()
+  }
 }
 
 Describe 'Format-Rate (COST per hour since start)' {
