@@ -325,18 +325,21 @@ Describe 'Build-Rows: a background job''s row' {
   It 'gives a stopped subagent the age it had at its last write, and one that works or awaits its job its age so far' {
     $t = Reset-Live (Join-Path $TestDrive 'kidage') @((Say 'handed off' 0)) @(Job 601 4243 $wait)
     $dir = Join-Path (Split-Path $t) "$sid/subagents"; New-Item -ItemType Directory -Force -Path $dir | Out-Null
-    $kids = @{ stopped = @(Say 'all done' 300); awaits = @((Bash $wait 600 's1'), (Result 's1' 601), (Say 'job is running' 602)); works = @(Bash 'make' 620 's2') }
+    # started 50.5 minutes ago by its first prompt, whatever the file system says of the file: on Linux, .NET gives a
+    # file's last write as its creation time (CI, 23 Dec 2026)
+    $ask = { param($sec) Rec @{ type = 'user'; sessionId = $sid; timestamp = (At $sec); message = @{ role = 'user'; content = 'do this' } } }
+    $kids = @{ stopped = @((& $ask -1830), (Say 'done' -1800), (& $ask 200), (Say 'all done' 300))
+               awaits = @((& $ask -1830), (Bash $wait 600 's1'), (Result 's1' 601), (Say 'job is running' 602)); works = @((& $ask -1830), (Bash 'make' 620 's2')) }
     foreach ($k in $kids.Keys) {
       $p = Join-Path $dir "agent-$k.jsonl"; [IO.File]::WriteAllText($p, ($kids[$k] -join "`n") + "`n")
       Set-ItemProperty -LiteralPath $p -Name LastWriteTime -Value (Get-Date).AddMinutes(-10)
-      Set-ItemProperty -LiteralPath $p -Name CreationTime -Value (Get-Date).AddMinutes(-50.5)
     }
-    if ((Get-Item -LiteralPath (Join-Path $dir 'agent-stopped.jsonl')).CreationTime -gt (Get-Date).AddMinutes(-40)) { Set-ItResult -Skipped -Because 'this file system keeps no creation time one can set'; return }
     $rows = @(Build-Rows)
     $age = @{}; foreach ($r in $rows) { if ($r._Parent -and -not $r._Job) { $age[($r._SessionId -replace '^.*agent-|\.jsonl$', '')] = "$($r.STATE) $($r.AGE)" } }
     $age.stopped | Should -Be 'stopped 40m'
     $age.awaits | Should -Be 'awaiting job 50m'
     $age.works | Should -Be 'working 50m'
+    foreach ($r in $rows) { if ($r._Parent -and -not $r._Job) { [math]::Abs(($r._StartedAt - $t0.AddSeconds(-1830).LocalDateTime).TotalSeconds) | Should -BeLessThan 1 -Because "peek's STARTED and the order of rows use it ($($r._SessionId))" } }
   }
 
   # seen live (22 Dec 2026): a session's running command went to a subagent that made a call nearer to its start

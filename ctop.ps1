@@ -820,6 +820,7 @@ function Get-PriceFactor([string]$geo, [string]$tier) {
 # Reads only bytes appended since the last scan, so a large busy transcript costs one
 # small read per tick, never a full-file grep. Each line is one entry, read as JSON.parse reads it:
 #   user entry without a tool_result block -> the turn's start (TurnStart), and a turn when the user sent it (TURNS)
+#   a subagent's first user entry          -> when it started (Began)
 #   a prompt queued while Claude works     -> a turn (TURNS), of the same TurnStart (an attachment entry)
 #   tool_use blocks of an assistant entry  -> TOOLS
 #   assistant entry with usage             -> tokens + cost, deduped on message id (Claude Code writes
@@ -1501,10 +1502,10 @@ function Load-ScanCache {
         if ($v -is [DateTimeOffset]) { $v = $v.UtcDateTime }
         if ($v -is [datetime]) { $e[$tf] = Format-CacheTime $(if ($v.Kind -eq 'Unspecified') { [datetime]::SpecifyKind($v, 'Utc') } else { $v.ToUniversalTime() }) }
       }
-      # The turn start and the last compaction are local DateTimes in a scan; Windows PowerShell 5.1 saves one as
+      # The turn start, a subagent's start and the last compaction are local DateTimes in a scan; Windows PowerShell 5.1 saves one as
       # "\/Date(<ms, UTC>)\/", which both runtimes read back as a UTC DateTime, and TURN and CMP subtract it from
       # local time: back to local, as an instant
-      foreach ($tf in 'TurnStart', 'LastCompactAt') {
+      foreach ($tf in 'TurnStart', 'Began', 'LastCompactAt') {
         $v = $e[$tf]
         if ($v -is [DateTimeOffset]) { $e[$tf] = $v.LocalDateTime }
         elseif ($v -is [datetime] -and $v.Kind -eq 'Utc') { $e[$tf] = $v.ToLocalTime() }
@@ -1588,7 +1589,7 @@ function Test-SameHead([string]$path, [string]$head) {
 }
 function New-ScanState([System.IO.FileInfo]$file) {
   @{ Path = $file.FullName; Head = (Get-HeadPrint $file.FullName)
-     PriceVer = $script:PriceVer; ScanVer = $script:ScanVer; Reader = (Get-EntryReader); Offset = 0; Turns = 0; Tools = 0; TurnStart = $null; Cost = 0.0; CacheSaved = 0.0; PricedCalls = 0; UnpricedCalls = 0; InTok = 0; OutTok = 0; CacheR = 0; CacheW = 0;
+     PriceVer = $script:PriceVer; ScanVer = $script:ScanVer; Reader = (Get-EntryReader); Offset = 0; Turns = 0; Tools = 0; TurnStart = $null; Began = $null; Cost = 0.0; CacheSaved = 0.0; PricedCalls = 0; UnpricedCalls = 0; InTok = 0; OutTok = 0; CacheR = 0; CacheW = 0;
      RecentCalls = @(); SeenIds = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal); Model = '-'; Effort = ''; AiTitle = ''; Summary = ''; Title = ''; First = ''; MsgSummary = ''; Cwd = ''; GitBranch = ''; ToolCounts = @{}
      Compacts = 0; LastCompactAt = $null; LastCompactTrigger = ''; LastCompactPreTokens = 0; LastCompactPostTokens = 0; ToolLog = @()
      LastCompactKind = ''; LastCompactIdle = 0.0; LastCompactLeft = 0L
@@ -1708,6 +1709,7 @@ function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
       if (-not $isUser -and $type -cne 'assistant') { continue }
       $side = $e.IsSidechain
       if ($isUser) {
+        if ($isSub -and -not $st.Began -and $ts) { try { $st.Began = [datetime]$ts } catch {} }
         # the prompt cache's request time, as the extension keeps it: the latest main-thread user entry
         # (a prompt, a tool result, a compact summary) since the last recorded call
         if ($isSub -or -not $side) {
@@ -2243,7 +2245,7 @@ function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
   }
   if ($interrupted) { $out.Last = 'interrupted · was ' + $out.Last; $out.LastFull = 'interrupted · was ' + $out.LastFull }
   $sc = Update-Scan $file $sessionId
-  $out.Turns = $sc.Turns; $out.Tools = $sc.Tools; $out.TurnStart = $sc.TurnStart
+  $out.Turns = $sc.Turns; $out.Tools = $sc.Tools; $out.TurnStart = $sc.TurnStart; $out.Began = $sc.Began
   $out.Cost = $sc.Cost; $out.CacheSaved = $sc.CacheSaved; $out.PricedCalls = $sc.PricedCalls; $out.UnpricedCalls = $sc.UnpricedCalls; $out.InTok = $sc.InTok; $out.OutTok = $sc.OutTok; $out.CacheR = $sc.CacheR; $out.CacheW = $sc.CacheW
   $out.Cwd = $sc.Cwd
   $out.ToolLog = @($sc.ToolLog)
@@ -4865,6 +4867,9 @@ function Build-Rows {
         }
         $shortId = ($sf.BaseName -replace '^agent-', ''); $shortId = $shortId.Substring(0, [math]::Min(8, $shortId.Length))
         $depth = if ($meta.spawnDepth) { [int]$meta.spawnDepth } else { 1 }
+        # its first prompt, within a second of the file's creation; not that time itself, which .NET on Linux gives
+        # as the last write
+        $began = if ($sact.Began) { $sact.Began } else { $sf.CreationTime }
         $kids += [pscustomobject]@{
           NAME     = ('  ' * $depth) + '└ ' + $(if ($meta.agentType) { "$($meta.agentType) ($shortId)" } else { $shortId })
           TITLE    = if ($meta.description) { [string]$meta.description } else { '' }
@@ -4873,7 +4878,7 @@ function Build-Rows {
           PID      = '-'
           'CPU(s)' = '-'
           'MEM(MB)'= '-'
-          AGE      = Get-Since $sf.CreationTime
+          AGE      = Get-Since $began
           IDLE     = Get-Since $sf.LastWriteTime
           _Cache   = ($scache = Get-CacheState $sact (Get-Date))
           CACHE    = Format-CacheCell $scache
@@ -4904,7 +4909,7 @@ function Build-Rows {
           _Act        = $sact
           _Desc       = if ($meta.description) { [string]$meta.description } else { '' }
           _Transcript = $sf.FullName
-          _StartedAt  = $sf.CreationTime
+          _StartedAt  = $began
           _LastWrite  = $sf.LastWriteTime
           _Group = $null; _TreeCost = $null; _LaunchCost = $null; _LaunchN = $null; _Launcher = $null; _LaunchedNames = $null; _TreeLast = $null   # Sort-Rows / Render-Table fill these
       _Lines = $null; _LinesSig = $null; _Dirty = $true; _Widths = $null   # Render-Table's formatted lines and cell widths, reused while the row is unchanged

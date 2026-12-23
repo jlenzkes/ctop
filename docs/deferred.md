@@ -12,7 +12,7 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
    D72, D80, D81
 2. **Display and help:** D20, D40, D41, D42, D44, D45, D46, D47, D49, D53, D56, D62, D67, D69, D78, D82
 3. **Code that only a maintainer meets:** D34, D36, D37, D48
-4. **Larger, each with a design first:** D7, D12, D29, D31, D38, D74
+4. **Larger, each with a design first:** D7, D12, D29, D31, D38, D74, D88
 5. **Limits, nothing to fix from here, to be cut down to one line each:** D4, D5, D6, D8, D11, D13, D14, D15, D17,
    D18, D22, D23, D24, D25, D26, D32, D39, D43, D50, D51, D55, D57, D58, D59, D61, D65, D66, D75, D76, D77, D79, D83,
    D84, D87
@@ -853,6 +853,16 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 - **What happens:** its cost is not in the launcher's `Σ` or any total, and nothing marks that. Five such runs
   seen on 23 Dec 2026 cost $5.14 by their own JSON output.
 - **Possible fix:** none in ctop: nothing it reads holds the figure.
+
+### D88. The first start after an update that reads transcripts differently shows no session until it has read them all
+
+- **Where:** `Update-Scan` and `Load-ScanCache`: saved figures from an older `$script:ScanVer` are dropped, and the first
+  poll reads every listed session's transcript, and its subagents', from the beginning.
+- **What happens:** with 371 transcripts, 795 MB in all, the table stayed empty for 17 to 43 s (23 Dec 2026, three starts
+  on a busy machine); a start with its saved figures took 7.7 s. The screen says `(polling…)`, then that the worker is
+  busy, not what it reads or how far it is.
+- **Possible fix:** list the rows first and fill in the figures as each transcript is read; or, smaller, say on the screen
+  what is being read, and how much is left.
 
 ## Not yet checked (not bugs)
 

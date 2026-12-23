@@ -17,7 +17,9 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
 - Peek's SUBAGENT JOBS is AGENT JOBS, and lines up with the rest.
 - Peek of a closed session with no transcript says that it is not on disk, not that it no longer is: some save none.
 - Help says what starts a turn, and why a `claude -p --no-session-persistence` run shows `-` for its cost.
-- The first start reads each transcript again from its beginning, once.
+- On Linux, a subagent's AGE and STARTED count from its first prompt. They counted from its last write.
+- The first start reads each transcript again from its beginning, once, and shows no session until it has: with 800 MB of
+  them, 20 to 40 seconds.
 
 ## 2026.12.22.4 — columns that hold still, and no tooltip left behind
 
