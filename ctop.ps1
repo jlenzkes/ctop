@@ -4273,7 +4273,7 @@ $script:ProcJob = $null; $script:ProcTable = @(); $script:JobMap = @{}
 $script:LaunchedBy = @{}
 $script:Unsaved = @{}   # pid -> @{ Model } for a session run with --no-session-persistence: nothing else names its model
 $script:ProcAt = Get-Date; $script:JobCpuPrev = @{}   # job key -> @{ At } (when the job was last sampled)
-$script:ProcCpuPrev = @{}   # "pid@born" -> CPU seconds at the previous poll, per process
+$script:ProcCpuPrev = @{}   # pid -> @{ Born; Cpu (seconds) } at the previous poll, per process
 # Each process: Pid, Ppid, Name, Cmd, Start, Cpu (seconds used), and Born, which with the pid names it from poll to
 # poll. Born is the creation time on Windows and the start tick in /proc/<pid>/stat on Linux: Start there is now less
 # ps's whole seconds, which moves by a second between polls. '' where neither can be read (then the pid alone does).
@@ -4499,7 +4499,7 @@ function Update-JobMap {
         continue
       }
       # label from the deepest descendant that isn't a console host
-      $leaf = $c; $best = 0; $cpuGrow = 0.0; $deep = @{}   # depth -> processes at that depth (not console hosts)
+      $leaf = $c; $best = 0; $cpuGrow = 0.0; $unsure = $false; $deep = @{}   # depth -> processes at that depth (not console hosts)
       $byProg = @{}; $busyN = @{}   # program name -> CPU growth this window / processes of it that used CPU
       $key = "$($c.Pid)@$($c.Born)"; $prev = $script:JobCpuPrev[$key]
       $q = [System.Collections.Generic.Queue[object]]::new(); $q.Enqueue(@($c, 0))
@@ -4510,15 +4510,16 @@ function Update-JobMap {
         # CPU growth per process since the previous poll. Summing totals instead would let a process
         # that exits between polls take its whole history with it and drag the job's rate below zero;
         # a job of many short-lived processes would read 0% exactly when it is busiest.
-        $pk = "$($p.Pid)@$($p.Born)"; $g = 0.0
-        if ($script:ProcCpuPrev.ContainsKey($pk)) { $g = [math]::Max(0.0, [double]$p.Cpu - $script:ProcCpuPrev[$pk]) }   # 0.0, not 0: Max(0, x) picks the integer overload and rounds x away
+        $was = $script:ProcCpuPrev[$p.Pid]; $g = 0.0
+        if ($was -and $was.Born -ceq $p.Born) { $g = [math]::Max(0.0, [double]$p.Cpu - $was.Cpu) }   # 0.0, not 0: Max(0, x) picks the integer overload and rounds x away
+        elseif ($was -and -not ($was.Born -and $p.Born)) { $unsure = $true }   # its start could not be read, then or now: new or not, it cannot be told
         elseif ($prev) { $g = [double]$p.Cpu }   # new since the last poll: all of its CPU was spent in this window
         $cpuGrow += $g
         # which program is doing the work: CPU growth per program name (shells and console hosts aside)
         if ($g -gt 0 -and $p.Name -notmatch $script:ShellRx -and -not ("$($p.Name)" -match '(?i)conhost|openconsole')) {
           $byProg[$p.Name] = [double]$byProg[$p.Name] + $g; $busyN[$p.Name] = [int]$busyN[$p.Name] + 1
         }
-        $script:ProcSeen[$pk] = [double]$p.Cpu
+        $script:ProcSeen[$p.Pid] = @{ Born = $p.Born; Cpu = [double]$p.Cpu }
         if (-not ("$($p.Name) $($p.Cmd)" -match '(?i)conhost|openconsole')) {
           if (-not $deep.ContainsKey($d)) { $deep[$d] = @() }; $deep[$d] += $p
           if ($d -gt $best) { $leaf = $p; $best = $d }
@@ -4527,7 +4528,7 @@ function Update-JobMap {
       }
       # CPU rate across the job's whole process tree since the previous poll (needs two polls)
       $rate = $null
-      if ($prev) { $dt = ($script:ProcAt - $prev.At).TotalSeconds; if ($dt -gt 0.5) { $rate = $cpuGrow / $dt * 100 } }
+      if ($prev -and -not $unsure) { $dt = ($script:ProcAt - $prev.At).TotalSeconds; if ($dt -gt 0.5) { $rate = $cpuGrow / $dt * 100 } }
       $script:JobCpuPrev[$key] = @{ At = $script:ProcAt }
       # Name the job by what the session asked for: a Bash-tool job by the command in its wrapper,
       # which stays put while the work runs. The deepest process changes as it goes (a test script
