@@ -128,8 +128,9 @@ Describe 'Build-Rows: a gone row''s cache' {
   It 'reads the cost of a launched session once more as it leaves the roster (<Case>)' -ForEach @(
     @{ Case = 'the process that was launched'; Launched = '42'; Want = 0.54025 }   # (20,000 x $10 + 200,000 x $0.50 + 5 x $25) + (20,000 x $10 + 80,000 x $0.50 + 5 x $25), per million
     @{ Case = 'resumed since, in another process: not the launcher''s'; Launched = '41'; Want = 0.1 }
+    @{ Case = 'its transcript emptied: what was seen last stays'; Launched = '42'; Want = 0.1; Emptied = $true }
   ) {
-    Reset-State (Join-Path $TestDrive "leaves$Launched")
+    Reset-State (Join-Path $TestDrive "leaves$Launched$Emptied")
     $script:Pricing = @(@{ Match = '^m$'; In = 5; W5 = 6.25; W1h = 10; Read = 0.5; Out = 25 }); $All = $false
     function Reply([string]$id, [long]$cr) {
       '{"type":"assistant","sessionId":"' + $sid + '","timestamp":"2026-10-31T05:19:00Z","message":{"id":"' + $id + '","model":"m","usage":{"input_tokens":0,' +
@@ -138,6 +139,7 @@ Describe 'Build-Rows: a gone row''s cache' {
     $t = Join-Path $script:ProjectsDir "-w/$sid.jsonl"; $agent = Join-Path $script:ProjectsDir "-w/$sid/subagents/agent-a1.jsonl"
     New-Item -ItemType Directory -Force -Path (Split-Path $agent) | Out-Null
     [IO.File]::WriteAllText($t, (Reply 'msg_1' 200000) + "`n"); [IO.File]::WriteAllText($agent, (Reply 'msg_2' 80000) + "`n")
+    if ($Emptied) { [IO.File]::WriteAllText($t, ''); [IO.File]::WriteAllText($agent, '') }
     Mock Update-TranscriptIndex { $script:TranscriptIndex = @{ $sid = Get-Item -LiteralPath $t } }
     Mock Write-ClosedLog { }; Mock Start-ProcPoll { }
     $script:ShowGone = $false; $script:Departed = @{}

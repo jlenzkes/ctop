@@ -150,6 +150,15 @@ Describe 'Sort-Rows: a session''s tree cost keeps what the sessions it launched 
     Unknown @((Live 'P' 1 1.0), (NoFile (Gone 'D' 3 0))) | Should -Be 0
     Tree @((Live 'P' 1 1.0), (NoFile (Gone 'D' 3 0))) | Should -Be @(4.5, 3.5, 2)
   }
+  It 'keeps the cost last seen of one whose transcript was <Case>' -ForEach @(
+    @{ Case = 'deleted while it runs'; Now = { NoFile (Live 'C' 2 0 1) } }
+    @{ Case = 'emptied while it runs'; Now = { Live 'C' 2 0 1 } }
+    @{ Case = 'emptied, after it ended'; Now = { Gone 'C' 2 0 } }
+  ) {
+    function NoFile($r) { $r | Add-Member -NotePropertyName _Transcript -NotePropertyValue '-' -PassThru }
+    $null = Tree @((Live 'P' 1 1.0), (Live 'C' 2 1.0 1 0.5))
+    foreach ($frame in 1, 2) { Tree @((Live 'P' 1 1.0), (& $Now)) | Should -Be @(2.5, 1.5, 1) -Because "frame $frame" }
+  }
   It 'says so in peek, and gives no $0.00 for them (<Cost>, <Unknown> not known)' -ForEach @(
     @{ N = 2; Unknown = 0; Cost = 3.0; Want = '2 launched sessions $3.00 (with their agents; ended ones count too)' }
     @{ N = 2; Unknown = 1; Cost = 3.0; Want = '2 launched sessions $3.00 (with their agents; ended ones count too; the cost of 1 is not known)' }
