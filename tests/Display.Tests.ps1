@@ -389,6 +389,13 @@ Describe 'terminal cell widths' {
       Get-CellWidth (Strip-Ansi $line) | Should -Be (12 + 2 + 5) -Because "[$line]"
     }
   }
+  It 'Format-Row keeps a child <Depth> deep to a NAME of 12 cells, with some of its name' -ForEach @(@{ Depth = 1 }, @{ Depth = 3 }, @{ Depth = 4 }, @{ Depth = 7 }) {
+    $cols = @([pscustomobject]@{ Name = 'NAME'; Fixed = 0; Width = 12; Align = 'L' }, [pscustomobject]@{ Name = 'KIND'; Fixed = 8; Width = 8; Align = 'L' })
+    $r = [pscustomobject]@{ NAME = ('  ' * $Depth) + '└ Explore (a1b2c3d4)'; KIND = 'subagent'; _TreeLast = $true; _Parent = 's1'; _Act = @{} }
+    $lines = @(Format-Row $cols $r '  ' 2 | ForEach-Object { $_ } | ForEach-Object { Strip-Ansi $_ })
+    foreach ($l in $lines) { Get-CellWidth $l | Should -Be 22 }
+    $lines[0] | Should -Match '^ +└ Exp.* subagent$'
+  }
   It 'Format-Row keeps a STATE with a +N subagent badge to its column in cells (width <Width>)' -ForEach @(
     @{ Width = 13 }   # the badge fits: own text, badge, padding
     @{ Width = 9 }    # it does not: the cell is cut to the column

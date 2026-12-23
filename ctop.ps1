@@ -5694,7 +5694,8 @@ function Format-Row([object[]]$cols, $r, [string]$sep, [int]$maxLines) {
     $cont = ''
     if ($c.Name -eq 'NAME' -and (Get-PlainSessionText $v) -match '^(\s*)[└├] (.*)$') {
       # a child: wrap the name inside its indent, and carry the tree rail down continuation lines
-      $lead = $Matches[1]; $rest = $Matches[2]
+      # deeper than the column has room for: indented less, so 4 cells of the name are left
+      $lead = $Matches[1].Substring(0, [math]::Min($Matches[1].Length, [math]::Max(0, $cw - 6))); $rest = $Matches[2]
       $glyph = if ($r._TreeLast) { '└ ' } else { '├ ' }
       $cont  = if ($r._TreeLast) { '  ' } else { '│ ' }
       $inner = [math]::Max(4, $cw - $lead.Length - 2)
