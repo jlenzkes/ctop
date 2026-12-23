@@ -104,7 +104,7 @@ The columns that matter most:
 | **AGE** | How long the session has run; once it has ended, how long it ran. |
 | **CTX** / **CMP** | Context size in thousands of tokens, and under it the latest point at which Claude Code compacts it (Claude Code rows; by default a 1M model is compacted sooner, at about 367K); compactions so far. |
 | **LAST ACTION** | The newest tool call and its main argument, the start of the last reply (`text:`), a question for you (`asks:`), or a subagent's report (`handback:`). |
-| **COST** | Spend at API list price, per session; `Σ` sums the session with its subagents and the sessions its jobs launched, ended ones too; ctop knows of a launch only while it runs, so after a restart it leaves out those that ended before. A `claude -p` run that saves no transcript counts with the cost its own output gives (below). Yellow at $100. |
+| **COST** | Spend at API list price, per session; `Σ` sums the session with its subagents and the sessions its jobs launched, ended ones too; ctop knows of a launch only while it runs, so after a restart it leaves out those that ended before. A `claude -p` run that saves no transcript counts with the cost its own output gives (below); a `+` after `Σ`'s figure means that a launched session's cost is not known, or not whole yet. Yellow at $100. |
 
 Subagents are listed under the session that started them (`└ Explore`), with their own STATE and COST.
 A job is a background command; Claude Code lists it under background tasks, as "shell".
@@ -363,10 +363,14 @@ Cline uses its own recorded cost without the table.
   without it, ctop reads the registry `~/.claude/sessions/` itself. Each row is filled in from the
   session's transcript under `~/.claude/projects/` and the OS process table.
 - **`claude -p` runs** that a session's script starts are drawn under that session. One run with
-  `--no-session-persistence` writes no transcript: while it runs, its row has its model (from `--model`) and says
-  `one prompt, saves no transcript`; as it ends it leaves the table, and `x` lists it. What it cost is taken
-  from its own output (`--output-format json` or `stream-json`) if that went to a file in its folder or the one above,
-  and counts in the launcher's `Σ`; peek says how many launched sessions have no known cost. The file is one written in
+  `--no-session-persistence` writes no transcript. While it runs, its row has what its command line tells
+  (TITLE from `--name` or the prompt's first line, MODEL, and the thinking level in peek) and the command it is
+  running, or else `one prompt, saves no transcript`; its subagents are listed, without figures of their own. If it runs
+  with `--output-format stream-json`, ctop reads its output as it would a transcript, and the rest of the row is live
+  too; COST then ends in `+`, for the output tokens it gives only at the end. As a run ends it leaves the table, and `x`
+  lists it. What it cost is taken from its own output (`--output-format json` or `stream-json`) and counts in the
+  launcher's `Σ`; peek says how many launched sessions have no known cost. ctop finds the output where it goes back to
+  the session that launched the run, or goes to a file in the run's folder or the one above. The file is one written in
   the last minute, in UTF-8, that ends in `.json`, `.jsonl`, `.ndjson`, `.txt`, `.log` or `.out`, or has no extension:
   Windows PowerShell 5.1's own `>` writes UTF-16, which ctop does not read. Of a longer file ctop reads the first 64 KB
   and the last MB, so runs that add to one long file can lose a cost in its middle. On Windows, Git Bash

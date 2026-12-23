@@ -142,7 +142,15 @@ Describe 'Update-JobMap: a job''s CPU between two polls' {
     @{ Cmd = 'claude -p --no-session-persistence -- --model=haiku'; Model = '-' }
     @{ Cmd = 'claude -p --no-session-persistence --system-prompt --model=haiku --model opus'; Model = 'opus' }
     @{ Cmd = 'claude -p --no-session-persistence --append-system-prompt --model=haiku'; Model = '-' }
+    @{ Cmd = 'claude -p --no-session-persistence --model opus --append-subagent-system-prompt --model=haiku'; Model = 'opus' }
+    @{ Cmd = 'claude -p --no-session-persistence --model opus --system-prompt-file --model=haiku'; Model = 'opus' }
+    @{ Cmd = 'claude -p --model opus --append-subagent-system-prompt --no-session-persistence'; Model = $null }
+    @{ Cmd = 'claude -p --no-session-persistence --model opus --add-dir --model=haiku'; Model = 'opus' }
+    @{ Cmd = 'claude -p --no-session-persistence --model opus --add-dir ./x --model=haiku'; Model = 'haiku' }
+    @{ Cmd = 'claude -p --model opus --allowedTools --no-session-persistence'; Model = $null }
     @{ Cmd = 'claude -p --no-session-persistence --model sonnet --model opus'; Model = 'opus' }
+    @{ Cmd = 'claude -p --no-session-persistence --model opus --name --model=haiku'; Model = 'opus' }
+    @{ Cmd = 'claude.exe -p "what does --no-session-persistence do"'; Model = $null }
   ) {
     if (-not ($IsWindows -or $env:OS -eq 'Windows_NT') -and $Cmd -match '"') { Set-ItResult -Skipped -Because 'only a Windows command line keeps its quotes'; return }
     $script:ProcTable = @([pscustomobject]@{ Pid = 10; Ppid = 1; Name = 'claude'; Cmd = $Cmd; Start = $t0; Born = '100'; Cpu = 5.0 })
@@ -169,6 +177,66 @@ Describe 'Update-JobMap: a job''s CPU between two polls' {
   ) {
     @(Get-RunArgs ([pscustomobject]@{ Cmd = $Cmd }) $false).Count | Should -Be $Want
     @(Get-RunArgs ([pscustomobject]@{ Cmd = $Cmd; Args = @('claude', '-p', 'a b') }) $false) | Should -Be @('claude', '-p', 'a b') -Because 'Linux keeps the arguments apart, in /proc'
+  }
+  It 'takes a run''s title from its --name, or from the first line of a prompt on its command line' -ForEach @(
+    @{ Argv = @('claude', '-p', "Read the  three files.`nThen say which."); Want = 'Read the three files.' }
+    @{ Argv = @('claude', 'Say hi', '-p', '--model', 'opus'); Want = 'Say hi' }
+    @{ Argv = @('node.exe', 'C:\x\cli.js', '-p', '--no-session-persistence', "`n  Say hi`nnow"); Want = 'Say hi' }
+    @{ Argv = @('claude', '-p', '--output-format', 'json', 'Say hi'); Want = 'Say hi' }
+    @{ Argv = @('claude', '-p', '--init', 'Say hi'); Want = 'Say hi' }
+    @{ Argv = @('claude', '-p', 'Say hi', '--name', 'round one'); Want = 'round one' }
+    @{ Argv = @('claude', '-p', '-n', 'two', '--model=opus', 'Say hi'); Want = 'two' }
+    @{ Argv = @('claude', '-p', '--name', 'one', '-n', 'two'); Want = 'two' }
+    @{ Argv = @('claude', '-p', '--name', '--effort=high', 'Say hi'); Want = '--effort=high' }
+    @{ Argv = @('claude', '-p', '--', '--bold or not?', 'more'); Want = '--bold or not?' }
+    @{ Argv = @('claude', '-p', '--model', 'opus', '--allowedTools', 'Bash(git *)', 'Read'); Want = '' }
+    @{ Argv = @('claude', '-p', '--append-system-prompt', 'Be brief', '--tools', 'Read'); Want = '' }
+    @{ Argv = @('claude', '-p', '--an-option-of-later', 'its value'); Want = '' }
+    @{ Argv = @(); Want = '' }
+  ) { "$((Read-RunArgs $Argv).Title)" | Should -BeExactly $Want }
+  It 'finds the file a stream-json run writes, while it grows, and no other (<Case>)' -ForEach @(
+    @{ Case = 'in its folder'; Where = 'run/out.jsonl'; Text = '{"type":"system","subtype":"init","cwd":"/w","session_id":"ID","tools":[]}'; Found = $true }
+    @{ Case = 'in the one above, after a hook''s record'; Where = 'out'; Text = '{"type":"system","subtype":"hook_started","session_id":"ID"}' + "`n" + '{"type":"system"}'; Found = $true }
+    @{ Case = 'another run''s'; Where = 'run/out.jsonl'; Text = '{"type":"system","subtype":"init","session_id":"other"}' + "`n" + '{"session_id":"ID"}'; Found = $false }
+    @{ Case = 'a json result'; Where = 'run/out.json'; Text = '{"duration_ms":1,"session_id":"ID","total_cost_usd":1}'; Found = $false }
+    @{ Case = 'one last written before the run began'; Where = 'run/old.jsonl'; Text = '{"type":"system","session_id":"ID"}'; Found = $false }
+  ) {
+    $top = Join-Path $TestDrive ([guid]::NewGuid()); $cwd = Join-Path $top 'run'; New-Item -ItemType Directory -Force -Path $cwd | Out-Null
+    $f = Join-Path $top $Where; [IO.File]::WriteAllText($f, $Text.Replace('ID', 's-1')); if ($Where -like '*old*') { [IO.File]::SetLastWriteTimeUtc($f, [datetime]::UtcNow.AddMinutes(-9)) }
+    $got = Find-OutputStream 's-1' $cwd (Get-Date).AddMinutes(-2)
+    $(if ($got) { $got.FullName }) | Should -Be $(if ($Found) { (Get-Item -LiteralPath $f).FullName })
+  }
+  It 'finds one after a record that names no session, or another, whose own is as long as real ones are' {
+    $cwd = Join-Path $TestDrive ([guid]::NewGuid()); New-Item -ItemType Directory -Force -Path $cwd | Out-Null
+    [IO.File]::WriteAllText("$cwd/out", '{"type":"system","subtype":"x"}' + "`n" + '{"type":"system","subtype":"init","session_id":"s-0","tools":["' + ('x' * 5900) + '"]}' + "`n" + '{"type":"system","subtype":"init","session_id":"s-1"}')
+    (Find-OutputStream 's-1' $cwd (Get-Date).AddMinutes(-2)).Name | Should -Be 'out'
+  }
+  It 'finds one in the launcher''s tasks folder, after a line of errors' {
+    $top = Join-Path $TestDrive ([guid]::NewGuid()); $tasks = Join-Path $top 'tasks'; New-Item -ItemType Directory -Force -Path $tasks | Out-Null
+    [IO.File]::WriteAllText("$tasks/b1.output", "[a warning]`n" + '{"type":"system","subtype":"init","session_id":"s-1"}'); Mock Get-TaskDirs { if ($launcher -eq 'l-1') { $tasks } }
+    (Find-OutputStream 's-1' '/no/such' (Get-Date).AddMinutes(-2) 'l-1').Name | Should -Be 'b1.output'
+    Find-OutputStream 's-1' '/no/such' (Get-Date).AddMinutes(-2) '' | Should -BeNullOrEmpty
+  }
+  It 'looks for a stream only of a run that has one, once' {
+    $cmd = 'claude -p "Say hi" --effort high --no-session-persistence --verbose --output-format '
+    if (-not ($IsWindows -or $env:OS -eq 'Windows_NT')) { $argv = @('claude', '-p', 'Say hi', '--effort', 'high', '--no-session-persistence') }
+    Mock Find-OutputStream { [IO.FileInfo]::new((Join-Path $TestDrive 'found')) }
+    $script:Unsaved = @{}; $script:Roster = @([pscustomobject]@{ pid = 10; sessionId = 's-1'; cwd = '/w' })
+    foreach ($form in 'json', 'stream-json', 'stream-json') {
+      $script:ProcTable = @([pscustomobject]@{ Pid = 10; Ppid = 1; Name = 'claude'; Cmd = $cmd + $form; Args = $argv; Start = $t0; Born = '100'; Cpu = 5.0 })
+      Update-JobMap
+    }
+    Should -Invoke Find-OutputStream -Times 1 -Exactly
+    "$($script:Unsaved[10].Title) $($script:Unsaved[10].Effort) $($script:Unsaved[10].Stream.Name)" | Should -Be 'Say hi high found'
+    $script:Roster[0].sessionId = 's-2'; Update-JobMap   # another session on the same process
+    Should -Invoke Find-OutputStream -Times 2 -Exactly
+  }
+  It 'keeps what it knows of such a run while the roster still lists it after its end' {
+    $script:Unsaved = @{ 10 = @{ Id = 's-1'; Title = 'Say hi' }; 11 = @{ Id = 's-0'; Title = 'Old' } }; $script:LaunchedBy = @{ 10 = @{ SessPid = 5; JobPid = 6; Label = 'x' } }
+    $script:ProcTable = @([pscustomobject]@{ Pid = 5; Ppid = 1; Name = 'claude'; Cmd = 'claude'; Start = $t0; Born = '100'; Cpu = 5.0 })
+    $script:Roster = @([pscustomobject]@{ pid = 10; sessionId = 's-1'; cwd = '/w' }, [pscustomobject]@{ pid = 11; sessionId = 's-2'; cwd = '/w' })
+    Update-JobMap
+    "$($script:Unsaved[10].Title) $($script:LaunchedBy[10].SessPid) $($script:Unsaved.Count)" | Should -Be 'Say hi 5 1'
   }
   It 'reads the arguments of such a run whole on Linux' -Skip:(-not $IsLinux) {
     $p = Start-Process -FilePath 'sleep' -ArgumentList '31' -PassThru
@@ -258,6 +326,16 @@ Describe 'Get-OutputCost (what a run that saved no transcript cost, by its own o
     @{ Case = 'a file of another kind'; File = '.env'; Text = { Result $id '3' }; Ago = 2 }
   ) {
     Put "$dir/$File" (& $Text) $Ago; Get-OutputCost $id $dir | Should -BeNullOrEmpty
+  }
+  # not redirected, it goes to the launcher: into a file of its tasks folder while the call runs, and then its transcript
+  It 'reads it from the launcher''s tasks folder' {
+    Put "$top/tmp/claude/0a1b/l-1/tasks/b1.output" ("[a warning]`n" + (Result $id '0.5')); Mock Get-TempRoot { "$top/tmp" }
+    Get-OutputCost $id $dir @{} 'l-1' | Should -Be 0.5; Get-OutputCost $id $dir @{} 'l-2' | Should -BeNullOrEmpty; Get-OutputCost $id $dir @{} '' | Should -BeNullOrEmpty
+  }
+  It 'reads it from the call''s result in the launcher''s transcript' {
+    $rec = @{ type = 'user'; message = @{ role = 'user'; content = @(@{ type = 'tool_result'; tool_use_id = 't1'; content = "[a warning]`n" + (Result $id '0.75') }) } } | ConvertTo-Json -Compress -Depth 9
+    Put "$top/l-1.jsonl" $rec; Mock Get-TaskDirs { }; Mock Find-Transcript { if ($sessionId -eq 'l-1') { Get-Item "$top/l-1.jsonl" } }
+    Get-OutputCost $id $dir @{} 'l-1' | Should -Be 0.75; Get-OutputCost $other $dir @{} 'l-1' | Should -BeNullOrEmpty; Get-OutputCost $id $dir @{} '' | Should -BeNullOrEmpty
   }
   It 'finds none where the folder is gone' { Get-OutputCost $id (Join-Path $top 'no/such') | Should -BeNullOrEmpty; Get-OutputCost $id '' | Should -BeNullOrEmpty }
 }

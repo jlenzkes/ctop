@@ -1,4 +1,4 @@
-# Deferred bugs and limitations
+﻿# Deferred bugs and limitations
 
 Known problems left in place on purpose. Each entry says where it is, what happens, and what would fix it.
 
@@ -748,11 +748,9 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
     shows the job's time on that call. Of 40,222 shell calls on one machine in 14 days, none was the PowerShell tool's.
   - A background job that started after the call was written, or less than 2 s before, counts as the call's process, as
     the same reply's can; so does the process of an older call still open. A call that then waits for your approval keeps
-    `working` green, and a wait loop reads `polling`, as before. If that job's own result is written after the call, STATE
-    reads `thinking` from then on. In 14 days on one machine, 411 of 33,508 replies with a shell call made both kinds; in
-    10 the other call was open for 2 minutes or more.
-  - STATE reads `thinking`, as before, whenever one of a reply's calls has its result and another still runs, while LAST
-    ACTION says `running`; or if a task notification lands meanwhile (none did in those 14 days).
+    `working` green, and a wait loop reads `polling`, as before. In 14 days on one machine, 411 of 33,508 replies with a
+    shell call made both kinds; in 10 the other call was open for 2 minutes or more.
+  - STATE reads `thinking` if a task notification lands while a call runs (none did in those 14 days).
   - A call that starts no process and takes over 2 minutes with nothing wrong (a slow MCP tool) turns red while an older
     job runs, as it already did with no job. In those 14 days no such call was open beside an older job.
   - Two commands that differ only in blanks, `?` or non-ASCII characters count as the same, as do two identical ones: a
@@ -760,12 +758,12 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
   - A call of the newest reply is missed when the reply's earlier lines are outside the tail that is read (256 KB), or
     when a prompt or notification lies between its lines; its process then stays under JOBS.
   - A call's result is looked for in the record's text: a blank after `"tool_use_id":`, or a user record that names the
-    call in another field, would be misread. Neither was seen.
+    call in another field, would be misread. Neither was seen. A result read while it is half written ends the call a
+    moment early.
   - `ps` on macOS prints a command of several lines as several lines (inference, not run): such a running command would
     stay under JOBS.
 - **Possible fix:** let `Build-Rows`, which gives a process to the open call whose command it runs, keep that pairing on
-  the row, for peek, STATE and its color to read instead of asking again. And take STATE as `working` while any call of the newest reply is open, unless a prompt came after it (a session ended during a call
-  and resumed).
+  the row, for peek, STATE and its color to read instead of asking again.
 
 ### D75. In a very small window, JOBS and the marks' hover box lose their text
 
@@ -848,33 +846,61 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
   more read a minute or more short for it.
 - **Possible fix:** none known.
 
-### D87. What some `claude -p` runs that save no transcript cost is in no total
+### D87. What a `claude -p` run that saves no transcript can show, and what some of them cost
 
-- **Where:** `Get-OutputCost`. `--no-session-persistence` writes no transcript, so ctop takes the run's cost from its own
-  output as it ends, if that went to a file in the run's folder or the one above: 107 of 113 such runs on one computer
-  (23 Dec 2026).
-- **What happens:** the cost of the rest is not known (output in another folder, read by a program, plain text, UTF-16, or
-  written over a minute before the end was seen), and peek says so of the launcher's total. The launcher itself is not
-  known when the shell that started the run has ended (`nohup … &`), nor of a run that ended before ctop started; `x`
-  lists only the ends ctop saw, with the cost, and no total holds it. While one runs, CTX and COST show `-`. One that
-  ends within a poll or two of its start (about 5 s) may never be known for a `claude -p` run: it stays in the table as
-  a closed session with nothing in its row.
+- **Where:** `Get-OutputCost`, `Find-OutputStream`, `Complete-RunAction`, `Get-RunAgents`. `--no-session-persistence` writes no
+  transcript. ctop takes what the run's command line, its processes and its subagents' `.meta.json` tell, and what its own
+  output says: in a file in the run's folder or the one above (107 of 113 such runs on one computer, 23 Dec 2026), or back in
+  the session that launched it.
+- **A `json` or plain-text run has no live CTX, CACHE, TOOLS or COST, and no way to them is known.** Checked 23 Dec 2026 on Windows
+  with Claude Code 2.1.329, in free runs against a stand-in API: between its start and its end such a run writes no token,
+  context or cost figure anywhere, and with Read, Grep and Glob as its only tools it writes nothing at all; its registry entry
+  says busy throughout; `~/.claude.json` gets no figures from it; no request its message pipe takes returns any; its byte
+  counters leave out the network. Linux and macOS not checked. Claude Code's OpenTelemetry export gave the prompt,
+  model, effort, tokens, cost and tool calls live, but it is off unless a user turns it on, and a run with
+  `--setting-sources ""` does not read it from the user's settings: the owner decided the same day that ctop cannot rely
+  on users having it. Leaving out `--no-session-persistence` gives a run an ordinary row.
+- **The cost is not known** of a run with plain-text output, or whose output goes to another folder, to a program, into
+  UTF-16, or into a file last written over a minute before the end was seen; peek says so of the launcher's total. Nor is
+  the launcher known when the shell that started the run has ended (`nohup … &`), nor a run that ended before ctop started;
+  `x` lists only the ends ctop saw, with the cost, and no total holds it. One that ends within a poll or two of its start
+  (about 5 s) may never be known for a `claude -p` run: it stays in the table as a closed session with nothing in its row.
+- **Other cells:** without `--name`, a run whose prompt came by stdin has no TITLE, and on macOS none has (`ps` does not say
+  there where one argument ends). A run given several prompts (`--input-format stream-json`) counts as one. Its row is empty
+  until the first look at the processes, some 5 s. A command that one of its subagents runs shows as the run's own.
+- **A `stream-json` output** gives a reply's output tokens as they were when the reply began (20 in the records against 94 in the
+  result, one real run). So COST is a least amount until the end, with a `+`; a run that is killed leaves that amount, and the
+  `+`, in its launcher's total. The amount is rounded to the cent as any other, up as well as down.
+- **Which stream is found (PR #16's rounds 1 to 3):** a run's first record has to name its session within the file's first
+  64 KB. Runs started together into one file, as several in one call that is not redirected are, write theirs at once, some
+  6 KB each: of 13 such, 12 were found. One further on has a row like a `json` run's. MODEL is the one asked
+  for until the first reply. A run that ends in an error reads `working` for its last poll. Files are looked through again on
+  each poll until a stream is found.
+- **Whose a record is** goes by the text of its line: it has the run's `"session_id"`, and a subagent's has a
+  `"parent_tool_use_id"`. A tool whose own input has a field of either name would mislead that: none of 1,475,691 lines of
+  6,190 transcripts on one computer has one (23 Dec 2026).
+- **The command line:** `-nName`, a name written onto its option, gives no TITLE. An option newer than ctop's lists that takes
+  a value which looks like an option (`--later --model=x`) has that value read as the option.
+- **The cost taken from the launcher's transcript** is the last figure there beside the run's session ID: a later message that
+  quotes another figure for the same ID is taken for it (under 1%, his estimate). A run started with `--resume` and
+  `--no-session-persistence` has an old transcript: ctop reads that, and not the run's output (a fixture; not tried).
+- **Its subagents** show no CTX, TOOLS or COST. In a `stream-json` run the output has their records, by the ID of the call that
+  started them: ctop counts those in the run's cost and shows them nowhere else. How long one ran is known only if ctop saw it
+  running, for Claude Code makes its `.meta.json` anew as it ends.
+- **The launcher's tasks folder** is `<temp>/claude/<hash>/<session ID>/tasks` (seen on Windows). Elsewhere ctop looks in
+  `/tmp/claude-…`, as Claude Code's own code names it: not tested there. A call's result that Claude Code cuts short for its
+  length can leave out the cost.
 - **Also (PR #15's round 1), each estimated under 1% of batches of runs:** two results for one session ID, in two files or
   in two runs, can give the older one's cost; a cost that is no number stops that poll's reading; a cost of $0 is in the
   total and not in `x`; one under half a cent is in the total and draws no `Σ`; a run that takes another's pid in the
   poll its registry entry is missing is given the other's kind and peer ID.
 - **Also (its round 2), each estimated under 1%:** ctop reads a file's first 64 KB and last MB, so a result in the middle of a
   longer file that several runs add to is missed; a file read while its last figure is half written gives that half; one
-  that a run adds to after ctop read it for another run of the same poll is not read again. `--no-session-persistence` is
-  looked for in the whole command line: in a prompt's text, it makes a run that saves a transcript read as one that does
-  not until its transcript appears. On macOS, where the words are all there is, an option's text that holds `--model x`
-  can be taken for the model.
-- **Possible fix:** a `stream-json` output says all of it as the run goes on: ctop could read it as it reads a transcript. For
-  a `json` or plain-text run, none known: its live CTX, CACHE and TOOLS stay unknown, and a plain-text run's cost is never
-  known. Claude Code's OpenTelemetry export gave the prompt, model, effort, tokens, cost and tool calls live (tried 23 Dec
-  2026 on 2.1.329, against a stand-in API), but it is off unless a user turns it on, and a run with `--setting-sources ""`
-  does not read it from the user's settings. The owner decided the same day that ctop cannot rely on users having it.
-  Leaving out `--no-session-persistence` gives a run an ordinary row.
+  that a run adds to after ctop read it for another run of the same poll is not read again. On macOS, where the words are all
+  there is, an option's text that holds `--model x` can be taken for the model, and a prompt's `--no-session-persistence`
+  for the option, until that run's transcript appears.
+- **Possible fix:** a subagent's figures from the run's `stream-json` records; `x` could say of a killed run's cost that it is at
+  least that. For the live figures of a `json` or plain-text run, none known.
 
 ### D88. The first start after an update that reads transcripts differently shows no session until it has read the live ones
 
