@@ -582,7 +582,7 @@ function Find-Transcript([string]$sessionId) {
 #   (peer sessions that only ever talked to another session) > first human prompt.
 # Both title records live in the session's own transcript; the incremental scanner captures them.
 # A sessions-index.json next to the transcripts is honored if present (not seen on Windows).
-$script:IndexCache = @{}    # dir -> @{ Write; Map }
+$script:IndexCache = [hashtable]::new([StringComparer]::Ordinal)    # dir -> @{ Write; Map } (by path: Linux tells App from app)
 function Get-SessionTitle([string]$sessionId, [System.IO.FileInfo]$file) {
   if ($file) {
     $ip = Join-Path $file.DirectoryName 'sessions-index.json'
@@ -2290,7 +2290,7 @@ $script:ClaudeCmd = Get-Command claude -CommandType Application -ErrorAction Sil
 
 # Git branch of a directory, read from .git/HEAD without spawning git. Follows the
 # "gitdir: <path>" pointer file that worktrees use. Cached per cwd per roster poll.
-$script:BranchCache = @{}
+$script:BranchCache = [hashtable]::new([StringComparer]::Ordinal)
 # What .git/HEAD would say in a repository that keeps its refs in reftables, where that file is a stub: the HEAD record of
 # the newest table that has one (git's reftable.adoc, "Layout" and "ref record"). A record is 0 (HEAD's name shares nothing
 # with the one before), the name's length and the value's type in one byte, the name, a varint, then the value: a ref name
@@ -4685,7 +4685,7 @@ function Read-Roster {
   $script:RosterAt = $script:PollAt
   $sessions = $res.Sessions
   $sessions = @($sessions | Where-Object { Test-KindListed ([string]$_.kind) ([bool]$All) })
-  $script:BranchCache = @{}
+  $script:BranchCache = [hashtable]::new([StringComparer]::Ordinal)
   Update-TranscriptIndex
   # One process, one row. After /clear (or a compaction that rolls to a new session id) the
   # supervisor can still list the old session id under the same pid; keep the live one —
@@ -7105,7 +7105,7 @@ $script:ClaudeHome = $ConfigDir
 $script:ManagedSettingsPath = if ($IsLinux) { '/etc/claude-code/managed-settings.json' }
                               elseif ($IsMacOS) { '/Library/Application Support/ClaudeCode/managed-settings.json' }
                               else { 'C:\Program Files\ClaudeCode\managed-settings.json' }
-$script:CeilingCache = @{}   # settings file path -> @{ At; Write; Data } (re-read when it changes, checked every 5 s)
+$script:CeilingCache = [hashtable]::new([StringComparer]::Ordinal)   # settings file path -> @{ At; Write; Data } (re-read when it changes, checked every 5 s)
 $script:CeilingGen = 0       # counts changes seen in those files: part of the table's row signature
 # Write: the file's write time and length ('' when there is no file), set only by a read that succeeded,
 # so a file that could not be read (locked, half written, empty or blank, no JSON object) is read again at

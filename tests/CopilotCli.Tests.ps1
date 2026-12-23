@@ -900,6 +900,21 @@ Describe 'Get-GitInfo: a reftable repository' {
   }
 }
 
+# on a case-sensitive file system /w/App and /w/app are two folders: each its own branch, settings and titles
+Describe 'the caches kept by path' {
+  It '<Name> tells two folders apart whose names differ only in case, wherever ctop.ps1 starts it' -ForEach @(
+    @{ Name = 'BranchCache'; Starts = 2 }, @{ Name = 'CeilingCache'; Starts = 1 }, @{ Name = 'IndexCache'; Starts = 1 }
+  ) {
+    $set = @($ctopAst.FindAll({ param($n) $n.GetType().Name -eq 'AssignmentStatementAst' -and $n.Left.Extent.Text -eq "`$script:$Name" }, $true))
+    $set.Count | Should -Be $Starts
+    foreach ($a in $set) {
+      $cache = & ([scriptblock]::Create($a.Right.Extent.Text))
+      $cache['/w/App'] = 'one'; $cache['/w/app'] = 'two'
+      $cache['/w/App'] | Should -Be 'one'
+    }
+  }
+}
+
 Describe 'Get-GitInfo: a submodule is not a linked worktree' {
   BeforeEach { $script:BranchCache = @{} }
   It 'reads a submodule''s branch and does not mark it a worktree' {
