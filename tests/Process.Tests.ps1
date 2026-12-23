@@ -157,10 +157,93 @@ Describe 'Update-JobMap: a job''s CPU between two polls' {
     @{ Cmd = 'node /x/cli.js -p --model "claude-haiku-5-5" --no-session-persistence'; Model = 'haiku-5-5' }
     @{ Cmd = 'claude -p --no-session-persistence'; Model = '-' }
     @{ Cmd = 'claude -p --model claude-opus-5-6'; Model = $null }
+    @{ Cmd = 'claude.exe -p "compare --model haiku options" --model opus --no-session-persistence'; Model = 'opus' }
+    @{ Cmd = 'claude.exe -p "say \"hi\" --model haiku" --no-session-persistence'; Model = '-' }
   ) {
+    if (-not ($IsWindows -or $env:OS -eq 'Windows_NT') -and $Cmd -match '"') { Set-ItResult -Skipped -Because 'only a Windows command line keeps its quotes'; return }
     $script:ProcTable = @([pscustomobject]@{ Pid = 10; Ppid = 1; Name = 'claude'; Cmd = $Cmd; Start = $t0; Born = '100'; Cpu = 5.0 })
     Update-JobMap
     $script:Unsaved[10].Model | Should -Be $Model
+  }
+  # a command line as Windows keeps it, by Windows' argument rules
+  It 'splits a Windows command line into its arguments (<Cmd>)' -ForEach @(
+    @{ Cmd = '"C:\x y\claude.exe"  -p "a b"'; Want = @('C:\x y\claude.exe', '-p', 'a b') }
+    @{ Cmd = 'c -p "say \"hi\" --model x" --n="q r"'; Want = @('c', '-p', 'say "hi" --model x', '--n=q r') }
+    @{ Cmd = 'c C:\dir\ "D:\my dir\\" "" z'; Want = @('c', 'C:\dir\', 'D:\my dir\', '', 'z') }
+    @{ Cmd = "c -p `"line one`nline two`""; Want = @('c', '-p', "line one`nline two") }
+  ) {
+    $got = @(Get-RunArgs ([pscustomobject]@{ Cmd = $Cmd }) $true)
+    ($got -join '|') | Should -BeExactly ($Want -join '|')
+  }
+  # ps gives the words alone: what was quoted is not known, so a line with any free text says nothing of its options
+  It 'takes a ps line only where no word of it can be the prompt''s (<Cmd>)' -ForEach @(
+    @{ Cmd = 'claude -p --model opus --output-format json --no-session-persistence'; Want = 7 }
+    @{ Cmd = 'node /x/cli.js --print --model=opus --no-session-persistence'; Want = 5 }
+    @{ Cmd = 'claude -p compare --model haiku --no-session-persistence'; Want = 0 }
+    @{ Cmd = 'claude --no-session-persistence --model opus -p compare --model haiku options'; Want = 0 }
+  ) {
+    @(Get-RunArgs ([pscustomobject]@{ Cmd = $Cmd }) $false).Count | Should -Be $Want
+    @(Get-RunArgs ([pscustomobject]@{ Cmd = $Cmd; Args = @('claude', '-p', 'a b') }) $false) | Should -Be @('claude', '-p', 'a b') -Because 'Linux keeps the arguments apart, in /proc'
+  }
+  It 'takes a run''s title from its --name, or from the first line of a prompt on its command line' -ForEach @(
+    @{ Argv = @('claude', '-p', "Read the  three files.`nThen say which."); Want = 'Read the three files.' }
+    @{ Argv = @('claude', 'Say hi', '-p', '--model', 'opus'); Want = 'Say hi' }
+    @{ Argv = @('node.exe', 'C:\x\cli.js', '-p', '--no-session-persistence', "`n  Say hi`nnow"); Want = 'Say hi' }
+    @{ Argv = @('claude', '-p', '--output-format', 'json', 'Say hi'); Want = 'Say hi' }
+    @{ Argv = @('claude', '-p', 'Say hi', '--name', 'round one'); Want = 'round one' }
+    @{ Argv = @('claude', '-p', '-n', 'two', '--model=opus', 'Say hi'); Want = 'two' }
+    @{ Argv = @('claude', '-p', '--model', 'opus', '--allowedTools', 'Bash(git *)', 'Read'); Want = '' }
+    @{ Argv = @('claude', '-p', '--append-system-prompt', 'Be brief', '--tools', 'Read'); Want = '' }
+    @{ Argv = @('claude', '-p', '--an-option-of-later', 'its value'); Want = '' }
+    @{ Argv = @(); Want = '' }
+  ) { "$(Get-RunTitle $Argv)" | Should -BeExactly $Want }
+  It 'finds the file a stream-json run writes, while it grows, and no other (<Case>)' -ForEach @(
+    @{ Case = 'in its folder'; Where = 'run/out.jsonl'; Text = '{"type":"system","subtype":"init","cwd":"/w","session_id":"ID","tools":[]}'; Found = $true }
+    @{ Case = 'in the one above, after a hook''s record'; Where = 'out'; Text = '{"type":"system","subtype":"hook_started","session_id":"ID"}' + "`n" + '{"type":"system"}'; Found = $true }
+    @{ Case = 'another run''s'; Where = 'run/out.jsonl'; Text = '{"type":"system","subtype":"init","session_id":"other"}' + "`n" + '{"session_id":"ID"}'; Found = $false }
+    @{ Case = 'a json result'; Where = 'run/out.json'; Text = '{"duration_ms":1,"session_id":"ID","total_cost_usd":1}'; Found = $false }
+    @{ Case = 'one last written before the run began'; Where = 'run/old.jsonl'; Text = '{"type":"system","session_id":"ID"}'; Found = $false }
+  ) {
+    $top = Join-Path $TestDrive ([guid]::NewGuid()); $cwd = Join-Path $top 'run'; New-Item -ItemType Directory -Force -Path $cwd | Out-Null
+    $f = Join-Path $top $Where; [IO.File]::WriteAllText($f, $Text.Replace('ID', 's-1')); if ($Where -like '*old*') { [IO.File]::SetLastWriteTimeUtc($f, [datetime]::UtcNow.AddMinutes(-9)) }
+    $got = Find-OutputStream 's-1' $cwd (Get-Date).AddMinutes(-2)
+    $(if ($got) { $got.FullName }) | Should -Be $(if ($Found) { (Get-Item -LiteralPath $f).FullName })
+  }
+  It 'finds one in the launcher''s tasks folder, after a line of errors' {
+    $top = Join-Path $TestDrive ([guid]::NewGuid()); $tasks = Join-Path $top 'tasks'; New-Item -ItemType Directory -Force -Path $tasks | Out-Null
+    [IO.File]::WriteAllText("$tasks/b1.output", "[a warning]`n" + '{"type":"system","subtype":"init","session_id":"s-1"}'); Mock Get-TaskDirs { if ($launcher -eq 'l-1') { $tasks } }
+    (Find-OutputStream 's-1' '/no/such' (Get-Date).AddMinutes(-2) 'l-1').Name | Should -Be 'b1.output'
+    Find-OutputStream 's-1' '/no/such' (Get-Date).AddMinutes(-2) '' | Should -BeNullOrEmpty
+  }
+  It 'looks for a stream only of a run that has one, once' {
+    $cmd = 'claude -p "Say hi" --effort high --no-session-persistence --verbose --output-format '
+    if (-not ($IsWindows -or $env:OS -eq 'Windows_NT')) { $argv = @('claude', '-p', 'Say hi', '--effort', 'high') }
+    Mock Find-OutputStream { [IO.FileInfo]::new((Join-Path $TestDrive 'found')) }
+    $script:Unsaved = @{}; $script:Roster = @([pscustomobject]@{ pid = 10; sessionId = 's-1'; cwd = '/w' })
+    foreach ($form in 'json', 'stream-json', 'stream-json') {
+      $script:ProcTable = @([pscustomobject]@{ Pid = 10; Ppid = 1; Name = 'claude'; Cmd = $cmd + $form; Args = $argv; Start = $t0; Born = '100'; Cpu = 5.0 })
+      Update-JobMap
+    }
+    Should -Invoke Find-OutputStream -Times 1 -Exactly
+    "$($script:Unsaved[10].Title) $($script:Unsaved[10].Effort) $($script:Unsaved[10].Stream.Name)" | Should -Be 'Say hi high found'
+    $script:Roster[0].sessionId = 's-2'; Update-JobMap   # another session on the same process
+    Should -Invoke Find-OutputStream -Times 2 -Exactly
+  }
+  It 'keeps what it knows of such a run while the roster still lists it after its end' {
+    $script:Unsaved = @{ 10 = @{ Id = 's-1'; Title = 'Say hi' }; 11 = @{ Id = 's-0'; Title = 'Old' } }; $script:LaunchedBy = @{ 10 = @{ SessPid = 5; JobPid = 6; Label = 'x' } }
+    $script:ProcTable = @([pscustomobject]@{ Pid = 5; Ppid = 1; Name = 'claude'; Cmd = 'claude'; Start = $t0; Born = '100'; Cpu = 5.0 })
+    $script:Roster = @([pscustomobject]@{ pid = 10; sessionId = 's-1'; cwd = '/w' }, [pscustomobject]@{ pid = 11; sessionId = 's-2'; cwd = '/w' })
+    Update-JobMap
+    "$($script:Unsaved[10].Title) $($script:LaunchedBy[10].SessPid) $($script:Unsaved.Count)" | Should -Be 'Say hi 5 1'
+  }
+  It 'reads the arguments of such a run whole on Linux' -Skip:(-not $IsLinux) {
+    $p = Start-Process -FilePath 'sleep' -ArgumentList '31' -PassThru
+    $q = Start-Process -FilePath 'bash' -ArgumentList '-c', '"sleep 31; true"', '--no-session-persistence', '"a b"' -PassThru
+    try {
+      Start-Sleep -Milliseconds 300; $t = @(& $script:ProcScript $null)
+      (($t | Where-Object { $_.Pid -eq $q.Id }).Args | Select-Object -Skip 1) | Should -Be @('-c', 'sleep 31; true', '--no-session-persistence', 'a b')
+      ($t | Where-Object { $_.Pid -eq $p.Id }).Args | Should -BeNullOrEmpty
+    } finally { $p, $q | ForEach-Object { try { $_.Kill($true) } catch {} } }
   }
   It 'names a process the same way in two polls (this one, by the real poll)' -Skip:([bool]$IsMacOS) {   # macOS: no start tick, the pid alone
     $a = @(& $script:ProcScript $null) | Where-Object { $_.Pid -eq $PID }
@@ -174,13 +257,16 @@ Describe 'Update-JobMap: a job''s CPU between two polls' {
 # On Windows, a program that one Git Bash program starts from another has a parent id that names no process, so a
 # claude -p run started by a script (bash run.sh) hung from nothing. Git's own ps knows the parent.
 Describe 'the process table finds the parent of what a Git Bash script starts' -Skip:$script:notWindows {
-  It 'leads from a program two scripts deep to the shell that started them' {
+  It 'leads from a program two scripts deep to the shell that started them (<Case>)' -ForEach @(
+    @{ Case = 'started by a script'; Via = '' }
+    @{ Case = 'started through env, which itself hangs from nothing'; Via = '/usr/bin/env X=1 ' }
+  ) {
     $git = Get-Command git -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     $bash = ''; $at = if ($git) { $git.Source }
     while ($at -and -not $bash) { $at = Split-Path $at; if ($at -and (Test-Path -LiteralPath "$at\usr\bin\bash.exe")) { $bash = "$at\usr\bin\bash.exe" } }
     if (-not $bash) { Set-ItResult -Skipped -Because 'Git Bash is not installed'; return }
     foreach ($a in $ctopAst.FindAll({ param($n) $n.GetType().Name -eq 'AssignmentStatementAst' }, $false)) { if ($a.Left.Extent.Text -eq '$script:ProcScript') { . ([scriptblock]::Create($a.Extent.Text)) } }
-    $psi = [Diagnostics.ProcessStartInfo]::new($bash, '-c "/usr/bin/bash -c ''/c/Windows/System32/PING.EXE -n 41 127.0.0.1 >/dev/null; true''; true"')
+    $psi = [Diagnostics.ProcessStartInfo]::new($bash, ('-c "/usr/bin/bash -c ''' + $Via + '/c/Windows/System32/PING.EXE -n 41 127.0.0.1 >/dev/null; true''; true"'))
     $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
     $root = [Diagnostics.Process]::Start($psi); $ping = $null
     try {
@@ -219,6 +305,18 @@ Describe 'Get-OutputCost (what a run that saved no transcript cost, by its own o
   It 'reads one laid out over several lines, and one after a long answer' {
     Put "$dir/a.json" ('{ "result": "' + ('x' * 2MB) + '",' + "`n  `"session_id`": `"$id`",`n  `"total_cost_usd`": 2.5e-1,`n  `"usage`": {}`n}"); Get-OutputCost $id $dir | Should -Be 0.25
   }
+  It 'reads one in a file with no extension' { Put "$dir/out" (Result $id '1.5'); Get-OutputCost $id $dir | Should -Be 1.5 }
+  It 'reads one whose answer alone is over a megabyte, on one line' {
+    Put "$dir/a.json" ((Result $id '1.75') -replace 'done', ('x' * 2MB)); Get-OutputCost $id $dir | Should -Be 1.75
+  }
+  It 'does not join the start of a long file to its end' {
+    Put "$dir/a.json" ('{"session_id":"' + $id + '","text":"' + ('x' * 2MB) + '","total_cost_usd":3}'); Get-OutputCost $id $dir | Should -BeNullOrEmpty
+  }
+  It 'reads a file once for all the runs that end in one poll' {
+    Put "$dir/all.jsonl" ((Result $id '0.25') + "`n" + (Result $other '7')); Mock Open-Shared { [IO.File]::OpenRead($path) }
+    $read = @{}; Get-OutputCost $id $dir $read | Should -Be 0.25; Get-OutputCost $other $dir $read | Should -Be 7
+    Should -Invoke Open-Shared -Times 1 -Exactly
+  }
   It 'finds none in <Case>' -ForEach @(
     @{ Case = 'another run''s output'; File = 'a.json'; Text = { Result $other '3' }; Ago = 2 }
     @{ Case = 'a file written long before the run ended'; File = 'a.json'; Text = { Result $id '3' }; Ago = 600 }
@@ -226,6 +324,16 @@ Describe 'Get-OutputCost (what a run that saved no transcript cost, by its own o
     @{ Case = 'a file of another kind'; File = '.env'; Text = { Result $id '3' }; Ago = 2 }
   ) {
     Put "$dir/$File" (& $Text) $Ago; Get-OutputCost $id $dir | Should -BeNullOrEmpty
+  }
+  # not redirected, it goes to the launcher: into a file of its tasks folder while the call runs, and then its transcript
+  It 'reads it from the launcher''s tasks folder' {
+    Put "$top/tmp/claude/0a1b/l-1/tasks/b1.output" ("[a warning]`n" + (Result $id '0.5')); Mock Get-TempRoot { "$top/tmp" }
+    Get-OutputCost $id $dir @{} 'l-1' | Should -Be 0.5; Get-OutputCost $id $dir @{} 'l-2' | Should -BeNullOrEmpty; Get-OutputCost $id $dir @{} '' | Should -BeNullOrEmpty
+  }
+  It 'reads it from the call''s result in the launcher''s transcript' {
+    $rec = @{ type = 'user'; message = @{ role = 'user'; content = @(@{ type = 'tool_result'; tool_use_id = 't1'; content = "[a warning]`n" + (Result $id '0.75') }) } } | ConvertTo-Json -Compress -Depth 9
+    Put "$top/l-1.jsonl" $rec; Mock Get-TaskDirs { }; Mock Find-Transcript { if ($sessionId -eq 'l-1') { Get-Item "$top/l-1.jsonl" } }
+    Get-OutputCost $id $dir @{} 'l-1' | Should -Be 0.75; Get-OutputCost $other $dir @{} 'l-1' | Should -BeNullOrEmpty; Get-OutputCost $id $dir @{} '' | Should -BeNullOrEmpty
   }
   It 'finds none where the folder is gone' { Get-OutputCost $id (Join-Path $top 'no/such') | Should -BeNullOrEmpty; Get-OutputCost $id '' | Should -BeNullOrEmpty }
 }

@@ -40,6 +40,8 @@ Describe 'Build-Rows: a gone row''s cache' {
       [IO.File]::WriteAllText($a, ($lines -join "`n") + "`n")
       $script:TranscriptIndex = @{ $sid = Get-Item -LiteralPath $a }
     }
+    # (the main script's own value, which Import-Ctop does not run)
+    foreach ($a in $ctopAst.FindAll({ param($n) $n.GetType().Name -eq 'AssignmentStatementAst' }, $false)) { if ($a.Left.Extent.Text -eq '$script:PollRx') { . ([scriptblock]::Create($a.Extent.Text)) } }
   }
 
   It 'reads the transcript the index now names, when it has the same size and time as the old one' {
@@ -216,7 +218,7 @@ Describe 'Build-Rows: a gone row''s cache' {
   It 'lists a session whose pid is no number (<Bad>)' -ForEach @(@{ Bad = 'abc' }, @{ Bad = 99999999999 }, @{ Bad = @(1, 2) }) {
     Reset-State (Join-Path $TestDrive ([guid]::NewGuid())); $All = $false
     Mock Update-TranscriptIndex { $script:TranscriptIndex = @{} }; Mock Start-ProcPoll { }; Mock Write-ClosedLog { }
-    $script:Departed = @{}; $script:KeptGone = @(); $script:Launched = $null; $script:ProcTable = @()
+    $script:Departed = @{}; $script:KeptGone = @(); $script:Launched = $null; $script:ProcTable = @(); $script:Unsaved = @{}
     $script:JobCpuPrev = @{}; $script:ProcCpuPrev = @{}; $modes = $script:SortModes, $script:SortMode
     $script:SortModes = @('activity'); $script:SortMode = 0
     $script:Poll = @{ Started = [Diagnostics.Stopwatch]::StartNew()
@@ -245,11 +247,103 @@ Describe 'Build-Rows: a gone row''s cache' {
   # claude -p --no-session-persistence: every cell a transcript fills was blank, and what the run cost was in no total
   It 'says of a running claude -p that saves no transcript what its command line tells' {
     Reset-State (Join-Path $TestDrive 'unsaved'); $script:TranscriptIndex = @{}
-    $script:Departed = @{}; $script:KeptGone = @()
+    $script:Departed = @{}; $script:KeptGone = @(); Mock Get-Process { }
     $script:Roster = @([pscustomobject]@{ sessionId = $sid; pid = 0; cwd = '/w'; kind = 'interactive'; name = 'run-1'; entrypoint = 'sdk-cli'; status = 'busy' })
     $script:Roster[0].pid = 2147483646; $script:Unsaved = @{ 2147483646 = @{ Model = 'opus-5-6' } }
     $r = Row
     "$($r.VIA) | $($r.MODEL) | $($r.'LAST ACTION') | $($r.COST)" | Should -Be 'claude -p | opus-5-6 | one prompt, saves no transcript | -'
+  }
+  # what a normal row has, for one with --output-format json or text: nothing of it is on disk until it ends
+  It 'fills what the command line and the running command tell of a claude -p run (<Case>)' -ForEach @(
+    @{ Case = 'no command of its own running'; Jobs = @(); State = 'thinking'; Last = 'one prompt, saves no transcript'; Full = '' }
+    @{ Case = 'a Bash command'; Jobs = @(@{ Kind = 'bash'; Full = "ping  -n 25`n127.0.0.1"; Label = 'ping'; Pid = 7; Since = (Get-Date).AddSeconds(-9) }); State = 'working'; Last = 'Bash ping -n 25 127.0.0.1'; Full = 'Bash ping -n 25 127.0.0.1' }
+    @{ Case = 'a PowerShell command, whose text cannot be read'; Jobs = @(@{ Kind = 'ps'; Full = ''; Label = 'PING.EXE -n 25'; Pid = 7; Since = (Get-Date).AddSeconds(-9) }); State = 'working'; Last = 'PowerShell PING.EXE -n 25'; Full = 'PowerShell PING.EXE -n 25' }
+  ) {
+    Reset-State (Join-Path $TestDrive 'told'); $script:TranscriptIndex = @{}; $script:Departed = @{}; $script:KeptGone = @(); Mock Get-Process { }; Mock Get-WindowWidth { 160 }
+    $script:Roster = @([pscustomobject]@{ sessionId = $sid; pid = 2147483646; cwd = '/w'; kind = 'interactive'; name = 'run-1'; entrypoint = 'sdk-cli'; status = 'busy'; startedAt = [DateTimeOffset]::UtcNow.AddSeconds(-300).ToUnixTimeMilliseconds() })
+    $script:Unsaved = @{ 2147483646 = @{ Model = 'opus-5-6'; Title = 'Say which is best'; Effort = 'high' } }
+    $script:JobMap = @{ 2147483646 = @{ Jobs = $Jobs; Helpers = 0; Hooks = @() } }
+    $r = Row
+    "$($r.TITLE) | $($r.STATE) | $($r.'LAST ACTION') | $($r._Act.LastFull) | $($r.TURNS) | $($r.TURN) | $($r.CTX)" | Should -Be "Say which is best | $State | $Last | $Full | 1 | 5m | -"
+    Get-ThinkingLevel $r._Act | Should -Be 'high'
+    $peek = @(foreach ($l in (Build-Peek $r)) { if ($l -is [string]) { Strip-Ansi $l } }) -join "`n"
+    $peek | Should -Match '(?m)^  TRANSCRIPT   none: the run was started with --no-session-persistence'
+    $peek | Should -Not -Match 'resume' -Because 'nothing is saved to resume'
+    ($peek -replace '\s+', ' ') | Should -Match ' COST not known while it runs' -Because 'it said "- at list price", and 0 tokens'
+    $peek | Should -Not -Match 'tokens: in'
+    if ($Jobs) { $peek | Should -Match '(?m)^  LAST ACTION  running .*pid 7'; $peek | Should -Not -Match '(?m)^  JOBS' }
+    Get-ResumeCommand $r | Should -Be ''
+  }
+  # its subagents write no transcript either, but their .meta.json is there (3 of 3 in free runs, 23 Dec 2026)
+  It 'lists the subagents of a claude -p run that saves no transcript' {
+    Reset-State (Join-Path $TestDrive 'agents'); $script:TranscriptIndex = @{}; $script:Departed = @{}; $script:KeptGone = @(); $script:MetaCache = @{}; $script:AgentBorn = @{}; $script:KeepMin = 15; Mock Get-Process { }; Mock Get-WindowWidth { 160 }
+    $script:ShowSubagents = $true; $dir = Join-Path $script:ProjectsDir "p/$sid/subagents"; New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    function Agent([string]$id, [string]$more, [int]$ago) {
+      $f = Join-Path $dir "agent-$id.meta.json"; [IO.File]::WriteAllText($f, '{"agentType":"Explore","description":"Look at ' + $id[0] + '","spawnDepth":1,"requestShape":"foreground","model":"claude-opus-5-6"' + $more + '}')
+      [IO.File]::SetCreationTimeUtc($f, [datetime]::UtcNow.AddMinutes(-$ago - 1)); [IO.File]::SetLastWriteTimeUtc($f, [datetime]::UtcNow.AddMinutes(-$ago))
+    }
+    Agent 'aaaaaaaaaa1' '' 40; Agent 'bbbbbbbbbb1' ',"finished":true' 2; Agent 'cccccccccc1' ',"finished":true' 40
+    $script:Roster = @([pscustomobject]@{ sessionId = $sid; pid = 2147483646; cwd = '/w'; kind = 'interactive'; name = 'run-1'; entrypoint = 'sdk-cli'; status = 'busy'; startedAt = [DateTimeOffset]::UtcNow.AddSeconds(-3000).ToUnixTimeMilliseconds() })
+    $script:Unsaved = @{ 2147483646 = @{ Model = 'opus-5-6'; Title = 'Say which is best'; Effort = 'high' } }
+    $kids = @(Build-Rows | Where-Object { $_._Parent } | Sort-Object NAME)
+    @($kids | ForEach-Object { "$(([string]$_.NAME).Trim()) | $($_.TITLE) | $($_.STATE) | $($_.MODEL) | $($_.'LAST ACTION') | $($_.CTX) | $($_.TOOLS) | $($_.COST)" }) |
+      Should -Be @('└ Explore (aaaaaaaa) | Look at a | thinking | opus-5-6 | saves no transcript | - | - | -', '└ Explore (bbbbbbbb) | Look at b | stopped | opus-5-6 | saves no transcript | - | - | -')
+    if (-not $IsLinux) { "$($kids[0].AGE) $($kids[0].TURN)" | Should -Be '41m 41m' }   # .NET gives no creation time there
+    # Claude Code makes the file anew as the agent ends: how long it ran is known only of one seen running
+    "$($kids[1].AGE) $($kids[1].TURN)" | Should -Be '- '
+    Agent 'bbbbbbbbbb1' '' 5; $null = Build-Rows; Agent 'bbbbbbbbbb1' ',"finished":true' 2
+    $was = @(Build-Rows | Where-Object { $_.NAME -like '*bbbbbbbb*' })[0]
+    if (-not $IsLinux) { "$($was.STATE) $($was.AGE)" | Should -Be 'stopped 4m' }
+    $peek = @(foreach ($l in (Build-Peek $kids[0])) { if ($l -is [string]) { Strip-Ansi $l } }) -join "`n"
+    $peek | Should -Match '(?m)^  TRANSCRIPT   none: '
+    $peek | Should -Match '(?m)^  COST         not known: it is in its run''s'
+    $peek | Should -Match '(?m)^  LAST WRITE   -'
+    $peek | Should -Not -Match 'resume|\.jsonl|tokens: in'
+    Get-ResumeCommand $kids[0] | Should -Be ''
+    (Format-Contact $kids[0] 'box') | Should -Match '(?m)^Agent ID: +aaaaaaaaaa1$'; (Format-Contact $kids[0] 'box') | Should -Not -Match 'Transcript'
+    # with a transcript, it is an agent like any other, once
+    [IO.File]::WriteAllText((Join-Path $dir 'agent-aaaaaaaaaa1.jsonl'), '{"type":"user","message":{"role":"user","content":"go"},"timestamp":"2026-12-23T10:00:00Z"}' + "`n")
+    @(Build-Rows | Where-Object { $_._Parent -and $_.NAME -like '*aaaaaaaa*' }).Count | Should -Be 1
+  }
+  It 'fills a claude -p run''s row from its stream-json output, as it grows' {
+    Reset-State (Join-Path $TestDrive 'stream'); $script:TranscriptIndex = @{}; $script:Departed = @{}; $script:KeptGone = @(); Mock Get-Process { }; Mock Get-WindowWidth { 160 }
+    $script:Pricing = @(@{ Match = '^claude-m$'; In = 5; W5 = 6.25; W1h = 10; Read = 0.5; Out = 25 })
+    $out = Join-Path $TestDrive 'stream/out.jsonl'
+    function At([int]$ago) { [DateTimeOffset]::UtcNow.AddSeconds(-$ago).ToString('yyyy-MM-ddTHH:mm:ss.fffZ') }
+    function Say([string]$id, [string]$content, [int]$read, [int]$ago, [string]$parent = 'null') {
+      '{"type":"assistant","message":{"id":"' + $id + '","type":"message","role":"assistant","model":"claude-m","content":[' + $content + '],"usage":{"input_tokens":10,"cache_creation_input_tokens":2000,"cache_read_input_tokens":' + $read + ',"cache_creation":{"ephemeral_1h_input_tokens":2000,"ephemeral_5m_input_tokens":0},"output_tokens":1}},"parent_tool_use_id":' + $parent + ',"session_id":"' + $sid + '","timestamp":"' + (At $ago) + '"}'
+    }
+    function Tool([string]$id, [string]$cmd) { '{"type":"tool_use","id":"' + $id + '","name":"Bash","input":{"command":"' + $cmd + '"}}' }
+    $result = '{"type":"user","message":{"role":"user","content":[{"tool_use_id":"t1","type":"tool_result","content":"ok"}]},"parent_tool_use_id":null,"session_id":"' + $sid + '","timestamp":"' + (At 200) + '"}'
+    [IO.File]::WriteAllText($out, '{"type":"system","subtype":"init","cwd":"/w","session_id":"' + $sid + '","model":"claude-m"}' + "`n" + (Say 'msg_1' (Tool 't1' 'make') 30000 250) + "`n")
+    $script:Roster = @([pscustomobject]@{ sessionId = $sid; pid = 2147483646; cwd = '/w'; kind = 'interactive'; name = 'run-1'; entrypoint = 'sdk-cli'; status = 'busy'; startedAt = [DateTimeOffset]::UtcNow.AddSeconds(-300).ToUnixTimeMilliseconds() })
+    $script:Unsaved = @{ 2147483646 = @{ Model = 'opus'; Title = 'Say which is best'; Effort = 'high'; Stream = [IO.FileInfo]::new($out) } }
+    $r = Row
+    "$($r.TITLE) | $($r.STATE) | $($r.'LAST ACTION') | $($r.CTX) | $($r.CACHE) | $($r.TOOLS) | $($r.TURNS) | $($r.TURN) | $($r.MODEL) | $($r.COST)" | Should -Be 'Say which is best | working | Bash make | 32K | 56m | 1 | 1 | 5m | m | $0.04+'
+    $r.RATE | Should -Match '^\$0\.4\d\+$'
+    # a subagent's calls come in the same stream: they count in the cost, as the run's own result counts them, and nowhere else
+    [IO.File]::AppendAllText($out, $result + "`n" + (Say 'msg_2' (Tool 't2' 'test') 50000 100) + "`n" + (Say 'msg_3' (Tool 't3' 'find') 90000 90 '"t2"') + "`n")
+    $r = Row
+    "$($r.STATE) | $($r.'LAST ACTION') | $($r.CTX) | $($r.TOOLS) | $($r._Act.CacheR) | $($r.COST)" | Should -Be 'working | Bash test | 52K | 2 | 170000 | $0.15+'
+    $peek = @(foreach ($l in (Build-Peek $r)) { if ($l -is [string]) { Strip-Ansi $l } }) -join "`n"
+    $peek | Should -Match 'LAST WRITE +\S+ ago, to its output'
+    $peek | Should -Match ([regex]::Escape('out.jsonl'))
+    $peek | Should -Not -Match 'resume'
+  }
+  # `claude agents` still lists a run that has just ended, with its registry entry gone already (3 of 3 in a trial on
+  # 23 Dec 2026): it lost its entrypoint in its last poll, and with it, that it was a claude -p run
+  It 'keeps what a session runs in, and its peer ID, when its registry entry goes before it does' {
+    Reset-State (Join-Path $TestDrive 'lastpoll'); $script:TranscriptIndex = @{}; $All = $false; $ConfigDir = Join-Path $TestDrive 'lastpoll/none'
+    Mock Update-TranscriptIndex { }; Mock Start-ProcPoll { }; Mock Write-ClosedLog { }
+    $script:Departed = @{}
+    $script:Roster = @([pscustomobject]@{ sessionId = $sid; pid = 42; kind = 'interactive'; entrypoint = 'sdk-cli'; messagingSocketPath = '/tmp/s' })
+    $done = [pscustomobject]@{ HasExited = $true; ExitCode = 0 }; $done | Add-Member -MemberType ScriptMethod -Name Dispose -Value { }
+    $script:Poll = @{ Started = [Diagnostics.Stopwatch]::StartNew(); Proc = $done; Err = @{ IsCompleted = $false }
+                      Out = @{ IsCompleted = $true; Result = '[{"sessionId":"' + $sid + '","pid":42,"kind":"interactive","status":"busy"}]' } }
+    try {
+      Read-Roster | Should -BeTrue
+      "$($script:Roster[0].entrypoint) $($script:Roster[0].messagingSocketPath) $($script:Roster[0].status)" | Should -Be 'sdk-cli /tmp/s busy'
+    } finally { $script:Roster = @(); $script:Departed = @{} }
   }
   It 'drops one from the table as it ends, with its cost by its own output in its launcher''s total and in the closed log (<Case>)' -ForEach @(
     @{ Case = 'found'; Cost = 1.25 }
@@ -266,6 +360,7 @@ Describe 'Build-Rows: a gone row''s cache' {
     try {
       Read-Roster | Should -BeTrue
       @($script:Departed.Keys) | Should -Be @('other') -Because 'nothing is left of the run to read or resume'
+      Should -Invoke Get-OutputCost -Times 1 -Exactly
       $script:Launched[$sid].Cost | Should -Be $Cost
       $log = @(Read-ClosedLog)
       @($log | ForEach-Object { $_.sessionId } | Sort-Object) | Should -Be @($sid, 'other')
