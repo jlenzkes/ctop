@@ -864,7 +864,11 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
   total and not in `x`; one under half a cent is in the total and draws no `Σ`; a run that takes another's pid in the
   poll its registry entry is missing is given the other's kind and peer ID.
 - **Possible fix:** a `stream-json` output says all of it as the run goes on: ctop could read it as it reads a transcript. For
-  the rest, none: nothing ctop reads holds the figure. Leaving out `--no-session-persistence` gives a run an ordinary row.
+  a `json` or plain-text run, none known: its live CTX, CACHE and TOOLS stay unknown, and a plain-text run's cost is never
+  known. Claude Code's OpenTelemetry export gave the prompt, model, effort, tokens, cost and tool calls live (tried 23 Dec
+  2026 on 2.1.329, against a stand-in API), but it is off unless a user turns it on, and a run with `--setting-sources ""`
+  does not read it from the user's settings. The owner decided the same day that ctop cannot rely on users having it.
+  Leaving out `--no-session-persistence` gives a run an ordinary row.
 
 ### D88. The first start after an update that reads transcripts differently shows no session until it has read the live ones
 
