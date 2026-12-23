@@ -2286,6 +2286,22 @@ $script:ClaudeCmd = Get-Command claude -CommandType Application -ErrorAction Sil
 # Git branch of a directory, read from .git/HEAD without spawning git. Follows the
 # "gitdir: <path>" pointer file that worktrees use. Cached per cwd per roster poll.
 $script:BranchCache = @{}
+# What .git/HEAD would say in a repository that keeps its refs in reftables, where that file is a stub: the HEAD record of
+# the newest table that has one (git's reftable.adoc, "Layout" and "ref record"). A record is 0 (HEAD's name shares nothing
+# with the one before), the name's length and the value's type in one byte, the name, a varint, then the value: a ref name
+# behind its length, or a commit id. HEAD sorts before refs/, so it is in the table's first 4 KB.
+function Read-ReftableHead([string]$dir) {
+  $latin1 = [Text.Encoding]::GetEncoding(28591)
+  $tables = @((Read-SharedText (Join-Path $dir 'tables.list')).Split("`n") | Where-Object { $_ })   # the newest is last
+  for ($i = $tables.Count - 1; $i -ge 0; $i--) {
+    $b = [byte[]]::new(4096)
+    $fs = Open-Shared (Join-Path $dir $tables[$i]); try { $n = $fs.Read($b, 0, $b.Length) } finally { $fs.Dispose() }
+    $t = $latin1.GetString($b, 0, $n)
+    if ($t -cmatch '\x00\x23HEAD[\x80-\xFF]*[\x00-\x7F][\x80-\xFF]*[\x00-\x7F](refs/[^\x00-\x1F]+)') { return 'ref: ' + $Matches[1] }
+    $idBytes = if ($b[4] -eq 2) { 32 } else { 20 }   # version 2: a SHA-256 repository
+    if ($t -cmatch "\x00[\x21\x22]HEAD[\x80-\xFF]*[\x00-\x7F]([\s\S]{$idBytes})") { return -join ($latin1.GetBytes($Matches[1]) | ForEach-Object { $_.ToString('x2') }) }
+  }
+}
 function Get-GitInfo([string]$dir) {
   $none = @{ Branch = '-'; Worktree = $false; Main = '' }
   if (-not $dir) { return $none }
@@ -2327,6 +2343,7 @@ function Get-GitInfo([string]$dir) {
           $z = [Array]::IndexOf($b, [byte]0); if ($z -ge 0 -and $z -lt $n) { $n = $z }
           $latin1 = [Text.Encoding]::GetEncoding(28591)   # one character per byte: the checks below are git's, on bytes
           $h = $latin1.GetString($b, 0, $n)
+          if ($h -ceq 'ref: refs/heads/.invalid') { $h = [string](Read-ReftableHead (Join-Path (Split-Path -Parent $headFile) 'reftable')) }
           if ($h.StartsWith('ref:', [StringComparison]::Ordinal)) {
             $t = $h.Substring(4).TrimStart([char[]](32, 9, 10, 13))
             # check_refname_format: no control character, space, ~ ^ : ? * [ \ or DEL; no "..", "@{" or "//";

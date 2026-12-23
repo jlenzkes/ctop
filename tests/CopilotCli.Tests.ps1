@@ -849,6 +849,57 @@ Describe 'a Copilot CLI session in a linked git worktree whose HEAD cannot be re
 
 # A submodule's .git is a pointer file too ("gitdir: ../.git/modules/<name>", as git submodule add writes it),
 # but its gitdir is not under a worktrees folder: it is the submodule's own repository, not a linked worktree.
+# git init --ref-format=reftable: .git/HEAD is a stub, and HEAD is a record in one of the tables tables.list names, oldest first.
+# The tables' first blocks, as git 2.56.1 wrote them.
+Describe 'Get-GitInfo: a reftable repository' {
+  BeforeAll {
+    $table = @{
+      Main     = '52454654010010000000000000000001000000000000000272000061002348454144000f726566732f68656164732f6d61696e0079726566732f68656164732f6d61696e0136d15264690ec699649e677af947c1fe5d78b5a200001c0000330002'
+      Topic    = '5245465401001000000000000000000300000000000000037200004f008031726566732f68656164732f746f7069632fc3bc6ec3af0036d15264690ec699649e677af947c1fe5d78b5a200001c0001'
+      ToTopic  = '5245465401001000000000000000000400000000000000047200003f0023484541440016726566732f68656164732f746f7069632fc3bc6ec3af00001c0001'
+      Later    = '52454654010010000000000000000005000000000000000572000049008001726566732f68656164732f6c617465720036d15264690ec699649e677af947c1fe5d78b5a200001c0001'
+      Detached = '5245465401001000000000000000000600000000000000067200003c0021484541440036d15264690ec699649e677af947c1fe5d78b5a200001c0001'
+      Sha256   = '524546540200100000000000000000030000000000000003733235367200004c00214845414400c5499f6960dbc88f73dd40d7aacc7e6423132e11934aeee28e637502aea078740000200001'
+    }
+    # a git folder whose tables are the ones named, oldest first
+    function New-Reftable([string]$gitDir, [string[]]$tables) {
+      [void][IO.Directory]::CreateDirectory((Join-Path $gitDir 'reftable'))
+      [IO.File]::WriteAllText((Join-Path $gitDir 'HEAD'), "ref: refs/heads/.invalid`n")
+      foreach ($t in $tables) { [IO.File]::WriteAllBytes((Join-Path $gitDir "reftable/$t.ref"), [byte[]]@(for ($i = 0; $i -lt $table[$t].Length; $i += 2) { [Convert]::ToByte($table[$t].Substring($i, 2), 16) })) }
+      [IO.File]::WriteAllText((Join-Path $gitDir 'reftable/tables.list'), (($tables | ForEach-Object { "$_.ref`n" }) -join ''))
+    }
+  }
+  BeforeEach { $script:BranchCache = @{}; $repo = Join-Path $TestDrive ([guid]::NewGuid()); $git = Join-Path $repo '.git' }
+  It 'shows the branch of the newest table that says what HEAD is' {
+    New-Reftable $git 'Main'
+    (Get-GitInfo $repo).Branch | Should -BeExactly 'main'
+    $script:BranchCache = @{}
+    New-Reftable $git 'Main', 'Topic', 'ToTopic', 'Later'
+    (Get-GitInfo $repo).Branch | Should -BeExactly "topic/$([char]0xFC)n$([char]0xEF)"
+  }
+  It 'shows a detached HEAD''s first 7 characters, in a SHA-1 and a SHA-256 repository' {
+    New-Reftable $git 'Main', 'Detached'
+    (Get-GitInfo $repo).Branch | Should -BeExactly '36d1526'
+    $script:BranchCache = @{}
+    New-Reftable $git 'Sha256'
+    [IO.File]::WriteAllText((Join-Path $git 'config'), "[extensions]`n`tobjectformat = sha256`n`trefstorage = reftable`n")
+    (Get-GitInfo $repo).Branch | Should -BeExactly 'c5499f6'
+  }
+  It 'reads a linked worktree''s own tables' {
+    New-Reftable $git 'Main'
+    $linked = Join-Path $repo 'linked'; $gitdir = Join-Path $git 'worktrees/linked'
+    New-Reftable $gitdir 'ToTopic'
+    [IO.File]::WriteAllText((Join-Path $gitdir 'commondir'), "../..`n")
+    [void][IO.Directory]::CreateDirectory($linked); [IO.File]::WriteAllText((Join-Path $linked '.git'), "gitdir: $gitdir`n")
+    $g = Get-GitInfo $linked
+    $g.Branch | Should -BeExactly "topic/$([char]0xFC)n$([char]0xEF)"; $g.Worktree | Should -BeTrue; $g.Main | Should -Be $repo
+  }
+  It 'gives - when no table can be read' {
+    New-Reftable $git 'Main'; Remove-Item -LiteralPath (Join-Path $git 'reftable/Main.ref')
+    (Get-GitInfo $repo).Branch | Should -Be '-'
+  }
+}
+
 Describe 'Get-GitInfo: a submodule is not a linked worktree' {
   BeforeEach { $script:BranchCache = @{} }
   It 'reads a submodule''s branch and does not mark it a worktree' {
