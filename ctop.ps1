@@ -727,14 +727,14 @@ function Find-Subagents([System.IO.FileInfo]$parent, [string]$sessionId) {
 # Order matters: first regex match wins. MaxPrompt: the row applies only to requests whose prompt
 # (input + cache reads + cache writes) is at most that many tokens (Haiku 5.5 is tiered at 100k).
 # Bump PriceVer whenever this table changes: cached cost totals from an older table are recomputed.
-$script:PriceVer = 6   # the price table's version: raise it with any change to the table
+$script:PriceVer = 7   # the price table's version: raise it with any change to the table
 $script:PriceFrom = 'the built-in table, read 2026-12-21 (-PricingFile for your own)'   # the date in the Source line above; peek and help show it
 # ScanVer: the version of what a scan extracts. Raise it whenever that changes: cached scan state saved under
 # another version is redone once.
 $script:ScanVer = 20
 $script:Pricing = @(
   @{ Match = '(fable|mythos)-5-2(-\d{8})?-fast'; In = 16; W5 = 20; W1h = 32; Read = 0.4; Out = 80 }   # fast mode: Foundry's id, and speed: "fast" on the standard id
-  @{ Match = 'fable-5-2|mythos-5-2'; In = 8;   W5 = 10;    W1h = 16;  Read = 0.2;  Out = 40 }
+  @{ Match = '(fable|mythos)-5-2\b'; In = 8;   W5 = 10;    W1h = 16;  Read = 0.2;  Out = 40 }
   @{ Match = 'fable-5-1|mythos-5-1'; In = 10;  W5 = 12.5;  W1h = 20;  Read = 0.25; Out = 50 }
   @{ Match = 'fable-5|mythos-5';     In = 10;  W5 = 12.5;  W1h = 20;  Read = 1;    Out = 50 }
   @{ Match = 'opus-5-[56](-\d{8})?-fast'; In = 8;   W5 = 10;    W1h = 16;  Read = 0.4;  Out = 40 }   # fast mode: the same two
