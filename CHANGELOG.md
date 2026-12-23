@@ -2,6 +2,21 @@
 
 Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build number. Newest first.
 
+## 2026.12.23.1 — peek says what each time is, and AGE stops at the end
+
+- Peek's line `IDLE … TURN … TURNS …` is now three, in every agent's peek: `LAST WRITE  4s ago, to its transcript`,
+  `TURN  37m so far`, and `TURNS  6  prompts and slash commands you sent`. The line began with IDLE whatever the session was
+  doing. Copilot CLI's MODEL CALLS is on the TURNS line. A subagent's peek has no TURNS: you type to its session.
+- AGE is how long a session has run, and once it has ended, how long it ran. It kept counting on a closed session and on a
+  stopped subagent. RATE divides by the same time, so a closed session's no longer falls while it is listed.
+- TURN no longer starts again when Claude loads a skill in the middle of a turn, or when a stop hook sends it back to work.
+- TURNS counts the prompts you type while Claude works. It left them out.
+- Peek keeps the THINKING line when it does not fit the window and the MODEL line has no room for the level: scroll to it.
+  It was left out.
+- Peek's SUBAGENT JOBS is AGENT JOBS, and lines up with the rest.
+- Help says what starts a turn, and why a `claude -p --no-session-persistence` run shows `-` for its cost.
+- The first start reads each transcript again from its beginning, once.
+
 ## 2026.12.22.4 — columns that hold still, and no tooltip left behind
 
 - STATE, MODEL, BRANCH, VIA and KIND stay as wide as they have been until 5 minutes after their content last needed it.

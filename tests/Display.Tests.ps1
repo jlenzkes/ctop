@@ -178,13 +178,13 @@ Describe 'Update-GoneRow (refresh the clock-dependent cells of a gone row)' {
                          STATE = 'stale'; AGE = 'stale'; IDLE = 'stale'; RATE = 'stale'; ACTIVITY = 'stale'; CACHE = 'stale'; _Cache = $null; _Dirty = $false }
     }
   }
-  It 'sets STATE, AGE, IDLE, RATE and ACTIVITY from the clock and marks the row changed' {
+  It 'sets STATE, IDLE and ACTIVITY from the clock, leaves AGE and RATE as they were built, and marks the row changed' {
     $r = GoneRow $false
     Update-GoneRow $r
     $r.STATE | Should -Be 'gone 7m'
-    $r.AGE | Should -Match '^(2h59m|3h00m)$'
     $r.IDLE | Should -Be '-'          # no transcript on disk
-    $r.RATE | Should -Be '$2.00'      # $6 over 3 h
+    $r.AGE | Should -Be 'stale'       # its life is over: Build-Rows wrote how long it was, and what it cost an hour
+    $r.RATE | Should -Be 'stale'
     $r.ACTIVITY | Should -Be '▒█·   '
     $r._Dirty | Should -BeTrue
   }

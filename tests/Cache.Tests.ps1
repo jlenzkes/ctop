@@ -615,7 +615,7 @@ Describe 'Format-CacheCell' {
 }
 
 Describe 'the CACHE column' {
-  It 'shows CACHE, not IDLE, among the table''s columns (IDLE is in peek)' {
+  It 'shows CACHE, not IDLE, among the table''s columns (peek has it, as LAST WRITE)' {
     $src = Get-Content -Raw (Join-Path (Split-Path -Parent $PSScriptRoot) 'ctop.ps1')
     $src | Should -Match "@\{ Name = 'CACHE';"
     $src | Should -Not -Match "@\{ Name = 'IDLE';"

@@ -46,6 +46,21 @@ Describe 'Build-Rows: a gone row''s cache' {
     $r.'LAST ACTION' | Should -Be 'text: bravo final'
   }
 
+  # the owner, 23 Dec 2026: an age is a lifespan, not a timer that runs on from the start
+  It 'gives a gone session the age it had when it closed, and its cost an hour over that time, now and later' {
+    $root = Join-Path $TestDrive 'lifespan'; Reset-State $root
+    $s = $script:KeptGone[0].Session; $s.startedAt = ([DateTimeOffset]$script:KeptGone[0].GoneAt.AddMinutes(-30)).ToUnixTimeMilliseconds()
+    $a = Join-Path $script:ProjectsDir "-a/$sid.jsonl"; New-Item -ItemType Directory -Force -Path (Split-Path $a) | Out-Null
+    [IO.File]::WriteAllText($a, (Reply 'done' 6) + "`n")
+    $script:TranscriptIndex = @{ $sid = Get-Item -LiteralPath $a }
+    foreach ($time in 'built', 'refreshed') {
+      $r = Row
+      $r.AGE | Should -Be '30m00s' -Because $time
+      $r.RATE | Should -Be '$12.00' -Because $time
+      $r.STATE | Should -Be 'gone 3m' -Because $time
+    }
+  }
+
   It 'counts a subagent write that lands while the row is being built, once the row is checked again' {
     Reset-State (Join-Path $TestDrive 'race')
     $t = Join-Path $script:ProjectsDir "-w/$sid.jsonl"
@@ -307,6 +322,23 @@ Describe 'Build-Rows: a background job''s row' {
     [array]::IndexOf($rows, $jr[0]) | Should -Be ([array]::IndexOf($rows, $kid) + 1) -Because 'a job row sits right under its owner'
   }
 
+  It 'gives a stopped subagent the age it had at its last write, and one that works or awaits its job its age so far' {
+    $t = Reset-Live (Join-Path $TestDrive 'kidage') @((Say 'handed off' 0)) @(Job 601 4243 $wait)
+    $dir = Join-Path (Split-Path $t) "$sid/subagents"; New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    $kids = @{ stopped = @(Say 'all done' 300); awaits = @((Bash $wait 600 's1'), (Result 's1' 601), (Say 'job is running' 602)); works = @(Bash 'make' 620 's2') }
+    foreach ($k in $kids.Keys) {
+      $p = Join-Path $dir "agent-$k.jsonl"; [IO.File]::WriteAllText($p, ($kids[$k] -join "`n") + "`n")
+      Set-ItemProperty -LiteralPath $p -Name LastWriteTime -Value (Get-Date).AddMinutes(-10)
+      Set-ItemProperty -LiteralPath $p -Name CreationTime -Value (Get-Date).AddMinutes(-50.5)
+    }
+    if ((Get-Item -LiteralPath (Join-Path $dir 'agent-stopped.jsonl')).CreationTime -gt (Get-Date).AddMinutes(-40)) { Set-ItResult -Skipped -Because 'this file system keeps no creation time one can set'; return }
+    $rows = @(Build-Rows)
+    $age = @{}; foreach ($r in $rows) { if ($r._Parent -and -not $r._Job) { $age[($r._SessionId -replace '^.*agent-|\.jsonl$', '')] = "$($r.STATE) $($r.AGE)" } }
+    $age.stopped | Should -Be 'stopped 40m'
+    $age.awaits | Should -Be 'awaiting job 50m'
+    $age.works | Should -Be 'working 50m'
+  }
+
   # seen live (22 Dec 2026): a session's running command went to a subagent that made a call nearer to its start
   It 'gives a running command to the <Who> whose open call it is, though another made a call nearer to its start' -ForEach @(
     @{ Who = 'session';  Own = 'npm test'; OwnAt = 600; Other = 'ls'; OtherAt = 603; Here = 1; There = 0 }
@@ -454,6 +486,64 @@ Describe 'Build-Rows: a background job''s row' {
     $rows = @(Build-Rows)
     ($rows | Where-Object { $_._SessionId -eq $sid }).STATE | Should -Be 'polling'
     @(JobRows $rows).Count | Should -Be 1
+  }
+}
+
+Describe 'the other agents'' ages' {
+  It 'gives a gone <Agent> session the age it had when it ended, and a live one its age so far' -ForEach @(
+    @{ Agent = 'Cline'; Make = { param($gone) New-ClineRow @{ M = @{ session_id = 'c1' }; Status = 'idle'; Began = $began; GoneAt = $gone; LastWrite = $ended; Act = @{ Cost = 6.0 } } $false }; Rate = '$12.00' }
+    @{ Agent = 'Copilot chat'; Make = { param($gone) New-CopilotRow @{ Product = 'Code'; Written = $ended; GoneAt = $gone; Act = @{ SessionId = 'c2'; Created = $began; Cost = 6.0 } } $false }; Rate = '-' }
+    @{ Agent = 'Copilot CLI'; Make = { param($gone) New-CopilotCliRow @{ Id = 'c3'; LastWrite = $ended; GoneAt = $gone; Y = @{}; Act = @{ Started = $began; Cost = 6.0 } } $false }; Rate = '$12.00' }
+  ) {
+    Mock Get-GitInfo { @{} }
+    $script:History = @{}; $script:FreshIds = [Collections.Generic.HashSet[string]]::new()
+    $ended = (Get-Date).AddMinutes(-60); $began = $ended.AddMinutes(-30)
+    $r = & $Make $ended
+    $r.AGE | Should -Match '^(30m00s|29m59s)$'   # a start is kept to the millisecond
+    $r.RATE | Should -Be $Rate
+    Update-GoneRow $r
+    $r.AGE | Should -Match '^(30m00s|29m59s)$'
+    (& $Make $null).AGE | Should -Be '1h30m'
+  }
+}
+
+Describe 'peek''s lines on time' {
+  BeforeAll {
+    Mock Get-WindowWidth { 100 }
+    function Peek([hashtable]$with) {
+      $row = @{ NAME = 'a'; STATE = 'thinking'; IDLE = '4s'; TURN = '37m'; TURNS = 6; _Act = @{ Calls = 12 }; _Src = @{}; _Cline = @{ M = @{} }; _Copilot = @{}; _CopilotCli = @{ Y = @{} } }
+      foreach ($k in $with.Keys) { $row[$k] = $with[$k] }
+      foreach ($l in (Build-Peek ([pscustomobject]$row))) { if ($l -is [string]) { Strip-Ansi $l } }
+    }
+  }
+  It 'has one for each figure, in a <Name> session''s peek' -ForEach @(
+    @{ Name = 'Claude Code'; Agent = ''; More = '' }, @{ Name = 'Cline'; Agent = 'cline'; More = '' }
+    @{ Name = 'Copilot chat'; Agent = 'copilot'; More = '' }, @{ Name = 'Copilot CLI'; Agent = 'copilot-cli'; More = '      MODEL CALLS 12' }
+  ) {
+    $lines = Peek @{ _Agent = $Agent }
+    $at = [array]::IndexOf($lines, '  LAST WRITE   4s ago, to its transcript')
+    $at | Should -BeGreaterThan 0
+    $lines[$at + 1] | Should -BeExactly '  TURN         37m so far'
+    $lines[$at + 2] | Should -BeExactly "  TURNS        6       prompts and slash commands you sent$More"
+    ($lines -join "`n") | Should -Not -Match '(?m)^  IDLE '
+    $idle = Peek @{ _Agent = $Agent; STATE = 'idle'; TURN = '' }
+    $idle | Should -Contain '  TURN         -'
+  }
+  It 'leaves TURNS out of a subagent''s peek, where you sent nothing' {
+    $lines = Peek @{ _Parent = 's'; TURNS = '-' }
+    $lines | Should -Contain '  TURN         37m so far'
+    ($lines -join "`n") | Should -Not -Match 'TURNS'
+  }
+  It 'says - for a session with no transcript' { Peek @{ IDLE = '-' } | Should -Contain '  LAST WRITE   -' }
+  It 'counts the jobs of a session''s subagents on a line that lines up' {
+    Peek @{ _KidJobs = 2 } | Should -Contain '  AGENT JOBS   2 running under its subagents (peek them to see)'
+  }
+  It 'is what help speaks of: no IDLE that peek does not show, each line whole at 80 columns' {
+    $src = Get-Content -Raw (Join-Path (Split-Path -Parent $PSScriptRoot) 'ctop.ps1')
+    $src | Should -Not -Match 'IDLE climbing|IDLE dim'
+    foreach ($l in @([regex]::Matches($src, "(?m)^    '(  [^\r\n]*(?:LAST WRITE climbing|a subagent KIND ·)[^\r\n]*)',") | ForEach-Object { $_.Groups[1].Value })) { Get-CellWidth $l | Should -BeLessOrEqual 79 -Because $l }
+    $script:PriceFrom = 'test'
+    @(Get-ColumnDescriptions | Where-Object { $_.Name -eq 'COST' })[0].Meaning -join ' ' | Should -Match '--no-session-persistence'
   }
 }
 
