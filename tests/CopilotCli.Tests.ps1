@@ -225,6 +225,22 @@ Describe 'Update-CopilotCliScan: what a session log says' {
     [IO.File]::AppendAllText($p, (Ev 'session.resume' @{ selectedModel = 'claude-opus-5-5' }) + "`n")
     (Scan $p).ShutdownAt | Should -BeNullOrEmpty
   }
+  It 'counts the age and the rate of a session opened again from then, not from its first start, with the cost of every run' {
+    $at = (Get-Date).AddMinutes(-100)
+    $call = { param($min) (Usage 'claude-opus-5-5' 500000 0) -replace '"timestamp":"[^"]*"', "`"timestamp`":`"$(Iso $at.AddMinutes($min))`"" }   # $2 at the test table's price
+    $lines = @((Ev 'session.start' @{ startTime = (Iso $at); selectedModel = 'claude-opus-5-5' } $at), (Ev 'user.message' @{ content = 'go' } $at), (& $call 1), (Ev 'session.shutdown' @{ shutdownType = 'routine' } $at.AddMinutes(10)))
+    $row = { $r = New-CopilotCliRow @{ Id = 'again'; Act = (Scan $p); Events = $p; LastWrite = Get-Date; GoneAt = $at.AddMinutes($args[0]); Y = @{} } $false; "$($r.AGE) $($r.COST) $($r.RATE)" }
+    [IO.File]::WriteAllText($p, ($lines -join "`n") + "`n")
+    & $row 10 | Should -Be '10m00s $2.00 $12.00'
+    [IO.File]::AppendAllText($p, (Ev 'session.resume' @{ resumeTime = (Iso $at.AddMinutes(40)) } $at.AddMinutes(40)) + "`n")
+    & $row 60 | Should -Be '20m00s $2.00 -' -Because 'nothing asked since'
+    [IO.File]::AppendAllText($p, (& $call 41) + "`n" + (& $call 42) + "`n")
+    & $row 60 | Should -Be '20m00s $6.00 $12.00'
+    [IO.File]::AppendAllText($p, (Ev 'session.resume' @{ resumeTime = (Iso $at.AddMinutes(80)) } $at.AddMinutes(80)) + "`n" + (& $call 81) + "`n")
+    & $row 90 | Should -Be '10m00s $8.00 $12.00' -Because 'opened a third time'
+    $script:CopilotCliScans = @{}
+    & $row 90 | Should -Be '10m00s $8.00 $12.00' -Because 'read at once'
+  }
   # A resume after an abrupt stop: a prompt, the process killed (no shutdown), then `copilot --resume` with no
   # model call yet must not stay thinking. The resume event as the CLI writes it (CLI 1.0.103, seen 2026-11-22):
   # {"type":"session.resume","data":{"resumeTime":…,

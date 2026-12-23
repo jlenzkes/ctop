@@ -729,7 +729,7 @@ $script:PriceVer = 6   # the price table's version: raise it with any change to 
 $script:PriceFrom = 'the built-in table, read 2026-12-21 (-PricingFile for your own)'   # the date in the Source line above; peek and help show it
 # ScanVer: the version of what a scan extracts. Raise it whenever that changes: cached scan state saved under
 # another version is redone once.
-$script:ScanVer = 20
+$script:ScanVer = 21
 $script:Pricing = @(
   @{ Match = '(fable|mythos)-5-2(-\d{8})?-fast'; In = 16; W5 = 20; W1h = 32; Read = 0.4; Out = 80 }   # fast mode: Foundry's id, and speed: "fast" on the standard id
   @{ Match = 'fable-5-2|mythos-5-2'; In = 8;   W5 = 10;    W1h = 16;  Read = 0.2;  Out = 40 }
@@ -1590,7 +1590,7 @@ function Test-SameHead([string]$path, [string]$head) {
 }
 function New-ScanState([System.IO.FileInfo]$file) {
   @{ Path = $file.FullName; Head = (Get-HeadPrint $file.FullName)
-     PriceVer = $script:PriceVer; ScanVer = $script:ScanVer; Reader = (Get-EntryReader); Offset = 0; Turns = 0; Tools = 0; TurnStart = $null; Began = $null; Cost = 0.0; CacheSaved = 0.0; PricedCalls = 0; UnpricedCalls = 0; InTok = 0; OutTok = 0; CacheR = 0; CacheW = 0;
+     PriceVer = $script:PriceVer; ScanVer = $script:ScanVer; Reader = (Get-EntryReader); Offset = 0; Turns = 0; Tools = 0; TurnStart = $null; Began = $null; Prompts = @(); Cost = 0.0; CacheSaved = 0.0; PricedCalls = 0; UnpricedCalls = 0; InTok = 0; OutTok = 0; CacheR = 0; CacheW = 0;
      RecentCalls = @(); SeenIds = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal); Model = '-'; Effort = ''; AiTitle = ''; Summary = ''; Title = ''; First = ''; MsgSummary = ''; Cwd = ''; GitBranch = ''; ToolCounts = @{}
      Compacts = 0; LastCompactAt = $null; LastCompactTrigger = ''; LastCompactPreTokens = 0; LastCompactPostTokens = 0; ToolLog = @()
      LastCompactKind = ''; LastCompactIdle = 0.0; LastCompactLeft = 0L
@@ -1744,7 +1744,13 @@ function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
           if ($f.Length -ge 4 -and $f -notmatch '^[\[<{]' -and $f -notmatch 'toolu_|hook feedback|^Caveat:|^This session is being continued|^Another Claude session|^\[Request interrupted' -and $f -match '\p{L}{3}') { $st.First = $f }   # three letters in a row, any script ([a-zA-Z] left Hebrew, Chinese, Russian... untitled; marks between letters, as in Hindi, still break the run)
         }
         $midTurn = $e.IsMeta -and ($line.Contains('"sourceToolUseID":"') -or "$($e.ContentText)" -cmatch '^(?:Stop hook feedback|Goal check-in):')
-        if ($ts -and -not $midTurn) { try { $st.TurnStart = [datetime]$ts } catch {} }
+        if ($ts -and -not $midTurn) {
+          try {
+            $st.TurnStart = [datetime]$ts
+            # what the session had cost at each prompt: any one run's cost is read from them (Get-CostAt)
+            if (-not $isSub) { $st.Prompts = @($st.Prompts) + @(@{ At = ([DateTimeOffset]$st.TurnStart).ToUnixTimeMilliseconds(); Cost = $st.Cost }) }
+          } catch {}
+        }
         continue
       }
       # an assistant entry: its tool calls are the tool_use blocks of its message
@@ -2247,7 +2253,7 @@ function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
   }
   if ($interrupted) { $out.Last = 'interrupted · was ' + $out.Last; $out.LastFull = 'interrupted · was ' + $out.LastFull }
   $sc = Update-Scan $file $sessionId
-  $out.Turns = $sc.Turns; $out.Tools = $sc.Tools; $out.TurnStart = $sc.TurnStart; $out.Began = $sc.Began
+  $out.Turns = $sc.Turns; $out.Tools = $sc.Tools; $out.TurnStart = $sc.TurnStart; $out.Began = $sc.Began; $out.Prompts = $sc.Prompts
   $out.Cost = $sc.Cost; $out.CacheSaved = $sc.CacheSaved; $out.PricedCalls = $sc.PricedCalls; $out.UnpricedCalls = $sc.UnpricedCalls; $out.InTok = $sc.InTok; $out.OutTok = $sc.OutTok; $out.CacheR = $sc.CacheR; $out.CacheW = $sc.CacheW
   $out.Cwd = $sc.Cwd
   $out.ToolLog = @($sc.ToolLog)
@@ -3817,7 +3823,7 @@ function New-CopilotCliScan([IO.FileInfo]$f) {
   @{ Path = $f.FullName; Head = (Get-HeadPrint $f.FullName); Write = 0L; Offset = 0L; PriceVer = $script:PriceVer; Unread = $false
      Started = $null; Model = ''; Effort = ''; EffortModel = ''; Cwd = ''; Branch = ''; Headless = $false; First = ''
      Turns = 0; Tools = 0; ToolCounts = @{}; OpenTools = @{}; OpenTurns = @{}; OpenPerms = @{}; AfterPrompt = $false
-     Last = ''; LastAt = $null; TurnStart = $null; Cost = 0.0; InTok = 0L; OutTok = 0L; CacheR = 0L; CacheW = 0L
+     Last = ''; LastAt = $null; TurnStart = $null; Cost = 0.0; EarlierCost = 0.0; InTok = 0L; OutTok = 0L; CacheR = 0L; CacheW = 0L
      Calls = 0; Unpriced = 0; UnpricedModels = @{}; Billed = 0; Ctx = 0L; CtxLimit = 0L
      Compacts = 0; LastCompactAt = $null; LastCompactPreTokens = 0L; ShutdownAt = $null; ShutdownType = ''; Error = ''; Aborted = $false }
 }
@@ -3884,6 +3890,8 @@ function Update-CopilotCliScan([IO.FileInfo]$f) {
         # pending is still out (a prompt, a tool, a turn, a permission): a killed process writes no shutdown
         # (else a prompt, a kill, then a resume would stay thinking)
         $st.ShutdownAt = $null; $st.ShutdownType = ''; $st.OpenTools = @{}; $st.OpenTurns = @{}; $st.OpenPerms = @{}; $st.AfterPrompt = $false
+        # AGE and RATE are of this run, as a Claude Code session's are; COST stays of every run
+        if ($at) { $st.Started = $at }; $st.EarlierCost = $st.Cost
         # a new run: its level is what this event records, with the model it names or the one shown (none: no level
         # until a call or a model change says one, never the last run's)
         if ($d.selectedModel) { $st.Model = [string]$d.selectedModel }
@@ -3976,7 +3984,7 @@ function Get-CopilotCliSummary($st) {
   $out.Turns = $st.Turns; $out.Tools = $st.Tools; $out.TurnStart = $st.TurnStart
   $out.Model = if ($st.Model) { Get-CopilotCliModel $st.Model } else { '-' }
   $out.Ctx = if ($st.Ctx -gt 0) { [math]::Round($st.Ctx / 1000) } else { '-' }
-  $out.Cost = $st.Cost; $out.InTok = $st.InTok; $out.OutTok = $st.OutTok; $out.CacheR = $st.CacheR; $out.CacheW = $st.CacheW
+  $out.Cost = $st.Cost; $out.EarlierCost = $st.EarlierCost; $out.InTok = $st.InTok; $out.OutTok = $st.OutTok; $out.CacheR = $st.CacheR; $out.CacheW = $st.CacheW
   # the thinking level only for the model it was recorded with: a model change, a resume or a call on another
   # model that records none leaves no level, rather than the last model's
   # (compared as the ids pricing uses: the vendor path dropped, the rest kept)
@@ -4135,7 +4143,7 @@ function New-CopilotCliRow($e, [bool]$sample) {
     # branch workspace.yaml recorded then, still marked wt: in a worktree
     BRANCH   = $($b = if ($git.Branch -and $git.Branch -ne '-') { $git.Branch } elseif ($y.branch) { [string]$y.branch } else { '-' }; if ($git.Worktree) { 'wt:' + $b } else { $b })
     COST     = if ($act.Cost -gt 0) { '${0:N2}' -f $act.Cost } else { '-' }
-    RATE     = Format-Rate ([double]$act.Cost) $began $gone
+    RATE     = Format-Rate ([double]$act.Cost - [double]$act.EarlierCost) $began $gone
     ACTIVITY = $script:History[$id]
     'LAST ACTION' = $act.Last
     CWD      = $(if ($cwd) { $cwd } else { '-' })
@@ -4709,6 +4717,14 @@ function Format-Rate([double]$Cost, $Started, $Now) {   # $Now: when it ended, $
   # a live one's first 3 minutes say little of the rate it will have
   if ($h -gt $(if ($Now) { 0 } else { 0.05 })) { '${0:N2}' -f ($Cost / $h) } else { '-' }
 }
+# What a Claude Code session had cost when its first prompt at $at or later came: all it cost, if none did. A session
+# you resume keeps every run in one transcript: what one run cost is this at its end, less this at its start.
+function Get-CostAt($act, [datetime]$at) {
+  if ($act.Began -and $act.Began -ge $at) { return 0.0 }   # the first entry need not be a prompt (a summary)
+  $ms = ([DateTimeOffset]$at).ToUnixTimeMilliseconds()
+  foreach ($p in $act.Prompts) { if ($p.At -ge $ms) { return [double]$p.Cost } }
+  return [double]$act.Cost
+}
 # Gone rows are rebuilt only when their transcript changes. Their clock-dependent cells (Update-GoneRow)
 # are refreshed only for the rows on screen: RefreshIds holds the ids drawn last frame (and the peeked
 # one), and a row that scrolls into view is caught up before the frame is drawn (main loop), so a
@@ -5044,9 +5060,9 @@ function Build-Rows {
       MODEL    = $act.Model
       BRANCH   = $($b = if ($act.GitBranch) { $act.GitBranch } else { $git.Branch }; if ($git.Worktree) { 'wt:' + $b } else { $b })
       COST     = if ($act.Cost -gt 0) { '${0:N2}' -f $act.Cost } else { '-' }
-      # none for a session resumed: its cost is of every run, its start of this one. A new one's first prompt is at
-      # most 0.05 s before its start (776 of 1,092 runs in a closed log); the 316 others, 17 s and more, had run before
-      RATE     = $($start = ConvertFrom-UnixMs $s.startedAt; if ($start -and $act.Began -and $act.Began -lt $start.AddSeconds(-1)) { '-' } else { Format-Rate ([double]$act.Cost) $start $gone })
+      # of this run, as AGE is, where COST is of every run. A run's first prompt can come up to 0.05 s before its start
+      # (776 of 1,092 runs in a closed log), and an earlier run's came 17 s before it and more (the 316 others)
+      RATE     = $($start = ConvertFrom-UnixMs $s.startedAt; if ($start) { Format-Rate ($(if ($gone) { Get-CostAt $act $gone } else { [double]$act.Cost }) - (Get-CostAt $act $start.AddSeconds(-1))) $start $gone } else { '-' })
       ACTIVITY = $(if ($sample -and (Test-SampleActivity ([bool]$gone) $script:History[$s.sessionId])) { Add-Sample $s.sessionId $state $act.Compacts }; $script:History[$s.sessionId])
       'LAST ACTION' = $act.Last
       CWD      = $cwd
@@ -6126,8 +6142,8 @@ function Get-ColumnDescriptions {
       '(in its folder or the one above), into its launcher''s Σ.',
       'Yellow >= $100',
       "Prices: $script:PriceFrom") }
-  @{ Source = 'T'; Name = 'RATE'; Meaning = @('COST / session age, $ per hour. - for a Claude Code session you',
-      'resumed: its COST is of every run, its AGE of this one') }
+  @{ Source = 'T'; Name = 'RATE'; Meaning = @('$ per hour since the session was started or last resumed: what',
+      'that run cost over its AGE. COST is of every run') }
 }
 
 # The first page of help: who needs you, what the bar means, the keys. It fits 80x24: at most 21 lines of

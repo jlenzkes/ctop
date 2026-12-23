@@ -29,6 +29,17 @@ Describe 'Build-Rows: a gone row''s cache' {
       $script:Pricing = @(@{ Match = '^m$'; In = 1000000; W5 = 0; W1h = 0; Read = 0; Out = 0 })   # $1 an input token
     }
     function Row { @(Build-Rows) | Where-Object { $_._SessionId -eq $sid } | Select-Object -First 1 }
+    # a transcript of prompts, each with its reply 3 s later: $asks holds minutes from $start, and the reply's cost
+    function Set-Runs([datetime]$start, [object[]]$asks) {
+      $a = Join-Path $script:ProjectsDir "-a/$sid.jsonl"; New-Item -ItemType Directory -Force -Path (Split-Path $a) | Out-Null
+      $lines = foreach ($k in $asks) {
+        $at = $start.AddMinutes($k[0]).ToUniversalTime()
+        @{ type = 'user'; sessionId = $sid; timestamp = $at.ToString('yyyy-MM-ddTHH:mm:ss.fffZ'); message = @{ role = 'user'; content = 'do this' } } | ConvertTo-Json -Compress
+        (Reply 'done' $k[1]).Replace('2026-10-31T05:19:00Z', $at.AddSeconds(3).ToString('yyyy-MM-ddTHH:mm:ss.fffZ'))
+      }
+      [IO.File]::WriteAllText($a, ($lines -join "`n") + "`n")
+      $script:TranscriptIndex = @{ $sid = Get-Item -LiteralPath $a }
+    }
   }
 
   It 'reads the transcript the index now names, when it has the same size and time as the old one' {
@@ -48,11 +59,9 @@ Describe 'Build-Rows: a gone row''s cache' {
 
   # the owner, 23 Dec 2026: an age is a lifespan, not a timer that runs on from the start
   It 'gives a gone session the age it had when it closed, and its cost an hour over that time, now and later' {
-    $root = Join-Path $TestDrive 'lifespan'; Reset-State $root
-    $s = $script:KeptGone[0].Session; $s.startedAt = ([DateTimeOffset]$script:KeptGone[0].GoneAt.AddMinutes(-30)).ToUnixTimeMilliseconds()
-    $a = Join-Path $script:ProjectsDir "-a/$sid.jsonl"; New-Item -ItemType Directory -Force -Path (Split-Path $a) | Out-Null
-    [IO.File]::WriteAllText($a, (Reply 'done' 6) + "`n")
-    $script:TranscriptIndex = @{ $sid = Get-Item -LiteralPath $a }
+    Reset-State (Join-Path $TestDrive 'lifespan')
+    $start = $script:KeptGone[0].GoneAt.AddMinutes(-30); $script:KeptGone[0].Session.startedAt = ([DateTimeOffset]$start).ToUnixTimeMilliseconds()
+    Set-Runs $start (, @(1, 6))
     foreach ($time in 'built', 'refreshed') {
       $r = Row
       $r.AGE | Should -Be '30m00s' -Because $time
@@ -75,6 +84,57 @@ Describe 'Build-Rows: a gone row''s cache' {
     $script:TranscriptIndex = @{ $sid = Get-Item -LiteralPath $a }
     $r = Row
     "$($r.AGE) $($r.COST) $($r.RATE)" | Should -Be "30m00s `$6.00 $Rate"
+  }
+
+  # Asks: minutes from this start, and what the reply cost. This run closed 30 minutes after its start.
+  It 'divides what this run cost by the time it ran: <Case>' -ForEach @(
+    @{ Case = 'a session resumed twice'; Asks = @(-300, 100), @(-120, 50), @(1, 2), @(10, 4); Want = '30m00s $156.00 $12.00' }
+    @{ Case = 'its first prompt 0.03 s before its start'; Asks = @(-120, 50), @(-0.0005, 6); Want = '30m00s $56.00 $12.00' }
+    @{ Case = 'run once more after it closed, with no ctop to see it'; Asks = @(1, 6), @(40, 9); Want = '30m00s $15.00 $12.00' }
+    @{ Case = 'nothing asked since it was resumed'; Asks = , @(-120, 50); Want = '30m00s $50.00 -' }
+    @{ Case = 'its start not known'; Asks = @(-120, 50), @(1, 6); NoStart = $true; Want = '- $56.00 -' }
+  ) {
+    $keep = Get-EntryReader
+    try {
+      foreach ($reader in 'cs', 'rx') {
+        if ($reader -eq 'cs' -and $keep -ne 'cs') { continue }   # no C# compiler here
+        $script:EntryReader = $reader
+        Reset-State (Join-Path $TestDrive "runs-$reader")
+        $start = $script:KeptGone[0].GoneAt.AddMinutes(-30)
+        $script:KeptGone[0].Session.startedAt = if (-not $NoStart) { ([DateTimeOffset]$start).ToUnixTimeMilliseconds() }
+        Set-Runs $start $Asks
+        $r = Row
+        "$($r.AGE) $($r.COST) $($r.RATE)" | Should -Be $Want -Because "the $reader reader"
+      }
+    } finally { $script:EntryReader = $keep }
+  }
+
+  It 'gives a session resumed while ctop runs the rate of its new run, from its first cost on' {
+    Reset-State (Join-Path $TestDrive 'resumedlive')
+    $script:KeptGone = @(); $script:Departed = @{}
+    $now = Get-Date; $first = $now.AddMinutes(-120); $second = $now.AddMinutes(-10)
+    $s = [pscustomobject]@{ sessionId = $sid; pid = $PID; cwd = '/w'; kind = 'interactive'; name = 'g-one'; startedAt = ([DateTimeOffset]$first).ToUnixTimeMilliseconds() }
+    $script:Roster = @($s)
+    Set-Runs $second (, @(-109, 50))
+    $r = Row; "$($r.COST) $($r.RATE)" | Should -Match '^\$50\.00 \$(25\.00|24\.99)$'
+    $s = $s.PSObject.Copy(); $s.startedAt = ([DateTimeOffset]$second).ToUnixTimeMilliseconds(); $script:Roster = @($s)
+    $r = Row; "$($r.COST) $($r.RATE)" | Should -Be '$50.00 -'   # resumed, its transcript as it was
+    Set-Runs $second @(-109, 50), @(1, 6)
+    $r = Row; "$($r.COST) $($r.RATE)" | Should -Match '^\$56\.00 \$3[56]\.\d\d$'
+  }
+
+  It 'keeps what each run cost in the saved scan state (<Prompts> prompts)' -ForEach @(
+    @{ Prompts = 1; Asks = , @(1, 6) }, @{ Prompts = 2; Asks = @(-120, 50), @(1, 6) }   # one: a list of one must come back a list
+  ) {
+    Reset-State (Join-Path $TestDrive 'savedruns')
+    $script:CacheDays = 2; $script:ScanCachePath = Join-Path $TestDrive 'savedruns.json'
+    $start = $script:KeptGone[0].GoneAt.AddMinutes(-30); $script:KeptGone[0].Session.startedAt = ([DateTimeOffset]$start).ToUnixTimeMilliseconds()
+    Set-Runs $start $Asks
+    (Row).RATE | Should -Be '$12.00'
+    Save-ScanCache; $script:ScanCache = @{}; $script:ScanVerified = @{}; $script:TailCache = @{}; $script:GoneRows = @{}
+    Load-ScanCache
+    Mock New-ScanState { throw 'read again from the start' }
+    (Row).RATE | Should -Be '$12.00' -Because 'read back'
   }
 
   It 'counts a subagent write that lands while the row is being built, once the row is checked again' {
