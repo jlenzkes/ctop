@@ -1618,7 +1618,7 @@ function Set-CompactKind($st, $at) {
   $st.LastCompactIdle = ($at - $last).TotalMinutes
 }
 function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
-  $isSub = $file.DirectoryName -match '[\\/]subagents$'   # a subagent's own transcript: all of it is sidechain
+  $isSub = $file.DirectoryName -match '[\\/]subagents([\\/]workflows[\\/][^\\/]+)?$'   # a subagent's own transcript: all of it is sidechain
   $st = $script:ScanCache[$key]
   # first use this run of state restored from disk: is it still the same file? (one 256-byte read)
   if ($st -and -not $script:ScanVerified.ContainsKey($key)) {
