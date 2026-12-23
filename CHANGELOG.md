@@ -7,11 +7,12 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
 **Peek**
 - The mouse wheel scrolls a peek that is longer than the window, and past its end goes on to the next row's. A turn that reaches
   the end stops there for a moment first, so it does not run on into another session's. In a peek that fits, the wheel goes to the
-  next row's at once, as before. The bottom line says which: `PgUp/PgDn/wheel scroll`, or `↑↓/wheel other row`.
+  next row's at once, as before. The bottom line says so: `↑↓/wheel other row`, and `PgUp/PgDn/wheel scroll` where there is more to read.
 - A background job's peek has its whole command, after the job's facts, however long: it scrolls. It was cut to the window.
 - Going to another row's peek and back starts at the top. A peek that was scrolled, and got shorter since, pages from what it shows.
 - TREE COST counts every session below this one: those it launched, and those they launched in their turn. Its dollars already did;
-  how many there are, and how many have no known cost, were of the first level alone. It is shown whatever they cost, $0.00 too.
+  how many there are, and how many have no known cost, were of the first level alone. It is shown whatever they cost, $0.00 too,
+  and all of it in a narrow window.
 - The table shows a `Σ` with a `+` as soon as a session has launched one whose cost is not known, as peek does. It showed the
   session's own cost alone, as if that were all.
 

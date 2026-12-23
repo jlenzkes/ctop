@@ -363,6 +363,7 @@ Describe 'the process table finds the parent of what a Git Bash script starts' -
     }
     It 'says nothing for a program that <Case>' -ForEach @(
       @{ Case = 'does not end in time'; Exe = "$env:SystemRoot\System32\PING.EXE"; Argv = '-n 20 127.0.0.1'; Ms = 700; Want = '' }
+      @{ Case = 'ends in time, its output later'; Exe = "$env:SystemRoot\System32\cmd.exe"; Argv = '/c start /b ping -n 5 127.0.0.1 & ping -n 3 127.0.0.1 >nul'; Ms = 3000; Want = '' }   # at 2 s and at 4 s
       @{ Case = 'fails after a part of it'; Exe = "$env:SystemRoot\System32\cmd.exe"; Argv = '/c echo part& exit 3'; Ms = 9000; Want = '' }
       @{ Case = 'ends well'; Exe = "$env:SystemRoot\System32\cmd.exe"; Argv = '/c echo whole'; Ms = 9000; Want = 'whole' }
     ) {

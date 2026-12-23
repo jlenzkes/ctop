@@ -4436,11 +4436,12 @@ $script:ProcScript = {
     $psi = [Diagnostics.ProcessStartInfo]::new($exe, $argv)
     $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
     try {
-      $p = [Diagnostics.Process]::Start($psi)
+      $sw = [Diagnostics.Stopwatch]::StartNew(); $p = [Diagnostics.Process]::Start($psi)
       if ($box) { $box.Proc = $p; if ($box.Cancel) { try { $p.Kill($true) } catch {} } }
       $null = $p.StandardError.ReadToEndAsync()
       $out = $p.StandardOutput.ReadToEndAsync()
-      if (-not $p.WaitForExit($ms) -or -not $out.Wait($ms)) { $p.Kill(); return }   # its end first: it can close its output and not end
+      # its end first: it can close its output and not end, or leave the output to a program that goes on
+      if (-not $p.WaitForExit($ms) -or -not $out.Wait($(if ($ms -lt 0) { -1 } else { [int][math]::Max(0, $ms - $sw.ElapsedMilliseconds) }))) { $p.Kill(); return }
       if ($ms -lt 0 -or $p.ExitCode -eq 0) { $out.Result }
     } catch {}
   }
@@ -6263,12 +6264,12 @@ function Build-Peek([object]$r, [object]$owner = $null) {
     $(if ($launchCwd -and -not [string]::Equals($launchCwd, $cwd, [StringComparison]::OrdinalIgnoreCase)) { "  LAUNCHED IN  $launchCwd   (session has since moved)" } else { $null }),
     $(if ($r._Parent) { "  PARENT       session $(Get-PlainSessionText $r._Parent)" + $(if ($r._Depth) { "   depth $(Get-PlainSessionText $r._Depth)" }) + $(if ($r._Spawner) { "   spawned by agent " + $spawner.Substring(0, [math]::Min(8, $spawner.Length)) } else { '   spawned by the session' }) } else { "  SESSION ID   $(Get-PlainSessionText $r._SessionId)" }),
     $(if (Test-TreeCost $r) {
-        "  TREE COST    " + ('${0:N2}' -f [double]$r._TreeCost) + (Get-TreeMore $r) + " at list price:  this session " + ('${0:N2}' -f [double]$r._Act.Cost) + $(if ($r._NoSave) { '+' }) +
+        Peek-Block 'TREE COST' (('${0:N2}' -f [double]$r._TreeCost) + (Get-TreeMore $r) + " at list price: this session " + ('${0:N2}' -f [double]$r._Act.Cost) + $(if ($r._NoSave) { '+' }) +
         " · $(Get-PlainSessionText $r._AgentN) subagent$(if ($r._AgentN -ne 1) { 's' }) " + ('${0:N2}' -f [double]$r._AgentCost) +
         $(if ($r._LaunchN) {
             " · $(Get-PlainSessionText $r._LaunchN) launched session$(if ($r._LaunchN -ne 1) { 's' })" +
             $(if ($r._LaunchUnk -eq $r._LaunchN) { ', cost not known' }
-              else { ' ${0:N2}{2} (with their agents; ended ones count too{1})' -f [double]$r._LaunchCost, $(if ($r._LaunchUnk) { "; the cost of $($r._LaunchUnk) is not known" }), $r._LaunchMore }) }) } else { $null }),
+              else { ' ${0:N2}{2} (with their agents; ended ones count too{1})' -f [double]$r._LaunchCost, $(if ($r._LaunchUnk) { "; the cost of $($r._LaunchUnk) is not known" }), $r._LaunchMore }) })) $pw } else { $null }),
     $(if ($r._Launcher) { Peek-Block 'LAUNCHED BY' "$($r._Launcher), from its job (pid $($r._LaunchedBy.JobPid)): $($r._LaunchedBy.Label)" $pw } else { $null }),
     $(if ($r._LaunchedNames) { Peek-Block 'LAUNCHED' $r._LaunchedNames $pw } else { $null }),
     $(if (-not $r._NoSave) { "  TRANSCRIPT   $(Get-PlainSessionText $r._Transcript)" }
@@ -7779,10 +7780,10 @@ function Invoke-Frame($view) {
   }
   # a peek longer than the window shows from the line it is scrolled to, under its title
   $peekTop = 0; $room = [math]::Max(2, (Get-WindowHeight) - 1); $peekMax = if ($script:PeekId) { [math]::Max(0, $lines.Count - $room) } else { 0 }
-  if ($script:PeekId -and $view.Mouse -and -not $peekMax) { $footer = $footer -replace '↑↓ other row', '↑↓/wheel other row' }
+  if ($script:PeekId -and $view.Mouse) { $footer = $footer -replace '↑↓ other row', '↑↓/wheel other row' }   # from a long one, past its end
   if ($peekMax) {
     $peekTop = if ([string]$script:PeekId -ceq [string]$view.PeekId) { [math]::Min([int]$view.PeekTop, $peekMax) } else { 0 }   # a job's peek can have become its owner's
-    $footer = $footer -replace '^  \w+ peek', "  lines $(if ($peekTop) { $peekTop + 2 } else { 1 })–$($peekTop + $room) of $($lines.Count)   PgUp/PgDn$(if ($view.Mouse) { '/wheel' }) scroll"
+    $footer = $footer -replace '^  \w+ peek', "  lines $(if ($peekTop) { $peekTop + 2 } else { 1 })–$($peekTop + $room) of $($lines.Count)   PgUp/PgDn$(if ($view.Mouse) { '/wheel' }) scroll" -replace 'esc/enter', 'esc'   # at 80 columns the way out must show
     $lines = @($lines[0]) + @($lines[($peekTop + 1)..($peekTop + $room - 1)])
   }
   # what p / t / y / n / d copy: for the session a waiting copy asked for (CopyFor), else the selected row
@@ -7820,7 +7821,13 @@ function New-View {
 }
 # Which peek is open ($null: none), from its top. Every key that changes it asks here, so that how far one was scrolled
 # is never taken for another's, nor for its own when it is opened again.
-function Open-Peek($view, $id) { $view.PeekId = $id; $view.PeekTop = 0; $view.Rev++ }
+function Open-Peek($view, $id) { $view.PeekId = $id; $view.PeekTop = 0; $view.WheelAt = $null; $view.Rev++ }
+# Takes over what the last frame settled: the cursor, when its row went; the peek, when a job's became its owner's; and how
+# far the peek can be scrolled.
+function Sync-View($view, $packet) {
+  if ([string]$packet.PeekId -cne [string]$view.PeekId) { $view.WheelAt = $null }
+  $view.SelectedId = $packet.SelectedId; $view.PeekId = $packet.PeekId; $view.PeekTop = [int]$packet.PeekTop
+}
 # Scrolls the open peek by $by lines, as far as the last frame drew it; whether it moved.
 function Step-Peek($view, [int]$by, $packet) {
   $max = if ($null -ne $packet.PeekMax -and [string]$packet.PeekId -ceq [string]$view.PeekId) { [int]$packet.PeekMax } else { [int]::MaxValue }   # not drawn yet: the frame holds it to its length
@@ -8039,7 +8046,7 @@ function Invoke-InProcessLoop($view) {
     }
     $loopStart = [Diagnostics.Stopwatch]::StartNew()   # a tick runs from frame start to frame start: building and drawing count in it
     $packet = Invoke-Frame $view
-    $view.Actions = @(); $view.SelectedId = $packet.SelectedId; $view.PeekId = $packet.PeekId; $view.PeekTop = [int]$packet.PeekTop
+    $view.Actions = @(); Sync-View $view $packet
     Complete-PendingCopies $packet $view
     Complete-Front $packet $view
     Complete-Follow $packet $view
@@ -8140,7 +8147,7 @@ function Invoke-FrontendLoop {
         $got = Read-WorkerFrame $line
         if (-not $got) { return (Invoke-Fallback $view 'worker sent an unreadable frame' $w) }
         $packet = $got; $staleSec = 0
-        if ([int]$packet.Rev -eq [int]$view.Rev) { $view.SelectedId = $packet.SelectedId; $view.PeekId = $packet.PeekId; $view.PeekTop = [int]$packet.PeekTop }
+        if ([int]$packet.Rev -eq [int]$view.Rev) { Sync-View $view $packet }
         if ($null -ne $keyRev -and [int]$packet.Rev -ge [int]$keyRev) { $keyRev = $null; $noted = $false }   # the key's frame is in
         Complete-PendingCopies $packet $view
         Complete-Front $packet $view

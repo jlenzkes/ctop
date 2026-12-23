@@ -212,6 +212,14 @@ Describe 'Sort-Rows: a session''s tree cost keeps what the sessions it launched 
     (Get-HoverParts $p 'COST').Value | Should -BeExactly "`$1.00 · whole tree Σ$Want"
     (Strip-Ansi $(foreach ($l in (Build-Peek $p)) { if ($l -is [string] -and $l -match 'TREE COST') { $l } })) | Should -Match "TREE COST\s+$([regex]::Escape($Want)) at list price"
   }
+  It 'has room for all of TREE COST in an 80-column window' {
+    Mock Get-WindowWidth { 80 }; $script:Launched = $null; $p = Live 'P' 1 1.0; $p._Act = [pscustomobject]@{ Cost = 1.0 }; $p | Add-Member -NotePropertyName _AgentN -NotePropertyValue 0
+    $c = Live 'C' 2 0 1; $d = Live 'D' 3 0 1; $c | Add-Member -NotePropertyName _Transcript -NotePropertyValue '-'; $d | Add-Member -NotePropertyName _Transcript -NotePropertyValue 'd.jsonl'
+    $null = Sort-Rows @($p, $c, $d); $in = $false
+    $tree = @(foreach ($l in (Build-Peek $p)) { if ($l -is [string]) { if ($l -match '^  \S') { $in = $l -match '^  TREE COST' }; if ($in) { $l } } })
+    foreach ($l in $tree) { Get-CellWidth $l | Should -BeLessThan 80 }
+    ($tree -join ' ') -replace '\s+', ' ' | Should -Match '2 launched sessions \$0\.00\+ \(with their agents; ended ones count too; the cost of 1 is not known\)'
+  }
   # its amount stayed, its + did not: a least amount was shown as the whole (Sol's round 1 on bc4973e)
   It 'keeps the + when the output of a running one is deleted' {
     function Run([double]$cost, $file) { $r = Live 'C' 2 $cost 1; $r | Add-Member -NotePropertyName _NoSave -NotePropertyValue $true; $r | Add-Member -NotePropertyName _Transcript -NotePropertyValue $file; $r }

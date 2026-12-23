@@ -179,7 +179,7 @@ Describe 'Update-CodeFocus' {
 
 Describe 'f and the follow, in the display' {
   BeforeAll {
-    function View { [pscustomobject]@{ Rev = 0; SelectedId = 'a'; PeekId = $null; PeekTop = 7; FrontFor = $null; FollowSeen = $null } }
+    function View { $v = New-View; $v.SelectedId = 'a'; $v.PeekTop = 7; $v }
     function F { [ConsoleKeyInfo]::new('f', [ConsoleKey]::F, $false, $false, $false) }
   }
   BeforeEach { $script:Flash = $null; $script:FlashUntil = [datetime]::MinValue }

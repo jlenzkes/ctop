@@ -923,7 +923,8 @@ Describe 'a job row in the title bar and under the keys' {
   It 'says what the wheel does in a peek, where there is a mouse (<Case>)' -ForEach @(
     @{ Case = 'it fits'; Lines = 20; Scrolled = 0; Mouse = $true; Want = '↑↓/wheel other row' }
     @{ Case = 'it fits, no mouse'; Lines = 20; Scrolled = 0; Mouse = $false; Want = '↑↓ other row' }
-    @{ Case = 'longer than the window'; Lines = 140; Scrolled = 0; Mouse = $true; Want = 'PgUp/PgDn/wheel scroll   ↑↓ other row' }
+    @{ Case = 'longer than the window'; Lines = 140; Scrolled = 0; Mouse = $true; Want = 'PgUp/PgDn/wheel scroll   ↑↓/wheel other row' }
+    @{ Case = 'longer, at its end'; Lines = 40; Scrolled = 12; Mouse = $true; Want = 'lines 14–41 of 41   PgUp/PgDn/wheel scroll   ↑↓/wheel other row' }
     @{ Case = 'longer, no mouse'; Lines = 140; Scrolled = 0; Mouse = $false; Want = 'PgUp/PgDn scroll   ↑↓ other row' }
     @{ Case = 'it fits by now, and was scrolled'; Lines = 20; Scrolled = 5; Mouse = $true; Want = 'peek   ↑↓/wheel other row' }
   ) {

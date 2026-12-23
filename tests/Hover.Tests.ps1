@@ -453,6 +453,17 @@ Describe 'Read-Keys and Show-Packet with a hover' {
       $view.PeekId, $view.SelectedId, $view.PeekTop | Should -Be @($Row, $Row, 0)
     }
     It 'goes up at once from the top of one it has not scrolled' { Turn $view 1 (Drawn 'b' 10); $view.PeekId | Should -Be 'a' }
+    # the stop belonged to the peek before it (Sol's round 2 on PR #18)
+    It 'goes on at once from one that fits, opened after another was scrolled (<Case>)' -ForEach @(
+      @{ Case = 'by an arrow'; Row = 'd'; Open = { Apply-Key $view ([ConsoleKeyInfo]::new([char]0, 'DownArrow', $false, $false, $false)) (Drawn 'b' 10) } }
+      @{ Case = 'closed and opened again'; Row = 'c'; Open = { foreach ($k in 'Escape', 'Enter') { Apply-Key $view ([ConsoleKeyInfo]::new([char]0, $k, $false, $false, $false)) (Drawn 'b' 10) } } }
+      @{ Case = 'a job''s, which became its owner''s as the job ended'; Row = 'd'; Open = { Sync-View $view @{ SelectedId = 'c'; PeekId = 'c'; PeekTop = 0 } } }
+    ) {
+      Turn $view -1 (Drawn 'b' 10); & $Open | Out-Null; Turn $view -1 (Drawn $view.PeekId 0); $view.PeekId | Should -Be $Row
+    }
+    It 'keeps the stop through a frame of the same peek' {
+      Turn $view -9 (Drawn 'b' 10); Sync-View $view @{ SelectedId = 'b'; PeekId = 'b'; PeekTop = 10 }; Turn $view -1 (Drawn 'b' 10); $view.PeekId | Should -Be 'b'
+    }
     It 'stays a moment with one that gets shorter as it scrolls' {   # a live peek does, by itself
       Turn $view -1 (Drawn 'b' 4)
       Turn $view -1 (Drawn 'b' 0); $view.PeekId | Should -Be 'b'

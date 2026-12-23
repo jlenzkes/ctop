@@ -801,7 +801,7 @@ Describe 'tree cost of a session that leaves' -Tag Integration -Skip:$script:noT
     New-Item -ItemType Directory -Force -Path $sub | Out-Null
     $agent = Join-Path $sub 'agent-a1b2c3d4.jsonl'
     New-Transcript $agent $sid 5                          # its subagent: 5 turns
-    $tree = { param($own, $agentTurns) [regex]::Escape("TREE COST    $(Usd ($own + $agentTurns)) at list price:  this session $(Usd $own) · 1 subagent $(Usd $agentTurns)") }
+    $tree = { param($own, $agentTurns) [regex]::Escape("TREE COST    $(Usd ($own + $agentTurns)) at list price: this session $(Usd $own) · 1 subagent $(Usd $agentTurns)") }
     $s = Start-Ctop $fx '-Keep inf -RosterInterval 0.5'
     try {
       Wait-Screen $s '(?m)^live-one ' 30 | Should -Not -BeNullOrEmpty
