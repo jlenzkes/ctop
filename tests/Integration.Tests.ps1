@@ -52,7 +52,7 @@ BeforeAll {
     & chmod +x $fake
     New-Transcript (Join-Path $cfg "projects/-w/$($live.sessionId).jsonl") $live.sessionId
     $closed = @{}
-    # oldest first, as ctop writes the log: it reads back from the end, and stops at the first line outside the window
+    # oldest first, as ctop writes the log
     $order = @(for ($i = 0; $i -lt $closedAt.Count; $i++) { $i }) | Sort-Object { $closedAt[$_] }
     $log = foreach ($i in $order) {
       $sid = [guid]::new(('{0:x8}-0000-4000-8000-{1:x12}' -f $i, $i)).ToString()

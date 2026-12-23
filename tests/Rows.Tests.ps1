@@ -209,11 +209,11 @@ Describe 'Build-Rows: a gone row''s cache' {
       @($log | ForEach-Object { $_.sessionId } | Sort-Object) | Should -Be @($sid, 'other')
       ($log | Where-Object { $_.sessionId -eq $sid }).cost | Should -Be $Cost
       # the next start of ctop reads the log
-      $script:Roster = @(); $script:Departed = @{}; $script:HistoryKeep = 0
+      $script:Roster = @(); $script:Departed = @{}; $script:HistoryFrom = [datetime]::MaxValue
       Import-ClosedHistory 15; @($script:Departed.Keys) | Should -Be @('other')
       # one that saved its transcript is listed as any other
       $t = Join-Path $script:ProjectsDir "$sid.jsonl"; [IO.File]::WriteAllText($t, (Reply 'done') + "`n"); $script:TranscriptIndex = @{ $sid = Get-Item -LiteralPath $t }
-      $script:Departed = @{}; $script:HistoryKeep = 0
+      $script:Departed = @{}; $script:HistoryFrom = [datetime]::MaxValue
       Import-ClosedHistory 15; @($script:Departed.Keys | Sort-Object) | Should -Be @($sid, 'other')
     } finally { $script:Launched = $null; $script:Roster = @(); $script:Departed = @{} }
   }
@@ -705,7 +705,7 @@ Describe 'a job row in the title bar and under the keys' {
   }
 
   It 'reads more of the closed-sessions log in the frame that widens the keep window' {
-    $script:ClosedLogPath = Join-Path $TestDrive 'closed.jsonl'; $script:HistoryKeep = 15; $All = $false
+    $script:ClosedLogPath = Join-Path $TestDrive 'closed.jsonl'; $script:HistoryFrom = (Get-Date).AddMinutes(-15); $All = $false
     [IO.File]::WriteAllText($script:ClosedLogPath, '{"closedAt":"' + (Get-Date).AddHours(-1).ToString('o') + '","sessionId":"old"}')
     try {
       $view = New-View; $view.KeepMin = 15
@@ -714,7 +714,7 @@ Describe 'a job row in the title bar and under the keys' {
       $view.KeepMin = 120
       $null = Frame-With @((SessionRow 's1')) $view
       $script:KeptGone.Session.sessionId | Should -Be 'old'
-    } finally { $script:ClosedLogPath = $null; $script:HistoryKeep = 0 }
+    } finally { $script:ClosedLogPath = $null; $script:HistoryFrom = [datetime]::MaxValue }
   }
 
   # a peek longer than the window: 41 lines (a title, then 1 to 40) in 30 rows, one of them the footer

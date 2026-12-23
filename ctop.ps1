@@ -2660,12 +2660,15 @@ function ConvertFrom-ClosedAt($value) {
   try { [DateTimeOffset]::Parse([string]$value, [Globalization.CultureInfo]::InvariantCulture).LocalDateTime } catch {}
 }
 # The closed-sessions log as Departed entries (newest line per session id), so gone rows from
-# earlier runs can be shown. Unreadable lines are skipped. The log is appended to as sessions end, so it is
-# gone through from its end, back to the first line outside the keep window: parsing all of a long one takes seconds.
+# earlier runs can be shown. Unreadable lines are skipped. Parsing all of a long log takes seconds, so lines from over
+# a day before the keep window are left out first, by comparing text: a line starts with its time (the day: that time is
+# local, and zones differ). Not by their place in the log: a clock that was far behind leaves an old time among later ones.
 function Read-ClosedHistory([string]$Path, [int]$KeepMin = -1) {
   $h = @{}; $now = Get-Date
   if (-not $Path -or -not (Test-Path -LiteralPath $Path)) { return $h }
-  $lines = (Read-SharedText $Path).Split([char]10)   # shared: another ctop can be writing to it (a UTF-8 BOM, which Windows PowerShell writes, is dropped)
+  $cut = if ($KeepMin -ge 0) { '{"closedAt":"' + $now.AddMinutes(-$KeepMin).AddDays(-1).ToString('s') } else { '' }
+  # shared: another ctop can be writing to it (a UTF-8 BOM, which Windows PowerShell writes, is dropped)
+  $lines = @((Read-SharedText $Path).Split([char]10) -cge $cut)
   for ($i = $lines.Count - 1; $i -ge 0; $i--) {
     $l = $lines[$i]
     if (-not $l.TrimStart().StartsWith('{')) { continue }
@@ -2675,7 +2678,7 @@ function Read-ClosedHistory([string]$Path, [int]$KeepMin = -1) {
     $at = ConvertFrom-ClosedAt $r.closedAt
     if ($null -eq $at) { continue }
     if ($at.Kind -eq [DateTimeKind]::Utc) { $at = $at.ToLocalTime() }
-    if (-not (Test-KeepWindow $at $now $KeepMin)) { break }
+    if (-not (Test-KeepWindow $at $now $KeepMin)) { continue }
     if ($h.ContainsKey($id) -and $h[$id].GoneAt -gt $at) { continue }   # at the same time, the first in the file
     $sess = [pscustomobject]@{ sessionId = $id; name = $r.name; title = $r.title; cwd = $r.cwd; pid = $r.pid; startedAt = $r.startedAt
                                kind = $(if ($r.kind) { [string]$r.kind } else { 'interactive' }); entrypoint = $r.entrypoint }   # entrypoint: VIA
@@ -2683,13 +2686,15 @@ function Read-ClosedHistory([string]$Path, [int]$KeepMin = -1) {
   }
   return $h
 }
-# Adds to Departed what the log holds of the keep window, unless that much was read before (HistoryKeep): at the
-# start, and in the frame that widens the window. Left out: sessions that are live, those this run saw end, and,
+# Adds to Departed what the log holds of the keep window, unless that much was read before (HistoryFrom): at the
+# start, in the frame that widens the window, and after the clock was set back. Left out: sessions that are live, those this run saw end, and,
 # by the same rule as for the live roster, background ones without -All, and those of which nothing is left.
 function Import-ClosedHistory([int]$KeepMin) {
-  if ($KeepMin -eq 0 -or $script:HistoryKeep -lt 0 -or ($KeepMin -gt 0 -and $KeepMin -le $script:HistoryKeep)) { return }
+  if ($KeepMin -eq 0) { return }
+  $from = if ($KeepMin -lt 0) { [datetime]::MinValue } else { (Get-Date).AddMinutes(-$KeepMin) }
+  if ($from -ge $script:HistoryFrom) { return }
   try { $h = Read-ClosedHistory $script:ClosedLogPath $KeepMin } catch { return }   # another program keeps it to itself: the next frame tries again
-  $script:HistoryKeep = $KeepMin
+  $script:HistoryFrom = $from
   foreach ($x in $script:Roster) { $h.Remove([string]$x.sessionId) }
   foreach ($id in $h.Keys) {
     if (-not $script:Departed.ContainsKey($id) -and (Test-KindListed ([string]$h[$id].Session.kind) ([bool]$All)) -and -not (Test-NothingLeft $h[$id].Session)) { $script:Departed[$id] = $h[$id] }
@@ -6451,7 +6456,7 @@ if ($PricingFile) {
 try { $script:KeepMin = Resolve-Keep -Keep $Keep -SubagentWindowSeconds $(if ($PSBoundParameters.ContainsKey('SubagentWindow')) { $SubagentWindow } else { $null }) }
 catch { [Console]::Error.WriteLine("ctop: -Keep $($_.Exception.Message)"); exit 2 }
 $script:Departed = @{}      # filled by Import-ClosedHistory and Read-Roster, in whichever process builds frames
-$script:HistoryKeep = 0     # how far back Import-ClosedHistory has read the log: minutes, -1 = all of it
+$script:HistoryFrom = [datetime]::MaxValue   # how far back Import-ClosedHistory has read the log: MinValue = all of it
 $script:FeedOwner = $false
 $script:LastFrameMs = 0
 $script:LastSave = Get-Date
@@ -7358,7 +7363,7 @@ function Invoke-Frame($view) {
       [math]::Abs(((Get-Date) - $script:PollAt).TotalSeconds) -ge $RosterInterval) { Start-RosterPoll }
 
   # display
-  Import-ClosedHistory $script:KeepMin   # (reads only when + has widened the window past what was read)
+  Import-ClosedHistory $script:KeepMin   # (reads only when the window starts earlier than what was read)
   $script:KeptGone = @(Get-KeptDeparted $script:Departed (Get-Date) $script:KeepMin)   # once per frame: rows and the strip's count
   $rows = @(Build-Rows)
   Update-CodeFocus $rows   # ◆ / ◇ on the sessions VS Code's windows show; what f goes to
@@ -7713,7 +7718,7 @@ function Initialize-Feed {
   # sessionId -> @{ Session; GoneAt; Cleared; Successor }: every session that left, this run or an earlier
   # one (closed log); the keep window picks which are drawn. Sessions that are live again drop out on the
   # first poll.
-  $script:Departed = @{}; $script:HistoryKeep = 0
+  $script:Departed = @{}; $script:HistoryFrom = [datetime]::MaxValue
   Update-TranscriptIndex   # (before the history, which asks it what is left of a session)
   Import-ClosedHistory $script:KeepMin
   Load-ScanCache
