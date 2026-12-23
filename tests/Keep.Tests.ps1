@@ -202,6 +202,18 @@ Describe 'the keep window across the autumn change from daylight time' {
     @(Get-KeptDeparted -Departed $d -Now $now -KeepMinutes 90 | ForEach-Object { $_.Session.sessionId }) | Should -Be @('new', 'old') -Because 'the most recently ended comes first'
     Test-SubagentListed -LastWrite $old -Now $now -KeepMinutes 15 -State 'idle' -Finished $true | Should -BeFalse
   }
+  # the hour the clocks repeat: 01:05 the second time is later than 01:50 the first
+  It 'takes the later of two in the hour that repeats, for the list''s order and for one session''s two records' -Skip:(-not $back) -ForEach @(@{ Back = $back }) {
+    $early = $Back.AddMinutes(-10).ToLocalTime(); $late = $Back.AddMinutes(5).ToLocalTime(); $late | Should -BeLessThan $early
+    $script:SortModes = @('activity', 'roster', 'start', 'cost', 'ctx'); $script:SortMode = 0; $script:Launched = $null
+    $rows = foreach ($x in @('early', $early), @('late', $late)) {
+      [pscustomobject]@{ _SessionId = $x[0]; _Gone = $x[1]; _StartedAt = $early; STATE = 'gone 1m'; NAME = $x[0]; PID = 1; _Parent = $null; _LaunchedBy = $null; _Spawner = ''; _Order = 0; _Depth = 0; _Act = @{ Cost = 0.0; Ctx = '-' }; _AgentCost = 0.0 } }
+    @(Sort-Rows $rows)._SessionId | Should -Be @('late', 'early')
+    $log = Join-Path $TestDrive 'twice.jsonl'
+    [IO.File]::WriteAllLines($log, [string[]]@(foreach ($x in @('late', $late), @('early', $early)) { '{"closedAt":"' + ([DateTimeOffset]$x[1]).ToString('o') + '","sessionId":"s1","name":"' + $x[0] + '"}' }))
+    Mock Get-Date { $Back.AddMinutes(6).ToLocalTime() }
+    (Read-ClosedHistory -Path $log)['s1'].Session.name | Should -Be 'late'
+  }
   It 'reads just the new one from the closed-sessions log' -Skip:(-not $back) -ForEach @(@{ Back = $back }) {
     $script:ClosedLogPath = Join-Path $TestDrive 'autumn.jsonl'
     [IO.File]::WriteAllText($script:ClosedLogPath, (@(foreach ($x in @('old', $old), @('new', $new)) { '{"closedAt":"' + $x[1].ToString('o') + '","why":"closed","sessionId":"' + $x[0] + '"}' }) -join "`n") + "`n")

@@ -9,12 +9,12 @@ Flaky tests are listed in `CLAUDE.md`.
 The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 
 1. **Wrong figures, wrong states and crashes:** none
-2. **Display and help:** D13, D20, D40, D41, D42, D44, D45, D46, D47, D49, D53, D56, D61, D62, D67, D69, D78, D82, D90
+2. **Display and help:** D13, D20, D40, D41, D42, D44, D45, D46, D47, D49, D53, D56, D61, D62, D78, D82, D90
 3. **Code that only a maintainer meets:** D24, D34, D36, D37, D48
 4. **Larger, each with a design first:** D7, D12, D29, D31, D32, D38, D74, D88
 5. **Not in the queue:** no fix is known, it waits on evidence ctop does not have, or the fix costs more than the fault.
    Each entry keeps what would change that: D4, D5, D6, D8, D11, D14, D15, D17, D18, D22, D23, D26, D30, D39, D43,
-   D50, D51, D52, D55, D57, D58, D59, D65, D66, D75, D76, D77, D79, D83, D84, D87, D89, D91
+   D50, D51, D52, D55, D57, D58, D59, D65, D66, D75, D76, D77, D79, D83, D84, D87, D89, D91, D95, D96
 
 ## Behaviour
 
@@ -587,20 +587,6 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   that machine).
 - **Possible fix:** read the entry's own mark of where it came from (`origin`, `promptSource`), once it is documented.
 
-### D67. Peek keys typed faster than frames come can scroll past the end, or back to an old place
-
-- **Where:** `Apply-Key`, `Get-PeekTop`.
-- **What happens:** `PgDn` pressed twice and `PgUp` once before the next frame can leave the peek at its end; `↓` then `↑`
-  as fast show the first session's peek where it was scrolled to. In a window of two lines only the title and the footer
-  show. The next key puts it right.
-- **Possible fix:** hold the offset to the last frame's peek length in `Apply-Key`, and clear it on every change of row.
-
-### D69. A long job's command is cut in peek though peek scrolls
-
-- **Where:** `Build-Peek`'s job part, which cuts the command to the window's height and says how many lines are left.
-- **What happens:** `PgDn` cannot reach the rest; a taller window shows it, as before 2026.12.21.3.
-- **Possible fix:** give peek the whole command, now that it scrolls.
-
 ### D74. The running command: what telling it apart from the background jobs leaves out
 
 - **Where:** `Get-RunningCalls` and `Test-CallStarted` (2026.12.22.1), and the job attribution in `Build-Rows`.
@@ -777,6 +763,21 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 - **Where:** `Format-Dollars`, for COST, RATE and `Σ`, 7 cells wide.
 - **What happens:** `$1,000k+` ends in an ellipsis. The highest COST seen is $552 (23 Dec 2026).
 - **Why kept:** no session comes near it.
+
+### D95. A turn of the wheel in peek goes by the last frame drawn
+
+- **Where:** `Read-Keys` and `Step-Wheel`, which take a peek's length from that frame (Sol, round 1 on PR #18).
+- **What happens:** a notch in the moment after the window or the peek changed size, and before the next frame, goes by the size
+  before: it can go to the next row's where there was more to read. A fast turn over peeks that fit passes a long one that was
+  not drawn yet. A terminal that reports several notches at once moves one row for them.
+- **Why kept:** turning back undoes it, and the length is known only once a peek is built.
+
+### D96. A run whose starter has ended hangs from nothing
+
+- **Where:** `Update-JobMap`, which follows parent ids through the process table; the same before 2026.12.23.5 (Sol, round 1 on PR #18).
+- **What happens:** when a process between a session and a run it started ends first, the run is no longer in that session's job.
+  From then on it is not drawn under it, unless ctop saw the launch before; then its cost stays in the launcher's `Σ`.
+- **Why kept:** the process table has no trace of who started the one that ended.
 
 ## Not yet checked (not bugs)
 

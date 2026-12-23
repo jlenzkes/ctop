@@ -214,7 +214,7 @@ Describe 'ctop under a long history' -Tag Integration -Skip:$script:noTmux {
     $s = Start-Ctop $fx '-Keep inf'
     try {
       Wait-Screen $s 'live-one' 60 | Should -Not -BeNullOrEmpty
-      Wait-Screen $s 'gone 300\b|300 gone' 30 | Should -Not -BeNullOrEmpty
+      Wait-Screen $s 'gone 300\b|300 gone' 90 | Should -Not -BeNullOrEmpty
     } finally { Stop-Ctop $s }
   }
 

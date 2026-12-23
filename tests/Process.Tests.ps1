@@ -310,13 +310,17 @@ Describe 'Update-JobMap: a job''s CPU between two polls' {
 # On Windows, a program that one Git Bash program starts from another has a parent id that names no process, so a
 # claude -p run started by a script (bash run.sh) hung from nothing. Git's own ps knows the parent.
 Describe 'the process table finds the parent of what a Git Bash script starts' -Skip:$script:notWindows {
+  BeforeAll {
+    function Find-GitBash {
+      $git = Get-Command git -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; $at = if ($git) { $git.Source }
+      while ($at) { $at = Split-Path $at; if ($at -and (Test-Path -LiteralPath "$at\usr\bin\bash.exe")) { return "$at\usr\bin\bash.exe" } }
+    }
+  }
   It 'leads from a program two scripts deep to the shell that started them (<Case>)' -ForEach @(
     @{ Case = 'started by a script'; Via = '' }
     @{ Case = 'started through env, which itself hangs from nothing'; Via = '/usr/bin/env X=1 ' }
   ) {
-    $git = Get-Command git -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    $bash = ''; $at = if ($git) { $git.Source }
-    while ($at -and -not $bash) { $at = Split-Path $at; if ($at -and (Test-Path -LiteralPath "$at\usr\bin\bash.exe")) { $bash = "$at\usr\bin\bash.exe" } }
+    $bash = Find-GitBash
     if (-not $bash) { Set-ItResult -Skipped -Because 'Git Bash is not installed'; return }
     foreach ($a in $ctopAst.FindAll({ param($n) $n.GetType().Name -eq 'AssignmentStatementAst' }, $false)) { if ($a.Left.Extent.Text -eq '$script:ProcScript') { . ([scriptblock]::Create($a.Extent.Text)) } }
     $psi = [Diagnostics.ProcessStartInfo]::new($bash, ('-c "/usr/bin/bash -c ''' + $Via + '/c/Windows/System32/PING.EXE -n 41 127.0.0.1 >/dev/null; true''; true"'))
@@ -339,7 +343,7 @@ Describe 'the process table finds the parent of what a Git Bash script starts' -
     BeforeAll {
       foreach ($a in $ctopAst.FindAll({ param($n) $n.GetType().Name -eq 'AssignmentStatementAst' }, $false)) { if ($a.Left.Extent.Text -eq '$script:ProcScript') { . ([scriptblock]::Create($a.Extent.Text)) } }
       $ps = $script:ProcScript.Ast.Find({ param($n) $n.GetType().Name -eq 'AssignmentStatementAst' -and $n.Left.Extent.Text -eq '$ps' }, $true)
-      $run = [scriptblock]::Create("param(`$box, `$exe, `$argv, `$ms)`n$($ps.Extent.Text)`n& `$ps `"`$env:SystemRoot\System32\`$exe`" `$argv `$ms")
+      $run = [scriptblock]::Create("param(`$box, `$exe, `$argv, `$ms)`n$($ps.Extent.Text)`n& `$ps `$exe `$argv `$ms")
     }
     It 'keeps the parent Windows gives, unless ps names one that Windows lists too' {
       $bin = Join-Path $TestDrive 'usr\bin'; New-Item -ItemType Directory -Force -Path $bin | Out-Null; [IO.File]::WriteAllText("$bin\ps.exe", '')
@@ -350,10 +354,17 @@ Describe 'the process table finds the parent of what a Git Bash script starts' -
       $by = @{}; foreach ($p in @(& ([scriptblock]::Create($text)) $null)) { $by[$p.Pid] = $p.Ppid }
       "$($by[20]) $($by[30]) $($by[40])" | Should -Be '10 20 20'
     }
+    It 'gives up in time on one that closes its output and does not end' {
+      $bash = Find-GitBash
+      if (-not $bash) { Set-ItResult -Skipped -Because 'Git Bash is not installed'; return }
+      $box = @{}; $sw = [Diagnostics.Stopwatch]::StartNew()
+      "$(& $run $box $bash '-c "echo part; exec /usr/bin/sleep 20 >&-"' 2000)" | Should -BeNullOrEmpty
+      $sw.Elapsed.TotalSeconds | Should -BeLessThan 12
+    }
     It 'says nothing for a program that <Case>' -ForEach @(
-      @{ Case = 'does not end in time'; Exe = 'PING.EXE'; Argv = '-n 20 127.0.0.1'; Ms = 700; Want = '' }
-      @{ Case = 'fails after a part of it'; Exe = 'cmd.exe'; Argv = '/c echo part& exit 3'; Ms = 9000; Want = '' }
-      @{ Case = 'ends well'; Exe = 'cmd.exe'; Argv = '/c echo whole'; Ms = 9000; Want = 'whole' }
+      @{ Case = 'does not end in time'; Exe = "$env:SystemRoot\System32\PING.EXE"; Argv = '-n 20 127.0.0.1'; Ms = 700; Want = '' }
+      @{ Case = 'fails after a part of it'; Exe = "$env:SystemRoot\System32\cmd.exe"; Argv = '/c echo part& exit 3'; Ms = 9000; Want = '' }
+      @{ Case = 'ends well'; Exe = "$env:SystemRoot\System32\cmd.exe"; Argv = '/c echo whole'; Ms = 9000; Want = 'whole' }
     ) {
       $box = @{}; $sw = [Diagnostics.Stopwatch]::StartNew()
       "$(& $run $box $Exe $Argv $Ms)".Trim() | Should -Be $Want

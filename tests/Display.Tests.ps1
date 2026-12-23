@@ -168,6 +168,8 @@ Describe 'Sort-Rows: a session''s tree cost keeps what the sessions it launched 
     @{ N = 2; Unknown = 0; Cost = 3.0; Want = '2 launched sessions $3.00 (with their agents; ended ones count too)' }
     @{ N = 2; Unknown = 1; Cost = 3.0; Want = '2 launched sessions $3.00 (with their agents; ended ones count too; the cost of 1 is not known)' }
     @{ N = 1; Unknown = 1; Cost = 0.0; Want = '1 launched session, cost not known' }
+    @{ N = 2; Unknown = 1; Cost = 0.0; Want = '2 launched sessions $0.00 (with their agents; ended ones count too; the cost of 1 is not known)' }
+    @{ N = 1; Unknown = 0; Cost = 0.0; Want = '1 launched session $0.00 (with their agents; ended ones count too)' }
   ) {
     Mock Get-WindowWidth { 200 }
     $r = Live 'P' 1 1.0; $r._Act = [pscustomobject]@{ Cost = 1.0 }

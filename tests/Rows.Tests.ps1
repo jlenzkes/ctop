@@ -911,7 +911,7 @@ Describe 'a job row in the title bar and under the keys' {
     @{ Case = 'a page down';      Top = 5;   Want = 5;  First = 'line 6';  Last = 'line 33'; Foot = 'lines 7–34 of 41' }
     @{ Case = 'past the end';     Top = 500; Want = 12; First = 'line 13'; Last = 'line 40'; Foot = 'lines 14–41 of 41' }
   ) {
-    $view = New-View; $view.SelectedId = 's1'; $view.PeekId = 's1'; $view.PeekTopId = 's1'; $view.PeekTop = $Top
+    $view = New-View; $view.SelectedId = 's1'; $view.PeekId = 's1'; $view.PeekTop = $Top
     $p = Frame-With @((SessionRow 's1')) $view -PeekLines @(@('title') + @(1..40 | ForEach-Object { "line $_" }))
     $p.PeekTop | Should -Be $Want
     @($p.Lines).Count | Should -Be 29
@@ -921,20 +921,20 @@ Describe 'a job row in the title bar and under the keys' {
     (Limit-Cells $p.Footer 79) | Should -Match 'close' -Because 'the way out must show in an 80-column window'
   }
   It 'says what the wheel does in a peek, where there is a mouse (<Case>)' -ForEach @(
-    @{ Case = 'it fits'; Lines = 20; Scrolled = $null; Mouse = $true; Want = '↑↓/wheel other row' }
-    @{ Case = 'it fits, no mouse'; Lines = 20; Scrolled = $null; Mouse = $false; Want = '↑↓ other row' }
-    @{ Case = 'longer than the window'; Lines = 140; Scrolled = $null; Mouse = $true; Want = 'PgUp/PgDn/wheel scroll   ↑↓ other row' }
-    @{ Case = 'longer, no mouse'; Lines = 140; Scrolled = $null; Mouse = $false; Want = 'PgUp/PgDn scroll   ↑↓ other row' }
-    @{ Case = 'it fits by now, and was scrolled'; Lines = 20; Scrolled = 's1'; Mouse = $true; Want = 'peek   ↑↓ other row' }
+    @{ Case = 'it fits'; Lines = 20; Scrolled = 0; Mouse = $true; Want = '↑↓/wheel other row' }
+    @{ Case = 'it fits, no mouse'; Lines = 20; Scrolled = 0; Mouse = $false; Want = '↑↓ other row' }
+    @{ Case = 'longer than the window'; Lines = 140; Scrolled = 0; Mouse = $true; Want = 'PgUp/PgDn/wheel scroll   ↑↓ other row' }
+    @{ Case = 'longer, no mouse'; Lines = 140; Scrolled = 0; Mouse = $false; Want = 'PgUp/PgDn scroll   ↑↓ other row' }
+    @{ Case = 'it fits by now, and was scrolled'; Lines = 20; Scrolled = 5; Mouse = $true; Want = 'peek   ↑↓/wheel other row' }
   ) {
-    $view = New-View; $view.SelectedId = 's1'; $view.PeekId = 's1'; $view.PeekTopId = $Scrolled; $view.Mouse = $Mouse
+    $view = New-View; $view.SelectedId = 's1'; $view.PeekId = 's1'; $view.PeekTop = $Scrolled; $view.Mouse = $Mouse
     $p = Frame-With @((SessionRow 's1')) $view -PeekLines @(@('title') + @(1..$Lines | ForEach-Object { "line $_" }))
     $p.Footer | Should -Match ([regex]::Escape($Want))
     $p.PeekMax | Should -Be ([math]::Max(0, $Lines + 1 - 29))
     (Limit-Cells $p.Footer 79) | Should -Match 'close' -Because 'the way out must show in an 80-column window'
   }
   It 'leaves a peek that fits as it is, with no word of scrolling' {
-    $view = New-View; $view.SelectedId = 's1'; $view.PeekId = 's1'; $view.PeekTopId = 's1'; $view.PeekTop = 5
+    $view = New-View; $view.SelectedId = 's1'; $view.PeekId = 's1'; $view.PeekTop = 5
     $lines = @(@('title') + @(1..28 | ForEach-Object { "line $_" }))
     $p = Frame-With @((SessionRow 's1')) $view -PeekLines $lines
     @($p.Lines) | Should -Be $lines
@@ -996,12 +996,11 @@ Describe 'a job''s peek page' {
     ($(Text (Build-Peek (JobRow 'sleep 300') $kid)) -join "`n") | Should -Match 'OWNER\s+Explore\s+\(subagent, awaiting job\)'
   }
 
-  It 'gives a long command every line the window has, and says how many more lines a taller window shows' {
-    $long = (1..200 | ForEach-Object { "step$_" }) -join ' && '
-    $t = Text (Build-Peek (JobRow $long) $owner)
-    $t.Count | Should -BeLessOrEqual 23 -Because 'the footer takes the last line'
-    @($t | Where-Object { $_ -match '^\s+(COMMAND\s+)?step|^\s{15}' }).Count | Should -BeGreaterThan 12 -Because 'a peek block stops at 12 lines; the command gets the room the page has'
-    ($t -join "`n") | Should -Match '\d+ more lines?: make the window taller'
+  It 'gives a long command whole, after the job''s facts: peek scrolls' {
+    $t = Text (Build-Peek (JobRow ((1..200 | ForEach-Object { "step$_" }) -join "`n")) $owner)
+    @($t | Where-Object { $_ -match '^  (COMMAND)?\s+step\d+$' }).Count | Should -Be 200
+    $at = @{}; for ($i = 0; $i -lt $t.Count; $i++) { if ($t[$i] -match '^\s+(STATE|PID|STARTED|OWNER|KEYS|COMMAND)\s') { $at[$Matches[1]] = $i } }
+    $at.Values | Sort-Object | Select-Object -Last 1 | Should -Be $at.COMMAND
   }
 
   It 'says when the PowerShell tool''s script cannot be read, and shows the program it runs' {
@@ -1014,22 +1013,6 @@ Describe 'a job''s peek page' {
     $t | Should -Contain "  COMMAND      python - <<'EOF'"
     $t | Should -Contain '                   print("nightly  run")'
     $t | Should -Contain '               EOF'
-  }
-
-  It 'fits the page in a short window, still saying how much is hidden' {
-    $script:FixedSize = @{ W = 80; H = 9 }
-    try { $t = Text (Build-Peek (JobRow ((1..50 | ForEach-Object { "step$_" }) -join ' && ')) $owner) } finally { $script:FixedSize = @{ W = 80; H = 24 } }
-    $t.Count | Should -BeLessOrEqual 8
-    ($t -join "`n") | Should -Match 'more lines?: make the window taller'
-  }
-
-  # Sol's verification round on bc23ec2: with room for two command lines the notice joined the first and was clipped
-  It 'keeps the overflow notice on its own line when the window leaves two lines for the command' {
-    $script:FixedSize = @{ W = 80; H = 10 }
-    try { $t = Text (Build-Peek (JobRow ((1..50 | ForEach-Object { "step$_" }) -join ' && ')) $owner) } finally { $script:FixedSize = @{ W = 80; H = 24 } }
-    $t.Count | Should -BeLessOrEqual 9
-    @($t | Where-Object { $_ -match '^\s+\(\d+ more lines?: make the window taller' }).Count | Should -Be 1
-    @($t | Where-Object { $_ -match '^\s+COMMAND\s+step1 ' }).Count | Should -Be 1
   }
 
   It 'keeps a command line''s trailing spaces' {

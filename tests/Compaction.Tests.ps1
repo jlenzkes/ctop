@@ -59,6 +59,7 @@ Describe 'the kind of the last compaction' {
   }
 }
 Describe 'Format-Compactions' {
+  It 'takes no odd value of a saved scan for a recent one' { Test-CompactedLately @{ LastCompactAt = @{ odd = 1 } } | Should -BeFalse }
   It 'says <Want>' -ForEach @(
     @{ Act = @{ Compacts = 2; LastCompactKind = 'full'; LastCompactPreTokens = 366452; LastCompactLeft = 18187 }; Want = '2, the last 5m ago, full: 366K → 18K tokens' }
     @{ Act = @{ Compacts = 1; LastCompactKind = 'away'; LastCompactIdle = 54.5; LastCompactPreTokens = 243522; LastCompactLeft = 23524 }

@@ -428,31 +428,35 @@ Describe 'Read-Keys and Show-Packet with a hover' {
       function Drawn([string]$id, [int]$max) { @{ Ids = @('a', 'b', 'c', 'd'); PageRows = 2; PeekId = $id; PeekMax = $max } }
     }
     BeforeEach {
-      $script:WheelLines = 3; $script:ShownItems = ''
+      $script:WheelLines = 3; $script:ShownItems = ''; $script:Clock = [datetime]'2026-10-31T12:00:00'; Mock Get-Date { $script:Clock }
       Mock Next-Input { if ($script:InQ.Count) { $script:InQ.Dequeue() } else { $null } }
       $view = New-View; $view.SelectedId = 'b'; $view.PeekId = 'b'
     }
-    It 'scrolls one longer than the window, three lines a notch, and stops at its ends' {
-      Turn $view -2 (Drawn 'b' 10); $view.PeekId, (Get-PeekTop $view) | Should -Be @('b', 6)
-      Turn $view -3 (Drawn 'b' 10); $view.PeekId, (Get-PeekTop $view) | Should -Be @('b', 10)
+    It 'scrolls one longer than the window, three lines a notch, to both its ends' {
+      Turn $view -2 (Drawn 'b' 10); $view.PeekId, $view.PeekTop | Should -Be @('b', 6)
+      Turn $view -3 (Drawn 'b' 10); $view.PeekId, $view.PeekTop | Should -Be @('b', 10)
       $rev = $view.Rev; Turn $view -1 (Drawn 'b' 10); $view.PeekId, $view.Rev | Should -Be @('b', $rev) -Because 'at the end: nothing to draw, and no other row'
-      Turn $view 9 (Drawn 'b' 10); $view.PeekId, (Get-PeekTop $view) | Should -Be @('b', 0)
+      Turn $view 9 (Drawn 'b' 10); $view.PeekId, $view.PeekTop | Should -Be @('b', 0)
     }
     It 'goes to the next row''s from one that fits' {
       Turn $view -1 (Drawn 'b' 0); $view.PeekId, $view.SelectedId | Should -Be @('c', 'c')
       Turn $view 1 (Drawn 'c' 0); $view.PeekId | Should -Be 'b'
     }
     It 'passes one that is not drawn yet' { Turn $view -2 (Drawn 'b' 0); $view.PeekId | Should -Be 'd' }
-    It 'stays with one it has scrolled that gets shorter meanwhile, until another row''s is open' {
-      Turn $view -1 (Drawn 'b' 4)
-      Turn $view -1 (Drawn 'b' 0); $view.PeekId | Should -Be 'b' -Because 'a live peek gets shorter by itself: the next notch must not open another session'
-      Apply-Key $view ([ConsoleKeyInfo]::new([char]0, [ConsoleKey]::DownArrow, $false, $false, $false)) (Drawn 'b' 0) | Out-Null
-      Turn $view -1 (Drawn 'c' 0); $view.PeekId | Should -Be 'd'
+    # the owner's second finding of that day: the first long peek it came to kept the wheel for good
+    It 'goes on to the next row''s past the end of one, once it has stopped there a moment (<Case>)' -ForEach @(
+      @{ Case = 'down'; First = -9; Next = -1; Row = 'c' }, @{ Case = 'up'; First = -1; Next = 1; Row = 'a' }
+    ) {
+      Turn $view $First (Drawn 'b' 10); Turn $view (3 * $Next) (Drawn 'b' 10)
+      $view.PeekId | Should -Be 'b' -Because 'the rest of a turn must not run on into another session''s'
+      $script:Clock = $script:Clock.AddSeconds(1); Turn $view $Next (Drawn 'b' 10)
+      $view.PeekId, $view.SelectedId, $view.PeekTop | Should -Be @($Row, $Row, 0)
     }
-    It 'forgets that when the peek is closed and opened again' {
+    It 'goes up at once from the top of one it has not scrolled' { Turn $view 1 (Drawn 'b' 10); $view.PeekId | Should -Be 'a' }
+    It 'stays a moment with one that gets shorter as it scrolls' {   # a live peek does, by itself
       Turn $view -1 (Drawn 'b' 4)
-      foreach ($k in 'Escape', 'Enter') { Apply-Key $view ([ConsoleKeyInfo]::new([char]0, [ConsoleKey]$k, $false, $false, $false)) (Drawn 'b' 0) | Out-Null }
-      Turn $view -1 (Drawn 'b' 0); $view.PeekId | Should -Be 'c'
+      Turn $view -1 (Drawn 'b' 0); $view.PeekId | Should -Be 'b'
+      $script:Clock = $script:Clock.AddSeconds(1); Turn $view -1 (Drawn 'b' 0); $view.PeekId | Should -Be 'c'
     }
   }
   # leaving the window by its lower edge crosses the bottom line, and nothing reports that the pointer left (D17)

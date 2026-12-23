@@ -2745,7 +2745,7 @@ function Read-ClosedHistory([string]$Path, [int]$KeepMin = -1) {
     if ($null -eq $at) { continue }
     if ($at.Kind -eq [DateTimeKind]::Utc) { $at = $at.ToLocalTime() }
     if (-not (Test-KeepWindow $at $now $KeepMin)) { continue }
-    if ($h.ContainsKey($id) -and $h[$id].GoneAt -gt $at) { continue }   # at the same time, the first in the file
+    if ($h.ContainsKey($id) -and $h[$id].GoneAt.ToUniversalTime() -gt $at.ToUniversalTime()) { continue }   # at the same time, the first in the file
     $sess = [pscustomobject]@{ sessionId = $id; name = $r.name; title = $r.title; cwd = $r.cwd; pid = $r.pid; startedAt = $r.startedAt
                                kind = $(if ($r.kind) { [string]$r.kind } else { 'interactive' }); entrypoint = $r.entrypoint }   # entrypoint: VIA
     $h[$id] = @{ Session = $sess; GoneAt = $at; Cleared = ($r.why -eq 'cleared'); Successor = $(if ($r.successor) { [string]$r.successor } else { '' }) }
@@ -4440,8 +4440,7 @@ $script:ProcScript = {
       if ($box) { $box.Proc = $p; if ($box.Cancel) { try { $p.Kill($true) } catch {} } }
       $null = $p.StandardError.ReadToEndAsync()
       $out = $p.StandardOutput.ReadToEndAsync()
-      if (-not $out.Wait($ms)) { $p.Kill(); return }
-      $p.WaitForExit()
+      if (-not $p.WaitForExit($ms) -or -not $out.Wait($ms)) { $p.Kill(); return }   # its end first: it can close its output and not end
       if ($ms -lt 0 -or $p.ExitCode -eq 0) { $out.Result }
     } catch {}
   }
@@ -5435,6 +5434,8 @@ function Build-Rows {
 # a session cycling through tool calls doesn't hop; only active<->idle transitions move it.
 $script:SortModes = @('activity', 'roster', 'start', 'cost', 'ctx', 'cache')
 $script:SortMode  = [array]::IndexOf($script:SortModes, $Sort.ToLowerInvariant())   # (ValidateSet takes any case)
+# When a row's session started, as a number to sort by: the instant, for local clocks repeat an hour each autumn.
+function Get-StartKey($r) { if ($r._StartedAt) { $r._StartedAt.ToUniversalTime().Ticks } else { [long]::MaxValue } }
 function Sort-Rows([object[]]$rows) {
   # The fields filled in below. Build-Rows creates rows with them, so filling them is a plain assignment
   # (Add-Member per row per frame would be most of the sort time with a few hundred rows); rows built
@@ -5516,7 +5517,7 @@ function Sort-Rows([object[]]$rows) {
     $liveP.Add($r)
   }
   $parents = @($liveP | Sort-Object @{ e = { & $key $_ } },
-                                    @{ e = { if ($_._StartedAt) { $_._StartedAt.Ticks } else { [long]::MaxValue } } },
+                                    @{ e = { Get-StartKey $_ } },
                                     @{ e = { $_._SessionId } })
   if ($goneP.Count) {
     $gone = $goneP.ToArray(); $gk = [string[]]::new($gone.Count)
@@ -5531,7 +5532,7 @@ function Sort-Rows([object[]]$rows) {
         $b = [BitConverter]::DoubleToInt64Bits([double]$gks[$i] + 0.0)
         $pre = '{0:X16}|' -f $(if ($b -lt 0) { -bnot $b } else { $b -bor [long]::MinValue })
       }
-      $gk[$i] = $pre + ('{0:D19}|{1}' -f ($max - ([datetime]$gone[$i]._Gone).Ticks), $gone[$i]._SessionId)
+      $gk[$i] = $pre + ('{0:D19}|{1}' -f ($max - ([datetime]$gone[$i]._Gone).ToUniversalTime().Ticks), $gone[$i]._SessionId)
     }
     [Array]::Sort([Array]$gk, [Array]$gone, [Collections.IComparer][StringComparer]::Ordinal)   # in place; see Get-KeptDeparted
     $parents += $gone
@@ -5599,20 +5600,20 @@ function Sort-Rows([object[]]$rows) {
       $bySpawner = @{}
       foreach ($k in $kids) { $sk = [string]$k._Spawner; if (-not $bySpawner.ContainsKey($sk)) { $bySpawner[$sk] = @() }; $bySpawner[$sk] += $k }
       $stack = New-Object System.Collections.Generic.Stack[object]
-      $roots = @($bySpawner[''] | Sort-Object @{ e = { $_._StartedAt.Ticks } }, @{ e = { $_._SessionId } })
+      $roots = @($bySpawner[''] | Sort-Object @{ e = { Get-StartKey $_ } }, @{ e = { $_._SessionId } })
       for ($i = $roots.Count - 1; $i -ge 0; $i--) { $stack.Push($roots[$i]) }
       $seen = @{}
       while ($stack.Count -gt 0) {
         $k = $stack.Pop()
         & $place $k; $seen[$k._SessionId] = $true
-        $children = @($bySpawner[[string]$k._SessionId] | Sort-Object @{ e = { $_._StartedAt.Ticks } }, @{ e = { $_._SessionId } })
+        $children = @($bySpawner[[string]$k._SessionId] | Sort-Object @{ e = { Get-StartKey $_ } }, @{ e = { $_._SessionId } })
         for ($i = $children.Count - 1; $i -ge 0; $i--) { $stack.Push($children[$i]) }
       }
       # anything whose spawner couldn't be resolved still gets listed
-      foreach ($k in @($kids | Where-Object { -not $seen.ContainsKey($_._SessionId) } | Sort-Object @{ e = { $_._StartedAt.Ticks } })) { & $place $k }
+      foreach ($k in @($kids | Where-Object { -not $seen.ContainsKey($_._SessionId) } | Sort-Object @{ e = { Get-StartKey $_ } })) { & $place $k }
     }
     if ($launchKids.ContainsKey($p._SessionId)) {
-      foreach ($lk in @($launchKids[$p._SessionId] | Sort-Object @{ e = { if ($_._StartedAt) { $_._StartedAt.Ticks } else { [long]::MaxValue } } }, @{ e = { $_._SessionId } })) {
+      foreach ($lk in @($launchKids[$p._SessionId] | Sort-Object @{ e = { Get-StartKey $_ } }, @{ e = { $_._SessionId } })) {
         Emit-Group $lk ($base + 1) $rootId
       }
     }
@@ -5650,7 +5651,7 @@ function Paint([string]$text, [string]$color) {
   $script:Palette[$color] + $text + $script:Palette.off
 }
 # Whether the last compaction is under 10 minutes old: CMP is purple until then.
-function Test-CompactedLately($act) { [bool]($act.LastCompactAt -and (Get-Elapsed $act.LastCompactAt).TotalMinutes -lt 10) }
+function Test-CompactedLately($act) { [bool]($act.LastCompactAt -is [datetime] -and (Get-Elapsed $act.LastCompactAt).TotalMinutes -lt 10) }
 # Decide a cell's color from the row. Returns '' for default.
 function Cell-Color([string]$col, $r) {
   switch ($col) {
@@ -6156,8 +6157,7 @@ function Get-QuestionLines([object[]]$qs, [int]$width) {
   $out += (Peek-Block '' 'waiting for your answer in that session (ctop only shows it)' $width)
   return ,$out
 }
-# A job row's peek: the job itself, with the command as written (Get-JobCommand) given every line the window
-# has left, and its owner as the frame lists it ($owner: the row the job is drawn under; $null when not listed).
+# A job row's peek: the job itself, with the command whole and as written (Get-JobCommand), and its owner as the frame lists it ($owner: the row the job is drawn under; $null when not listed).
 function Build-JobPeek([object]$r, [object]$owner) {
   $jb = $r._JobRec; $pw = (Get-WindowWidth) - 2
   $kind = ((Get-PlainSessionText $r.NAME) -replace '^[\s└]+', '').Trim()
@@ -6178,8 +6178,6 @@ function Build-JobPeek([object]$r, [object]$owner) {
   if ($jb.Full) { $cmd = [string]$jb.Full; $note = $null }
   else { $cmd = [string]$jb.Label; $note = $(if ($jb.Via -eq 'PowerShell tool') { "               (the PowerShell tool's script can't be read from outside: this is the program it runs)" }) }
   $head = @(@{ Text = "  ctop — job: $kind   (live)"; Inverse = $true }, '')
-  # every line the window has left, less the footer's; a cut says how much a taller window would show
-  $room = [math]::Max(1, (Get-WindowHeight) - 1 - $head.Count - $rest.Count - $(if ($note) { 1 } else { 0 }))
   # as written: its own lines, and every space (Wrap-Cell would join lines and squeeze runs of spaces)
   $w = [math]::Max(10, $pw - 15)
   $all = @(foreach ($ln in ($cmd -split '\r?\n')) {
@@ -6190,13 +6188,9 @@ function Build-JobPeek([object]$r, [object]$owner) {
     }
     $ln
   })
-  if ($all.Count -gt $room) {
-    $keep = [math]::Max(0, $room - 1); $more = $all.Count - $keep
-    $all = @($(if ($keep) { @($all[0..($keep - 1)]) } else { @() })) + @("($more more line$(if ($more -ne 1) { 's' }): make the window taller to read them)")
-  }
   $block = @(); $first = $true
   foreach ($piece in $all) { $block += ('  ' + $(if ($first) { 'COMMAND'.PadRight(13) } else { ''.PadRight(13) }) + $piece); $first = $false }
-  return ,@($head + $block + @($note | Where-Object { $_ }) + $rest)
+  return ,@($head + $rest + $block + @($note | Where-Object { $_ }))   # the command last: it can be long, and the rest stays in view
 }
 # How many compactions, and the last one: when, which kind (Set-CompactKind), its size before and after, and for
 # one made while you were away, why. For peek and CMP's hover box.
@@ -6266,12 +6260,12 @@ function Build-Peek([object]$r, [object]$owner = $null) {
     $(if ($r._Git.Worktree) { "  WORKTREE     yes — branch $(Get-PlainSessionText $r._Git.Branch); main repo $(Get-PlainSessionText $r._Git.Main)" } else { $null }),
     $(if ($launchCwd -and -not [string]::Equals($launchCwd, $cwd, [StringComparison]::OrdinalIgnoreCase)) { "  LAUNCHED IN  $launchCwd   (session has since moved)" } else { $null }),
     $(if ($r._Parent) { "  PARENT       session $(Get-PlainSessionText $r._Parent)" + $(if ($r._Depth) { "   depth $(Get-PlainSessionText $r._Depth)" }) + $(if ($r._Spawner) { "   spawned by agent " + $spawner.Substring(0, [math]::Min(8, $spawner.Length)) } else { '   spawned by the session' }) } else { "  SESSION ID   $(Get-PlainSessionText $r._SessionId)" }),
-    $(if (-not $r._Parent -and ($r._LaunchUnk -or [double]$r._TreeCost -ge [double]$r._Act.Cost + 0.005)) {
+    $(if (-not $r._Parent -and ($r._LaunchN -or [double]$r._TreeCost -ge [double]$r._Act.Cost + 0.005)) {
         "  TREE COST    " + ('${0:N2}' -f [double]$r._TreeCost) + (Get-TreeMore $r) + " at list price:  this session " + ('${0:N2}' -f [double]$r._Act.Cost) + $(if ($r._NoSave) { '+' }) +
         " · $(Get-PlainSessionText $r._AgentN) subagent$(if ($r._AgentN -ne 1) { 's' }) " + ('${0:N2}' -f [double]$r._AgentCost) +
         $(if ($r._LaunchN) {
             " · $(Get-PlainSessionText $r._LaunchN) launched session$(if ($r._LaunchN -ne 1) { 's' })" +
-            $(if ($r._LaunchUnk -and -not [double]$r._LaunchCost) { ', cost not known' }
+            $(if ($r._LaunchUnk -eq $r._LaunchN) { ', cost not known' }
               else { ' ${0:N2}{2} (with their agents; ended ones count too{1})' -f [double]$r._LaunchCost, $(if ($r._LaunchUnk) { "; the cost of $($r._LaunchUnk) is not known" }), $r._LaunchMore }) }) } else { $null }),
     $(if ($r._Launcher) { Peek-Block 'LAUNCHED BY' "$($r._Launcher), from its job (pid $($r._LaunchedBy.JobPid)): $($r._LaunchedBy.Label)" $pw } else { $null }),
     $(if ($r._LaunchedNames) { Peek-Block 'LAUNCHED' $r._LaunchedNames $pw } else { $null }),
@@ -6675,9 +6669,9 @@ function Show-Help {
     '  Windows only; -NoMouse turns it off.',
     '  Click a row to select it, click it again or double-click to peek, wheel to',
     '  move (in this help and in x, to scroll), click a key of the bottom line to',
-    '  press it, click in peek to close it. In peek the wheel scrolls where there',
-    '  is more than the window shows, else it goes to the next row''s. To select',
-    '  text in the terminal while ctop runs, hold Shift while dragging.',
+    '  press it, click in peek to close it. In peek the wheel scrolls, stops at the',
+    '  end, and goes on to the next row''s as you turn it again. To select text in',
+    '  the terminal while ctop runs, hold Shift while dragging.',
     '  Rest the pointer on a cell, and a box under it shows the cell whole, with',
     '  what its column means. Rest it on a key of the bottom line, and a box above',
     '  it says what the key does. Either box closes at a key press, or when the',
@@ -7282,7 +7276,7 @@ function Show-Pager([object[]]$lines) {
   }
 }
 # A mouse event, as what it means here: @{ Select = <row ordinal> } or @{ Key = ConsoleKeyInfo } (the wheel: with its
-# Notches, which scroll a long peek instead: Read-Keys) or $null.
+# Notches, which scroll an open peek first: Step-Wheel) or $null.
 #   left click on a row: select it (on the already selected row: open its peek); double-click: peek
 #   wheel: one row per notch; click a footer item: that item's key; in peek, a click closes it
 function Resolve-Mouse($e, [string]$footer, [bool]$inPeek, [int]$selOrd) {
@@ -7509,7 +7503,8 @@ function Get-HoverParts($r, [string]$name) {
     'RECACHE'     { $d = Get-CacheColdDollars $r._Cache (Get-PriceModel $r._Act)
                     if ($null -ne $d) { '$' + $d.ToString('0.00', $inv) + " to write $([math]::Round([double]$r._Cache.RecacheTokens / 1000))K tokens back into the cache ($($r._Cache.Ttl))" } else { [string]$r.RECACHE } }
     'CTX'         { $ceil = Get-RowCeiling $r
-                    if ($ceil) { "$(if ($r.CTX -eq '-') { 'tokens in context not known' } else { "$($r.CTX) tokens in context" }); compacts at $(if ($ceil.Latest) { 'the latest at ' })about $([math]::Round($ceil.Tokens / 1000))K ($($ceil.Source))" } else { [string]$r.CTX } }
+                    $unknown = if ($r.CTX -eq '-') { 'tokens in context not known' }
+                    if ($ceil) { "$(if ($unknown) { $unknown } else { "$($r.CTX) tokens in context" }); compacts at $(if ($ceil.Latest) { 'the latest at ' })about $([math]::Round($ceil.Tokens / 1000))K ($($ceil.Source))" } elseif ($unknown) { $unknown } else { [string]$r.CTX } }
     'CMP'         { if ($r.CMP) { Format-Compactions $r._Act } else { '' } }
     'LAST ACTION' { if ($r._Act.LastFull) { [string]$r._Act.LastFull } else { [string]$r.$name } }
     'MODEL'       { $t = [string]$r.MODEL; $e = Get-ThinkingLevel $r._Act
@@ -7782,9 +7777,9 @@ function Invoke-Frame($view) {
   }
   # a peek longer than the window shows from the line it is scrolled to, under its title
   $peekTop = 0; $room = [math]::Max(2, (Get-WindowHeight) - 1); $peekMax = if ($script:PeekId) { [math]::Max(0, $lines.Count - $room) } else { 0 }
-  if ($script:PeekId -and $view.Mouse -and -not (Test-WheelScrolls $view $peekMax)) { $footer = $footer -replace '↑↓ other row', '↑↓/wheel other row' }
+  if ($script:PeekId -and $view.Mouse -and -not $peekMax) { $footer = $footer -replace '↑↓ other row', '↑↓/wheel other row' }
   if ($peekMax) {
-    $peekTop = [math]::Min((Get-PeekTop $view $script:PeekId), $peekMax)
+    $peekTop = if ([string]$script:PeekId -ceq [string]$view.PeekId) { [math]::Min([int]$view.PeekTop, $peekMax) } else { 0 }   # a job's peek can have become its owner's
     $footer = $footer -replace '^  \w+ peek', "  lines $(if ($peekTop) { $peekTop + 2 } else { 1 })–$($peekTop + $room) of $($lines.Count)   PgUp/PgDn$(if ($view.Mouse) { '/wheel' }) scroll"
     $lines = @($lines[0]) + @($lines[($peekTop + 1)..($peekTop + $room - 1)])
   }
@@ -7813,7 +7808,7 @@ function Invoke-Frame($view) {
 # A view is what the user controls: selection, peek, toggles, keep window, tick. Keys change it;
 # Invoke-Frame draws it. Rev counts changes, so a worker's frame can be matched to the view it drew.
 function New-View {
-  [pscustomobject]@{ Rev = 0; Theme = $script:ThemeNow; SelectedId = $null; PeekId = $null; PeekTop = 0; PeekTopId = $null; Tick = [math]::Max(50, $Tick); KeepMin = $script:KeepMin
+  [pscustomobject]@{ Rev = 0; Theme = $script:ThemeNow; SelectedId = $null; PeekId = $null; PeekTop = 0; WheelAt = $null; Tick = [math]::Max(50, $Tick); KeepMin = $script:KeepMin
                      ShowSubagents = [bool]$script:ShowSubagents; ShowJobs = [bool]$script:ShowJobs; Compact = [bool]$script:Compact; SortMode = [int]$script:SortMode
                      LayoutMode = [int]$script:LayoutMode; ShowGone = [bool]$script:ShowGone; Actions = @(); PendingCopies = @(); CopyFor = $null
                      FrontFor = $null     # f pressed: the Rev of the frame that answers it (Complete-Front)
@@ -7821,18 +7816,22 @@ function New-View {
                      Mouse = [bool]$script:Mouse   # the bottom line names the wheel only where there is one
                      Hover = $null }   # the pointer, in window cells (the hover line); not a reason to redraw at once
 }
-# How far an open peek is scrolled (PgUp/PgDn, the wheel), in lines: kept for the session it was scrolled on (PeekTopId), so
-# another session's peek starts at the top. The frame holds it to the peek's length and sends back what it drew.
-function Get-PeekTop($view, [string]$id = $view.PeekId) { if ([string]$view.PeekTopId -ceq $id) { [int]$view.PeekTop } else { 0 } }
-# The wheel scrolls an open peek that is $max lines longer than the window; from one that fits it goes to the next row's,
-# as ↑/↓ do. One that was scrolled keeps the wheel when it gets shorter, as a live peek does: the next notch would open another.
-function Test-WheelScrolls($view, [int]$max) { $max -gt 0 -or [string]$view.PeekTopId -ceq [string]$view.PeekId }
+# Which peek is open ($null: none), from its top. Every key that changes it asks here, so that how far one was scrolled
+# is never taken for another's, nor for its own when it is opened again.
+function Open-Peek($view, $id) { $view.PeekId = $id; $view.PeekTop = 0; $view.Rev++ }
+# Scrolls the open peek by $by lines, as far as the last frame drew it; whether it moved.
 function Step-Peek($view, [int]$by, $packet) {
-  $was = Get-PeekTop $view; $top = [math]::Max(0, $was + $by)
-  if ($null -ne $packet.PeekMax -and [string]$packet.PeekId -ceq [string]$view.PeekId) {   # else it is not drawn yet, and the frame holds it to its length
-    $top = [math]::Min($top, [int]$packet.PeekMax); if ($top -eq $was) { return }
-  }
-  $view.PeekTop = $top; $view.PeekTopId = $view.PeekId; $view.Rev++
+  $max = if ($null -ne $packet.PeekMax -and [string]$packet.PeekId -ceq [string]$view.PeekId) { [int]$packet.PeekMax } else { [int]::MaxValue }   # not drawn yet: the frame holds it to its length
+  $was = [math]::Min([int]$view.PeekTop, $max); $top = [math]::Min($max, [math]::Max(0, $was + $by))
+  if ($top -eq $was) { return $false }
+  $view.PeekTop = $top; $view.Rev++
+  return $true
+}
+# The wheel over the open peek: whether it used up the notches. Past the peek's end they go to the next row's, as ↑/↓
+# do; but a turn that has just reached the end stops there, or the rest of it would run on into another session's.
+function Step-Wheel($view, [int]$notches, $packet) {
+  if (Step-Peek $view (-$notches * $script:WheelLines) $packet) { $view.WheelAt = Get-Date; return $true }
+  return $view.WheelAt -and -not (Test-Waited $view.WheelAt 0.4)
 }
 # One key against the view and the last frame drawn (its row ids, page size). Returns what the loop must
 # do beyond redrawing: quit, help, closed (the log), poll, or copy-<p|t|y|n|d>; $null for nothing more.
@@ -7850,7 +7849,7 @@ function Apply-Key($view, $k, $packet) {
   $ids = @($packet.Ids); $idx = [array]::IndexOf($ids, [string]$view.SelectedId); $page = [math]::Max(1, [int]$packet.PageRows)
   if ($view.PeekId -and $k.Key -in [ConsoleKey]::PageUp, [ConsoleKey]::PageDown) {
     $by = [math]::Max(1, (Get-WindowHeight) - 2)   # the peek's title and the footer stay
-    Step-Peek $view $(if ($k.Key -eq [ConsoleKey]::PageUp) { -$by } else { $by }) $packet
+    $null = Step-Peek $view $(if ($k.Key -eq [ConsoleKey]::PageUp) { -$by } else { $by }) $packet
     return $null
   }
   $to = $null
@@ -7861,15 +7860,16 @@ function Apply-Key($view, $k, $packet) {
     'PageDown'  { if ($ids.Count) { $to = [math]::Min($ids.Count - 1, [math]::Max(0, $idx) + $page) } }
     'Home'      { if ($ids.Count) { $to = 0 } }
     'End'       { if ($ids.Count) { $to = $ids.Count - 1 } }
-    { $_ -in 'Enter', 'Spacebar' } { $view.PeekId = if ($view.PeekId) { $null } else { $view.SelectedId }; $view.PeekTop = 0; $view.PeekTopId = $null; $view.Rev++; return $null }
-    'Escape'    { if ($view.PeekId) { $view.PeekId = $null; $view.Rev++ }; return $null }
+    { $_ -in 'Enter', 'Spacebar' } { Open-Peek $view $(if ($view.PeekId) { $null } else { $view.SelectedId }); return $null }
+    'Escape'    { if ($view.PeekId) { Open-Peek $view $null }; return $null }
   }
   if ($null -ne $to) {
-    $view.SelectedId = $ids[$to]; if ($view.PeekId) { $view.PeekId = $view.SelectedId }; $view.Rev++; return $null
+    if ($ids[$to] -cne [string]$view.SelectedId) { $view.SelectedId = $ids[$to]; $view.Rev++; if ($view.PeekId) { Open-Peek $view $view.SelectedId } }
+    return $null
   }
   $c = [string]$k.KeyChar
   switch -CaseSensitive ($c) {
-    'q' { if ($view.PeekId) { $view.PeekId = $null; $view.Rev++; return $null }; return 'quit' }
+    'q' { if ($view.PeekId) { Open-Peek $view $null; return $null }; return 'quit' }
     'r' { $view.Actions = @(@($view.Actions) + 'poll'); $view.Rev++; return 'poll' }
     '+' { $view.KeepMin = Step-Keep $view.KeepMin 1 }
     '=' { $view.KeepMin = Step-Keep $view.KeepMin 1 }   # + without Shift
@@ -7923,7 +7923,7 @@ function Complete-Front($packet, $view) {
     Set-Flash $(if ($packet.FrontWhy) { [string]$packet.FrontWhy } else { 'the VS Code window used last shows no session listed here' }); return
   }
   if ([string]$view.SelectedId -ceq $front -and (-not $view.PeekId -or [string]$view.PeekId -ceq $front)) { return }
-  $view.SelectedId = $front; if ($view.PeekId) { $view.PeekId = $front }; $view.Rev++
+  $view.SelectedId = $front; $view.Rev++; if ($view.PeekId) { Open-Peek $view $front }
 }
 # The worker's move to the session the VS Code window used last has come to show (Follow: Seq and Id), taken once
 # per Seq: never while a peek is open, and not to a session no longer listed.
@@ -7983,9 +7983,7 @@ function Read-Keys($view, $packet) {
       $ids = @($packet.Ids)
       $act = Resolve-Mouse $inp $script:ShownItems ([bool]$view.PeekId) ([array]::IndexOf($ids, [string]$view.SelectedId))
       if (-not $act) { continue }
-      if ($act.Notches -and $view.PeekId -and [string]$packet.PeekId -ceq [string]$view.PeekId -and (Test-WheelScrolls $view $packet.PeekMax)) {
-        Step-Peek $view (-$act.Notches * $script:WheelLines) $packet; continue
-      }
+      if ($act.Notches -and $view.PeekId -and [string]$packet.PeekId -ceq [string]$view.PeekId -and (Step-Wheel $view $act.Notches $packet)) { continue }
       if ($null -ne $act.Select -and $act.Select -lt $ids.Count) { $view.SelectedId = $ids[$act.Select]; $view.Rev++ }
       if (-not $act.Key) { continue }
       $k = $act.Key
