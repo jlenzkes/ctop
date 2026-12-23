@@ -2,6 +2,23 @@
 
 Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build number. Newest first.
 
+## 2026.12.23.5 — the wheel scrolls a long peek, and the last of the queued wrong figures
+
+**Peek**
+- The mouse wheel scrolls a peek that is longer than the window, as PgUp and PgDn do. In one that fits it still goes to the next
+  row's. The bottom line says which: `PgUp/PgDn/wheel scroll`, or `↑↓/wheel other row`.
+- TREE COST counts every session below this one: those it launched, and those they launched in their turn. Its dollars already did;
+  how many there are, and how many have no known cost, were of the first level alone.
+
+**Wrong figures and states**
+- A `claude -p` run started by another run is listed under that run, not at times under the session that started the first.
+- A Copilot chat that ctop has not read yet, in its first moments, is not listed; it was listed as `idle` whatever it did.
+- The keep window is right across the autumn clock change too, and in spring for a Copilot chat. A job's CPU, a message on the bottom
+  line and ctop's short waits no longer go wrong when the clock changes while they run.
+- On Windows, Git's `ps`, which ctop asks who started what in Git Bash, can no longer hold up the list of jobs by hanging, nor hide a
+  job by an answer that is cut short or out of date.
+- The box over CTX says that the tokens are not known where the cell shows `-`.
+
 ## 2026.12.23.4 — queued faults: wrong figures, wrong states and crashes
 
 **Claude Code**

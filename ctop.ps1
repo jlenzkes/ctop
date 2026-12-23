@@ -113,7 +113,7 @@
   sees. Width: -MaxWidth, else the window's, else 200 columns.
 
 .NOTES
-  VERSION 2026.12.23.4 — calendar versioning: YYYY.MM.DD of the build, then that day's build
+  VERSION 2026.12.23.5 — calendar versioning: YYYY.MM.DD of the build, then that day's build
   number. Shown as "build …" at the end of the instrument strip (line 2), on the help screen and
   on any crash message; -Version prints it.
   Release notes: CHANGELOG.md, beside this script.
@@ -153,7 +153,7 @@ param(
   [switch]$Version,
   [Parameter(DontShow)][switch]$Worker
 )
-$script:CtopVersion = '2026.12.23.4'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
+$script:CtopVersion = '2026.12.23.5'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
 if ($Version) { "ctop $script:CtopVersion"; return }
 # CTOP_TRACE=<file>: each process appends when it reaches a startup phase (Unix ms, ms since its own start,
 # role, phase), to see where startup time goes. Off unless set; failures to write are ignored.
@@ -7509,7 +7509,7 @@ function Get-HoverParts($r, [string]$name) {
     'RECACHE'     { $d = Get-CacheColdDollars $r._Cache (Get-PriceModel $r._Act)
                     if ($null -ne $d) { '$' + $d.ToString('0.00', $inv) + " to write $([math]::Round([double]$r._Cache.RecacheTokens / 1000))K tokens back into the cache ($($r._Cache.Ttl))" } else { [string]$r.RECACHE } }
     'CTX'         { $ceil = Get-RowCeiling $r
-                    if ($ceil) { "$([string]$r.CTX) tokens in context; compacts at $(if ($ceil.Latest) { 'the latest at ' })about $([math]::Round($ceil.Tokens / 1000))K ($($ceil.Source))" } else { [string]$r.CTX } }
+                    if ($ceil) { "$(if ($r.CTX -eq '-') { 'tokens in context not known' } else { "$($r.CTX) tokens in context" }); compacts at $(if ($ceil.Latest) { 'the latest at ' })about $([math]::Round($ceil.Tokens / 1000))K ($($ceil.Source))" } else { [string]$r.CTX } }
     'CMP'         { if ($r.CMP) { Format-Compactions $r._Act } else { '' } }
     'LAST ACTION' { if ($r._Act.LastFull) { [string]$r._Act.LastFull } else { [string]$r.$name } }
     'MODEL'       { $t = [string]$r.MODEL; $e = Get-ThinkingLevel $r._Act

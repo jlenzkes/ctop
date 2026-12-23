@@ -8,9 +8,9 @@ Flaky tests are listed in `CLAUDE.md`.
 
 The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 
-1. **Wrong figures, wrong states and crashes:** D80, D92, D93
+1. **Wrong figures, wrong states and crashes:** none
 2. **Display and help:** D13, D20, D40, D41, D42, D44, D45, D46, D47, D49, D53, D56, D61, D62, D67, D69, D78, D82, D90
-3. **Code that only a maintainer meets:** D24, D34, D36, D37, D48, D94
+3. **Code that only a maintainer meets:** D24, D34, D36, D37, D48
 4. **Larger, each with a design first:** D7, D12, D29, D31, D32, D38, D74, D88
 5. **Not in the queue:** no fix is known, it waits on evidence ctop does not have, or the fix costs more than the fault.
    Each entry keeps what would change that: D4, D5, D6, D8, D11, D14, D15, D17, D18, D22, D23, D26, D30, D39, D43,
@@ -669,16 +669,6 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   ctop misreads), and the boxes do not say it (Sol's round 2 on PR #12).
 - **Possible fix:** none planned.
 
-### D80. A clock change makes a few short waits longer or shorter, and the keep window longer
-
-- **Where:** the waits still counted on the wall clock: a message on the bottom line, the 10 s of a key's box, a few retries of
-  2 to 5 s, and the 30 s after which a session whose registry entry cannot be read takes its STATE from its transcript.
-- **What happens:** set back while one of them runs, the clock makes it longer by as much. A job's CPU is wrong or blank for one
-  poll. In spring, a Copilot chat last written in the half hour before the change reads as ended. In
-  autumn, the hour the clocks repeat counts once: a session that ended 65 minutes ago can stay listed at `keep 15m`.
-- **Possible fix:** ask `Test-Waited` for the waits, as the polls and the samples do, and `Get-KeepCut` for the half hour;
-  and have `Get-KeepCut`, with everything compared to it, go by UTC.
-
 ### D82. At 80 columns, over half of help's reference lines lose their end
 
 - **Where:** `Show-Help`'s lines after the first page.
@@ -787,32 +777,6 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 - **Where:** `Format-Dollars`, for COST, RATE and `Σ`, 7 cells wide.
 - **What happens:** `$1,000k+` ends in an ellipsis. The highest COST seen is $552 (23 Dec 2026).
 - **Why kept:** no session comes near it.
-
-### D92. A run that itself starts runs can be shown under the wrong one, and its unknown costs are not told further up
-
-- **Where:** `Update-JobMap`, which gives a process to the last listed session whose job holds it; `Sort-Rows`, where
-  `Sum-Launched` goes down every level and the count of unknown costs beside it does not.
-- **What happens:** when a launched session launches another, the order of the list decides which of the two it is drawn
-  under. The first launcher's TREE COST adds up the dollars of both levels, but counts only its own runs with no known
-  cost. Estimated under 1% of batches (PR #15's round 1).
-- **Possible fix:** the nearest listed session up the process tree owns the run, and one walk gives both the dollars and
-  the count.
-
-### D93. On Windows, Git's own ps can disturb or hold up the process table
-
-- **Where:** `$script:ProcScript`, which asks Git's `ps.exe -e` for the parents Windows does not know.
-- **What happens:** a `ps` that prints a parent Windows no longer lists, or part of its table, replaces a parent id that was
-  good, and a job or a hook goes unseen for that poll. One that never ends would stop the table from being read again, and
-  on Windows PowerShell 5.1 the whole poll. Neither has been seen; estimated well under 1% of polls (PR #15's round 1).
-- **Possible fix:** a deadline for `ps`, and Windows' parent kept unless `ps` ended well and names a listed one.
-
-### D94. Three places where the code says less than it could
-
-- **Where and what:** `Update-JobMap` finds runs, jobs, their CPU and their names in one scope of over 100 lines, where one
-  name stood for two things and stopped ctop (23 Dec 2026, repaired). `Read-Roster` uses `$x` for a session, then for a launch.
-  `Cell-Color` and `Row-Key` each decide whether a compaction is under 10 minutes old.
-- **Possible fix:** a function for each of the things `Update-JobMap` finds, with D92; a name of its own for the launch; one
-  function that says whether a compaction is recent.
 
 ## Not yet checked (not bugs)
 
