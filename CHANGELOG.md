@@ -11,7 +11,8 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
   nothing left to show or resume; `x` lists it.
 - What such a run cost was in no total. It is now taken from its own output as it ends, if that went to a file in its folder or
   the one above, and counts in the launcher's `Σ`: 107 such runs, $195.46, on one computer in one day. Peek's TREE COST
-  says how many launched sessions have no known cost.
+  says how many launched sessions have no known cost. The README says which files are looked in; one in UTF-16, as Windows
+  PowerShell 5.1's `>` writes it, is not.
 - `x` offers no `claude --resume` for a session with no transcript on disk: there is nothing to resume.
 
 ## 2026.12.23.1 — peek says what each time is, and AGE stops at the end

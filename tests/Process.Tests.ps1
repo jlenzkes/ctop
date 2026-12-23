@@ -135,10 +135,42 @@ Describe 'Update-JobMap: a job''s CPU between two polls' {
     @{ Cmd = 'node /x/cli.js -p --model "claude-haiku-5-5" --no-session-persistence'; Model = 'haiku-5-5' }
     @{ Cmd = 'claude -p --no-session-persistence'; Model = '-' }
     @{ Cmd = 'claude -p --model claude-opus-5-6'; Model = $null }
+    @{ Cmd = 'claude.exe -p "compare --model haiku options" --model opus --no-session-persistence'; Model = 'opus' }
+    @{ Cmd = 'claude.exe -p "say \"hi\" --model haiku" --no-session-persistence'; Model = '-' }
   ) {
+    if (-not ($IsWindows -or $env:OS -eq 'Windows_NT') -and $Cmd -match '"') { Set-ItResult -Skipped -Because 'only a Windows command line keeps its quotes'; return }
     $script:ProcTable = @([pscustomobject]@{ Pid = 10; Ppid = 1; Name = 'claude'; Cmd = $Cmd; Start = $t0; Born = '100'; Cpu = 5.0 })
     Update-JobMap
     $script:Unsaved[10].Model | Should -Be $Model
+  }
+  # a command line as Windows keeps it, by Windows' argument rules
+  It 'splits a Windows command line into its arguments (<Cmd>)' -ForEach @(
+    @{ Cmd = '"C:\x y\claude.exe"  -p "a b"'; Want = @('C:\x y\claude.exe', '-p', 'a b') }
+    @{ Cmd = 'c -p "say \"hi\" --model x" --n="q r"'; Want = @('c', '-p', 'say "hi" --model x', '--n=q r') }
+    @{ Cmd = 'c C:\dir\ "D:\my dir\\" "" z'; Want = @('c', 'C:\dir\', 'D:\my dir\', '', 'z') }
+    @{ Cmd = "c -p `"line one`nline two`""; Want = @('c', '-p', "line one`nline two") }
+  ) {
+    $got = @(Get-RunArgs ([pscustomobject]@{ Cmd = $Cmd }) $true)
+    ($got -join '|') | Should -BeExactly ($Want -join '|')
+  }
+  # ps gives the words alone: what was quoted is not known, so a line with any free text says nothing of its options
+  It 'takes a ps line only where no word of it can be the prompt''s (<Cmd>)' -ForEach @(
+    @{ Cmd = 'claude -p --model opus --output-format json --no-session-persistence'; Want = 7 }
+    @{ Cmd = 'node /x/cli.js --print --model=opus --no-session-persistence'; Want = 5 }
+    @{ Cmd = 'claude -p compare --model haiku --no-session-persistence'; Want = 0 }
+    @{ Cmd = 'claude --no-session-persistence --model opus -p compare --model haiku options'; Want = 0 }
+  ) {
+    @(Get-RunArgs ([pscustomobject]@{ Cmd = $Cmd }) $false).Count | Should -Be $Want
+    @(Get-RunArgs ([pscustomobject]@{ Cmd = $Cmd; Args = @('claude', '-p', 'a b') }) $false) | Should -Be @('claude', '-p', 'a b') -Because 'Linux keeps the arguments apart, in /proc'
+  }
+  It 'reads the arguments of such a run whole on Linux' -Skip:(-not $IsLinux) {
+    $p = Start-Process -FilePath 'sleep' -ArgumentList '31' -PassThru
+    $q = Start-Process -FilePath 'bash' -ArgumentList '-c', '"sleep 31; true"', '--no-session-persistence', '"a b"' -PassThru
+    try {
+      Start-Sleep -Milliseconds 300; $t = @(& $script:ProcScript $null)
+      (($t | Where-Object { $_.Pid -eq $q.Id }).Args | Select-Object -Skip 1) | Should -Be @('-c', 'sleep 31; true', '--no-session-persistence', 'a b')
+      ($t | Where-Object { $_.Pid -eq $p.Id }).Args | Should -BeNullOrEmpty
+    } finally { $p, $q | ForEach-Object { try { $_.Kill($true) } catch {} } }
   }
   It 'names a process the same way in two polls (this one, by the real poll)' -Skip:([bool]$IsMacOS) {   # macOS: no start tick, the pid alone
     $a = @(& $script:ProcScript $null) | Where-Object { $_.Pid -eq $PID }
@@ -199,6 +231,18 @@ Describe 'Get-OutputCost (what a run that saved no transcript cost, by its own o
   }
   It 'reads one laid out over several lines, and one after a long answer' {
     Put "$dir/a.json" ('{ "result": "' + ('x' * 2MB) + '",' + "`n  `"session_id`": `"$id`",`n  `"total_cost_usd`": 2.5e-1,`n  `"usage`": {}`n}"); Get-OutputCost $id $dir | Should -Be 0.25
+  }
+  It 'reads one in a file with no extension' { Put "$dir/out" (Result $id '1.5'); Get-OutputCost $id $dir | Should -Be 1.5 }
+  It 'reads one whose answer alone is over a megabyte, on one line' {
+    Put "$dir/a.json" ((Result $id '1.75') -replace 'done', ('x' * 2MB)); Get-OutputCost $id $dir | Should -Be 1.75
+  }
+  It 'does not join the start of a long file to its end' {
+    Put "$dir/a.json" ('{"session_id":"' + $id + '","text":"' + ('x' * 2MB) + '","total_cost_usd":3}'); Get-OutputCost $id $dir | Should -BeNullOrEmpty
+  }
+  It 'reads a file once for all the runs that end in one poll' {
+    Put "$dir/all.jsonl" ((Result $id '0.25') + "`n" + (Result $other '7')); Mock Open-Shared { [IO.File]::OpenRead($path) }
+    $read = @{}; Get-OutputCost $id $dir $read | Should -Be 0.25; Get-OutputCost $other $dir $read | Should -Be 7
+    Should -Invoke Open-Shared -Times 1 -Exactly
   }
   It 'finds none in <Case>' -ForEach @(
     @{ Case = 'another run''s output'; File = 'a.json'; Text = { Result $other '3' }; Ago = 2 }

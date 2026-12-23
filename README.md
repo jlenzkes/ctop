@@ -366,7 +366,9 @@ Cline uses its own recorded cost without the table.
   `--no-session-persistence` writes no transcript: while it runs, its row has its model (from `--model`) and says
   `one prompt, saves no transcript`; as it ends it leaves the table, and `x` lists it. What it cost is taken
   from its own output (`--output-format json` or `stream-json`) if that went to a file in its folder or the one above,
-  and counts in the launcher's `Σ`; peek says how many launched sessions have no known cost. On Windows, Git Bash
+  and counts in the launcher's `Σ`; peek says how many launched sessions have no known cost. The file is one written in
+  the last minute, in UTF-8, that ends in `.json`, `.jsonl`, `.ndjson`, `.txt`, `.log` or `.out`, or has no extension:
+  Windows PowerShell 5.1's own `>` writes UTF-16, which ctop does not read. On Windows, Git Bash
   hides which program started which, so ctop asks Git's own `ps`; a run whose starting shell has ended
   (`nohup … &`) has no launcher.
 - **GitHub Copilot's Claude agent** (Claude, in the chat's list of harnesses). It runs Claude Code

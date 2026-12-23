@@ -2691,16 +2691,29 @@ function Import-ClosedHistory([int]$KeepMin) {
 # An ended claude -p run that saved no transcript (--no-session-persistence): there is nothing to show of it, nor to
 # resume, so only the closed-sessions list (x) keeps it. Scripts start them by the dozen.
 function Test-NothingLeft($sess) { [string]$sess.entrypoint -eq 'sdk-cli' -and -not (Find-Transcript $sess.sessionId) }
+# A file's text: all of it, or its first 64 KB and its last MB. A run's result is the last thing in its output, and
+# names its session and its cost near its start, before an answer of any length.
+function Read-FileEnds([string]$path) {
+  $fs = $null
+  try {
+    $fs = Open-Shared $path; $buf = New-Object byte[] 1MB; $head = ''
+    $cut = [math]::Max(0, $fs.Length - $buf.Length)
+    if ($cut) { $head = [Text.Encoding]::UTF8.GetString($buf, 0, $fs.Read($buf, 0, 64KB)) + "`n{}`n"; $null = $fs.Seek($cut, 'Begin') }   # {}: no result spans the gap
+    return $head + [Text.Encoding]::UTF8.GetString($buf, 0, $fs.Read($buf, 0, $buf.Length))
+  } catch { return '' } finally { if ($fs) { $fs.Dispose() } }
+}
 # What such a run cost, by its own output (--output-format json or stream-json), where a script sent that to a file in
 # the run's folder or the one above: of 113 runs on one computer, 107 had it there, written 0.3 to 3.1 s before the end
-# was seen. $null where there is none.
-function Get-OutputCost([string]$id, [string]$cwd) {
+# was seen. $null where there is none. $read: the files read so far, for the runs that end in one poll.
+function Get-OutputCost([string]$id, [string]$cwd, [hashtable]$read = @{}) {
   $rx = [regex]('"session_id":\s*"' + [regex]::Escape($id) + '"[^{}]*?"total_cost_usd":\s*(\d[\d.eE+-]*)')
   $dir = Normalize-Path $cwd; $since = [datetime]::UtcNow.AddSeconds(-60)
   foreach ($d in $(if ($dir) { $dir; Split-Path $dir })) {
     foreach ($f in $(try { [IO.DirectoryInfo]::new($d).GetFiles() } catch {})) {
-      if ($f.LastWriteTimeUtc -lt $since -or $f.Extension -notin '.json', '.jsonl', '.ndjson', '.txt', '.log', '.out') { continue }
-      $m = $rx.Matches((Read-TailLines $f.FullName 1MB) -join "`n")   # the end is enough: a result is the last thing written
+      if ($f.LastWriteTimeUtc -lt $since -or $f.Extension -notin '', '.json', '.jsonl', '.ndjson', '.txt', '.log', '.out') { continue }
+      if (-not $read.ContainsKey($f.FullName)) { $read[$f.FullName] = Read-FileEnds $f.FullName }
+      if ($read[$f.FullName].IndexOf($id, [StringComparison]::Ordinal) -lt 0) { continue }   # the pattern alone took 100 ms a file
+      $m = $rx.Matches($read[$f.FullName])
       if ($m.Count) { return [double]::Parse($m[$m.Count - 1].Groups[1].Value, [Globalization.CultureInfo]::InvariantCulture) }
     }
   }
@@ -4305,7 +4318,7 @@ $script:ProcScript = {
     (& $ps 'ps' '-ww -eo pid=,ppid=,etimes=,stat=,times=,comm=,args=') -split "`n" | ForEach-Object {
       # stat Z = zombie: exited, just not reaped yet. Finished work is not a running job.
       if ($_ -match '^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(\d+)\s+(\S+)\s+(.*)$' -and $Matches[4] -notlike 'Z*') {
-        $o = [pscustomobject]@{ Pid = [int]$Matches[1]; Ppid = [int]$Matches[2]; Name = $Matches[6]; Cmd = $Matches[7]; Start = $now.AddSeconds(-[int]$Matches[3]); Born = ''; Cpu = [double]$Matches[5] }
+        $o = [pscustomobject]@{ Pid = [int]$Matches[1]; Ppid = [int]$Matches[2]; Name = $Matches[6]; Cmd = $Matches[7]; Start = $now.AddSeconds(-[int]$Matches[3]); Born = ''; Cpu = [double]$Matches[5]; Args = $null }
         # ps reports CPU in whole seconds: too coarse for a 2 s rate. Linux keeps clock ticks
         # (1/100 s) in /proc/<pid>/stat: utime and stime are fields 14-15, i.e. 12th-13th after ')', and
         # the start, in ticks since boot, is field 22
@@ -4313,6 +4326,8 @@ $script:ProcScript = {
           $st = [IO.File]::ReadAllText("/proc/$($o.Pid)/stat")
           $f = $st.Substring($st.LastIndexOf(')') + 2).Split(' ')
           $o.Cpu = ([double]$f[11] + [double]$f[12]) / 100; $o.Born = $f[19]
+          # ps puts blanks between the arguments and drops their quotes; /proc keeps them apart (Get-RunArgs)
+          if ($o.Cmd -match '\s--no-session-persistence(\s|$)') { $o.Args = [IO.File]::ReadAllText("/proc/$($o.Pid)/cmdline").TrimEnd([char]0).Split([char]0) }
         } catch {}
         $o
       }
@@ -4444,6 +4459,29 @@ function Get-JobCommand([string]$cmd, [string]$name, [bool]$winArgv = ($IsWindow
   }
   return $cmd
 }
+# The arguments of a process in the process table, its program first; none where they can't be told apart. A prompt
+# is one of them, and may hold anything: "compare --model haiku with ...".
+# $winArgv: as in Get-JobCommand. A quote after n backslashes keeps n/2 of them, and is a quote itself if n is odd.
+function Get-RunArgs($p, [bool]$winArgv = ($IsWindows -or $env:OS -eq 'Windows_NT')) {
+  if ($p.Args) { return $p.Args }
+  $cmd = [string]$p.Cmd
+  if ($winArgv) {
+    foreach ($m in [regex]::Matches($cmd, '(?s)(?:[^\s"\\]|\\\S|\\(?=\s|$)|"(?>(?:[^"\\]+|\\.)*)(?:"|$))+')) {
+      [regex]::Replace($m.Value, '(\\*)"', { param($q) $n = $q.Groups[1].Length; ('\' * [math]::Floor($n / 2)) + $(if ($n % 2) { '"' }) })
+    }
+    return
+  }
+  # macOS: ps gives the words alone. Only where each is an option, or follows one that can take a value (-p takes
+  # none), is none of them the prompt's.
+  if ($cmd -match '^(\S*node\S*\s+)?\S+(\s+(-p|--print)(?=\s+-|\s*$)|\s+-(?!(p|-print)(\s|$))\S+(\s+[^-\s]\S*)?)*\s*$') { return $cmd.Trim() -split '\s+' }
+}
+# The value an option was given, as --name value or --name=value; $null when it was not.
+function Get-RunOption([string[]]$argv, [string]$name) {
+  for ($i = 1; $i -lt $argv.Count; $i++) {
+    if ($argv[$i] -ceq $name) { return $argv[$i + 1] }
+    if ($argv[$i].StartsWith("$name=", [StringComparison]::Ordinal)) { return $argv[$i].Substring($name.Length + 1) }
+  }
+}
 function Update-JobMap {
   $script:ProcSeen = @{}   # this poll's per-process CPU, becomes ProcCpuPrev at the end
   $byPid = @{}; $kids = @{}
@@ -4457,7 +4495,8 @@ function Update-JobMap {
     if (-not $s.pid) { continue }
     $sp = [int]$s.pid; $root = $byPid[$sp]
     if ($root.Cmd -match '\s--no-session-persistence(\s|$)') {
-      $script:Unsaved[$sp] = @{ Model = $(if ($root.Cmd -match '\s--model[\s=]+"?([^\s"]+)') { $Matches[1] -replace '^claude-', '' } else { '-' }) }
+      $model = Get-RunOption @(Get-RunArgs $root) '--model'
+      $script:Unsaved[$sp] = @{ Model = $(if ($model) { $model -replace '^claude-', '' } else { '-' }) }
     }
     if (-not $root -or -not $kids.ContainsKey($sp)) { continue }
     $jobs = @(); $helpers = 0; $hooks = @()
@@ -4663,9 +4702,10 @@ function Read-Roster {
   $live = @($byPid.Values)
   $i = 0; foreach ($x in $live) { $x | Add-Member -NotePropertyName _order -NotePropertyValue $i -Force; $i++ }
   # departed: anything we knew last poll that isn't in this one; listed while inside the keep window
+  $read = @{}
   foreach ($d in @(Update-Departed -Departed $script:Departed -OldRoster @($script:Roster) -Live $live -Now (Get-Date))) {
     $id = [string]$d.Session.sessionId; $f = Find-Transcript $id; $cost = $null
-    if (Test-NothingLeft $d.Session) { $cost = Get-OutputCost $id ([string]$d.Session.cwd); $script:Departed.Remove($id) }
+    if (Test-NothingLeft $d.Session) { $cost = Get-OutputCost $id ([string]$d.Session.cwd) $read; $script:Departed.Remove($id) }
     Write-ClosedLog $d.Session (Get-Date) $d.Why $d.Successor $cost
     # a launched session can have written since the last frame that showed it, and no later one reads it when ended
     # sessions are hidden: its cost is read once more, for its launcher's Σ (Sort-Rows)
