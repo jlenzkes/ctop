@@ -149,6 +149,60 @@ Describe 'Build-Rows: a gone row''s cache' {
       [math]::Round($script:Launched[$sid].Cost, 6) | Should -Be $Want
     } finally { $script:Launched = $null; $script:Roster = @(); $script:Departed = @{} }
   }
+
+  # claude -p --no-session-persistence: every cell a transcript fills was blank, and what the run cost was in no total
+  It 'says of a running claude -p that saves no transcript what its command line tells' {
+    Reset-State (Join-Path $TestDrive 'unsaved'); $script:TranscriptIndex = @{}
+    $script:Departed = @{}; $script:KeptGone = @(); Mock Get-Process { }
+    $script:Roster = @([pscustomobject]@{ sessionId = $sid; pid = 0; cwd = '/w'; kind = 'interactive'; name = 'run-1'; entrypoint = 'sdk-cli'; status = 'busy' })
+    $script:Roster[0].pid = 2147483646; $script:Unsaved = @{ 2147483646 = @{ Model = 'opus-5-6' } }
+    $r = Row
+    "$($r.VIA) | $($r.MODEL) | $($r.'LAST ACTION') | $($r.COST)" | Should -Be 'claude -p | opus-5-6 | one prompt, saves no transcript | -'
+  }
+  # `claude agents` still lists a run that has just ended, with its registry entry gone already (3 of 3 in a trial on
+  # 23 Dec 2026): it lost its entrypoint in its last poll, and with it, that it was a claude -p run
+  It 'keeps what a session runs in, and its peer ID, when its registry entry goes before it does' {
+    Reset-State (Join-Path $TestDrive 'lastpoll'); $script:TranscriptIndex = @{}; $All = $false; $ConfigDir = Join-Path $TestDrive 'lastpoll/none'
+    Mock Update-TranscriptIndex { }; Mock Start-ProcPoll { }; Mock Write-ClosedLog { }
+    $script:Departed = @{}
+    $script:Roster = @([pscustomobject]@{ sessionId = $sid; pid = 42; kind = 'interactive'; entrypoint = 'sdk-cli'; messagingSocketPath = '/tmp/s' })
+    $done = [pscustomobject]@{ HasExited = $true; ExitCode = 0 }; $done | Add-Member -MemberType ScriptMethod -Name Dispose -Value { }
+    $script:Poll = @{ Started = [Diagnostics.Stopwatch]::StartNew(); Proc = $done; Err = @{ IsCompleted = $false }
+                      Out = @{ IsCompleted = $true; Result = '[{"sessionId":"' + $sid + '","pid":42,"kind":"interactive","status":"busy"}]' } }
+    try {
+      Read-Roster | Should -BeTrue
+      "$($script:Roster[0].entrypoint) $($script:Roster[0].messagingSocketPath) $($script:Roster[0].status)" | Should -Be 'sdk-cli /tmp/s busy'
+    } finally { $script:Roster = @(); $script:Departed = @{} }
+  }
+  It 'drops one from the table as it ends, with its cost by its own output in its launcher''s total and in the closed log (<Case>)' -ForEach @(
+    @{ Case = 'found'; Cost = 1.25 }
+    @{ Case = 'not found'; Cost = $null }
+  ) {
+    Reset-State (Join-Path $TestDrive "ends$Cost"); $script:TranscriptIndex = @{}; $All = $false
+    Mock Update-TranscriptIndex { }; Mock Start-ProcPoll { }; $script:Told = $Cost; Mock Get-OutputCost { $script:Told }
+    $script:ClosedLogPath = Join-Path $TestDrive "ends$Cost.jsonl"; $script:ReadOnly = $false
+    $script:Departed = @{}
+    $script:Roster = @([pscustomobject]@{ sessionId = $sid; pid = 42; cwd = '/w'; kind = 'interactive'; name = 'run-1'; entrypoint = 'sdk-cli' }
+                       [pscustomobject]@{ sessionId = 'other'; pid = 43; cwd = '/w'; kind = 'interactive'; name = 'two'; entrypoint = 'cli' })
+    $script:Launched = @{ $sid = @{ By = 'launcher'; Pid = '42'; Cost = $null } }
+    $script:Poll = @{ Started = [Diagnostics.Stopwatch]::StartNew(); Registry = @() }
+    try {
+      Read-Roster | Should -BeTrue
+      @($script:Departed.Keys) | Should -Be @('other') -Because 'nothing is left of the run to read or resume'
+      Should -Invoke Get-OutputCost -Times 1 -Exactly
+      $script:Launched[$sid].Cost | Should -Be $Cost
+      $log = @(Read-ClosedLog)
+      @($log | ForEach-Object { $_.sessionId } | Sort-Object) | Should -Be @($sid, 'other')
+      ($log | Where-Object { $_.sessionId -eq $sid }).cost | Should -Be $Cost
+      # the next start of ctop reads the log
+      $script:Roster = @(); $script:Departed = @{}; $script:HistoryKeep = 0
+      Import-ClosedHistory 15; @($script:Departed.Keys) | Should -Be @('other')
+      # one that saved its transcript is listed as any other
+      $t = Join-Path $script:ProjectsDir "$sid.jsonl"; [IO.File]::WriteAllText($t, (Reply 'done') + "`n"); $script:TranscriptIndex = @{ $sid = Get-Item -LiteralPath $t }
+      $script:Departed = @{}; $script:HistoryKeep = 0
+      Import-ClosedHistory 15; @($script:Departed.Keys | Sort-Object) | Should -Be @($sid, 'other')
+    } finally { $script:Launched = $null; $script:Roster = @(); $script:Departed = @{} }
+  }
 }
 
 # A frame builds gone rows for GoneBuildMs, live work included. Where the live sessions alone took that long, no gone

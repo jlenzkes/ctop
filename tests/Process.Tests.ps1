@@ -128,6 +128,57 @@ Describe 'Update-JobMap: a job''s CPU between two polls' {
       @($script:JobMap[10].Jobs | ForEach-Object { $_.Pid }) | Should -Be @(20)
     } finally { $script:ProcScript = $keep; $script:ProcTable = @() }
   }
+  # claude -p with --no-session-persistence writes no transcript: its command line is all that names its model
+  It 'takes the model of a run that saves no transcript from its command line (<Cmd>)' -ForEach @(
+    @{ Cmd = 'claude.exe -p --model claude-opus-5-6 --no-session-persistence --tools Read'; Model = 'opus-5-6' }
+    @{ Cmd = '"C:\x y\claude.exe" --no-session-persistence --model=opus -p "use --model haiku"'; Model = 'opus' }
+    @{ Cmd = 'node /x/cli.js -p --model "claude-haiku-5-5" --no-session-persistence'; Model = 'haiku-5-5' }
+    @{ Cmd = 'claude -p --no-session-persistence'; Model = '-' }
+    @{ Cmd = 'claude -p --model claude-opus-5-6'; Model = $null }
+    @{ Cmd = 'claude.exe -p "compare --model haiku options" --model opus --no-session-persistence'; Model = 'opus' }
+    @{ Cmd = 'claude.exe -p "say \"hi\" --model haiku" --no-session-persistence'; Model = '-' }
+    # the rest: which model Claude Code 2.1.329 then asks for
+    @{ Cmd = 'claude -p --no-session-persistence --model opus -- --model=haiku'; Model = 'opus' }
+    @{ Cmd = 'claude -p --no-session-persistence -- --model=haiku'; Model = '-' }
+    @{ Cmd = 'claude -p --no-session-persistence --system-prompt --model=haiku --model opus'; Model = 'opus' }
+    @{ Cmd = 'claude -p --no-session-persistence --append-system-prompt --model=haiku'; Model = '-' }
+    @{ Cmd = 'claude -p --no-session-persistence --model sonnet --model opus'; Model = 'opus' }
+  ) {
+    if (-not ($IsWindows -or $env:OS -eq 'Windows_NT') -and $Cmd -match '"') { Set-ItResult -Skipped -Because 'only a Windows command line keeps its quotes'; return }
+    $script:ProcTable = @([pscustomobject]@{ Pid = 10; Ppid = 1; Name = 'claude'; Cmd = $Cmd; Start = $t0; Born = '100'; Cpu = 5.0 })
+    Update-JobMap
+    $script:Unsaved[10].Model | Should -Be $Model
+  }
+  # a command line as Windows keeps it, by Windows' argument rules
+  It 'splits a Windows command line into its arguments (<Cmd>)' -ForEach @(
+    @{ Cmd = '"C:\x y\claude.exe"  -p "a b"'; Want = @('C:\x y\claude.exe', '-p', 'a b') }
+    @{ Cmd = 'c -p "say \"hi\" --model x" --n="q r"'; Want = @('c', '-p', 'say "hi" --model x', '--n=q r') }
+    @{ Cmd = 'c C:\dir\ "D:\my dir\\" "" z'; Want = @('c', 'C:\dir\', 'D:\my dir\', '', 'z') }
+    @{ Cmd = "c -p `"line one`nline two`""; Want = @('c', '-p', "line one`nline two") }
+    @{ Cmd = "c -p one`n--model=x`t--y \`n z"; Want = @('c', '-p', "one`n--model=x", '--y', "\`n", 'z') }   # only spaces and tabs divide them
+  ) {
+    $got = @(Get-RunArgs ([pscustomobject]@{ Cmd = $Cmd }) $true)
+    ($got -join '|') | Should -BeExactly ($Want -join '|')
+  }
+  # ps gives the words alone: what was quoted is not known, so a line with any free text says nothing of its options
+  It 'takes a ps line only where no word of it can be the prompt''s (<Cmd>)' -ForEach @(
+    @{ Cmd = 'claude -p --model opus --output-format json --no-session-persistence'; Want = 7 }
+    @{ Cmd = 'node /x/cli.js --print --model=opus --no-session-persistence'; Want = 5 }
+    @{ Cmd = 'claude -p compare --model haiku --no-session-persistence'; Want = 0 }
+    @{ Cmd = 'claude --no-session-persistence --model opus -p compare --model haiku options'; Want = 0 }
+  ) {
+    @(Get-RunArgs ([pscustomobject]@{ Cmd = $Cmd }) $false).Count | Should -Be $Want
+    @(Get-RunArgs ([pscustomobject]@{ Cmd = $Cmd; Args = @('claude', '-p', 'a b') }) $false) | Should -Be @('claude', '-p', 'a b') -Because 'Linux keeps the arguments apart, in /proc'
+  }
+  It 'reads the arguments of such a run whole on Linux' -Skip:(-not $IsLinux) {
+    $p = Start-Process -FilePath 'sleep' -ArgumentList '31' -PassThru
+    $q = Start-Process -FilePath 'bash' -ArgumentList '-c', '"sleep 31; true"', '--no-session-persistence', '"a b"' -PassThru
+    try {
+      Start-Sleep -Milliseconds 300; $t = @(& $script:ProcScript $null)
+      (($t | Where-Object { $_.Pid -eq $q.Id }).Args | Select-Object -Skip 1) | Should -Be @('-c', 'sleep 31; true', '--no-session-persistence', 'a b')
+      ($t | Where-Object { $_.Pid -eq $p.Id }).Args | Should -BeNullOrEmpty
+    } finally { $p, $q | ForEach-Object { try { $_.Kill($true) } catch {} } }
+  }
   It 'names a process the same way in two polls (this one, by the real poll)' -Skip:([bool]$IsMacOS) {   # macOS: no start tick, the pid alone
     $a = @(& $script:ProcScript $null) | Where-Object { $_.Pid -eq $PID }
     Start-Sleep -Milliseconds 700
@@ -135,4 +186,78 @@ Describe 'Update-JobMap: a job''s CPU between two polls' {
     $a.Born | Should -Not -BeNullOrEmpty
     $b.Born | Should -Be $a.Born
   }
+}
+
+# On Windows, a program that one Git Bash program starts from another has a parent id that names no process, so a
+# claude -p run started by a script (bash run.sh) hung from nothing. Git's own ps knows the parent.
+Describe 'the process table finds the parent of what a Git Bash script starts' -Skip:$script:notWindows {
+  It 'leads from a program two scripts deep to the shell that started them (<Case>)' -ForEach @(
+    @{ Case = 'started by a script'; Via = '' }
+    @{ Case = 'started through env, which itself hangs from nothing'; Via = '/usr/bin/env X=1 ' }
+  ) {
+    $git = Get-Command git -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    $bash = ''; $at = if ($git) { $git.Source }
+    while ($at -and -not $bash) { $at = Split-Path $at; if ($at -and (Test-Path -LiteralPath "$at\usr\bin\bash.exe")) { $bash = "$at\usr\bin\bash.exe" } }
+    if (-not $bash) { Set-ItResult -Skipped -Because 'Git Bash is not installed'; return }
+    foreach ($a in $ctopAst.FindAll({ param($n) $n.GetType().Name -eq 'AssignmentStatementAst' }, $false)) { if ($a.Left.Extent.Text -eq '$script:ProcScript') { . ([scriptblock]::Create($a.Extent.Text)) } }
+    $psi = [Diagnostics.ProcessStartInfo]::new($bash, ('-c "/usr/bin/bash -c ''' + $Via + '/c/Windows/System32/PING.EXE -n 41 127.0.0.1 >/dev/null; true''; true"'))
+    $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+    $root = [Diagnostics.Process]::Start($psi); $ping = $null
+    try {
+      $sw = [Diagnostics.Stopwatch]::StartNew()
+      do {
+        Start-Sleep -Milliseconds 300
+        $table = @(& $script:ProcScript $null)
+        $ping = $table | Where-Object { $_.Name -eq 'PING.EXE' -and $_.Cmd -match '-n 41 ' } | Select-Object -First 1
+      } while (-not $ping -and $sw.Elapsed.TotalSeconds -lt 15)
+      $ping | Should -Not -BeNullOrEmpty
+      $by = @{}; foreach ($p in $table) { $by[$p.Pid] = $p }
+      $up = @(); $p = $ping; while ($p -and $up.Count -lt 10) { $up += $p.Pid; $p = $by[$p.Ppid] }
+      $up | Should -Contain $root.Id
+    } finally { foreach ($id in @($ping.Pid) + @($root.Id)) { if ($id) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue } } }
+  }
+}
+
+# What a claude -p run that saved no transcript cost is in its own output, where that went to a file.
+Describe 'Get-OutputCost (what a run that saved no transcript cost, by its own output)' {
+  BeforeAll {
+    $id = 'b1946ac9-0000-4000-8000-000000000001'; $other = 'b1946ac9-0000-4000-8000-000000000002'
+    function Result([string]$sid, [string]$cost) { '{"duration_api_ms":9,"session_id":"' + $sid + '","total_cost_usd":' + $cost + ',"usage":{"input_tokens":2},"type":"result","result":"done {ok}"}' }
+    function Put([string]$path, [string]$text, [int]$ago = 2) {
+      New-Item -ItemType Directory -Force -Path (Split-Path $path) | Out-Null
+      [IO.File]::WriteAllText($path, $text); [IO.File]::SetLastWriteTimeUtc($path, [datetime]::UtcNow.AddSeconds(-$ago))
+    }
+  }
+  BeforeEach { $top = Join-Path $TestDrive ([guid]::NewGuid()); $dir = Join-Path $top 'run'; New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+  It 'reads it from the run''s folder, or the one above' {
+    Put "$dir/out.json" (Result $id '1.375'); Get-OutputCost $id $dir | Should -Be 1.375
+    Remove-Item "$dir/out.json"; Put "$top/out.json" (Result $id '0.5'); Get-OutputCost $id $dir | Should -Be 0.5
+  }
+  It 'takes its last result from a stream, or from a file many runs write to' {
+    Put "$dir/all.jsonl" (((Result $id '0.25'), (Result $other '7'), (Result $id '0.75'), (Result $other '9')) -join "`n"); Get-OutputCost $id $dir | Should -Be 0.75
+  }
+  It 'reads one laid out over several lines, and one after a long answer' {
+    Put "$dir/a.json" ('{ "result": "' + ('x' * 2MB) + '",' + "`n  `"session_id`": `"$id`",`n  `"total_cost_usd`": 2.5e-1,`n  `"usage`": {}`n}"); Get-OutputCost $id $dir | Should -Be 0.25
+  }
+  It 'reads one in a file with no extension' { Put "$dir/out" (Result $id '1.5'); Get-OutputCost $id $dir | Should -Be 1.5 }
+  It 'reads one whose answer alone is over a megabyte, on one line' {
+    Put "$dir/a.json" ((Result $id '1.75') -replace 'done', ('x' * 2MB)); Get-OutputCost $id $dir | Should -Be 1.75
+  }
+  It 'does not join the start of a long file to its end' {
+    Put "$dir/a.json" ('{"session_id":"' + $id + '","text":"' + ('x' * 2MB) + '","total_cost_usd":3}'); Get-OutputCost $id $dir | Should -BeNullOrEmpty
+  }
+  It 'reads a file once for all the runs that end in one poll' {
+    Put "$dir/all.jsonl" ((Result $id '0.25') + "`n" + (Result $other '7')); Mock Open-Shared { [IO.File]::OpenRead($path) }
+    $read = @{}; Get-OutputCost $id $dir $read | Should -Be 0.25; Get-OutputCost $other $dir $read | Should -Be 7
+    Should -Invoke Open-Shared -Times 1 -Exactly
+  }
+  It 'finds none in <Case>' -ForEach @(
+    @{ Case = 'another run''s output'; File = 'a.json'; Text = { Result $other '3' }; Ago = 2 }
+    @{ Case = 'a file written long before the run ended'; File = 'a.json'; Text = { Result $id '3' }; Ago = 600 }
+    @{ Case = 'a file that quotes a result'; File = 'a.json'; Text = { (@{ text = (Result $id '3') } | ConvertTo-Json -Compress) }; Ago = 2 }
+    @{ Case = 'a file of another kind'; File = '.env'; Text = { Result $id '3' }; Ago = 2 }
+  ) {
+    Put "$dir/$File" (& $Text) $Ago; Get-OutputCost $id $dir | Should -BeNullOrEmpty
+  }
+  It 'finds none where the folder is gone' { Get-OutputCost $id (Join-Path $top 'no/such') | Should -BeNullOrEmpty; Get-OutputCost $id '' | Should -BeNullOrEmpty }
 }

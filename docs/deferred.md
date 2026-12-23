@@ -9,7 +9,7 @@ Flaky tests are listed in `CLAUDE.md`.
 The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 
 1. **Wrong figures, wrong states and crashes:** D89 first, then D1, D2, D3, D4, D9, D14, D16, D18, D25, D26, D30, D35,
-   D52, D54, D60, D63, D64, D68, D70, D71, D72, D80, D81
+   D52, D54, D60, D63, D64, D68, D70, D71, D72, D80, D81, D92, D93
 2. **Display and help:** D13, D20, D40, D41, D42, D44, D45, D46, D47, D49, D53, D56, D61, D62, D67, D69, D78, D82, D90, D91
 3. **Code that only a maintainer meets:** D24, D34, D36, D37, D48
 4. **Larger, each with a design first:** D7, D12, D29, D31, D32, D38, D74, D88
@@ -848,13 +848,33 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
   more read a minute or more short for it.
 - **Possible fix:** none known.
 
-### D87. The cost of a `claude -p` run that saves no transcript is in no total
+### D87. What some `claude -p` runs that save no transcript cost is in no total
 
-- **Where:** a row's CTX, CMP, LAST ACTION, MODEL and COST come from its transcript; `--no-session-persistence` writes none.
-  Its row shows `-`, and help says why.
-- **What happens:** its cost is not in the launcher's `Σ` or any total, and nothing marks that. Five such runs
-  seen on 23 Dec 2026 cost $5.14 by their own JSON output.
-- **Possible fix:** none in ctop: nothing it reads holds the figure.
+- **Where:** `Get-OutputCost`. `--no-session-persistence` writes no transcript, so ctop takes the run's cost from its own
+  output as it ends, if that went to a file in the run's folder or the one above: 107 of 113 such runs on one computer
+  (23 Dec 2026).
+- **What happens:** the cost of the rest is not known (output in another folder, read by a program, plain text, UTF-16, or
+  written over a minute before the end was seen), and peek says so of the launcher's total. The launcher itself is not
+  known when the shell that started the run has ended (`nohup … &`), nor of a run that ended before ctop started; `x`
+  lists only the ends ctop saw, with the cost, and no total holds it. While one runs, CTX and COST show `-`. One that
+  ends within a poll or two of its start (about 5 s) may never be known for a `claude -p` run: it stays in the table as
+  a closed session with nothing in its row.
+- **Also (PR #15's round 1), each estimated under 1% of batches of runs:** two results for one session ID, in two files or
+  in two runs, can give the older one's cost; a cost that is no number stops that poll's reading; a cost of $0 is in the
+  total and not in `x`; one under half a cent is in the total and draws no `Σ`; a run that takes another's pid in the
+  poll its registry entry is missing is given the other's kind and peer ID.
+- **Also (its round 2), each estimated under 1%:** ctop reads a file's first 64 KB and last MB, so a result in the middle of a
+  longer file that several runs add to is missed; a file read while its last figure is half written gives that half; one
+  that a run adds to after ctop read it for another run of the same poll is not read again. `--no-session-persistence` is
+  looked for in the whole command line: in a prompt's text, it makes a run that saves a transcript read as one that does
+  not until its transcript appears. On macOS, where the words are all there is, an option's text that holds `--model x`
+  can be taken for the model.
+- **Possible fix:** a `stream-json` output says all of it as the run goes on: ctop could read it as it reads a transcript. For
+  a `json` or plain-text run, none known: its live CTX, CACHE and TOOLS stay unknown, and a plain-text run's cost is never
+  known. Claude Code's OpenTelemetry export gave the prompt, model, effort, tokens, cost and tool calls live (tried 23 Dec
+  2026 on 2.1.329, against a stand-in API), but it is off unless a user turns it on, and a run with `--setting-sources ""`
+  does not read it from the user's settings. The owner decided the same day that ctop cannot rely on users having it.
+  Leaving out `--no-session-persistence` gives a run an ordinary row.
 
 ### D88. The first start after an update that reads transcripts differently shows no session until it has read the live ones
 
@@ -889,6 +909,24 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 - **What happens:** `$21,600.00` shows as `$21,60…`. Mostly a short run's, now that an ended one has a RATE however short.
   The hover box shows it whole, on Windows; so does peek, except a Copilot chat's, which leaves RATE out.
 - **Possible fix:** leave out the cents from $1,000.
+
+### D92. A run that itself starts runs can be shown under the wrong one, and its unknown costs are not told further up
+
+- **Where:** `Update-JobMap`, which gives a process to the last listed session whose job holds it; `Sort-Rows`, where
+  `Sum-Launched` goes down every level and the count of unknown costs beside it does not.
+- **What happens:** when a launched session launches another, the order of the list decides which of the two it is drawn
+  under. The first launcher's TREE COST adds up the dollars of both levels, but counts only its own runs with no known
+  cost. Estimated under 1% of batches (PR #15's round 1).
+- **Possible fix:** the nearest listed session up the process tree owns the run, and one walk gives both the dollars and
+  the count.
+
+### D93. On Windows, Git's own ps can disturb or hold up the process table
+
+- **Where:** `$script:ProcScript`, which asks Git's `ps.exe -e` for the parents Windows does not know.
+- **What happens:** a `ps` that prints a parent Windows no longer lists, or part of its table, replaces a parent id that was
+  good, and a job or a hook goes unseen for that poll. One that never ends would stop the table from being read again, and
+  on Windows PowerShell 5.1 the whole poll. Neither has been seen; estimated well under 1% of polls (PR #15's round 1).
+- **Possible fix:** a deadline for `ps`, and Windows' parent kept unless `ps` ended well and names a listed one.
 
 ## Not yet checked (not bugs)
 

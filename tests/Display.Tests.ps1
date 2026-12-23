@@ -141,6 +141,27 @@ Describe 'Sort-Rows: a session''s tree cost keeps what the sessions it launched 
     Tree $rows | Should -Be @(3.0, 2.0, 1)
     Tree $rows 'C' | Should -Be @(3.0, 1.0, 1)
   }
+  # a claude -p run that saves no transcript: what it costs is not known while it runs, and can stay so
+  It 'counts the launched sessions whose cost is not known, and keeps what is known of one whose transcript is gone' {
+    function NoFile($r) { $r | Add-Member -NotePropertyName _Transcript -NotePropertyValue '-' -PassThru }
+    function Unknown([object[]]$rows) { (@(Sort-Rows $rows) | Where-Object { $_._SessionId -eq 'P' })._LaunchUnk }
+    Unknown @((Live 'P' 1 1.0), (NoFile (Live 'C' 2 0 1)), (Live 'D' 3 2.0 1)) | Should -Be 1
+    $script:Launched['C'].Cost = 1.5   # its own output said so, as it ended
+    Unknown @((Live 'P' 1 1.0), (NoFile (Gone 'D' 3 0))) | Should -Be 0
+    Tree @((Live 'P' 1 1.0), (NoFile (Gone 'D' 3 0))) | Should -Be @(4.5, 3.5, 2)
+  }
+  It 'says so in peek, and gives no $0.00 for them (<Cost>, <Unknown> not known)' -ForEach @(
+    @{ N = 2; Unknown = 0; Cost = 3.0; Want = '2 launched sessions $3.00 (with their agents; ended ones count too)' }
+    @{ N = 2; Unknown = 1; Cost = 3.0; Want = '2 launched sessions $3.00 (with their agents; ended ones count too; the cost of 1 is not known)' }
+    @{ N = 1; Unknown = 1; Cost = 0.0; Want = '1 launched session, cost not known' }
+  ) {
+    Mock Get-WindowWidth { 200 }
+    $r = Live 'P' 1 1.0; $r._Act = [pscustomobject]@{ Cost = 1.0 }
+    foreach ($p in @{ _TreeCost = 1.0 + $Cost; _LaunchCost = $Cost; _LaunchN = $N; _LaunchUnk = $Unknown; _AgentN = 0 }.GetEnumerator()) { $r | Add-Member -NotePropertyName $p.Key -NotePropertyValue $p.Value }
+    $line = @(foreach ($l in (Build-Peek $r)) { if ($l -is [string] -and $l -match 'TREE COST') { $l } })
+    $line.Count | Should -Be 1
+    $line[0].EndsWith(" · $Want") | Should -BeTrue -Because $line[0]
+  }
   It 'leaves a session that launched nothing at its own cost and its agents''' {
     Tree @((Live 'P' 1 1.0 $null 0.5), (Gone 'X' 2 9.0)) | Should -Be @(1.5, 0.0, 0)
   }
@@ -606,7 +627,7 @@ Describe 'ACTIVITY: the newest sample at the right edge, however short the histo
 # (here ESC[5;8m, blink and hide, which ctop never paints with) must not reach the terminal.
 Describe 'session text cannot paint the terminal' {
   BeforeAll {
-    Mock Get-WindowWidth { 200 }
+    Mock Get-WindowWidth { 200 }; Mock Find-Transcript { 'on disk' }
     $script:PriceFrom = 'test'
     $script:X = "$([char]27)[5;8m"
     function Taint($o) { foreach ($p in @($o.PSObject.Properties)) { if ($p.Value -is [string]) { $p.Value = $p.Value + $script:X + 'z' } } }
@@ -629,6 +650,15 @@ Describe 'session text cannot paint the terminal' {
     $text | Should -Match 'nz' -Because 'the text itself is kept'
     @(Get-ClosedLines @($rec, $rec)) | ForEach-Object { $_ -is [string] -or $_ -is [hashtable] | Should -BeTrue -Because 'one line each, for paging' }
     @(Get-ClosedLines @($rec, $rec)).Count | Should -Be 6
+  }
+  It 'offers no resume command in the closed-sessions list for one with no transcript, and gives the cost its output told' {
+    Mock Find-Transcript { }
+    $rec = [pscustomobject]@{ closedAt = (Get-Date).ToString('o'); why = 'closed'; name = 'n'; title = ''; sessionId = 's'; cwd = '/w'; entrypoint = 'sdk-cli' }
+    Text (Get-ClosedLines @($rec)) | Should -Match '(?m)^ +no transcript on disk: nothing to resume +/w$'
+    $rec | Add-Member -NotePropertyName cost -NotePropertyValue 1.254
+    $text = Text (Get-ClosedLines @($rec))
+    $text | Should -Match '(?m)^ +no transcript on disk: nothing to resume; it cost \$1\.25 +/w$'
+    $text | Should -Not -Match '--resume'
   }
   It 'uses the shared resume text in the <View> peek' -Tag 'Step5Witness' -ForEach @(
     @{ View = 'Claude Code'; Agent = ''; Parent = ''; Expected = 'resume in a terminal: +resume marker$' }

@@ -2,6 +2,19 @@
 
 Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build number. Newest first.
 
+## 2026.12.23.2 — `claude -p` runs: whose they are, and what they cost
+
+- A `claude -p` run that a session's script starts is drawn under that session on Windows too when the script runs in Git Bash:
+  it stood alone, as if it were nobody's. VIA says `claude -p`, not `sdk`.
+- One run with `--no-session-persistence` saves no transcript, and its row was blank. While it runs, MODEL is the one it was
+  started with, and LAST ACTION says `one prompt, saves no transcript`. As it ends it leaves the table, for there is
+  nothing left to show or resume; `x` lists it.
+- What such a run cost was in no total. It is now taken from its own output as it ends, if that went to a file in its folder or
+  the one above, and counts in the launcher's `Σ`: 107 such runs, $195.46, on one computer in one day. Peek's TREE COST
+  says how many launched sessions have no known cost. The README says which files are looked in; one in UTF-16, as Windows
+  PowerShell 5.1's `>` writes it, is not.
+- `x` offers no `claude --resume` for a session with no transcript on disk: there is nothing to resume.
+
 ## 2026.12.23.1 — peek says what each time is, and AGE stops at the end
 
 - Peek's line `IDLE … TURN … TURNS …` is now three, in every agent's peek: `LAST WRITE  4s ago, to its transcript`,

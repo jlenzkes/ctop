@@ -302,7 +302,7 @@ Describe 'Read-ClosedHistory (seeding gone rows from the closed-sessions log)' {
       $LineJson
       '{"sessionId":"new","closedAt":"2026-11-29T16:00:00"}'
     ))
-    $script:ClosedLogPath = $log
+    $script:ClosedLogPath = $log; Mock Find-Transcript { 'on disk' }
     $recs = @(Read-ClosedLog)
     @($recs | ForEach-Object { $_.sessionId }) | Should -Be $Expected
     $lines = @(Get-ClosedLines $recs)
