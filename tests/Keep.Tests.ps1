@@ -34,6 +34,11 @@ Describe 'ConvertTo-KeepMinutes' {
   ) {
     ConvertTo-KeepMinutes $Text | Should -Be $Minutes
   }
+  It 'holds <Text> to a window that starts after year 1' -ForEach @(@{ Text = '1500000000' }, @{ Text = '5000000000' }, @{ Text = '999999w' }) {
+    $m = ConvertTo-KeepMinutes $Text
+    { (Get-Date).AddMinutes(-$m) } | Should -Not -Throw
+    Test-KeepWindow -At (Get-Date).AddDays(-5000) -Now (Get-Date) -KeepMinutes $m | Should -BeTrue
+  }
 
   It 'rejects <Text>' -ForEach @(
     @{ Text = '' }, @{ Text = '   ' }, @{ Text = 'abc' }, @{ Text = '-5' }, @{ Text = '5x' }, @{ Text = 'h' }, @{ Text = '1h30' }

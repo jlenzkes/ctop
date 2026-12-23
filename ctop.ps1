@@ -2580,13 +2580,14 @@ function Get-CopyId($r) {
 function ConvertTo-KeepMinutes([string]$Text) {
   $t = "$Text".Trim().ToLowerInvariant()
   if ($t -in 'inf', 'forever', 'all', '∞') { return -1 }
-  if ($t -match '^\d+(\.\d+)?$') { return [int][math]::Round([double]$t) }   # bare number = minutes
+  $most = 1e9   # 1,900 years: a longer window would start before year 1, which stops ctop
+  if ($t -match '^\d+(\.\d+)?$') { return [int][math]::Min($most, [math]::Round([double]$t)) }   # bare number = minutes
   # one or more <number><unit> parts, e.g. 2h, 1d12h, 1h 30m; together they must cover the whole text
   $unit = @{ m = 1; h = 60; d = 1440; w = 10080 }
   $parts = [regex]::Matches($t, '(\d+(?:\.\d+)?)\s*([mhdw])\s*')
   $covered = 0; $sum = 0.0
   foreach ($p in $parts) { $covered += $p.Length; $sum += [double]$p.Groups[1].Value * $unit[$p.Groups[2].Value] }
-  if ($t -and $parts.Count -and $covered -eq $t.Length) { return [int][math]::Round($sum) }
+  if ($t -and $parts.Count -and $covered -eq $t.Length) { return [int][math]::Min($most, [math]::Round($sum)) }
   throw "'$Text' is not a keep duration: use minutes (30), 45m, 2h, 1d12h, 1w, or inf"
 }
 function Format-Keep([int]$Minutes) {
