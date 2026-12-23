@@ -242,6 +242,26 @@ Describe 'a snapshot (-Snapshot)' {
     $rows.Count | Should -Be 80
     @($rows | Where-Object { $_ -match '\$0\.40' }).Count | Should -Be 80 -Because 'every row''s cost is read: 40 replies at $0.01'
   }
+  It 'says how many Cline files could not be read: a manifest''s session is not listed, a conversation''s has no figures' {
+    $fx = New-Fixture (Join-Path $TestDrive 'snap-cline-bad') @() -NoLive
+    $fx.NoClaude = $true
+    $fx.Cline = Join-Path $fx.Cfg 'cline-bad'
+    foreach ($id in '1793562129035_good1', '1793562129036_talk1', '1793562129037_half1') {
+      $dir = Join-Path $fx.Cline $id; New-Item -ItemType Directory -Force -Path $dir | Out-Null
+      $manifest = '{"session_id":"' + $id + '","pid":1,"status":"completed","cwd":"/w"}'
+      $messages = '{"messages":[{"role":"assistant","metrics":{"cost":0.5}}]}'
+      if ($id -match 'half1') { $manifest = $manifest.Substring(0, 30) }
+      if ($id -match 'talk1') { $messages = $messages.Substring(0, 30) }
+      [IO.File]::WriteAllText((Join-Path $dir "$id.json"), $manifest)
+      [IO.File]::WriteAllText((Join-Path $dir "$id.messages.json"), $messages)
+    }
+    $x = Invoke-Snapshot $fx @('-MaxWidth', '400', '-Keep', 'inf')
+    $x.Code | Should -Be 0 -Because $x.Err
+    $x.Text | Should -Match '(?m)^cline-good1 .*\$0\.50\b'
+    $x.Text | Should -Match '(?m)^cline-talk1 '
+    $x.Text | Should -Not -Match 'half1'
+    $x.Text | Should -Match '(?m)^note: 2 Cline file\(s\) could not be read'
+  }
   It 'reads every ended Copilot CLI session''s log before it prints, however many there are' {
     # as for Cline: the live display reads a few logs a frame; a snapshot prints one frame and exits
     $fx = New-Fixture (Join-Path $TestDrive 'snap-cli-many') @() -NoLive

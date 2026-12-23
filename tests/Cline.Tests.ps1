@@ -350,4 +350,20 @@ Describe 'Build-Rows: an ended session''s row follows its conversation once it i
     @($rows | ForEach-Object { $_.'LAST ACTION' }) | Should -Be @('final reply', 'final reply')
     @($rows | ForEach-Object { $_.COST }) | Should -Be @('$1.25', '$1.25')
   }
+  It 'keeps scrolling its ACTIVITY off while its files are unchanged, on screen and off, as a Claude Code row does' {
+    $root = Join-Path $TestDrive 'act'; $env:CLINE_SESSION_DATA_DIR = $root
+    New-ClineSession $root '8_act1' @{ status = 'completed'; pid = 1; ended_at = (Iso (Get-Date).AddMinutes(-1)) } @((Prompt 'p'), (Reply @(@{ type = 'text'; text = 'done' }) @{ cost = 0.25 })) | Out-Null
+    Update-ClineRoster $alive
+    $script:CompactSeen = @{}; $script:SparkLen = 20
+    $script:History['8_act1'] = 'xx'   # what it did while it ran
+    $script:HistoryAt = [datetime]::MinValue
+    @(Build-Rows)[0].ACTIVITY | Should -BeExactly 'xx '
+    [void]$script:RefreshIds.Add('8_act1')
+    $script:HistoryAt = [datetime]::MinValue   # 2 s later: another sample is due
+    @(Build-Rows)[0].ACTIVITY | Should -BeExactly 'xx  '
+    $script:RefreshIds.Clear()
+    $script:HistoryAt = [datetime]::MinValue
+    $null = @(Build-Rows)
+    $script:History['8_act1'] | Should -BeExactly 'xx   '
+  }
 }

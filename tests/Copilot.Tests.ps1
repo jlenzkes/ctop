@@ -62,6 +62,30 @@ Describe 'ConvertFrom-FileUri (workspace.json''s folder)' {
 
 Describe 'Read-CopilotChat (replaying the mutation log)' {
   BeforeEach { Reset-Copilot; $dir = Join-Path $TestDrive ([guid]::NewGuid()) }
+  It 'keeps the place of a null pushed to a list, so a later edit reaches the item after it' {
+    $p = Join-Path $dir 'null.jsonl'
+    Write-Chat $p @(
+      @{ kind = 0; v = (New-Session 'null') },
+      @{ kind = 2; k = @('requests'); v = @($null, (New-Request 'r1' 'first question' 0)) },
+      @{ kind = 1; k = @('requests', 1, 'modelState'); v = @{ value = 1; completedAt = (Now-Ms) } },
+      @{ kind = 2; k = @('requests'); v = @($null) },
+      @{ kind = 2; k = @('requests'); v = @((New-Request 'r2' 'second question' 0)) },
+      @{ kind = 1; k = @('requests', 3, 'response'); v = @(@{ value = 'the second answer' }) },
+      @{ kind = 1; k = @('requests', 3, 'modelState'); v = @{ value = 1; completedAt = (Now-Ms) } }
+    )
+    $a = Read-Chat $p
+    $a.Turns | Should -Be 2
+    $a.Last | Should -Be 'the second answer'
+  }
+  It 'takes a push with no value as one that adds nothing' {
+    $p = Join-Path $dir 'none.jsonl'
+    Write-Chat $p @(
+      @{ kind = 0; v = (New-Session 'none' @((New-Request 'r1' 'one'), (New-Request 'r2' 'two'))) },
+      @{ kind = 2; k = @('requests'); i = 1 },
+      @{ kind = 1; k = @('requests', 1, 'response'); v = @(@{ value = 'to nothing' }) }
+    )
+    (Read-Chat $p).Turns | Should -Be 1
+  }
   It 'rebuilds the session: initial, pushes, sets, deletes' {
     $p = Join-Path $dir 'c1.jsonl'
     Write-Chat $p @(
@@ -771,7 +795,7 @@ Describe 'newest live Copilot copy' {
     $chosen | Should -Be @($newer.File.FullName, $newer.File.FullName)
   }
 
-  It 'copies the newest live Copilot copy with t and uses it for the table, hover and peek' {
+  It 'copies the newest live Copilot copy with t and uses it for the table, hover, peek and the title bar''s counts' {
     Mock Read-Roster { }; Mock Read-ProcPoll { }; Mock Update-ClineRoster { }; Mock Update-CopilotRoster { }; Mock Update-CopilotCliRoster { }; Mock Write-SwallowedErrors { }
     Mock Next-Input { $key = $script:CopyKey; $script:CopyKey = $null; $key }
     Mock Copy-Text { $script:CopiedChat = $text }
@@ -792,6 +816,7 @@ Describe 'newest live Copilot copy' {
       Read-Keys $view $frame | Out-Null
       $script:CopiedChat | Should -BeExactly $newer.File.FullName
       $frame.Ids | Should -Be @('shared-chat')
+      $frame.Lines[0].Text | Should -Match ' 1 sessions  ·  0 working  ·  1 idle'
       $frame.Lines[$frame.BodyY0].Text | Should -Match 'newer copy'
       ($frame.Lines -join "`n") | Should -Match '│ newer copy'
       $view.PeekId = $view.SelectedId

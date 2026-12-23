@@ -53,6 +53,12 @@ Describe 'Read-CopilotCliYaml' {
     $y.client_name | Should -Be 'github/cli'
     $y.ContainsKey('key') | Should -BeFalse
   }
+  It 'reads a block value on past a line of only spaces' {
+    $p = Join-Path $TestDrive 'b.yaml'
+    [IO.File]::WriteAllText($p, "summary: |-`n  first line`n  `n  second line`nbranch: main`n")
+    $y = Read-CopilotCliYaml $p
+    $y.summary | Should -Be "first line`n`nsecond line"; $y.branch | Should -Be 'main'
+  }
   It 'gives $null for a file that is not there' { Read-CopilotCliYaml (Join-Path $TestDrive 'nope.yaml') | Should -BeNullOrEmpty }
 }
 
@@ -218,6 +224,14 @@ Describe 'Update-CopilotCliScan: what a session log says' {
     $a = Scan $p
     $a.Turns | Should -Be 1; $a.Model | Should -Be 'sonnet-5-5'
   }
+  It 'reads a log again from the start when it was written anew, longer, with the same first event' {
+    $start = Start-Ev; $start.Length | Should -BeGreaterThan 256 -Because 'the check of the first 256 bytes sees no change'
+    [IO.File]::WriteAllText($p, ($start, (Ev 'user.message' @{ content = 'one' }), (Ev 'user.message' @{ content = 'two' }) -join "`n") + "`n")
+    (Scan $p).Turns | Should -Be 2
+    [IO.File]::WriteAllText($p, ($start, (Ev 'user.message' @{ content = 'only one, and a longer log than before' }), (Ev 'assistant.message' @{ content = 'and a reply' }) -join "`n") + "`n")
+    $a = Scan $p
+    $a.Turns | Should -Be 1; $a.First | Should -Be 'only one, and a longer log than before'; $a.Last | Should -Be 'and a reply'
+  }
   It 'records the shutdown, and a resume opens the session again' {
     [IO.File]::WriteAllText($p, ((Start-Ev), (Ev 'user.message' @{ content = 'go' }), (Ev 'session.shutdown' @{ shutdownType = 'routine' }) -join "`n") + "`n")
     $a = Scan $p
@@ -258,6 +272,41 @@ Describe 'Update-CopilotCliScan: what a session log says' {
     [IO.File]::WriteAllText($p, ((Start-Ev), (Ev 'user.message' @{ content = 'one' }), (Ev 'session.resume' @{ selectedModel = 'claude-opus-5-5' }) -join "`n") + "`n")
     $a = Scan $p
     $a.State | Should -Be 'idle'; $a.Turns | Should -Be 1
+  }
+  It 'is thinking while it compacts with no turn open, and idle once it has' {
+    [IO.File]::WriteAllText($p, ((Start-Ev), (Ev 'user.message' @{ content = 'go' }), (Ev 'assistant.turn_start' @{ turnId = '0' }), (Ev 'assistant.turn_end' @{ turnId = '0' }),
+      (Ev 'session.compaction_start' @{ systemTokens = 1 }) -join "`n") + "`n")
+    (Scan $p).State | Should -Be 'thinking'
+    [IO.File]::AppendAllText($p, (Ev 'session.compaction_complete' @{ success = $false }) + "`n")
+    $a = Scan $p
+    $a.State | Should -Be 'idle' -Because 'a compaction that failed is over too'; $a.Compacts | Should -Be 0
+  }
+  It 'is idle after an error that came before the model''s turn, and drops the error at the next prompt' {
+    [IO.File]::WriteAllText($p, ((Start-Ev), (Ev 'user.message' @{ content = 'go' }), (Ev 'session.error' @{ message = 'no credit left' }) -join "`n") + "`n")
+    $a = Scan $p
+    $a.State | Should -Be 'idle' -Because 'the prompt got an error for an answer'; $a.Error | Should -Be 'no credit left'
+    [IO.File]::AppendAllText($p, (Ev 'user.message' @{ content = 'try again' }) + "`n")
+    $a = Scan $p
+    $a.State | Should -Be 'thinking'; $a.Error | Should -Be ''
+  }
+  It 'is waiting for a permission whose tool input ConvertFrom-Json refuses (<Name>)' -ForEach @(
+    @{ Name = 'two keys that differ in case'; Arguments = '{"path":"a","Path":"b"}' }
+    @{ Name = 'an empty key'; Arguments = '{"":"a"}' }
+  ) {
+    [IO.File]::WriteAllText($p, ((Start-Ev), (Ev 'user.message' @{ content = 'go' }), (Ev 'assistant.turn_start' @{ turnId = '0' }),
+      ('{"type":"permission.requested","data":{"requestId":"r1","permissionRequest":{"kind":"mcp","args":' + $Arguments + '}},"id":"e1","timestamp":"' + (Iso (Get-Date)) + '"}') -join "`n") + "`n")
+    (Scan $p).State | Should -Be 'waiting'
+    [IO.File]::AppendAllText($p, (Ev 'permission.completed' @{ requestId = 'r1'; result = @{ kind = 'approved' } }) + "`n")
+    (Scan $p).State | Should -Be 'thinking'
+  }
+  It 'keeps ids that differ only in case apart' {
+    [IO.File]::WriteAllText($p, ((Start-Ev), (Ev 'user.message' @{ content = 'go' }),
+      (Ev 'tool.execution_start' @{ toolCallId = 'call_aB'; toolName = 'shell' }), (Ev 'tool.execution_start' @{ toolCallId = 'call_Ab'; toolName = 'shell' }),
+      '{"type":"tool.execution_complete","data":{"toolCallId":"call_Ab","success":true}}' -join "`n") + "`n")
+    (Scan $p).State | Should -Be 'working' -Because 'call_aB still runs'
+    [IO.File]::AppendAllText($p, (Ev 'session.resume' @{ selectedModel = 'claude-opus-5-5' }) + "`n" + (Ev 'tool.execution_start' @{ toolCallId = 'call_cD'; toolName = 'shell' }) + "`n" +
+      (Ev 'tool.execution_complete' @{ toolCallId = 'call_Cd' }) + "`n")
+    (Scan $p).State | Should -Be 'working' -Because 'after a resume too'
   }
   It 'notes that a copilot -p run is headless' {
     [IO.File]::WriteAllText($p, ((Start-Ev), (Ev 'system.message' @{ role = 'system'; content = 'You are the GitHub Copilot CLI. You are running in non-interactive mode and have no way to communicate with the user.' }) -join "`n") + "`n")
@@ -385,6 +434,14 @@ Describe 'Get-CopilotCliOwner: a process whose start time cannot be read' {
   }
   It 'is the owner when its start time is read and is before the lock' {
     Get-CopilotCliOwner @([IO.FileInfo]::new($lf)) { param($id) (Get-Date).AddHours(-1) } | Should -Be 4242
+  }
+  It 'sees a lock written again in place by a later process with the same pid, its folder unchanged' {
+    # as Update-CopilotCliRoster keeps it: the FileInfo from when the folder last changed
+    $kept = @([IO.FileInfo]::new($lf)); $null = $kept[0].LastWriteTimeUtc
+    $start = { param($id) (Get-Date).AddMinutes(10) }   # a process started after the lock was written: not its writer
+    Get-CopilotCliOwner $kept $start | Should -BeNullOrEmpty
+    [IO.File]::SetLastWriteTime($lf, (Get-Date).AddMinutes(11))   # that process has now opened the session
+    Get-CopilotCliOwner $kept $start | Should -Be 4242
   }
   It 'leaves Test-ProcessSince taking an unreadable start time as live for its other callers (a Claude Code registry entry, a Cline session)' {
     Test-ProcessSince 4242 (Get-Date) { param($id) 'unknown' } | Should -BeTrue
@@ -808,6 +865,72 @@ Describe 'a Copilot CLI session in a linked git worktree whose HEAD cannot be re
 
 # A submodule's .git is a pointer file too ("gitdir: ../.git/modules/<name>", as git submodule add writes it),
 # but its gitdir is not under a worktrees folder: it is the submodule's own repository, not a linked worktree.
+# git init --ref-format=reftable: .git/HEAD is a stub, and HEAD is a record in one of the tables tables.list names, oldest first.
+# The tables' first blocks, as git 2.56.1 wrote them.
+Describe 'Get-GitInfo: a reftable repository' {
+  BeforeAll {
+    $table = @{
+      Main     = '52454654010010000000000000000001000000000000000272000061002348454144000f726566732f68656164732f6d61696e0079726566732f68656164732f6d61696e0136d15264690ec699649e677af947c1fe5d78b5a200001c0000330002'
+      Topic    = '5245465401001000000000000000000300000000000000037200004f008031726566732f68656164732f746f7069632fc3bc6ec3af0036d15264690ec699649e677af947c1fe5d78b5a200001c0001'
+      ToTopic  = '5245465401001000000000000000000400000000000000047200003f0023484541440016726566732f68656164732f746f7069632fc3bc6ec3af00001c0001'
+      Later    = '52454654010010000000000000000005000000000000000572000049008001726566732f68656164732f6c617465720036d15264690ec699649e677af947c1fe5d78b5a200001c0001'
+      Detached = '5245465401001000000000000000000600000000000000067200003c0021484541440036d15264690ec699649e677af947c1fe5d78b5a200001c0001'
+      Sha256   = '524546540200100000000000000000030000000000000003733235367200004c00214845414400c5499f6960dbc88f73dd40d7aacc7e6423132e11934aeee28e637502aea078740000200001'
+    }
+    # a git folder whose tables are the ones named, oldest first
+    function New-Reftable([string]$gitDir, [string[]]$tables) {
+      [void][IO.Directory]::CreateDirectory((Join-Path $gitDir 'reftable'))
+      [IO.File]::WriteAllText((Join-Path $gitDir 'HEAD'), "ref: refs/heads/.invalid`n")
+      foreach ($t in $tables) { [IO.File]::WriteAllBytes((Join-Path $gitDir "reftable/$t.ref"), [byte[]]@(for ($i = 0; $i -lt $table[$t].Length; $i += 2) { [Convert]::ToByte($table[$t].Substring($i, 2), 16) })) }
+      [IO.File]::WriteAllText((Join-Path $gitDir 'reftable/tables.list'), (($tables | ForEach-Object { "$_.ref`n" }) -join ''))
+    }
+  }
+  BeforeEach { $script:BranchCache = @{}; $repo = Join-Path $TestDrive ([guid]::NewGuid()); $git = Join-Path $repo '.git' }
+  It 'shows the branch of the newest table that says what HEAD is' {
+    New-Reftable $git 'Main'
+    (Get-GitInfo $repo).Branch | Should -BeExactly 'main'
+    $script:BranchCache = @{}
+    New-Reftable $git 'Main', 'Topic', 'ToTopic', 'Later'
+    (Get-GitInfo $repo).Branch | Should -BeExactly "topic/$([char]0xFC)n$([char]0xEF)"
+  }
+  It 'shows a detached HEAD''s first 7 characters, in a SHA-1 and a SHA-256 repository' {
+    New-Reftable $git 'Main', 'Detached'
+    (Get-GitInfo $repo).Branch | Should -BeExactly '36d1526'
+    $script:BranchCache = @{}
+    New-Reftable $git 'Sha256'
+    [IO.File]::WriteAllText((Join-Path $git 'config'), "[extensions]`n`tobjectformat = sha256`n`trefstorage = reftable`n")
+    (Get-GitInfo $repo).Branch | Should -BeExactly 'c5499f6'
+  }
+  It 'reads a linked worktree''s own tables' {
+    New-Reftable $git 'Main'
+    $linked = Join-Path $repo 'linked'; $gitdir = Join-Path $git 'worktrees/linked'
+    New-Reftable $gitdir 'ToTopic'
+    [IO.File]::WriteAllText((Join-Path $gitdir 'commondir'), "../..`n")
+    [void][IO.Directory]::CreateDirectory($linked); [IO.File]::WriteAllText((Join-Path $linked '.git'), "gitdir: $gitdir`n")
+    $g = Get-GitInfo $linked
+    $g.Branch | Should -BeExactly "topic/$([char]0xFC)n$([char]0xEF)"; $g.Worktree | Should -BeTrue; $g.Main | Should -Be $repo
+  }
+  It 'gives - when no table can be read' {
+    New-Reftable $git 'Main'; Remove-Item -LiteralPath (Join-Path $git 'reftable/Main.ref')
+    (Get-GitInfo $repo).Branch | Should -Be '-'
+  }
+}
+
+# on a case-sensitive file system /w/App and /w/app are two folders: each its own branch, settings and titles
+Describe 'the caches kept by path' {
+  It '<Name> tells two folders apart whose names differ only in case, wherever ctop.ps1 starts it' -ForEach @(
+    @{ Name = 'BranchCache'; Starts = 2 }, @{ Name = 'CeilingCache'; Starts = 1 }, @{ Name = 'IndexCache'; Starts = 1 }
+  ) {
+    $set = @($ctopAst.FindAll({ param($n) $n.GetType().Name -eq 'AssignmentStatementAst' -and $n.Left.Extent.Text -eq "`$script:$Name" }, $true))
+    $set.Count | Should -Be $Starts
+    foreach ($a in $set) {
+      $cache = & ([scriptblock]::Create($a.Right.Extent.Text))
+      $cache['/w/App'] = 'one'; $cache['/w/app'] = 'two'
+      $cache['/w/App'] | Should -Be 'one'
+    }
+  }
+}
+
 Describe 'Get-GitInfo: a submodule is not a linked worktree' {
   BeforeEach { $script:BranchCache = @{} }
   It 'reads a submodule''s branch and does not mark it a worktree' {
