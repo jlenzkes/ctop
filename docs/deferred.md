@@ -856,7 +856,8 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 - **What happens:** the cost of the rest is not known (output in another folder, read by a program, or plain text), and peek
   says so of the launcher's total. The launcher itself is not known when the shell that started the run has ended
   (`nohup … &`), nor of a run that ended before ctop started; `x` then shows the cost, and no total holds it. While
-  one runs, CTX and COST show `-`.
+  one runs, CTX and COST show `-`. One that ends within a poll or two of its start (about 5 s) may never be known for a
+  `claude -p` run: it stays in the table as a closed session with nothing in its row.
 - **Possible fix:** a `stream-json` output says all of it as the run goes on: ctop could read it as it reads a transcript. For
   the rest, none: nothing ctop reads holds the figure. Leaving out `--no-session-persistence` gives a run an ordinary row.
 

@@ -152,13 +152,16 @@ Describe 'Update-JobMap: a job''s CPU between two polls' {
 # On Windows, a program that one Git Bash program starts from another has a parent id that names no process, so a
 # claude -p run started by a script (bash run.sh) hung from nothing. Git's own ps knows the parent.
 Describe 'the process table finds the parent of what a Git Bash script starts' -Skip:$script:notWindows {
-  It 'leads from a program two scripts deep to the shell that started them' {
+  It 'leads from a program two scripts deep to the shell that started them (<Case>)' -ForEach @(
+    @{ Case = 'started by a script'; Via = '' }
+    @{ Case = 'started through env, which itself hangs from nothing'; Via = '/usr/bin/env X=1 ' }
+  ) {
     $git = Get-Command git -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     $bash = ''; $at = if ($git) { $git.Source }
     while ($at -and -not $bash) { $at = Split-Path $at; if ($at -and (Test-Path -LiteralPath "$at\usr\bin\bash.exe")) { $bash = "$at\usr\bin\bash.exe" } }
     if (-not $bash) { Set-ItResult -Skipped -Because 'Git Bash is not installed'; return }
     foreach ($a in $ctopAst.FindAll({ param($n) $n.GetType().Name -eq 'AssignmentStatementAst' }, $false)) { if ($a.Left.Extent.Text -eq '$script:ProcScript') { . ([scriptblock]::Create($a.Extent.Text)) } }
-    $psi = [Diagnostics.ProcessStartInfo]::new($bash, '-c "/usr/bin/bash -c ''/c/Windows/System32/PING.EXE -n 41 127.0.0.1 >/dev/null; true''; true"')
+    $psi = [Diagnostics.ProcessStartInfo]::new($bash, ('-c "/usr/bin/bash -c ''' + $Via + '/c/Windows/System32/PING.EXE -n 41 127.0.0.1 >/dev/null; true''; true"'))
     $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
     $root = [Diagnostics.Process]::Start($psi); $ping = $null
     try {

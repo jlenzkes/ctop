@@ -159,6 +159,21 @@ Describe 'Build-Rows: a gone row''s cache' {
     $r = Row
     "$($r.VIA) | $($r.MODEL) | $($r.'LAST ACTION') | $($r.COST)" | Should -Be 'claude -p | opus-5-6 | one prompt, saves no transcript | -'
   }
+  # `claude agents` still lists a run that has just ended, with its registry entry gone already (3 of 3 in a trial on
+  # 23 Dec 2026): it lost its entrypoint in its last poll, and with it, that it was a claude -p run
+  It 'keeps what a session runs in, and its peer ID, when its registry entry goes before it does' {
+    Reset-State (Join-Path $TestDrive 'lastpoll'); $script:TranscriptIndex = @{}; $All = $false; $ConfigDir = Join-Path $TestDrive 'lastpoll/none'
+    Mock Update-TranscriptIndex { }; Mock Start-ProcPoll { }; Mock Write-ClosedLog { }
+    $script:Departed = @{}
+    $script:Roster = @([pscustomobject]@{ sessionId = $sid; pid = 42; kind = 'interactive'; entrypoint = 'sdk-cli'; messagingSocketPath = '/tmp/s' })
+    $done = [pscustomobject]@{ HasExited = $true; ExitCode = 0 }; $done | Add-Member -MemberType ScriptMethod -Name Dispose -Value { }
+    $script:Poll = @{ Started = [Diagnostics.Stopwatch]::StartNew(); Proc = $done; Err = @{ IsCompleted = $false }
+                      Out = @{ IsCompleted = $true; Result = '[{"sessionId":"' + $sid + '","pid":42,"kind":"interactive","status":"busy"}]' } }
+    try {
+      Read-Roster | Should -BeTrue
+      "$($script:Roster[0].entrypoint) $($script:Roster[0].messagingSocketPath) $($script:Roster[0].status)" | Should -Be 'sdk-cli /tmp/s busy'
+    } finally { $script:Roster = @(); $script:Departed = @{} }
+  }
   It 'drops one from the table as it ends, with its cost by its own output in its launcher''s total and in the closed log (<Case>)' -ForEach @(
     @{ Case = 'found'; Cost = 1.25 }
     @{ Case = 'not found'; Cost = $null }
@@ -174,6 +189,7 @@ Describe 'Build-Rows: a gone row''s cache' {
     try {
       Read-Roster | Should -BeTrue
       @($script:Departed.Keys) | Should -Be @('other') -Because 'nothing is left of the run to read or resume'
+      Should -Invoke Get-OutputCost -Times 1 -Exactly
       $script:Launched[$sid].Cost | Should -Be $Cost
       $log = @(Read-ClosedLog)
       @($log | ForEach-Object { $_.sessionId } | Sort-Object) | Should -Be @($sid, 'other')

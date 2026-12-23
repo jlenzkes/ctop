@@ -4288,14 +4288,14 @@ $script:ProcScript = {
                                                      Cpu = ([double]$w.KernelModeTime + [double]$w.UserModeTime) / 1e7 }   # 100 ns units -> seconds
       if (-not $gitPs -and [string]$w.ExecutablePath -match '^(.+\\usr\\bin)\\[^\\]+$' -and [IO.File]::Exists("$($Matches[1])\ps.exe")) { $gitPs = "$($Matches[1])\ps.exe" }
     }
-    # What one Git Bash program starts from another has a parent id that names no process, or a later one. Git's own ps
-    # knows the parent (columns PID PPID PGID WINPID: its own ids, then Windows'); 1: the shell that started it is gone.
+    # What one Git Bash program starts from another has a parent id that names no process, or a helper (env) that hangs
+    # from nothing. Git's own ps knows the parent (columns PID PPID PGID WINPID: its own ids, then Windows'); 1: not Git's.
     if ($gitPs) {
       $win = @{}; $up = @{}
       foreach ($l in (& $ps $gitPs '-e') -split "`n") { if ($l -match '^[A-Z]?\s*(\d+)\s+(\d+)\s+\d+\s+(\d+)\s') { $win[$Matches[1]] = [int]$Matches[3]; $up[$Matches[1]] = $Matches[2] } }
       foreach ($k in $up.Keys) {
         $c = $byPid[$win[$k]]; $to = $win[$up[$k]]
-        if ($c -and $to -and -not ($byPid[$c.Ppid] -and $byPid[$c.Ppid].Start -le $c.Start)) { $c.Ppid = $to }
+        if ($c -and $to -and $to -ne $c.Pid) { $c.Ppid = $to }
       }
     }
     $byPid.Values
@@ -4626,13 +4626,13 @@ function Read-Roster {
     $res = ConvertFrom-RosterPoll -ExitCode $exit -Stdout $raw -Stderr $(if ($p.Err.IsCompleted) { $p.Err.Result } else { '' })
     if (-not $res.Ok) { $script:PollFail = $res.Why; $script:PollFails++; return $false }
     # `claude agents --json` does not say what a session runs in, nor the path its peer ID comes from; its registry
-    # entry does (entrypoint, messagingSocketPath). While an entry is caught half-written, the last path stands.
+    # entry does (entrypoint, messagingSocketPath). While an entry is caught half-written, or is gone a poll before its
+    # session, what the last poll knew stands.
     $reg = @{}; foreach ($e in @(Read-SessionRegistry (Join-Path $ConfigDir 'sessions'))) { $reg[[string]$e.pid] = $e }
     foreach ($x in @($res.Sessions)) {
-      $e = $reg[[string]$x.pid]
+      $e = $reg[[string]$x.pid]; if (-not $e) { $e = @($script:Roster | Where-Object { $_ -and [string]$_.pid -eq [string]$x.pid })[0] }
       if ($e -and $e.entrypoint -and -not $x.entrypoint) { $x | Add-Member -NotePropertyName entrypoint -NotePropertyValue ([string]$e.entrypoint) -Force }
-      $path = if ($e) { $e.messagingSocketPath } else { @($script:Roster | Where-Object { $_ -and [string]$_.pid -eq [string]$x.pid })[0].messagingSocketPath }
-      if ($path) { $x | Add-Member -NotePropertyName messagingSocketPath -NotePropertyValue ([string]$path) -Force }
+      if ($e.messagingSocketPath) { $x | Add-Member -NotePropertyName messagingSocketPath -NotePropertyValue ([string]$e.messagingSocketPath) -Force }
     }
   }
   if (-not $script:TracedRoster) { $script:TracedRoster = $true; Write-Trace "first roster in (poll $($script:PollMs) ms)" }
