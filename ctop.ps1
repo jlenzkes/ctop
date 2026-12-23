@@ -2845,14 +2845,19 @@ function Get-ProcessStart([int]$id) {
 }
 # An entry that cannot be read this time (Claude Code rewrites it in place, so a read can catch it half-written)
 # is not a session that ended: while its process still runs, the session the last roster had for that pid
-# stays. Dropping it would list it as gone and write a false "closed" line to the closed log.
+# stays. Dropping it would list it as gone and write a false "closed" line to the closed log. After 30 s its status,
+# which can be long out of date by then, is dropped: STATE then comes from the transcript (Resolve-State).
 function Get-RegistryRoster {
   $live = @(Read-SessionRegistry (Join-Path $ConfigDir 'sessions') | Where-Object { Test-RegistryLive $_ ${function:Get-ProcessStart} })
   $have = @{}; foreach ($e in $live) { $have[[string]$e.pid] = $true }
   $kept = @(foreach ($id in @($script:RegistryUnreadable)) {
     if ($have.ContainsKey($id)) { continue }
     $prev = @($script:Roster | Where-Object { $_ -and [string]$_.pid -eq $id }) | Select-Object -First 1
-    if ($prev -and (Test-RegistryLive $prev ${function:Get-ProcessStart})) { $prev }
+    if ($prev -and (Test-RegistryLive $prev ${function:Get-ProcessStart})) {
+      if (-not $prev._Unread) { $prev | Add-Member -NotePropertyName _Unread -NotePropertyValue (Get-Date) -Force }   # an entry read anew has none
+      elseif (((Get-Date) - $prev._Unread).TotalSeconds -ge 30) { foreach ($n in 'status', 'state', 'waitingFor') { $prev | Add-Member -NotePropertyName $n -NotePropertyValue $null -Force } }
+      $prev
+    }
   })
   @($live) + @($kept)
 }
