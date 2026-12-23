@@ -115,6 +115,19 @@ Describe 'Get-RegistryRoster: an entry caught half-written is not a session that
     $r.Count | Should -Be 1
     $r[0].sessionId | Should -Be 's-live'
   }
+  # it kept the status last read for as long as the entry could not be read
+  It 'takes STATE from the transcript once the entry has been unreadable for 30 s, not from the status last read' {
+    [IO.File]::WriteAllText($file, $good)
+    $script:Roster = @(Get-RegistryRoster)
+    [IO.File]::WriteAllText($file, $good.Substring(0, 30))
+    foreach ($poll in @{ After = 0; Want = 'idle' }, @{ After = 20; Want = 'idle' }, @{ After = 31; Want = 'working' }, @{ After = 60; Want = 'working' }) {
+      $script:Ahead = $poll.After; Mock Get-Date { [datetime]::Now.AddSeconds($script:Ahead) }
+      $script:Roster = @(Get-RegistryRoster)
+      Resolve-State $script:Roster[0] @{ State = 'working' } $null | Should -Be $poll.Want -Because "$($poll.After) s after the first miss"
+    }
+    [IO.File]::WriteAllText($file, $good)
+    Resolve-State @(Get-RegistryRoster)[0] @{ State = 'working' } $null | Should -Be 'idle' -Because 'it can be read again'
+  }
   It 'drops it once its process is gone, readable or not' {
     $dead = 2147483000
     $script:Roster = @([pscustomobject]@{ pid = $dead; sessionId = 's-dead'; kind = 'interactive'; startedAt = $now })

@@ -27,6 +27,44 @@ Describe 'Get-PeerId' {
   }
 }
 
+# `claude agents --json` names no socket path: the session's registry entry does, looked up by PID. A PID can be one
+# an ended session had, whose ID the new session then showed
+Describe 'the peer ID of a session whose PID an ended session had' {
+  BeforeAll {
+    $script:ConfigDir = Join-Path $TestDrive 'cfg-reused'; $ConfigDir = $script:ConfigDir; $All = $false
+    $file = Join-Path $ConfigDir 'sessions/4242.json'; New-Item -ItemType Directory -Force -Path (Split-Path $file) | Out-Null
+    function Poll([long]$start) {
+      Mock Update-TranscriptIndex { }; Mock Write-ClosedLog { }; Mock Start-ProcPoll { }
+      $script:TranscriptIndex = @{}; $script:Departed = @{}; $script:Launched = $null
+      $proc = [pscustomobject]@{ HasExited = $true; ExitCode = 0 } | Add-Member -MemberType ScriptMethod -Name Dispose -Value { } -PassThru
+      $json = '[{"pid":4242,"sessionId":"s-' + $start + '","kind":"interactive","startedAt":' + $start + '}]'
+      $script:Poll = @{ Started = [Diagnostics.Stopwatch]::StartNew(); Proc = $proc; Out = @{ IsCompleted = $true; Result = $json }; Err = @{ IsCompleted = $true; Result = '' } }
+      Read-Roster | Should -BeTrue
+      Get-PeerId $script:Roster[0]
+    }
+    function Put([long]$start) {
+      [IO.File]::WriteAllText($file, (@{ pid = 4242; sessionId = "s-$start"; startedAt = $start; entrypoint = 'cli'; messagingSocketPath = "$($script:Sock)$start" } | ConvertTo-Json -Compress))
+    }
+  }
+  BeforeEach { $script:Roster = @() }
+  AfterAll { $script:Roster = @(); $script:Departed = @{} }
+  It 'is not the ended one''s, while the entry there is still the ended session''s' {
+    Put 1000; $old = Poll 1000; $old | Should -Match '^[0-9a-f]{6}$'
+    Poll 2000 | Should -Be ''
+    Put 2000; $new = Poll 2000; $new | Should -Match '^[0-9a-f]{6}$'; $new | Should -Not -Be $old
+  }
+  It 'is not the ended one''s, while its own entry is half-written' {
+    Put 1000; $null = Poll 1000
+    [IO.File]::WriteAllText($file, '{"pid":4242,"sess')
+    Poll 2000 | Should -Be ''
+  }
+  It 'stays while the session''s own entry is half-written' {
+    Put 1000; $id = Poll 1000
+    [IO.File]::WriteAllText($file, '{"pid":4242,"sess')
+    Poll 1000 | Should -Be $id
+  }
+}
+
 Describe 'the contact and the peer ID' {
   It 'gives the ID, and says to message the peer marked with it' {
     $t = Format-Contact (Row) 'box'

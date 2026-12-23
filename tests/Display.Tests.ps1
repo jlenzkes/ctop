@@ -150,6 +150,15 @@ Describe 'Sort-Rows: a session''s tree cost keeps what the sessions it launched 
     Unknown @((Live 'P' 1 1.0), (NoFile (Gone 'D' 3 0))) | Should -Be 0
     Tree @((Live 'P' 1 1.0), (NoFile (Gone 'D' 3 0))) | Should -Be @(4.5, 3.5, 2)
   }
+  It 'keeps the cost last seen of one whose transcript was <Case>' -ForEach @(
+    @{ Case = 'deleted while it runs'; Now = { NoFile (Live 'C' 2 0 1) } }
+    @{ Case = 'emptied while it runs'; Now = { Live 'C' 2 0 1 } }
+    @{ Case = 'emptied, after it ended'; Now = { Gone 'C' 2 0 } }
+  ) {
+    function NoFile($r) { $r | Add-Member -NotePropertyName _Transcript -NotePropertyValue '-' -PassThru }
+    $null = Tree @((Live 'P' 1 1.0), (Live 'C' 2 1.0 1 0.5))
+    foreach ($frame in 1, 2) { Tree @((Live 'P' 1 1.0), (& $Now)) | Should -Be @(2.5, 1.5, 1) -Because "frame $frame" }
+  }
   It 'says so in peek, and gives no $0.00 for them (<Cost>, <Unknown> not known)' -ForEach @(
     @{ N = 2; Unknown = 0; Cost = 3.0; Want = '2 launched sessions $3.00 (with their agents; ended ones count too)' }
     @{ N = 2; Unknown = 1; Cost = 3.0; Want = '2 launched sessions $3.00 (with their agents; ended ones count too; the cost of 1 is not known)' }
@@ -538,7 +547,7 @@ Describe 'BRANCH: at most 14 wide, a longer name on the row''s second line; LAST
   # it narrowed after ~5 s, so the columns moved back and forth as the longest STATE came and went
   It 'widens a column at once, and narrows it 5 minutes after its content last needed the width' {
     $wide = { param($s) Auto-Width 'STATE' 1 @([pscustomobject]@{ STATE = $s; _LiveKids = 0; _Focus = '' }) }
-    $later = { param($m) $script:AutoWidth['STATE'].At = $script:AutoWidth['STATE'].At.AddMinutes(-$m) }
+    $later = { param($m) $script:AutoWidth['STATE'].At -= 60 * $m }
     & $wide 'thinking' | Should -Be 8
     & $wide 'awaiting 2 jobs' | Should -Be 15
     & $later 4.9; & $wide 'thinking' | Should -Be 15
@@ -546,9 +555,18 @@ Describe 'BRANCH: at most 14 wide, a longer name on the row''s second line; LAST
     & $later 4.9; & $wide 'thinking' | Should -Be 15
     & $later 0.2; & $wide 'thinking' | Should -Be 8
   }
+  # the function's own text, with the computer's clock in the test's hands (Sol's round 1 on PR #13)
+  It 'does not narrow a column early, nor late, for a change of the computer''s clock' {
+    $script:Clock = [datetime]'2026-12-23T12:00:00'
+    $text = ${function:Auto-Width}.ToString() -replace '\[datetime\]::(Utc)?Now\b|\(?Get-Date\b\)?', '$script:Clock'
+    ${function:Auto-Width} = [scriptblock]::Create($text)
+    $wide = { param($s) Auto-Width 'STATE' 1 @([pscustomobject]@{ STATE = $s; _LiveKids = 0; _Focus = '' }) }
+    & $wide 'awaiting 2 jobs' | Should -Be 15
+    $script:Clock = $script:Clock.AddHours(1); & $wide 'thinking' | Should -Be 15 -Because 'the clock went on an hour, not the time'
+  }
   It 'keeps BRANCH at its most cells for 5 minutes after a branch last filled them, however long an earlier one was' {
     $lay = { param($b) (Lay @([pscustomobject]@{ NAME = 'n'; BRANCH = $b }) 400)['BRANCH'] }
-    $later = { param($m) $script:AutoWidth['BRANCH'].At = $script:AutoWidth['BRANCH'].At.AddMinutes(-$m) }
+    $later = { param($m) $script:AutoWidth['BRANCH'].At -= 60 * $m }
     & $lay 'claude/display-polish' | Should -Be 14   # 21, cut to 14
     & $later 4.9; & $lay 'feature/fourte' | Should -Be 14
     & $later 0.2; & $lay 'main' | Should -Be 14

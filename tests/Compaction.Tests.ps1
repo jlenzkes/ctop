@@ -52,6 +52,11 @@ Describe 'the kind of the last compaction' {
         (Call '2026-12-21T13:46:20.000Z' 'm2'), (Result '2026-12-21T13:47:00.000Z'), (Boundary '2026-12-21T13:47:50.000Z' 'auto' ',"preTokens":367000'), (Summary '2026-12-21T13:47:50.100Z')))
     $st.LastCompactKind | Should -BeExactly 'full'; $st.LastCompactIdle | Should -Be 0; $st.LastCompactLeft | Should -Be 0; $st.Compacts | Should -Be 2
   }
+  It 'tells of the last one only, when that one gives no size and no time' {
+    $st = Scan ($script:Start + @((Boundary '2026-12-21T13:46:00.000Z'), (Call '2026-12-21T13:46:20.000Z' 'm2'), (Boundary '' 'auto' '')))
+    $st.LastCompactPreTokens | Should -Be 0; $st.LastCompactAt | Should -BeNullOrEmpty; $st.LastCompactTrigger | Should -Be 'auto'
+    Format-Compactions $st | Should -BeExactly '2, the last at an unknown time, full'
+  }
 }
 Describe 'Format-Compactions' {
   It 'says <Want>' -ForEach @(

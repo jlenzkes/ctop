@@ -342,13 +342,17 @@ Describe 'Read-ClosedHistory (seeding gone rows from the closed-sessions log)' {
     [IO.File]::WriteAllBytes($log, $bom + $body)
     (Read-ClosedHistory -Path $log).ContainsKey('s1') | Should -BeTrue
   }
-  It 'works back through the lines to the keep window (<Keep> min) and no further' -ForEach @(
-    @{ Keep = 15; Ids = @('m5'); Read = 2 }, @{ Keep = 60; Ids = @('m5', 'm50'); Read = 3 }
-    @{ Keep = 0; Ids = @(); Read = 1 }, @{ Keep = -1; Ids = @('m5', 'm50', 'h5', 'd9'); Read = 4 }
+  It 'lists the sessions logged before a line whose time is long past (the clock was far behind)' {
+    Set-ClosedLog $log ([ordered]@{ m50 = 50; m40 = 40; y1 = 525600; h5 = 300; m5 = 5 })
+    @((Read-ClosedHistory $log 60).Keys | Sort-Object) | Should -Be @('m40', 'm5', 'm50')
+  }
+  It 'parses no line from over a day before the keep window (<Keep> min)' -ForEach @(
+    @{ Keep = 15; Ids = @('m5'); Read = 3 }, @{ Keep = 60; Ids = @('m5', 'm50'); Read = 3 }
+    @{ Keep = 0; Ids = @(); Read = 3 }, @{ Keep = -1; Ids = @('m5', 'm50', 'h5', 'd2', 'd9'); Read = 5 }
   ) {
-    # parsing every line of a long log takes seconds (8,586 lines: 1 s on PowerShell 7, 4 s on 5.1), so the lines
-    # before the first one outside the window are not parsed (the file itself is loaded whole)
-    Set-ClosedLog $log ([ordered]@{ d9 = 12960; h5 = 300; m50 = 50; m5 = 5 })
+    # parsing every line of a long log takes seconds (8,586 lines: 1 s on PowerShell 7, 4 s on 5.1), so of the older
+    # ones only the time is looked at, as text (the file itself is loaded whole)
+    Set-ClosedLog $log ([ordered]@{ d9 = 12960; d2 = 2880; h5 = 300; m50 = 50; m5 = 5 })
     Mock ConvertFrom-ClosedAt { [DateTimeOffset]::Parse([string]$value, [Globalization.CultureInfo]::InvariantCulture).LocalDateTime }
     @((Read-ClosedHistory $log $Keep).Keys | Sort-Object) | Should -Be @($Ids | Sort-Object)
     Should -Invoke ConvertFrom-ClosedAt -Times $Read -Exactly
@@ -359,7 +363,7 @@ Describe 'Import-ClosedHistory (the closed-sessions log, as far back as the keep
   BeforeEach {
     $script:ClosedLogPath = Join-Path $TestDrive "closed-$([guid]::NewGuid()).jsonl"
     Set-ClosedLog $script:ClosedLogPath ([ordered]@{ d9 = 12960; h5 = 300; m50 = 50; m5 = 5 })
-    $script:Departed = @{}; $script:Roster = @(); $script:HistoryKeep = 0; $All = $false
+    $script:Departed = @{}; $script:Roster = @(); $script:HistoryFrom = [datetime]::MaxValue; $All = $false
   }
   It 'reads the rest when the window is widened, and nothing again when it is narrowed' {
     Mock Read-ClosedHistory { & $script:RealRead $Path $KeepMin }
@@ -370,6 +374,20 @@ Describe 'Import-ClosedHistory (the closed-sessions log, as far back as the keep
     Import-ClosedHistory -1; $script:Departed.Count | Should -Be 4
     Import-ClosedHistory 43200; Import-ClosedHistory -1
     Should -Invoke Read-ClosedHistory -Times 3 -Exactly -Because 'after ∞ there is nothing more to read'
+  }
+  It 'reads a log that another program is <Case>, then or in a later frame, and does not stop ctop' -ForEach @(
+    @{ Case = 'writing to'; Share = 'ReadWrite'; First = @('m5') }
+    @{ Case = 'keeping to itself'; Share = 'None'; First = @() }
+  ) {
+    $held = [IO.File]::Open($script:ClosedLogPath, [IO.FileMode]::Open, [IO.FileAccess]::Write, [IO.FileShare]$Share)
+    try { { Import-ClosedHistory 15 } | Should -Not -Throw } finally { $held.Dispose() }
+    @($script:Departed.Keys) | Should -Be $First
+    Import-ClosedHistory 15; @($script:Departed.Keys) | Should -Be @('m5')
+  }
+  It 'reads again when the clock is set back while ctop runs, for the window then starts earlier' {
+    Import-ClosedHistory 60; @($script:Departed.Keys | Sort-Object) | Should -Be @('m5', 'm50')
+    Mock Get-Date { [datetime]::Now.AddHours(-4.5) }
+    Import-ClosedHistory 60; @($script:Departed.Keys | Sort-Object) | Should -Be @('h5', 'm5', 'm50')
   }
   It 'leaves out a session that is live again' {
     $script:Roster = @([pscustomobject]@{ sessionId = 'm50' })
@@ -386,7 +404,7 @@ Describe 'Import-ClosedHistory (the closed-sessions log, as far back as the keep
     Add-Content -LiteralPath $script:ClosedLogPath -Value ('{"closedAt":"' + (Get-Date).AddMinutes(-1).ToString('o') + '","sessionId":"bg","kind":"background"}')
     Import-ClosedHistory 15
     @($script:Departed.Keys) | Should -Be @('m5')
-    $script:HistoryKeep = 0; $All = $true
+    $script:HistoryFrom = [datetime]::MaxValue; $All = $true
     Import-ClosedHistory 15
     @($script:Departed.Keys | Sort-Object) | Should -Be @('bg', 'm5')
   }

@@ -115,6 +115,10 @@ Describe 'the built-in price table' {
     $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path (Split-Path -Parent $PSScriptRoot) 'ctop.ps1'), [ref]$null, [ref]$null)
     foreach ($a in $ast.EndBlock.Statements) { if ($a -is [System.Management.Automation.Language.AssignmentStatementAst] -and $a.Left.Extent.Text -eq '$script:Pricing') { . ([scriptblock]::Create($a.Extent.Text)) } }
   }
+  It 'prices a dated id of version 5 as 5, not as 5.2 (<Id>)' -ForEach @(
+    @{ Id = 'claude-fable-5-20251221'; In = 10 }; @{ Id = 'claude-mythos-5-20251221'; In = 10 }
+    @{ Id = 'claude-fable-5-2-20261221'; In = 8 }; @{ Id = 'claude-fable-5-2'; In = 8 }; @{ Id = 'mythos-5-2[1m]'; In = 8 }
+  ) { (Get-Price $Id).In | Should -Be $In }
   It 'prices <Model> at its own rates, not a fallback row''s' -ForEach @(
     @{ Model = 'fable-5-2';  In = 8;  W5 = 10;   W1h = 16; Read = 0.2;  Out = 40 }   # claude-api skill, cached 2026-11-03
     @{ Model = 'mythos-5-2'; In = 8;  W5 = 10;   W1h = 16; Read = 0.2;  Out = 40 }
