@@ -346,6 +346,15 @@ Describe 'Import-ClosedHistory (the closed-sessions log, as far back as the keep
     Import-ClosedHistory 43200; Import-ClosedHistory -1
     Should -Invoke Read-ClosedHistory -Times 3 -Exactly -Because 'after ∞ there is nothing more to read'
   }
+  It 'reads a log that another program is <Case>, then or in a later frame, and does not stop ctop' -ForEach @(
+    @{ Case = 'writing to'; Share = 'ReadWrite'; First = @('m5') }
+    @{ Case = 'keeping to itself'; Share = 'None'; First = @() }
+  ) {
+    $held = [IO.File]::Open($script:ClosedLogPath, [IO.FileMode]::Open, [IO.FileAccess]::Write, [IO.FileShare]$Share)
+    try { { Import-ClosedHistory 15 } | Should -Not -Throw } finally { $held.Dispose() }
+    @($script:Departed.Keys) | Should -Be $First
+    Import-ClosedHistory 15; @($script:Departed.Keys) | Should -Be @('m5')
+  }
   It 'leaves out a session that is live again' {
     $script:Roster = @([pscustomobject]@{ sessionId = 'm50' })
     Import-ClosedHistory -1

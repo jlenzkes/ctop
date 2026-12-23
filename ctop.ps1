@@ -2665,7 +2665,7 @@ function ConvertFrom-ClosedAt($value) {
 function Read-ClosedHistory([string]$Path, [int]$KeepMin = -1) {
   $h = @{}; $now = Get-Date
   if (-not $Path -or -not (Test-Path -LiteralPath $Path)) { return $h }
-  $lines = [IO.File]::ReadAllLines($Path)   # (drops a UTF-8 BOM: Windows PowerShell writes one)
+  $lines = (Read-SharedText $Path).Split([char]10)   # shared: another ctop can be writing to it (a UTF-8 BOM, which Windows PowerShell writes, is dropped)
   for ($i = $lines.Count - 1; $i -ge 0; $i--) {
     $l = $lines[$i]
     if (-not $l.TrimStart().StartsWith('{')) { continue }
@@ -2688,8 +2688,8 @@ function Read-ClosedHistory([string]$Path, [int]$KeepMin = -1) {
 # by the same rule as for the live roster, background ones without -All, and those of which nothing is left.
 function Import-ClosedHistory([int]$KeepMin) {
   if ($KeepMin -eq 0 -or $script:HistoryKeep -lt 0 -or ($KeepMin -gt 0 -and $KeepMin -le $script:HistoryKeep)) { return }
+  try { $h = Read-ClosedHistory $script:ClosedLogPath $KeepMin } catch { return }   # another program keeps it to itself: the next frame tries again
   $script:HistoryKeep = $KeepMin
-  $h = Read-ClosedHistory $script:ClosedLogPath $KeepMin
   foreach ($x in $script:Roster) { $h.Remove([string]$x.sessionId) }
   foreach ($id in $h.Keys) {
     if (-not $script:Departed.ContainsKey($id) -and (Test-KindListed ([string]$h[$id].Session.kind) ([bool]$All)) -and -not (Test-NothingLeft $h[$id].Session)) { $script:Departed[$id] = $h[$id] }
