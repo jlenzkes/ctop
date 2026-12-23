@@ -167,6 +167,9 @@ Describe 'Update-JobMap: a job''s CPU between two polls' {
     @{ Cmd = 'claude -p --no-session-persistence --model opus --append-subagent-system-prompt --model=haiku'; Model = 'opus' }
     @{ Cmd = 'claude -p --no-session-persistence --model opus --system-prompt-file --model=haiku'; Model = 'opus' }
     @{ Cmd = 'claude -p --model opus --append-subagent-system-prompt --no-session-persistence'; Model = $null }
+    @{ Cmd = 'claude -p --no-session-persistence --model opus --add-dir --model=haiku'; Model = 'opus' }
+    @{ Cmd = 'claude -p --no-session-persistence --model opus --add-dir ./x --model=haiku'; Model = 'haiku' }
+    @{ Cmd = 'claude -p --model opus --allowedTools --no-session-persistence'; Model = $null }
     @{ Cmd = 'claude -p --no-session-persistence --model sonnet --model opus'; Model = 'opus' }
     @{ Cmd = 'claude -p --no-session-persistence --model opus --name --model=haiku'; Model = 'opus' }
     @{ Cmd = 'claude.exe -p "what does --no-session-persistence do"'; Model = $null }

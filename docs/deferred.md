@@ -1,4 +1,4 @@
-# Deferred bugs and limitations
+﻿# Deferred bugs and limitations
 
 Known problems left in place on purpose. Each entry says where it is, what happens, and what would fix it.
 
@@ -601,7 +601,8 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   - A call of the newest reply is missed when the reply's earlier lines are outside the tail that is read (256 KB), or
     when a prompt or notification lies between its lines; its process then stays under JOBS.
   - A call's result is looked for in the record's text: a blank after `"tool_use_id":`, or a user record that names the
-    call in another field, would be misread. Neither was seen.
+    call in another field, would be misread. Neither was seen. A result read while it is half written ends the call a
+    moment early.
   - `ps` on macOS prints a command of several lines as several lines (inference, not run): such a running command would
     stay under JOBS.
 - **Possible fix:** let `Build-Rows`, which gives a process to the open call whose command it runs, keep that pairing on
@@ -706,9 +707,9 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 - **A `stream-json` output** gives a reply's output tokens as they were when the reply began (20 in the records against 94 in the
   result, one real run). So COST is a least amount until the end, with a `+`; a run that is killed leaves that amount, and the
   `+`, in its launcher's total. The amount is rounded to the cent as any other, up as well as down.
-- **Which stream is found (PR #16's rounds 1 and 2):** a run's first record has to start within the file's first 64 KB. Runs
-  started together into one file, as several in one call that is not redirected are, write theirs at once, some 6 KB each.
-  Of runs that follow one another into it, one that starts after 64 KB has a row like a `json` run's. MODEL is the one asked
+- **Which stream is found (PR #16's rounds 1 to 3):** a run's first record has to name its session within the file's first
+  64 KB. Runs started together into one file, as several in one call that is not redirected are, write theirs at once, some
+  6 KB each: of 13 such, 12 were found. One further on has a row like a `json` run's. MODEL is the one asked
   for until the first reply. A run that ends in an error reads `working` for its last poll. Files are looked through again on
   each poll until a stream is found.
 - **Whose a record is** goes by the text of its line: it has the run's `"session_id"`, and a subagent's has a
