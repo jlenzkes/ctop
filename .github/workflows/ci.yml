@@ -18,6 +18,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       PWSH_VERSION: '7.6.10'
+      TZ: America/Los_Angeles   # (Linux) in UTC, the tests of a clock change are skipped
     defaults:
       run:
         shell: pwsh
@@ -106,6 +107,9 @@ jobs:
         shell: powershell
     steps:
       - uses: actions/checkout@v7
+
+      - name: A time zone with a clock change
+        run: tzutil /s "Pacific Standard Time"
 
       - name: PowerShell version
         run: $PSVersionTable

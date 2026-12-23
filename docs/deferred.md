@@ -8,13 +8,13 @@ Flaky tests are listed in `CLAUDE.md`.
 
 The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 
-1. **Wrong figures, wrong states and crashes:** D92, D93
+1. **Wrong figures, wrong states and crashes:** D80, D92, D93
 2. **Display and help:** D13, D20, D40, D41, D42, D44, D45, D46, D47, D49, D53, D56, D61, D62, D67, D69, D78, D82, D90
 3. **Code that only a maintainer meets:** D24, D34, D36, D37, D48
 4. **Larger, each with a design first:** D7, D12, D29, D31, D32, D38, D74, D88
 5. **Not in the queue:** no fix is known, it waits on evidence ctop does not have, or the fix costs more than the fault.
-   Each entry keeps what would change that: D4, D5, D6, D8, D11, D15, D17, D18, D22, D23, D26, D30, D39, D43, D50,
-   D51, D55, D57, D58, D59, D65, D66, D75, D76, D77, D79, D80, D83, D84, D87
+   Each entry keeps what would change that: D4, D5, D6, D8, D11, D14, D15, D17, D18, D22, D23, D26, D30, D39, D43,
+   D50, D51, D52, D55, D57, D58, D59, D65, D66, D75, D76, D77, D79, D83, D84, D87, D89, D91
 
 ## Behaviour
 
@@ -24,7 +24,8 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   locks. On Windows a registry entry is checked by its `procStart` instead, which is the process's own start time.
 - **What happens:** an entry counts as live while its pid names a process that started no later than the session plus 5 s.
   A pid reused within those 5 s is taken for the session. For registry entries and Cline sessions a start time that cannot
-  be read (another user's process, a system one) counts as live too; for a Copilot CLI lock it does not. On macOS a job's
+  be read (another user's process, a system one) counts as live too, whatever `procStart` says; for a Copilot CLI lock it
+  does not. By `procStart`, a process that started within a second of the session's is taken for it. On macOS a job's
   process has no start tick, so a pid reused within two seconds keeps the last one's CPU.
 - **What would change that:** what `procStart` holds on Linux and macOS: one look at an entry on each.
 
@@ -83,6 +84,15 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   - No overflow, no total that drops during a catch-up, and no cell that stays after the reading is done has been found.
 - **Possible fix:** count each file version once, by path, length and write time, and leave failed reads out of the done count.
 
+### D14. The CACHE countdown can differ from the extension's by about a second
+
+- **Where:** `Update-Scan` (compact boundary, user and assistant lines) and `Get-CacheState`.
+- **What happens:** ctop takes a compaction's time from its `compact_boundary` entry, the extension also from the
+  `isCompactSummary` one about a second later; and the extension times a live session's calls by when its window got them.
+  At a minute's edge the cell can say `cold` for `1m`, and peek and CMP's box a second more or less.
+- **Why kept:** 80 of 80 real transcripts agree with the extension's own rule on the cache's start, its length, the
+  compaction and the tokens (extension 2.1.323). The time a window got a call is not on disk.
+
 ### D15. Without a C# compiler, transcripts are read by a regex reader
 
 - **Where:** `Get-EntryReader` and `Read-EntryRx` (with `Get-JsonRx`), used by `Update-Scan` only when `Import-JsonType` can't compile or load CtopJson.
@@ -107,7 +117,7 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 - **Where:** `Update-CopilotCliRoster` (a folder with no lock whose log was last written before the keep window is not looked
   at again until the folder's own write time moves) and `Update-CopilotCliScan`.
 - **What happens:** such a session, appended to, stays unlisted until its folder changes or ctop starts again. And a log
-  written anew that has a line end exactly where ctop had stopped reads as an append.
+  written anew that is longer, starts with the same bytes and has a line end exactly where ctop had stopped reads as an append.
 - **Why kept:** neither has been seen. Every writer seen holds the lock (inference), and a look at every old log on each
   poll is the cost the roster avoids.
 
@@ -165,11 +175,12 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 - **Why kept (an argument, not verified):** the harm needs a ctop with no compiler, but the DLL it would lose was published by a ctop of the same runtime on the same machine, which compiled it there; so that runtime has a compiler, and the loser compiles the DLL again on its next start. A machine whose compiler goes away between two ctop starts of the same runtime, or a config folder shared between machines, would break the argument.
 - **Possible fix:** when the file renamed aside is not the damaged one, leave it where it lands as the published DLL (rename back only if the canonical name is still free, else load from the aside copy), and have a lookup that finds no DLL also look for a recent valid `ctop-*-tmp-*` before giving up.
 
-### D26. Copilot CLI STATE: two cases left
+### D26. Copilot CLI STATE: the cases left
 
 - **Where:** `Update-CopilotCliScan` and `Get-CopilotCliSummary`.
 - **What happens:** a `copilot -p` run's permission check shows `waiting` until the CLI denies it unattended: real waits were
-  a median 3 ms and at most 4.7 s. And a line ctop cannot parse, other than a permission, is skipped (0 of 28,310 real lines).
+  a median 3 ms and at most 4.7 s. And a line ctop cannot parse is skipped (0 of 28,310 real lines), unless it is a permission
+  whose `requestId` comes before what cannot be parsed. An error with its turn still open leaves `thinking` (0 of 12).
 - **Why kept:** hiding the first could hide a real wait: in 5 of 8 real sessions resumed after `-p`, the log does not say
   how they were resumed.
 
@@ -480,6 +491,13 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   QUESTION. Sol's round 3 on PR #4 (`C:/work/jobs/ctop-pr4-round1/final3.md`).
 - **Possible fix:** say "(peek shows it)" on the cue when the page gains room, or keep LAST ACTION at 80 columns.
 
+### D52. A reused PID can carry the last session's peer ID, if that session's record has no start time
+
+- **Where:** `Read-Roster`'s registry lookup by PID, on the `claude agents --json` path.
+- **What happens:** a record that names another session and no `startedAt` is taken for a session that began a new
+  conversation in the same process. Every record seen has a start.
+- **Why kept:** without the start, nothing tells the two apart.
+
 ### D53. Narrow windows drop the peer ID key, or the keep item, from a footer
 
 - **Where:** `Build-Footer` and the peek footers.
@@ -598,8 +616,9 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
     job runs, as it already did with no job. In those 14 days no such call was open beside an older job.
   - Two commands that differ only in blanks, `?` or non-ASCII characters count as the same, as do two identical ones: a
     background job that started less than 2 s before the call, or after it, is then taken for the call's.
-  - A call of the newest reply is missed when the reply's earlier lines are outside the tail that is read (256 KB), or
-    when a prompt or notification lies between its lines; its process then stays under JOBS.
+  - A call of the newest reply is missed when the reply's earlier lines are outside the tail that is read (256 KB; up to
+    16 MB while no reply is in it), or when a prompt lies between its lines; its process then stays under JOBS.
+  - A task notification that lands after you interrupted a turn makes STATE `thinking` until the next entry.
   - A call's result is looked for in the record's text: a blank after `"tool_use_id":`, or a user record that names the
     call in another field, would be misread. Neither was seen. A result read while it is half written ends the call a
     moment early.
@@ -649,13 +668,13 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   ctop misreads), and the boxes do not say it (Sol's round 2 on PR #12).
 - **Possible fix:** none planned.
 
-### D80. A clock set back makes a few short waits longer
+### D80. A clock change makes a few short waits longer, or ends one early
 
 - **Where:** the waits still counted on the wall clock: a message on the bottom line, the 10 s of a key's box, a few retries of
   2 to 5 s, and the 30 s after which a session whose registry entry cannot be read takes its STATE from its transcript.
 - **What happens:** set back while one of them runs, the clock makes it longer by as much. A job's CPU is wrong or blank for one
-  poll.
-- **Possible fix:** count them on `Stopwatch` too, as the polls, the samples and the column widths are.
+  poll. In spring, a Copilot chat last written in the half hour before the change reads as ended.
+- **Possible fix:** ask `Test-Waited` for the waits, as the polls and the samples do, and `Get-KeepCut` for the half hour.
 
 ### D82. At 80 columns, over half of help's reference lines lose their end
 
@@ -748,11 +767,23 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 - **Possible fix:** list the rows first and fill in the figures as each transcript is read; or, smaller, say on the screen
   what is being read, and how much is left.
 
+### D89. A resumed session whose transcript has a cost and no prompt has no RATE
+
+- **Where:** `Get-CostAt`, which tells the runs in a transcript apart by their first prompts.
+- **What happens:** with none, what the present run cost reads as nothing. None of 129 transcripts was so (23 Dec 2026).
+- **Why kept:** nothing else in the transcript says where one run ends and the next begins.
+
 ### D90. At 80 columns, Copilot CLI's peek cuts the thinking level
 
 - **Where:** the CTX line of `Build-CopilotCliPeek`, which carries the model and its level.
 - **What happens:** `(high effort)` shows as `high ef` when the context's size and limit and the model fill the line.
 - **Possible fix:** a THINKING line of its own, as the other peeks have.
+
+### D91. A million dollars is cut in its cell
+
+- **Where:** `Format-Dollars`, for COST, RATE and `Σ`, 7 cells wide.
+- **What happens:** `$1,000k+` ends in an ellipsis. The highest COST seen is $552 (23 Dec 2026).
+- **Why kept:** no session comes near it.
 
 ### D92. A run that itself starts runs can be shown under the wrong one, and its unknown costs are not told further up
 

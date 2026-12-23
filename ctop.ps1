@@ -263,11 +263,13 @@ function ConvertFrom-UnixMs($ms) {
   if (-not [long]::TryParse("$ms", [ref]$n) -or $n -le 0 -or $n -gt 253402300799999) { return $null }
   [DateTimeOffset]::FromUnixTimeMilliseconds($n).LocalDateTime
 }
+# The time from $from to $to (now, if it has none), by UTC: local clocks skip an hour in spring and repeat one in autumn.
+function Get-Elapsed([datetime]$from, $to = $null) { $(if ($to) { [datetime]$to } else { Get-Date }).ToUniversalTime() - $from.ToUniversalTime() }
 # How long it has run; with an end ($end, local time), how long it ran. Get-Since takes one too.
 function Get-Age($unixMs, $end = $null) {
   $start = ConvertFrom-UnixMs $unixMs
   if (-not $start) { return '-' }
-  $span = $(if ($end) { $end } else { Get-Date }) - $start
+  $span = Get-Elapsed $start $end
   if ($span.Ticks -lt 0) { $span = [timespan]::Zero }   # as Format-Since
   if ($span.TotalHours -ge 1) { '{0}h{1:00}m' -f [int][math]::Floor($span.TotalHours), $span.Minutes }
   else { '{0}m{1:00}s' -f $span.Minutes, $span.Seconds }
@@ -276,7 +278,7 @@ function Get-Age($unixMs, $end = $null) {
 function Get-Since($t, $end = $null) {
   if ($null -eq $t -or "$t" -eq '') { return '-' }
   try { $t = [datetime]$t } catch { return '-' }
-  Format-Since ($(if ($end) { $end } else { Get-Date }) - $t)
+  Format-Since (Get-Elapsed $t $end)
 }
 # One unit, two past a day while that is still short: 42s, 5m, 23h, 1d1h, 9d23h, 10d, 400d.
 function Format-Since([timespan]$span) {
@@ -1633,8 +1635,13 @@ function Set-CompactKind($st, $at) {
 }
 # Of the lines of a file that several claude -p runs can write to, one run's ($run: Find-OutputStream's Run).
 function Select-RunLines([string[]]$lines, [string]$run) { foreach ($l in $lines) { if ($l.Contains($run)) { $l } } }
-# Whether a line of a run's output is a subagent's record: it names the call that started it.
-function Test-AgentLine([string]$line) { $line.Contains('"parent_tool_use_id":"') }
+# Whether a line is a subagent's record. In a run's output ($ofRun) it names the call that started the subagent; in a
+# session's transcript, where older versions of Claude Code wrote them (none of 1,058 has one, 23 Dec 2026), it says isSidechain.
+function Test-AgentLine([string]$line, [bool]$ofRun) {
+  if ($ofRun) { return $line.Contains('"parent_tool_use_id":"') }
+  if (-not $line.Contains('"isSidechain":true')) { return $false }   # (a call's input can say it too)
+  try { return [bool]($line | ConvertFrom-Json).isSidechain } catch { return $false }
+}
 function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
   $isSub = $file.DirectoryName -match '[\\/]subagents([\\/]workflows[\\/][^\\/]+)?$'   # a subagent's own transcript: all of it is sidechain
   $st = $script:ScanCache[$key]
@@ -1729,7 +1736,7 @@ function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
       if ($type -ceq 'attachment') { if ($line.Contains('"type":"queued_command"') -and $line.Contains('"origin":{"kind":"human"}')) { $st.Turns++ }; continue }
       $isUser = $type -ceq 'user'
       if (-not $isUser -and $type -cne 'assistant') { continue }
-      $ofAgent = $run -and (Test-AgentLine $line)
+      $ofAgent = $run -and (Test-AgentLine $line $true)
       $side = $e.IsSidechain -or $ofAgent
       if ($isUser) {
         if (-not $st.Began -and $ts) { try { $st.Began = [datetime]$ts } catch {} }
@@ -2114,10 +2121,13 @@ function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
   # seen 2026-10-27), which can fill a 256 KB tail. So widen until the window holds a user or
   # assistant line, or covers the whole file; and an assistant line, when the newest is a user line: the results of
   # calls made together can fill the window alone.
+  # A subagent's records in its session's transcript, or in a run's output, say nothing of what the session does.
   $lastObj = $null; $lines = @(); $run = $file.Run
   foreach ($win in 262144, 4194304, 16777216) {
     $lines = @(Read-TailLines $file.FullName $win)
-    if ($run) { $lines = @(Select-RunLines $lines $run | Where-Object { -not (Test-AgentLine $_) }) }
+    if ($run) { $lines = @(Select-RunLines $lines $run) }
+    # (none has one, as a rule, and one look at them all says so: a call for each took 3 to 6 ms, 23 Dec 2026)
+    if ($run -or ($sessionId -notlike 'sub:*' -and ($lines -match '"isSidechain":true'))) { $lines = @(foreach ($ln in $lines) { if (-not (Test-AgentLine $ln ([bool]$run))) { $ln } }) }
     for ($j = $lines.Count - 1; $j -ge 0; $j--) {
       $ln = $lines[$j]
       if (-not ($ln.Contains('"type":"user"') -or $ln.Contains('"type":"assistant"'))) { continue }   # cheap: no JSON parse of big attachments
@@ -2169,7 +2179,6 @@ function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
     try { $obj = $lines[$i] | ConvertFrom-Json } catch { continue }
     if (-not $obj) { continue }
     if ($obj.type -ne 'assistant') { continue }
-    if ($obj.isSidechain -and $sessionId -notlike 'sub:*') { continue }   # a subagent's reply in a main transcript
     $msg = $obj.message
     # Claude Code writes some assistant messages itself (usage-limit notices, API errors) with
     # model "<synthetic>" and no API call behind them. Never show that as the model.
@@ -2295,7 +2304,7 @@ function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
   if ($out.Synthetic -and $out.Ctx -eq '-') {
     for ($j = $lines.Count - 1; $j -ge 0; $j--) {
       $o2 = $null; try { $o2 = $lines[$j] | ConvertFrom-Json } catch { continue }
-      if (-not $o2 -or $o2.type -ne 'assistant' -or $o2.message.model -eq '<synthetic>' -or -not $o2.message.usage -or ($o2.isSidechain -and $sessionId -notlike 'sub:*')) { continue }
+      if (-not $o2 -or $o2.type -ne 'assistant' -or $o2.message.model -eq '<synthetic>' -or -not $o2.message.usage) { continue }
       $u2 = $o2.message.usage; $c2 = [long]0
       foreach ($k in 'input_tokens','cache_read_input_tokens','cache_creation_input_tokens') { if ($u2.$k) { try { $c2 += [long]$u2.$k } catch { } } }
       if ($c2 -gt 0) { $out.Ctx = [math]::Round($c2 / 1000); break }
@@ -2676,7 +2685,7 @@ function Get-KeepCut([datetime]$Now, [int]$KeepMinutes) {
 function Test-SubagentListed([datetime]$LastWrite, [datetime]$Now, [int]$KeepMinutes, [string]$State, [bool]$Finished) {
   if ($State -eq 'working' -and -not $Finished) { return $true }
   if (Test-KeepWindow $LastWrite $Now $KeepMinutes) { return $true }
-  if ($State -eq 'thinking' -and -not $Finished) { return ($Now - $LastWrite).TotalMinutes -le 15 }
+  if ($State -eq 'thinking' -and -not $Finished) { return (Get-Elapsed $LastWrite $Now).TotalMinutes -le 15 }
   return $false
 }
 # The gone entries inside the window, most recently gone first (the order history rows are built and
@@ -2747,7 +2756,7 @@ function Read-ClosedHistory([string]$Path, [int]$KeepMin = -1) {
 # by the same rule as for the live roster, background ones without -All, and those of which nothing is left.
 function Import-ClosedHistory([int]$KeepMin) {
   if ($KeepMin -eq 0) { return }
-  $from = if ($KeepMin -lt 0) { [datetime]::MinValue } else { (Get-Date).AddMinutes(-$KeepMin) }
+  $from = Get-KeepCut (Get-Date) $KeepMin
   if ($from -ge $script:HistoryFrom) { return }
   try { $h = Read-ClosedHistory $script:ClosedLogPath $KeepMin } catch { return }   # another program keeps it to itself: the next frame tries again
   $script:HistoryFrom = $from
@@ -3766,7 +3775,7 @@ function Update-CopilotRoster([scriptblock]$running = ${function:Test-VSCodeRunn
 function New-CopilotRow($e, [bool]$sample) {
   $act = $e.Act; $gone = $e.GoneAt
   $id = if ($act.SessionId) { [string]$act.SessionId } else { $e.File.BaseName }
-  $stale = ((Get-Date) - $e.Written).TotalMinutes -gt $(if ($script:CopilotStallMin) { $script:CopilotStallMin } else { 10 })
+  $stale = (Get-Elapsed $e.Written).TotalMinutes -gt $(if ($script:CopilotStallMin) { $script:CopilotStallMin } else { 10 })
   $state = if ($gone) { 'gone ' + (Get-Since $gone) }
            elseif ($act.ChatState -eq 0) { if ($stale) { 'stalled' } else { 'working' } }
            elseif ($act.ChatState -eq 4) { 'waiting' }
@@ -4646,12 +4655,9 @@ function Complete-RunAction($act, $run, $began, [object[]]$jobs, [bool]$streams)
   if ($run.Effort) { $act.Effort = $run.Effort }
   $act.Turns = 1; $act.TurnStart = $began   # one prompt, given at its start
   $jobs = @($jobs | Where-Object { $_ } | Sort-Object { $_.Since } -Descending)
-  $text = ''
   if ($jobs -and -not $streams) {   # no record says which calls are open: each of its commands is one, for a run ends with them
     $act.OpenCalls = @(foreach ($jb in $jobs) { @{ Tool = $(if ($jb.Kind -eq 'ps') { 'PowerShell' } else { 'Bash' }); Cmd = $jb.Full; At = $(if ($jb.Since) { ([datetime]$jb.Since).ToUniversalTime() }) } })
     $text = "$($act.OpenCalls[0].Tool) $(if ($jobs[0].Full) { $jobs[0].Full } else { $jobs[0].Label })"
-  }
-  if ($text) {
     $act.State = 'working'; $act.LastFull = ((Get-PlainSessionText $text) -replace '\s+', ' ').Trim()
     $act.Last = if ($act.LastFull.Length -gt 120) { (Limit-Chars $act.LastFull 119) + '…' } else { $act.LastFull }
   }
@@ -4936,7 +4942,7 @@ function Resolve-State($s, $act, $gone, $cleared = $false) {
 function Test-SampleActivity([bool]$Gone, [string]$History) { -not $Gone -or [bool]"$History".Trim() }
 function Format-Rate([double]$Cost, $Started, $Now, [string]$More = '') {   # $Now: when it ended, $null while it runs; $More: '+' = at least
   if ($Cost -le 0 -or -not $Started) { return '-' }
-  $h = ($(if ($Now) { $Now } else { Get-Date }) - [datetime]$Started).TotalHours
+  $h = (Get-Elapsed $Started $Now).TotalHours
   # a live one's first 3 minutes say little of the rate it will have
   if ($h -gt $(if ($Now) { 0 } else { 0.05 })) { Format-Dollars ($Cost / $h) '$' $More } else { '-' }
 }
@@ -4949,8 +4955,8 @@ function Format-Dollars([double]$v, [string]$sign, [string]$more = '', [int]$cel
 # What a Claude Code session had cost when its first prompt at $at or later came: all it cost, if none did. A session
 # you resume keeps every run in one transcript: what one run cost is this at its end, less this at its start.
 function Get-CostAt($act, [datetime]$at) {
-  if ($act.Began -and $act.Began -ge $at) { return 0.0 }   # the first entry need not be a prompt (a summary)
   $ms = ([DateTimeOffset]$at).ToUnixTimeMilliseconds()
+  if ($act.Began -and ([DateTimeOffset]$act.Began).ToUnixTimeMilliseconds() -ge $ms) { return 0.0 }   # the first entry need not be a prompt (a summary)
   foreach ($p in $act.Prompts) { if ($p.At -ge $ms) { return [double]$p.Cost } }
   return [double]$act.Cost
 }
@@ -5457,7 +5463,8 @@ function Sort-Rows([object[]]$rows) {
   # Σ keeps what a launched session cost after it ends and after its row goes, and when the launcher itself is
   # resumed under another PID. The cost is the last one a row of the same process showed: what the session costs
   # when you resume it yourself is not the launcher's.
-  # session id -> @{ By (the launcher's session id); Pid; Cost (its own and its agents'; $null: not known, for it has no transcript) }
+  # session id -> @{ By (the launcher's session id); Pid; Cost (its own and its agents'; $null: not known, for it has no transcript)
+  #                  Least (it cost that at least) }
   if ($null -eq $script:Launched) { $script:Launched = @{} }
   $launchKids = @{}; $isLaunched = @{}
   foreach ($r in $rows) {
@@ -5468,7 +5475,8 @@ function Sort-Rows([object[]]$rows) {
     $launchKids[$l._SessionId] += $r; $isLaunched[$r._SessionId] = $true
     $r._Launcher = ([string]$l.NAME).Trim()
     $was = $script:Launched[[string]$r._SessionId]
-    $script:Launched[[string]$r._SessionId] = @{ By = [string]$l._SessionId; Pid = [string]$r.PID; Cost = $(if ($was -and $was.Pid -ceq [string]$r.PID) { $was.Cost }) }
+    if ($was -and $was.Pid -ceq [string]$r.PID) { $was.By = [string]$l._SessionId }   # what is known of its cost stays
+    else { $script:Launched[[string]$r._SessionId] = @{ By = [string]$l._SessionId; Pid = [string]$r.PID; Cost = $null; Least = $false } }
   }
   foreach ($id in @($launchKids.Keys)) {
     $lr = $rows | Where-Object { $_._SessionId -eq $id -and -not $_._Parent } | Select-Object -First 1
@@ -5642,7 +5650,7 @@ function Cell-Color([string]$col, $r) {
     'IDLE'     { if ($r.STATE -eq 'idle' -and (Minutes $r.IDLE) -ge 30) { 'dim' } else { '' } }
     'MODEL'    { if ($r.MODEL -match $HighlightModel) { 'magenta' } else { '' } }
     'ACTIVITY' { 'spark' }
-    'CMP'      { if (-not $r.CMP) { '' } elseif ($r._Act.LastCompactAt -and ((Get-Date) - $r._Act.LastCompactAt).TotalMinutes -lt 10) { 'magenta' } else { 'yellow' } }
+    'CMP'      { if (-not $r.CMP) { '' } elseif ($r._Act.LastCompactAt -and (Get-Elapsed $r._Act.LastCompactAt).TotalMinutes -lt 10) { 'magenta' } else { 'yellow' } }
     'TITLE'    { if ($r.TITLE -eq '(untitled)' -or (Test-SameTitle $r)) { 'dim' } else { '' } }
     'BRANCH'   { if ($r.BRANCH -like 'wt:*') { 'cyan' } else { '' } }
     'KIND'     { if ($r.KIND -like 'subagent*') { 'cyan' } else { '' } }
@@ -6012,7 +6020,7 @@ function Row-Key([object[]]$cols, $r, [string]$sig) {
   foreach ($c in $cols) { [void]$sb.Append([char]31).Append([string]$r.($c.Name)); if ($c.Name -eq 'CTX') { $ctx = $true } }
   if ($ctx) { $ceil = Get-RowCeiling $r; if ($ceil) { [void]$sb.Append([char]31).Append($ceil.Tokens) } }   # CTX's second line
   $cmpRecent = $false
-  if ($r._Act -and $r._Act.LastCompactAt) { try { $cmpRecent = ((Get-Date) - [datetime]$r._Act.LastCompactAt).TotalMinutes -lt 10 } catch {} }
+  if ($r._Act -and $r._Act.LastCompactAt) { try { $cmpRecent = (Get-Elapsed $r._Act.LastCompactAt).TotalMinutes -lt 10 } catch {} }
   # with MODEL, the ids CACHE's cold cost is priced by (Get-PriceModel): two ids of one MODEL can be priced apart
   [void]$sb.Append([char]30).Append("$([bool]$r._Gone)|$(if ($r._Cache) { "$($r._Cache.Ttl)/$($r._Cache.RecacheTokens)" })|$($r._Act.Model)|$($r._Act.CacheModel)|$($r._Act.CacheSpeed)|$($r._Act.CacheFactor)|$($r._Act.ModelId)|$((Minutes $r.IDLE) -ge 2)|$($r._LaunchCwd)|$cmpRecent|$(Test-CallStarted $r._Act $r._Jobs)|$($r._LiveKids)|$($r._Focus)|$(Get-NameTail $r)|$($r._TreeLast)|$($r._Depth)|$($r._Done)|$($r._Orphaned)|$($r._Parent -ne $null)|$([math]::Round([double]$r._TreeCost, 2))$(Get-TreeMore $r)")
   return $sb.ToString()

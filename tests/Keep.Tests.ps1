@@ -166,6 +166,18 @@ Describe 'the keep window across the spring change to daylight time' {
     @(Get-KeptDeparted -Departed $d -Now $now -KeepMinutes 60 | ForEach-Object { $_.Session.sessionId }) | Should -Be @('in')
     Get-KeepCut $now 60 | Should -Be $now.ToUniversalTime().AddMinutes(-60).ToLocalTime() -Because 'what the Copilot readers go by'
   }
+  # The start was worked out apart from the window's, an hour later: what ended before it was never read (Sol's round 1 on bc4973e)
+  It 'reads the closed-sessions log again when a wider window reaches back over the change' -Skip:(-not $jump) -ForEach @(@{ Jump = $jump }) {
+    $script:ClosedLogPath = Join-Path $TestDrive 'spring.jsonl'
+    [IO.File]::WriteAllText($script:ClosedLogPath, '{"closedAt":"' + $Jump.AddMinutes(-40).ToLocalTime().ToString('o') + '","why":"closed","sessionId":"early"}' + "`n")
+    $script:Departed = @{}; $script:Roster = @(); $script:HistoryFrom = [datetime]::MaxValue; $All = $false
+    Mock Get-Date { $script:Clock }
+    $script:Clock = $Jump.AddMinutes(-5).ToLocalTime(); Import-ClosedHistory 15; $script:Departed.Count | Should -Be 0
+    $script:Clock = $Jump.AddMinutes(5).ToLocalTime(); Import-ClosedHistory 60; @($script:Departed.Keys) | Should -Be @('early')
+  }
+  It 'lists a thinking agent that wrote 2 minutes ago, at keep 0' -Skip:(-not $jump) -ForEach @(@{ Jump = $jump }) {
+    Test-SubagentListed -LastWrite $Jump.AddMinutes(-1).ToLocalTime() -Now $Jump.AddMinutes(1).ToLocalTime() -KeepMinutes 0 -State 'thinking' -Finished $false | Should -BeTrue
+  }
   It 'starts the window the plain way when no clock change falls in it' {
     $now = [datetime]'2026-07-01T12:00:00'
     Get-KeepCut $now 60 | Should -Be $now.AddMinutes(-60)

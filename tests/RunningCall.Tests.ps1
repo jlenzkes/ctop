@@ -90,6 +90,30 @@ Describe 'Get-LastAction: a call that still runs beside one that is done' {
   }
 }
 
+# Older versions of Claude Code wrote a subagent's records into its session's transcript, marked isSidechain
+Describe 'Get-LastAction: a subagent''s records in the session''s own transcript' {
+  BeforeAll {
+    function Shown($a) { "$($a.State) | $($a.Last) | CTX $($a.Ctx)" }
+    function Side([string]$line) { $line -replace '^\{', '{"isSidechain":true,' }
+    function Reply([string]$tool, $in, [string]$id) {
+      Rec @{ type = 'assistant'; sessionId = 's'; timestamp = (At 0); message = @{ id = 'one'; role = 'assistant'; model = 'm'; usage = @{ input_tokens = 50000 }; content = @(@{ type = 'tool_use'; id = $id; name = $tool; input = $in }) } }
+    }
+    function Long([string]$id, [int]$kb) { Rec @{ type = 'user'; sessionId = 's'; message = @{ role = 'user'; content = @(@{ type = 'tool_result'; tool_use_id = $id; content = 'x' * ($kb * 1KB) }) } } }
+    $ask = Reply 'AskUserQuestion' @{ questions = @(@{ question = 'Which?'; options = @() }) } 't0'
+    $agent = Reply 'Task' @{ description = 'look' } 't1'; $its = Side (Call 'grep x' 1 's1' 'other')
+  }
+  # (its reply ended the search for the session's own; its reply or prompt between two calls of one reply hid the first)
+  It 'says nothing of what the session does: <Case>' -ForEach @(
+    @{ Case = 'its reply is the only one in the last 256 KB'; Lines = { $agent; (Reply 'Bash' @{ command = 'ls' } 't2'); (Long 't2' 160); $its; (Long 't3' 130) }; Want = 'working | Task look | CTX 50' }
+    @{ Case = 'its reply is between a question and a call beside it'; Lines = { $ask; $its; $agent }; Want = 'working | asks: Which? | CTX 50' }
+    @{ Case = 'its prompt is'; Lines = { $ask; (Side (Prompt 'look' 1)); $agent }; Want = 'working | asks: Which? | CTX 50' }
+    @{ Case = 'it ended, and its session goes on'; Lines = { $agent; (Side (Rec @{ type = 'assistant'; sessionId = 's'; message = @{ id = 'other'; role = 'assistant'; model = 'n'; content = @(@{ type = 'text'; text = 'found' }) } })) }; Want = 'working | Task look | CTX 50' }
+  ) { Shown (Act @(& $Lines)) | Should -BeExactly $Want }
+  It 'takes a call whose input says isSidechain for the session''s own' {
+    Shown (Act @(Reply 'Look' @{ path = '/x'; isSidechain = $true } 't1')) | Should -BeExactly 'working | Look /x | CTX 50'
+  }
+}
+
 Describe 'Get-RunningCalls: which process is an open call''s' {
   It 'finds it by its command among background jobs, one of them started nearer to the call' {
     $act = Act @((Call 'sleep 900' 0 't1' 'one'), (Call 'npm test' 0 't2' 'one'), (Result 't1' 1))

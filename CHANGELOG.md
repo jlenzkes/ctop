@@ -8,8 +8,8 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
 - A session you resume has a RATE: what it cost since you resumed it, over the time since then.
 - A question waiting for you stays in LAST ACTION and peek when a notification or another call lands beside it; and LAST ACTION and
   CTX no longer read `-` while more than 256 KB of results come in.
-- MODEL, EFFORT, CTX and LAST ACTION stay the session's past a subagent's reply in its transcript, and a workflow's agents show
-  their CACHE.
+- STATE, MODEL, EFFORT, CTX and LAST ACTION stay the session's past a subagent's records in its transcript, where older versions of
+  Claude Code wrote them; and a workflow's agents show their CACHE.
 - A dated Fable 5 or Mythos 5 model id (`claude-fable-5-20251221`) is priced as version 5, not 5.2; and COST keeps a reply's final
   output when an earlier line of it is copied later.
 - A launcher's `Σ` keeps what a launched session cost when that session's transcript is deleted while it runs, or emptied.
@@ -32,14 +32,14 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
 - COST and RATE of $1,000 and more, and a `Σ` of $99.995 to $99.999, are shown whole. A `Σ` of $1,000 to $9,999 has all its
   dollars (`Σ$2,100`, it was `Σ$2k`), unless a `+` takes the place.
 - BRANCH shows git's branch in a repository made with `--ref-format=reftable`.
-- When the clock is set back an hour, as each autumn, ctop no longer stops looking for new and ended sessions for that hour. The keep
-  window is right across the spring change too.
+- When the clock is set back an hour, as each autumn, ctop no longer stops looking for new and ended sessions for that hour. AGE,
+  IDLE, TURN, RATE and the keep window are right across both changes.
 - One old time in the closed-sessions log no longer hides the ended sessions logged before it, and `+` no longer ends ctop's worker
   while another program has that log open.
 - A child row nested four deep or more keeps to its column. A very large `-Keep` no longer stops ctop at start.
 - On Linux: a process that has just started is not missed for a poll, a job's CPU is blank for a moment where it was wrong, and two
   folders whose names differ only in case each show their own BRANCH and title.
-- The first start reads every transcript again, once: 18 to 43 s on one computer, with no sessions listed.
+- The first start reads the running sessions' transcripts again, once, before it lists anything: 18 to 43 s on one computer.
 
 ## 2026.12.23.3 — a `claude -p` run that saves no transcript has a row like any other, as far as it can be told
 

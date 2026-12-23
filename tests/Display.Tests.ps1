@@ -192,6 +192,14 @@ Describe 'Sort-Rows: a session''s tree cost keeps what the sessions it launched 
     $script:Launched['C'].Cost = $null; $script:Launched['C'].Least = $false; (@(Sort-Rows @(Live 'P' 1 1.0))[0])._LaunchMore | Should -Be '+' -Because 'a cost not known is in no total'
     $script:Launched['C'].Cost = 2.0; (@(Sort-Rows @(Live 'P' 1 1.0))[0])._LaunchMore | Should -Be ''
   }
+  # its amount stayed, its + did not: a least amount was shown as the whole (Sol's round 1 on bc4973e)
+  It 'keeps the + when the output of a running one is deleted' {
+    function Run([double]$cost, $file) { $r = Live 'C' 2 $cost 1; $r | Add-Member -NotePropertyName _NoSave -NotePropertyValue $true; $r | Add-Member -NotePropertyName _Transcript -NotePropertyValue $file; $r }
+    foreach ($c in (Run 6.0 'out.jsonl'), (Run 0 '-'), (Run 0 '-')) {
+      $p = @(Sort-Rows @((Live 'P' 1 2.0), $c)) | Where-Object { $_._SessionId -eq 'P' }
+      "$($p._TreeCost)$($p._LaunchMore)" | Should -BeExactly '8+'
+    }
+  }
   It 'leaves a session that launched nothing at its own cost and its agents''' {
     Tree @((Live 'P' 1 1.0 $null 0.5), (Gone 'X' 2 9.0)) | Should -Be @(1.5, 0.0, 0)
   }
@@ -242,6 +250,24 @@ Describe 'dollars in seven cells: COST and RATE' {
     Strip-Ansi @(Format-Row $costCol $r '  ' 1)[0] | Should -BeExactly $Want
     $now = Get-Date
     Format-Rate -Cost $Cost -Started $now.AddHours(-1) -Now $now -More '+' | Should -BeExactly $Want.Trim()
+  }
+}
+
+# In autumn local clocks repeat an hour: from 01:05 to 01:35 can be 90 minutes
+Describe 'how long a run took, across the autumn change' {
+  BeforeDiscovery {
+    $fall = $null; $u = [datetime]::new(2026, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
+    for ($h = 0; $h -lt 8760 -and -not $fall; $h++) { if ([TimeZoneInfo]::Local.GetUtcOffset($u.AddHours($h + 1)) -lt [TimeZoneInfo]::Local.GetUtcOffset($u.AddHours($h))) { $fall = $u.AddHours($h + 1) } }
+  }
+  It 'is 90 minutes in AGE and RATE, for one that ended and one that runs' -Skip:(-not $fall) -ForEach @(@{ Fall = $fall }) {
+    $start = $Fall.AddMinutes(-55).ToLocalTime(); $end = $Fall.AddMinutes(35).ToLocalTime(); $ms = ([DateTimeOffset]$start).ToUnixTimeMilliseconds()
+    "$(Get-Age $ms $end) $(Get-Since $start $end) $(Format-Rate -Cost 3 -Started $start -Now $end)" | Should -BeExactly '1h30m 1h $2.00'
+    $script:Clock = $end; Mock Get-Date { $script:Clock }
+    "$(Get-Age $ms) $(Get-Since $start) $(Format-Rate -Cost 3 -Started $start)" | Should -BeExactly '1h30m 1h $2.00'
+  }
+  It 'counts what a run cost that ended at an earlier time by the clock than it began' -Skip:(-not $fall) -ForEach @(@{ Fall = $fall }) {
+    $start = $Fall.AddMinutes(-55).ToLocalTime(); $act = @{ Began = $start; Cost = 3.0; Prompts = @(@{ At = ([DateTimeOffset]$start).ToUnixTimeMilliseconds(); Cost = 0.0 }) }
+    Get-RunCost $act $start $Fall.AddMinutes(2).ToLocalTime() | Should -Be 3.0
   }
 }
 
