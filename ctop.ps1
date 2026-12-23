@@ -731,7 +731,7 @@ $script:PriceVer = 7   # the price table's version: raise it with any change to 
 $script:PriceFrom = 'the built-in table, read 2026-12-21 (-PricingFile for your own)'   # the date in the Source line above; peek and help show it
 # ScanVer: the version of what a scan extracts. Raise it whenever that changes: cached scan state saved under
 # another version is redone once.
-$script:ScanVer = 20
+$script:ScanVer = 21
 $script:Pricing = @(
   @{ Match = '(fable|mythos)-5-2(-\d{8})?-fast'; In = 16; W5 = 20; W1h = 32; Read = 0.4; Out = 80 }   # fast mode: Foundry's id, and speed: "fast" on the standard id
   @{ Match = '(fable|mythos)-5-2\b'; In = 8;   W5 = 10;    W1h = 16;  Read = 0.2;  Out = 40 }
@@ -1681,6 +1681,7 @@ function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
       if ($type -ceq 'system') {
         if ($e.Subtype -cne 'compact_boundary') { continue }
         $st.Compacts++
+        $st.LastCompactAt = $null; $st.LastCompactPreTokens = 0   # where this one gives none, not the one before's
         if ($ts) { try { $st.LastCompactAt = [datetime]$ts } catch {} }
         # the cache's mark: from the main thread only, as the cache's other entries are (a subagent's own
         # transcript is all sidechain), and only at a time that reads (the extension marks none at a time it
@@ -5921,7 +5922,7 @@ function Format-Compactions($act) {
   $size = if (-not $act.LastCompactPreTokens) { '' } elseif ($act.LastCompactLeft) { "$(& $k $act.LastCompactPreTokens) → $(& $k $act.LastCompactLeft) tokens" } else { "$(& $k $act.LastCompactPreTokens) tokens" }
   $idle = Format-Since ([timespan]::FromMinutes([double]$act.LastCompactIdle))
   $kind = switch ($act.LastCompactKind) { 'away' { 'while you were away' } 'break' { "after a break of $idle" } 'full' { 'full' } 'manual' { 'by /compact' } default { '' } }
-  $t = "$(Get-PlainSessionText $act.Compacts), $(if ([int]$act.Compacts -gt 1) { 'the last ' })$(Get-Since $act.LastCompactAt) ago"
+  $t = "$(Get-PlainSessionText $act.Compacts), $(if ([int]$act.Compacts -gt 1) { 'the last ' })$(if ($act.LastCompactAt) { "$(Get-Since $act.LastCompactAt) ago" } else { 'at an unknown time' })"
   if ($kind) { $t += ", $kind" }
   if ($size) { $t += $(if ($kind) { ": $size" } else { " at $size" }) }
   if ($act.LastCompactKind -eq 'away') {
