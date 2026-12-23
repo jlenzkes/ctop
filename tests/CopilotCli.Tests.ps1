@@ -259,6 +259,14 @@ Describe 'Update-CopilotCliScan: what a session log says' {
     $a = Scan $p
     $a.State | Should -Be 'idle' -Because 'a compaction that failed is over too'; $a.Compacts | Should -Be 0
   }
+  It 'is idle after an error that came before the model''s turn, and drops the error at the next prompt' {
+    [IO.File]::WriteAllText($p, ((Start-Ev), (Ev 'user.message' @{ content = 'go' }), (Ev 'session.error' @{ message = 'no credit left' }) -join "`n") + "`n")
+    $a = Scan $p
+    $a.State | Should -Be 'idle' -Because 'the prompt got an error for an answer'; $a.Error | Should -Be 'no credit left'
+    [IO.File]::AppendAllText($p, (Ev 'user.message' @{ content = 'try again' }) + "`n")
+    $a = Scan $p
+    $a.State | Should -Be 'thinking'; $a.Error | Should -Be ''
+  }
   It 'notes that a copilot -p run is headless' {
     [IO.File]::WriteAllText($p, ((Start-Ev), (Ev 'system.message' @{ role = 'system'; content = 'You are the GitHub Copilot CLI. You are running in non-interactive mode and have no way to communicate with the user.' }) -join "`n") + "`n")
     (Scan $p).Headless | Should -BeTrue

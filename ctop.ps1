@@ -3907,7 +3907,7 @@ function Update-CopilotCliScan([IO.FileInfo]$f) {
           $st.Turns++; $st.TurnStart = $at
           if (-not $st.First -and $text.Trim()) { $st.First = $text.Trim() }
         }
-        $st.AfterPrompt = $true; $st.Last = 'prompt: ' + $text; $st.LastAt = $at
+        $st.AfterPrompt = $true; $st.Error = ''; $st.Last = 'prompt: ' + $text; $st.LastAt = $at
       }
       'assistant.turn_start' { $st.OpenTurns["$($d.parentToolCallId)|$($d.turnId)"] = $true; $st.AfterPrompt = $false }
       'assistant.turn_end'   { $st.OpenTurns.Remove("$($d.parentToolCallId)|$($d.turnId)") }
@@ -3961,7 +3961,7 @@ function Update-CopilotCliScan([IO.FileInfo]$f) {
           $st.Compacts++; $st.LastCompactAt = $at; $st.LastCompactPreTokens = $pre
         }
       }
-      'session.error' { $st.Error = [string]$d.message }
+      'session.error' { $st.Error = [string]$d.message; $st.AfterPrompt = $false }
       'abort' { $st.OpenTools = @{}; $st.OpenTurns = @{}; $st.OpenPerms = @{}; $st.AfterPrompt = $false; $st.Aborted = $true }
       'session.shutdown' { $st.ShutdownAt = $at; $st.ShutdownType = [string]$d.shutdownType; $st.OpenTools = @{}; $st.OpenTurns = @{}; $st.OpenPerms = @{}; $st.AfterPrompt = $false }
     }
