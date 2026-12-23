@@ -1659,6 +1659,7 @@ function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
     if ($n -le 0) { return $st }
     $lastNl = [Array]::LastIndexOf($buf, [byte]10, $n - 1)
     if ($lastNl -lt 0) { return $st }                                 # no complete line yet
+    if (-not $st.Head) { $st.Head = Get-HeadPrint $file.FullName }    # the file was empty when this scan began
     $st.Offset += $lastNl + 1
     $st.Write = $write
     $text = [Text.Encoding]::UTF8.GetString($buf, 0, $lastNl)

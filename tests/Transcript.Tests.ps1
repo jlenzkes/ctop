@@ -246,6 +246,16 @@ Describe 'Update-Scan: a transcript that is replaced, cut, or moves' {
     $st.First | Should -Be 'another opening'
     $st.Turns | Should -Be 2
   }
+  It 'rescans a longer file that replaced one first seen empty' {
+    $f = Join-Path $TestDrive 'empty.jsonl'
+    [IO.File]::WriteAllText($f, '')
+    (Update-Scan (Get-Item -LiteralPath $f) 'empty').Turns | Should -Be 0
+    Write-Lines $f @(Prompt 'first prompt alpha') ([datetime]::UtcNow.AddMinutes(-2))
+    (Update-Scan (Get-Item -LiteralPath $f) 'empty').First | Should -Be 'first prompt alpha'
+    Write-Lines $f @((Prompt 'another opening' '2026-10-31T06:00:00Z'), (Prompt 'and more text here' '2026-10-31T06:01:00Z')) ([datetime]::UtcNow)
+    $st = Update-Scan (Get-Item -LiteralPath $f) 'empty'
+    $st.First | Should -Be 'another opening'; $st.Turns | Should -Be 2
+  }
   It 'keeps counting an appended file without rescanning it' {
     $f = Join-Path $TestDrive 'ap.jsonl'
     Write-Lines $f @(Prompt 'first message') ([datetime]::UtcNow.AddMinutes(-2))   # under 256 bytes: a short head
