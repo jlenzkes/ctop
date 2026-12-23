@@ -113,7 +113,7 @@
   sees. Width: -MaxWidth, else the window's, else 200 columns.
 
 .NOTES
-  VERSION 2026.12.22.4 — calendar versioning: YYYY.MM.DD of the build, then that day's build
+  VERSION 2026.12.23.1 — calendar versioning: YYYY.MM.DD of the build, then that day's build
   number. Shown as "build …" at the end of the instrument strip (line 2), on the help screen and
   on any crash message; -Version prints it.
   Release notes: CHANGELOG.md, beside this script.
@@ -153,7 +153,7 @@ param(
   [switch]$Version,
   [Parameter(DontShow)][switch]$Worker
 )
-$script:CtopVersion = '2026.12.22.4'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
+$script:CtopVersion = '2026.12.23.1'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
 if ($Version) { "ctop $script:CtopVersion"; return }
 # CTOP_TRACE=<file>: each process appends when it reaches a startup phase (Unix ms, ms since its own start,
 # role, phase), to see where startup time goes. Off unless set; failures to write are ignored.
@@ -261,18 +261,20 @@ function ConvertFrom-UnixMs($ms) {
   if (-not [long]::TryParse("$ms", [ref]$n) -or $n -le 0 -or $n -gt 253402300799999) { return $null }
   [DateTimeOffset]::FromUnixTimeMilliseconds($n).LocalDateTime
 }
-function Get-Age($unixMs) {
+# How long it has run; with an end ($end, local time), how long it ran. Get-Since takes one too.
+function Get-Age($unixMs, $end = $null) {
   $start = ConvertFrom-UnixMs $unixMs
   if (-not $start) { return '-' }
-  $span = (Get-Date) - $start
+  $span = $(if ($end) { $end } else { Get-Date }) - $start
+  if ($span.Ticks -lt 0) { $span = [timespan]::Zero }   # as Format-Since
   if ($span.TotalHours -ge 1) { '{0}h{1:00}m' -f [int][math]::Floor($span.TotalHours), $span.Minutes }
   else { '{0}m{1:00}s' -f $span.Minutes, $span.Seconds }
 }
 
-function Get-Since($t) {
+function Get-Since($t, $end = $null) {
   if ($null -eq $t -or "$t" -eq '') { return '-' }
   try { $t = [datetime]$t } catch { return '-' }
-  Format-Since ((Get-Date) - $t)
+  Format-Since ($(if ($end) { $end } else { Get-Date }) - $t)
 }
 # One unit, two past a day while that is still short: 42s, 5m, 23h, 1d1h, 9d23h, 10d, 400d.
 function Format-Since([timespan]$span) {
@@ -727,7 +729,7 @@ $script:PriceVer = 6   # the price table's version: raise it with any change to 
 $script:PriceFrom = 'the built-in table, read 2026-12-21 (-PricingFile for your own)'   # the date in the Source line above; peek and help show it
 # ScanVer: the version of what a scan extracts. Raise it whenever that changes: cached scan state saved under
 # another version is redone once.
-$script:ScanVer = 18
+$script:ScanVer = 20
 $script:Pricing = @(
   @{ Match = '(fable|mythos)-5-2(-\d{8})?-fast'; In = 16; W5 = 20; W1h = 32; Read = 0.4; Out = 80 }   # fast mode: Foundry's id, and speed: "fast" on the standard id
   @{ Match = 'fable-5-2|mythos-5-2'; In = 8;   W5 = 10;    W1h = 16;  Read = 0.2;  Out = 40 }
@@ -819,6 +821,8 @@ function Get-PriceFactor([string]$geo, [string]$tier) {
 # Reads only bytes appended since the last scan, so a large busy transcript costs one
 # small read per tick, never a full-file grep. Each line is one entry, read as JSON.parse reads it:
 #   user entry without a tool_result block -> the turn's start (TurnStart), and a turn when the user sent it (TURNS)
+#   the first user entry                   -> when it began (Began): a subagent's start, a session's first run
+#   a prompt queued while Claude works     -> a turn (TURNS), of the same TurnStart (an attachment entry)
 #   tool_use blocks of an assistant entry  -> TOOLS
 #   assistant entry with usage             -> tokens + cost, deduped on message id (Claude Code writes
 #                                             one line per content block, each repeating the usage)
@@ -1365,7 +1369,7 @@ function Get-JsonRx {
       # (a file's first line can start with a byte-order mark: Windows PowerShell 5.1's -Encoding utf8 writes one)
       Entry = [regex]::new('\G\uFEFF?\s*' + $entry + '\s*\z', 'Compiled')
       # the line filter: a line naming none of the kinds Update-Scan reads is not matched at all
-      Kind = [regex]::new('"type"\s*:\s*"(?:user|assistant|system|ai-title|summary|custom-title)"', 'Compiled')
+      Kind = [regex]::new('"type"\s*:\s*"(?:user|assistant|system|ai-title|summary|custom-title|queued_command)"', 'Compiled')
       Type = & $first 'type'; Name = & $first 'name'; Input = & $first 'input'; Summary = & $first 'summary'
       # the fields Read-EntryRx reads: capture, Entry field, its Has flag
       StrFields = @(@('type', 'Type', $null), @('subtype', 'Subtype', $null), @('timestamp', 'Timestamp', $null),
@@ -1499,10 +1503,10 @@ function Load-ScanCache {
         if ($v -is [DateTimeOffset]) { $v = $v.UtcDateTime }
         if ($v -is [datetime]) { $e[$tf] = Format-CacheTime $(if ($v.Kind -eq 'Unspecified') { [datetime]::SpecifyKind($v, 'Utc') } else { $v.ToUniversalTime() }) }
       }
-      # The turn start and the last compaction are local DateTimes in a scan; Windows PowerShell 5.1 saves one as
+      # The turn start, the first entry's time and the last compaction are local DateTimes in a scan; Windows PowerShell 5.1 saves one as
       # "\/Date(<ms, UTC>)\/", which both runtimes read back as a UTC DateTime, and TURN and CMP subtract it from
       # local time: back to local, as an instant
-      foreach ($tf in 'TurnStart', 'LastCompactAt') {
+      foreach ($tf in 'TurnStart', 'Began', 'LastCompactAt') {
         $v = $e[$tf]
         if ($v -is [DateTimeOffset]) { $e[$tf] = $v.LocalDateTime }
         elseif ($v -is [datetime] -and $v.Kind -eq 'Utc') { $e[$tf] = $v.ToLocalTime() }
@@ -1586,7 +1590,7 @@ function Test-SameHead([string]$path, [string]$head) {
 }
 function New-ScanState([System.IO.FileInfo]$file) {
   @{ Path = $file.FullName; Head = (Get-HeadPrint $file.FullName)
-     PriceVer = $script:PriceVer; ScanVer = $script:ScanVer; Reader = (Get-EntryReader); Offset = 0; Turns = 0; Tools = 0; TurnStart = $null; Cost = 0.0; CacheSaved = 0.0; PricedCalls = 0; UnpricedCalls = 0; InTok = 0; OutTok = 0; CacheR = 0; CacheW = 0;
+     PriceVer = $script:PriceVer; ScanVer = $script:ScanVer; Reader = (Get-EntryReader); Offset = 0; Turns = 0; Tools = 0; TurnStart = $null; Began = $null; Cost = 0.0; CacheSaved = 0.0; PricedCalls = 0; UnpricedCalls = 0; InTok = 0; OutTok = 0; CacheR = 0; CacheW = 0;
      RecentCalls = @(); SeenIds = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal); Model = '-'; Effort = ''; AiTitle = ''; Summary = ''; Title = ''; First = ''; MsgSummary = ''; Cwd = ''; GitBranch = ''; ToolCounts = @{}
      Compacts = 0; LastCompactAt = $null; LastCompactTrigger = ''; LastCompactPreTokens = 0; LastCompactPostTokens = 0; ToolLog = @()
      LastCompactKind = ''; LastCompactIdle = 0.0; LastCompactLeft = 0L
@@ -1700,10 +1704,13 @@ function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
       if ($type -ceq 'ai-title') { if ($e.HasAiTitle) { $st.AiTitle = $e.AiTitle }; continue }
       if ($type -ceq 'summary') { if ($e.HasSummary) { $st.Summary = $e.Summary }; continue }
       if ($type -ceq 'custom-title') { if ($e.HasCustomTitle) { $st.Title = $e.CustomTitle }; continue }
+      # typed while Claude works: written as this alone, never again as a user entry (233 of 233, 23 Dec 2026)
+      if ($type -ceq 'attachment') { if ($line.Contains('"type":"queued_command"') -and $line.Contains('"origin":{"kind":"human"}')) { $st.Turns++ }; continue }
       $isUser = $type -ceq 'user'
       if (-not $isUser -and $type -cne 'assistant') { continue }
       $side = $e.IsSidechain
       if ($isUser) {
+        if (-not $st.Began -and $ts) { try { $st.Began = [datetime]$ts } catch {} }
         # the prompt cache's request time, as the extension keeps it: the latest main-thread user entry
         # (a prompt, a tool result, a compact summary) since the last recorded call
         if ($isSub -or -not $side) {
@@ -1715,13 +1722,18 @@ function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
         # a tool_result content block, not the word: a prompt may well mention tool_result
         $isResult = $false
         foreach ($b in $e.Blocks) { if ($b.Type -ceq 'tool_result') { $isResult = $true; break } }
-        if ($isResult) { continue }
+        if ($isResult) {   # a forked subagent's prompt comes in one entry with a result
+          if ($isSub -and -not $st.TurnStart -and $ts) { try { $st.TurnStart = [datetime]$ts } catch {} }
+          continue
+        }
         # TURNS counts what the user sent: a typed prompt, a slash command, an image. Not what Claude Code writes in
         # their place: an entry it marks isMeta (a message from another session, a skill's text), a notification that a
         # task ended or the output of a slash or ! command (the entry is that alone: typed text after it is a prompt
         # that quotes one), and an interruption with nothing typed after it (the raw line: a quote inside a prompt's
         # text is escaped, so this matches the content itself).
-        # TurnStart below moves on all of them: Claude starts working on a notification as it does on a prompt.
+        # TurnStart below moves on them too (Claude starts working on a notification as it does on a prompt), but not
+        # on what comes in the middle of a turn: the text of a skill Claude loads, and a stop hook or a goal's check-in
+        # sending it back to work.
         if (-not $e.IsMeta -and "$($e.ContentText)" -notmatch '(?s)^\s*(?:<(task-notification|(?:local-command|bash)-std(?:out|err))>(?>.*?</\1>)\s*)+$' -and
             $line -notmatch '"content":\[\{"type":"text","text":"\[Request interrupted by user[^"\\]*"\}\]') { $st.Turns++ }
         if (-not $st.First -and $null -ne $e.ContentText) {
@@ -1731,7 +1743,8 @@ function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
           # only accept something that reads like a human prompt
           if ($f.Length -ge 4 -and $f -notmatch '^[\[<{]' -and $f -notmatch 'toolu_|hook feedback|^Caveat:|^This session is being continued|^Another Claude session|^\[Request interrupted' -and $f -match '\p{L}{3}') { $st.First = $f }   # three letters in a row, any script ([a-zA-Z] left Hebrew, Chinese, Russian... untitled; marks between letters, as in Hindi, still break the run)
         }
-        if ($ts) { try { $st.TurnStart = [datetime]$ts } catch {} }
+        $midTurn = $e.IsMeta -and ($line.Contains('"sourceToolUseID":"') -or "$($e.ContentText)" -cmatch '^(?:Stop hook feedback|Goal check-in):')
+        if ($ts -and -not $midTurn) { try { $st.TurnStart = [datetime]$ts } catch {} }
         continue
       }
       # an assistant entry: its tool calls are the tool_use blocks of its message
@@ -2016,10 +2029,17 @@ function Get-PeekCacheUseLine($act) {
   $line
 }
 function Get-PeekThinkingLine($act) { $e = Get-ThinkingLevel $act; if ($e) { "  THINKING     $e" } else { $null } }
-# Peek's lines for a window of $rows lines (the footer's below them) and $width cells. A THINKING line that would
-# push peek's last line off the window is taken out, so what fit on a window of that size before the level was
-# shown still fits; the level then goes on the CTX / MODEL line above it, after the model, if that line still fits
-# the width, else not at all.
+# Peek's lines on time, and TURNS, with $more after it. A subagent has no TURNS: you type to its session.
+function Get-PeekTimeLines($r, [string]$more = '') {
+  $idle = Get-PlainSessionText $r.IDLE; $turn = Get-PlainSessionText $r.TURN
+  $to = if ($r._Agent -eq 'cline') { 'files' } else { 'transcript' }   # Cline's: its messages or its manifest, the later
+  "  LAST WRITE   $(if ($idle -and $idle -ne '-') { "$idle ago, to its $to" } else { '-' })"
+  "  TURN         $(if ($turn) { "$(Paint $turn (Cell-Color 'TURN' $r)) so far" } else { '-' })"
+  if (-not $r._Parent) { "  TURNS        $((Get-PlainSessionText $r.TURNS).PadRight(7)) prompts and slash commands you sent$more" }
+}
+# Peek's lines for a window of $rows lines (the footer's below them) and $width cells. Where they are too many, the
+# THINKING line goes onto the CTX / MODEL line above it, after the model, if that line still fits the width; else it
+# stays, and peek scrolls.
 function Fit-PeekThinking([object[]]$lines, [int]$rows, [int]$width) {
   if ($lines.Count -le $rows) { return ,$lines }
   $t = -1
@@ -2032,9 +2052,9 @@ function Fit-PeekThinking([object[]]$lines, [int]$rows, [int]$width) {
   if ($t -gt 0 -and $out[$t - 1] -is [string]) {
     $m = $out[$t - 1]; $at = $m.IndexOf('      BRANCH ')
     $folded = if ($at -ge 0) { $m.Substring(0, $at) + $add + $m.Substring($at) } else { $m + $add }
-    if ((Get-CellWidth (Strip-Ansi $folded)) -le $width - 1) { $out[$t - 1] = $folded }
+    if ((Get-CellWidth (Strip-Ansi $folded)) -le $width - 1) { $out[$t - 1] = $folded; return ,$out.ToArray() }
   }
-  return ,$out.ToArray()
+  return ,$lines
 }
 function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
   $out = [ordered]@{ State = '-'; NoteOnly = $false; Last = '-'; LastFull = ''; Questions = @(); OpenCalls = @(); ToolLog = @(); Handback = $false; Synthetic = $null; SysError = $false; Cwd = ''; GitBranch = ''; ToolMix = ''; Compacts = 0; LastCompactAt = $null; LastCompactTrigger = ''; LastCompactPreTokens = 0; Turns = '-'; Model = '-'; Ctx = '-'; Tools = '-'; TurnStart = $null; Cost = 0.0; InTok = 0; OutTok = 0; CacheR = 0; CacheW = 0; CacheAnchor = ''; CacheTtl = ''; RecacheTok = 0; CacheCompactAt = ''; LastCompactPostTokens = 0; Effort = '' }
@@ -2227,7 +2247,7 @@ function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
   }
   if ($interrupted) { $out.Last = 'interrupted · was ' + $out.Last; $out.LastFull = 'interrupted · was ' + $out.LastFull }
   $sc = Update-Scan $file $sessionId
-  $out.Turns = $sc.Turns; $out.Tools = $sc.Tools; $out.TurnStart = $sc.TurnStart
+  $out.Turns = $sc.Turns; $out.Tools = $sc.Tools; $out.TurnStart = $sc.TurnStart; $out.Began = $sc.Began
   $out.Cost = $sc.Cost; $out.CacheSaved = $sc.CacheSaved; $out.PricedCalls = $sc.PricedCalls; $out.UnpricedCalls = $sc.UnpricedCalls; $out.InTok = $sc.InTok; $out.OutTok = $sc.OutTok; $out.CacheR = $sc.CacheR; $out.CacheW = $sc.CacheW
   $out.Cwd = $sc.Cwd
   $out.ToolLog = @($sc.ToolLog)
@@ -2671,7 +2691,7 @@ function Import-ClosedHistory([int]$KeepMin) {
 # Peek's line for a gone row. Claude Code deletes transcripts after cleanupPeriodDays (30 by default),
 # so an old entry may no longer be resumable.
 function Format-GoneNote([string]$Ago, [bool]$Cleared, [string]$Successor, [bool]$HasTranscript) {
-  $gone = 'no longer on disk, so it cannot be resumed'
+  $gone = 'not on disk, so it cannot be resumed'
   if ($Cleared) {
     $as = if ($Successor) { "session $($Successor.Substring(0, [math]::Min(8, $Successor.Length)))…" } else { 'a new session id' }
     if ($HasTranscript) { return "  CLEARED      /clear $Ago ago — the process continues as $as; this pre-clear conversation is still resumable (below)" }
@@ -3075,7 +3095,7 @@ function New-ClineRow($e, [bool]$sample) {
     PID      = if ($null -ne $m.pid) { $m.pid } else { '-' }
     'CPU(s)' = '-'   # the pid is VS Code's extension host, shared with every other extension: its CPU is not Cline's
     'MEM(MB)'= '-'
-    AGE      = if ($startMs) { Get-Age $startMs } else { '-' }
+    AGE      = if ($startMs) { Get-Age $startMs $gone } else { '-' }
     IDLE     = Get-Since $e.LastWrite
     CACHE    = '-'
     RECACHE  = '-'
@@ -3088,7 +3108,7 @@ function New-ClineRow($e, [bool]$sample) {
     MODEL    = $model
     BRANCH   = $(if ($git.Worktree) { 'wt:' + $git.Branch } else { $git.Branch })
     COST     = if ($act.Cost -gt 0) { '${0:N2}' -f $act.Cost } else { '-' }
-    RATE     = Format-Rate ([double]$act.Cost) $e.Began (Get-Date)
+    RATE     = Format-Rate ([double]$act.Cost) $e.Began $gone
     ACTIVITY = $script:History[$id]
     'LAST ACTION' = $act.Last
     CWD      = $cwd
@@ -3136,7 +3156,7 @@ function Build-ClinePeek([object]$r) {
     "  STATE        $(Paint (Get-PlainSessionText $r.STATE) (Cell-Color 'STATE' $r))      Cline says: $(Get-PlainSessionText $e.Status)",
     "  PID          $(Get-PlainSessionText $r.PID)      $(if ($source -eq 'vscode') { "the VS Code window's extension host: it lives as long as the window, and runs every other extension too" } else { '' })",
     "  STARTED      $(if ($r._StartedAt) { $r._StartedAt.ToString('yyyy-MM-dd HH:mm:ss') } else { '-' })   (age $(Get-PlainSessionText $r.AGE))",
-    "  IDLE         $(Get-PlainSessionText $r.IDLE)      TURN $(Paint $(if ($r.TURN) { Get-PlainSessionText $r.TURN } else { '-' }) (Cell-Color 'TURN' $r))      TURNS $(Get-PlainSessionText $r.TURNS)",
+    $(Get-PeekTimeLines $r),
     $(Peek-Block 'TOOLS' "$($r.TOOLS) calls$(if ($r._Act.ToolMix) { ':  ' + $r._Act.ToolMix })" $pw),
     "  CTX          $(Get-PlainSessionText $r.CTX) tokens in context      MODEL $(Paint (Get-PlainSessionText $r.MODEL) (Cell-Color 'MODEL' $r))$(if ($m.provider) { " ($(Get-PlainSessionText $m.provider))" })      BRANCH $(Get-PlainSessionText $r.BRANCH)",
     "  COST         $(Get-PlainSessionText $r.COST) as Cline reports it$(if ($r.RATE -and $r.RATE -ne '-') { "   ($(Get-PlainSessionText $r.RATE)/h)" })     tokens: in $(Get-PlainSessionText $r._Act.InTok)  out $(Get-PlainSessionText $r._Act.OutTok)  cache read $(Get-PlainSessionText $r._Act.CacheR)  cache write $(Get-PlainSessionText $r._Act.CacheW)",
@@ -3617,7 +3637,7 @@ function New-CopilotRow($e, [bool]$sample) {
     PID      = '-'   # it runs inside VS Code: no process of its own
     'CPU(s)' = '-'
     'MEM(MB)'= '-'
-    AGE      = Get-Age $startMs
+    AGE      = Get-Age $startMs $gone
     IDLE     = Get-Since $e.Written
     CACHE    = '-'
     RECACHE  = '-'
@@ -3630,7 +3650,7 @@ function New-CopilotRow($e, [bool]$sample) {
     MODEL    = $act.Model
     BRANCH   = $(if ($git.Worktree) { 'wt:' + $git.Branch } else { $git.Branch })
     COST     = if ($act.Cost -gt 0) { '${0:N2}' -f $act.Cost } else { '-' }   # dollars: Copilot credits at their price, or tokens on an API key
-    RATE     = '-'
+    RATE     = Format-Rate ([double]$act.Cost) $began $gone
     ACTIVITY = $script:History[$id]
     'LAST ACTION' = $act.Last
     CWD      = $(if ($cwd) { $cwd } else { '-' })
@@ -3675,7 +3695,7 @@ function Build-CopilotPeek([object]$r) {
     "  LAG          VS Code saves a chat about once a minute: a reply that has finished can still read Pending until then",
     "  PID          none: the chat runs inside VS Code",
     "  STARTED      $(if ($r._StartedAt) { ([datetime]$r._StartedAt).ToString('yyyy-MM-dd HH:mm:ss') } else { '-' })   (age $(Get-PlainSessionText $r.AGE))",
-    "  IDLE         $(Get-PlainSessionText $r.IDLE)      TURN $(Paint $(if ($r.TURN) { Get-PlainSessionText $r.TURN } else { '-' }) (Cell-Color 'TURN' $r))      TURNS $(Get-PlainSessionText $r.TURNS)",
+    $(Get-PeekTimeLines $r),
     $(Peek-Block 'TOOLS' "$($r.TOOLS) calls$(if ($act.ToolMix) { ':  ' + $act.ToolMix })" $pw),
     "  CTX          $(Get-PlainSessionText $r.CTX) tokens in context$(if ($act.CtxLimit) { " of $([math]::Round($act.CtxLimit / 1000))K" })      MODEL $(Paint (Get-PlainSessionText $r.MODEL) (Cell-Color 'MODEL' $r))$(if ($act.ModelId) { " ($(Get-PlainSessionText $act.ModelId))" })      BRANCH $(Get-PlainSessionText $r.BRANCH)",
     $(Get-PeekThinkingLine $act),
@@ -4079,7 +4099,7 @@ function New-CopilotCliRow($e, [bool]$sample) {
     PID      = if ($null -ne $e.Pid) { $e.Pid } else { '-' }
     'CPU(s)' = '-'   # VS Code's agent runtime holds many sessions in one process; the copilot command's is not polled
     'MEM(MB)'= '-'
-    AGE      = if ($startMs) { Get-Age $startMs } else { '-' }
+    AGE      = if ($startMs) { Get-Age $startMs $gone } else { '-' }
     IDLE     = Get-Since $e.LastWrite
     CACHE    = '-'
     RECACHE  = '-'
@@ -4094,7 +4114,7 @@ function New-CopilotCliRow($e, [bool]$sample) {
     # branch workspace.yaml recorded then, still marked wt: in a worktree
     BRANCH   = $($b = if ($git.Branch -and $git.Branch -ne '-') { $git.Branch } elseif ($y.branch) { [string]$y.branch } else { '-' }; if ($git.Worktree) { 'wt:' + $b } else { $b })
     COST     = if ($act.Cost -gt 0) { '${0:N2}' -f $act.Cost } else { '-' }
-    RATE     = Format-Rate ([double]$act.Cost) $began (Get-Date)
+    RATE     = Format-Rate ([double]$act.Cost) $began $gone
     ACTIVITY = $script:History[$id]
     'LAST ACTION' = $act.Last
     CWD      = $(if ($cwd) { $cwd } else { '-' })
@@ -4151,7 +4171,7 @@ function Build-CopilotCliPeek([object]$r) {
     "  STATE        $(Paint (Get-PlainSessionText $r.STATE) (Cell-Color 'STATE' $r))",
     "  PID          $(Get-PlainSessionText $r.PID)      $(if ($client -eq 'vscode-agent-host') { 'VS Code''s Copilot runtime: it holds every session of that window' } elseif ($null -ne $e.Pid) { 'the process holding the session (its inuse lock)' } else { '' })",
     "  STARTED      $(if ($r._StartedAt) { ([datetime]$r._StartedAt).ToString('yyyy-MM-dd HH:mm:ss') } else { '-' })   (age $(Get-PlainSessionText $r.AGE))",
-    "  IDLE         $(Get-PlainSessionText $r.IDLE)      TURN $(Paint $(if ($r.TURN) { Get-PlainSessionText $r.TURN } else { '-' }) (Cell-Color 'TURN' $r))      TURNS $(Get-PlainSessionText $r.TURNS)      MODEL CALLS $(Get-PlainSessionText $act.Calls)",
+    $(Get-PeekTimeLines $r "      MODEL CALLS $(Get-PlainSessionText $act.Calls)"),
     $(Peek-Block 'TOOLS' "$($r.TOOLS) calls$(if ($act.ToolMix) { ':  ' + $act.ToolMix })" $pw),
     "  CTX          $(Get-PlainSessionText $r.CTX) tokens in context$(if ($act.CtxLimit) { " of $([math]::Round($act.CtxLimit / 1000))K" })      MODEL $(Paint (Get-PlainSessionText $r.MODEL) (Cell-Color 'MODEL' $r))$(if (Get-ThinkingLevel $act) { " ($(Get-ThinkingLevel $act) effort)" })      BRANCH $(Get-PlainSessionText $r.BRANCH)",
     $(if ($act.Compacts) { "  COMPACTIONS  $(Get-PlainSessionText $act.Compacts), the last $(Get-Since $act.LastCompactAt) ago at $([math]::Round($act.LastCompactPreTokens / 1000))K tokens" } else { $null }),
@@ -4641,15 +4661,16 @@ function Resolve-State($s, $act, $gone, $cleared = $false) {
 # off); a history row has none, and sampling it would change every such row's cells every 2 s, so the
 # row cache would re-render them all.
 function Test-SampleActivity([bool]$Gone, [string]$History) { -not $Gone -or [bool]"$History".Trim() }
-function Format-Rate([double]$Cost, $Started, [datetime]$Now) {
+function Format-Rate([double]$Cost, $Started, $Now) {   # $Now: when it ended, $null while it runs
   if ($Cost -le 0 -or -not $Started) { return '-' }
-  $h = ($Now - [datetime]$Started).TotalHours
-  if ($h -gt 0.05) { '${0:N2}' -f ($Cost / $h) } else { '-' }
+  $h = ($(if ($Now) { $Now } else { Get-Date }) - [datetime]$Started).TotalHours
+  # a live one's first 3 minutes say little of the rate it will have
+  if ($h -gt $(if ($Now) { 0 } else { 0.05 })) { '${0:N2}' -f ($Cost / $h) } else { '-' }
 }
 # Gone rows are rebuilt only when their transcript changes. Their clock-dependent cells (Update-GoneRow)
 # are refreshed only for the rows on screen: RefreshIds holds the ids drawn last frame (and the peeked
 # one), and a row that scrolls into view is caught up before the frame is drawn (main loop), so a
-# visible age is always current and an off-screen row costs next to nothing. sessionId -> @{ Key; Row }
+# visible time is always current and an off-screen row costs next to nothing. sessionId -> @{ Key; Row }
 $script:GoneRows = @{}
 $script:GoneBuildMs = 120   # per frame, for building gone rows not built yet
 $script:GonePending = 0
@@ -4669,9 +4690,8 @@ function Get-ActSignature($act) {
   return $sb.ToString()
 }
 function Update-GoneRow($r) {
-  if ($r._Agent) {   # a Cline session or Copilot chat: only its clock cells
+  if ($r._Agent) {   # another agent's: only its clock cells
     if ($r._Gone) { $r.STATE = 'gone ' + (Get-Since $r._Gone) }
-    if ($r._Src.startedAt) { $r.AGE = Get-Age $r._Src.startedAt }
     $w = if ($r._Agent -eq 'cline') { $r._Cline.LastWrite } elseif ($r._Agent -eq 'copilot-cli') { $r._CopilotCli.LastWrite } else { $r._Copilot.Written }
     if ($w) { $r.IDLE = Get-Since $w }
     $r._Dirty = $true
@@ -4680,12 +4700,10 @@ function Update-GoneRow($r) {
   $s = $r._Src
   $file = Find-Transcript $r._SessionId
   $r.STATE    = Resolve-State $s $r._Act $r._Gone ([bool]$r._Cleared)
-  $r.AGE      = if ($s.startedAt) { Get-Age $s.startedAt } else { '-' }
   $r.IDLE     = if ($file) { Get-Since $file.LastWriteTime } else { '-' }
   $r._Cache   = Get-CacheState $r._Act (Get-Date)
   $r.CACHE    = Format-CacheCell $r._Cache
   $r | Add-Member -NotePropertyName RECACHE -NotePropertyValue (Format-CacheCost $r._Cache (Get-PriceModel $r._Act)) -Force   # Add-Member: a row made without the column has no such property to set
-  $r.RATE     = Format-Rate ([double]$r._Act.Cost) $r._StartedAt (Get-Date)
   $r.ACTIVITY = $script:History[$r._SessionId]
   $r._Dirty   = $true   # Render-Table re-formats it
 }
@@ -4707,8 +4725,8 @@ function Get-Feeds {
   return ,$script:Feeds
 }
 # A background job's row, drawn under the session or subagent that launched it, while that owner is waiting
-# on its jobs. A job uses no tokens: COST, CTX and CACHE stay blank. Its age goes in AGE, not TURN (TURN is the
-# time since the last prompt and turns red at 30 min). Its id names its owner after the second '|', so peek,
+# on its jobs. A job uses no tokens: COST, CTX and CACHE stay blank. Its age goes in AGE, not TURN (TURN is how
+# long the current turn has run, and turns red at 30 min). Its id names its owner after the second '|', so peek,
 # copy and the cursor can fall back to the owner when the job row goes (Get-JobOwnerId).
 function New-JobRow($jb, [string]$sessionId, [string]$ownerId, $spawner, [int]$depth) {
   $kindName = switch ($jb.Kind) { 'bash' { 'bash' } 'ps' { 'ps' } default { 'job' } }
@@ -4852,6 +4870,9 @@ function Build-Rows {
         }
         $shortId = ($sf.BaseName -replace '^agent-', ''); $shortId = $shortId.Substring(0, [math]::Min(8, $shortId.Length))
         $depth = if ($meta.spawnDepth) { [int]$meta.spawnDepth } else { 1 }
+        # its first prompt, within a second of the file's creation; not that time itself, which .NET on Linux gives
+        # as the last write
+        $began = if ($sact.Began) { $sact.Began } else { $sf.CreationTime }
         $kids += [pscustomobject]@{
           NAME     = ('  ' * $depth) + '└ ' + $(if ($meta.agentType) { "$($meta.agentType) ($shortId)" } else { $shortId })
           TITLE    = if ($meta.description) { [string]$meta.description } else { '' }
@@ -4860,7 +4881,7 @@ function Build-Rows {
           PID      = '-'
           'CPU(s)' = '-'
           'MEM(MB)'= '-'
-          AGE      = Get-Since $sf.CreationTime
+          AGE      = Get-Since $began
           IDLE     = Get-Since $sf.LastWriteTime
           _Cache   = ($scache = Get-CacheState $sact (Get-Date))
           CACHE    = Format-CacheCell $scache
@@ -4891,7 +4912,8 @@ function Build-Rows {
           _Act        = $sact
           _Desc       = if ($meta.description) { [string]$meta.description } else { '' }
           _Transcript = $sf.FullName
-          _StartedAt  = $sf.CreationTime
+          _StartedAt  = $began
+          _LastWrite  = $sf.LastWriteTime
           _Group = $null; _TreeCost = $null; _LaunchCost = $null; _LaunchN = $null; _Launcher = $null; _LaunchedNames = $null; _TreeLast = $null   # Sort-Rows / Render-Table fill these
       _Lines = $null; _LinesSig = $null; _Dirty = $true; _Widths = $null   # Render-Table's formatted lines and cell widths, reused while the row is unchanged
         }
@@ -4945,6 +4967,7 @@ function Build-Rows {
       }
       if (Test-Polling $k.STATE $k._Act @($k._Jobs)) { $k.STATE = 'polling' }
       if (Test-AwaitingAgent $k.STATE $k._Act $kids $k._SessionId) { $k.STATE = 'awaiting agent' }
+      if ($k.STATE -in 'stopped', 'orphaned', 'error') { $k.AGE = Get-Since $k._StartedAt $k._LastWrite }   # how long it ran
       $sst = if ($k.STATE -like 'awaiting*' -or $k.STATE -eq 'polling') { 'awaiting' } elseif ($k._Done) { 'idle' } else { $k._Act.State }
       if ($sample) { Add-Sample $k._SessionId $sst $k._Act.Compacts }
       $k.ACTIVITY = $script:History[$k._SessionId]
@@ -4965,7 +4988,7 @@ function Build-Rows {
       PID      = if ($s.pid) { $s.pid } else { '-' }
       'CPU(s)' = if ($proc) { [math]::Round($proc.CPU, 1) } else { '-' }
       'MEM(MB)'= if ($proc) { [math]::Round($proc.WorkingSet64 / 1MB) } else { '-' }
-      AGE      = if ($s.startedAt) { Get-Age $s.startedAt } else { '-' }
+      AGE      = if ($s.startedAt) { Get-Age $s.startedAt $gone } else { '-' }
       IDLE     = if ($file) { Get-Since $file.LastWriteTime } else { '-' }
       _Cache   = ($cache = Get-CacheState $act (Get-Date))
       CACHE    = Format-CacheCell $cache
@@ -4978,7 +5001,9 @@ function Build-Rows {
       MODEL    = $act.Model
       BRANCH   = $($b = if ($act.GitBranch) { $act.GitBranch } else { $git.Branch }; if ($git.Worktree) { 'wt:' + $b } else { $b })
       COST     = if ($act.Cost -gt 0) { '${0:N2}' -f $act.Cost } else { '-' }
-      RATE     = Format-Rate ([double]$act.Cost) (ConvertFrom-UnixMs $s.startedAt) (Get-Date)
+      # none for a session resumed: its cost is of every run, its start of this one. A new one's first prompt is at
+      # most 0.05 s before its start (776 of 1,092 runs in a closed log); the 316 others, 17 s and more, had run before
+      RATE     = $($start = ConvertFrom-UnixMs $s.startedAt; if ($start -and $act.Began -and $act.Began -lt $start.AddSeconds(-1)) { '-' } else { Format-Rate ([double]$act.Cost) $start $gone })
       ACTIVITY = $(if ($sample -and (Test-SampleActivity ([bool]$gone) $script:History[$s.sessionId])) { Add-Sample $s.sessionId $state $act.Compacts }; $script:History[$s.sessionId])
       'LAST ACTION' = $act.Last
       CWD      = $cwd
@@ -5339,7 +5364,7 @@ $script:Columns = @(
   @{ Name = 'NAME';        Fixed = 0;  Min = 12; Flex = 3; Align = 'L'; Priority = 100 }   # with the [peer ID] (Get-NameTail)
   @{ Name = 'TITLE';       Fixed = 0;  Min = 12; Flex = 3; Align = 'L'; Priority = 95 }   # picker's friendly name
   @{ Name = 'STATE';       Fixed = 8;  Auto = $true; Align = 'L'; Priority = 100 }
-  @{ Name = 'CACHE';       Fixed = 5;  Align = 'R'; Priority = 85 }   # prompt cache: minutes left; IDLE is in peek
+  @{ Name = 'CACHE';       Fixed = 5;  Align = 'R'; Priority = 85 }   # prompt cache: minutes left
   @{ Name = 'RECACHE';     Fixed = 7;  Align = 'R'; Priority = 84 }   # what the next turn costs once the cache is cold
   @{ Name = 'TURN';        Fixed = 5;  Align = 'R'; Priority = 90 }   # time on current turn
   @{ Name = 'CTX';         Fixed = 5;  Align = 'R'; Priority = 80 }   # "123K"
@@ -5870,13 +5895,13 @@ function Build-Peek([object]$r, [object]$owner = $null) {
     $(if ($r.STATE -eq 'polling') { "  POLLING      a wait loop: idle until something external changes (a file, a log marker, another process)" } else { $null }),
     $(if ($jobs.Count) { Get-JobLines $jobs $pw } else { $null }),
     $(if (@($r._Hooks | Where-Object { $_ }).Count) { @(@($r._Hooks | Where-Object { $_ }) | ForEach-Object { Peek-Block 'HOOK' "running $(Get-Since $_.Since)   (pid $($_.Pid); a hook, not work the session is waiting on)   $($_.Label)" $pw }) } else { $null }),
-    $(if ($r._KidJobs) { "  SUBAGENT JOBS $(Get-PlainSessionText $r._KidJobs) more running under its subagents (peek them to see)" } else { $null }),
+    $(if ($r._KidJobs) { "  AGENT JOBS   $(Get-PlainSessionText $r._KidJobs) running under its subagents (peek them to see)" } else { $null }),
     $(if ($r._Helpers) { "  HELPERS      $(Get-PlainSessionText $r._Helpers) long-lived child process(es) not counted as jobs (MCP / language servers / console hosts)" } else { $null }),
     $(if ($r._Act.Synthetic) { "  SYSTEM MSG   the newest message was written by Claude Code itself (model <synthetic>, no API call," } else { $null }),
     $(if ($r._Act.Synthetic) { "               no tokens): typically a usage limit or an API error. Its text is under LAST ACTION." } else { $null }),
     $(if ($r._Parent) { "  PID          runs inside its session's claude process (pid $(Get-PlainSessionText $r._SessPid))" } else { "  PID          $(Get-PlainSessionText $r.PID)      CPU $(Get-PlainSessionText $r.'CPU(s)')s      MEM $(Get-PlainSessionText $r.'MEM(MB)') MB" }),
     "  STARTED      $(if ($r._StartedAt) { $r._StartedAt.ToString('yyyy-MM-dd HH:mm:ss') } else { '-' })   (age $(Get-PlainSessionText $r.AGE))",
-    "  IDLE         $(Get-PlainSessionText $r.IDLE)      TURN $(Paint $(if ($r.TURN) { Get-PlainSessionText $r.TURN } else { '-' }) (Cell-Color 'TURN' $r))      TURNS $(Get-PlainSessionText $r.TURNS)",
+    $(Get-PeekTimeLines $r),
     "  CACHE        $(Paint (Get-PlainSessionText (Format-CachePeek $r._Cache (Get-PriceModel $r._Act))) (Cell-Color 'CACHE' $r))",
     $(Peek-Block 'TOOLS' "$($r.TOOLS) calls$(if ($r._Act.ToolMix) { ':  ' + $r._Act.ToolMix })" $pw),
     "  CTX          $(Get-PlainSessionText $r.CTX) tokens in context      MODEL $(Paint (Get-PlainSessionText $r.MODEL) (Cell-Color 'MODEL' $r))      BRANCH $(Get-PlainSessionText $r.BRANCH)",
@@ -6005,9 +6030,12 @@ function Get-ColumnDescriptions {
   @{ Source = 'T'; Name = 'RECACHE'; Meaning = @('what the next turn costs once the cache is cold: the whole context written back at the',
       'cache-write price of its TTL (5m or 1h). After a compaction: the compacted conversation,',
       'at the TTL used before it. Blank when unknown (no cache use, or a model with no price)') }
-  @{ Source = 'T'; Name = 'TURN'; Meaning = @('time since your last prompt — how long Claude has been on this turn (blank when idle).',
+  @{ Source = 'T'; Name = 'TURN'; Meaning = @('how long Claude has been on this turn (blank when idle). A',   # 62 cells a line: whole at 80 columns
+      'prompt of yours starts one, and so can a task notification, a',
+      'message from another session or a report from a subagent.',
       'Yellow >= 10 min, red >= 30 min') }
-  @{ Source = 'T'; Name = 'IDLE'; Meaning = @('(peek) time since the transcript was last written to') }
+  @{ Source = 'T'; Name = 'LAST WRITE'; Meaning = @('(peek) time since its transcript (Cline: its files) was last',
+      'written to') }
   @{ Source = 'T'; Name = 'CTX'; Meaning = @('context size in K tokens (input + cache tokens on the newest',   # 62 cells a line: whole at 80 columns
       'assistant entry). Under it, /967K: the latest point at which',
       'Claude Code compacts it, or the window you set. By default it',
@@ -6026,14 +6054,16 @@ function Get-ColumnDescriptions {
   @{ Source = 'T'; Name = 'BRANCH'; Meaning = @('the gitBranch Claude Code stamps on entries (falls back to .git/HEAD).',
       'wt: prefix = CWD is a linked git worktree. At most 14 wide: a longer name goes on',
       'to the second line, and keeps its end when even that is too short') }
-  @{ Source = 'J'; Name = 'AGE'; Meaning = @('time since the session (or agent) started') }
+  @{ Source = 'J'; Name = 'AGE'; Meaning = @('how long it has run, and once it has ended, how long it ran:',
+      'a session until it closed, a subagent until its last write') }
   @{ Source = 'T'; Name = 'CWD'; Meaning = @('where the session is NOW (newest cwd in its transcript). Cyan = it moved since launch') }
   @{ Source = 'O'; Name = 'PID'; Meaning = @('the claude process''s id; a subagent runs inside its session''s process (no PID)') }
   @{ Source = 'O'; Name = 'CPU(s)'; Meaning = @('CPU time the claude process has used so far, in seconds') }
   @{ Source = 'O'; Name = 'MEM(MB)'; Meaning = @('the claude process''s memory (its working set), in MB') }
-  @{ Source = 'T'; Name = 'TURNS'; Meaning = @('what you sent so far: typed prompts and slash commands. Not',   # 62 cells a line: whole at 80 columns
-      'counted: task notifications, messages from other sessions,',
-      'and whatever else Claude Code writes in your place') }
+  @{ Source = 'T'; Name = 'TURNS'; Meaning = @('what you sent so far: typed prompts and slash commands, those',   # 62 cells a line: whole at 80 columns
+      'typed while Claude works too. Not counted: task',
+      'notifications, messages from other sessions, and whatever',
+      'else Claude Code writes in your place') }
   @{ Source = 'T'; Name = 'TOOLS'; Meaning = @('tool calls so far; peek lists them by tool') }
   @{ Source = 'T'; Name = 'MODEL'; Meaning = @('model on the newest assistant entry that came from the API (a <synthetic> entry, which',
       'Claude Code writes itself for limits / errors, is skipped). Purple when it matches -HighlightModel',
@@ -6041,9 +6071,12 @@ function Get-ColumnDescriptions {
       'thinking level (effort) the session ran at, where the agent records it: Claude Code, Copilot chats, Copilot',
       'CLI (Cline records none)') }
   @{ Source = 'T'; Name = 'COST'; Meaning = @('session spend at API LIST price from per-turn usage (same basis as /usage; not',
-      'your plan''s billing). Yellow >= $100',
+      'your plan''s billing). - = nothing it can price. A claude -p',
+      'run with --no-session-persistence saves nothing to read.',
+      'Yellow >= $100',
       "Prices: $script:PriceFrom") }
-  @{ Source = 'T'; Name = 'RATE'; Meaning = @('COST / session age, $ per hour') }
+  @{ Source = 'T'; Name = 'RATE'; Meaning = @('COST / session age, $ per hour. - for a Claude Code session you',
+      'resumed: its COST is of every run, its AGE of this one') }
 }
 
 # The first page of help: who needs you, what the bar means, the keys. It fits 80x24: at most 21 lines of
@@ -6171,7 +6204,7 @@ function Show-Help {
     '',
     (Paint 'READING IT' 'bold'),
     '  Patterns worth a second look.',
-    '  working + IDLE climbing (STATE turns red)   a permission prompt, or a very long command',
+    '  working + LAST WRITE climbing (STATE red)   a permission prompt or slow call',
     '  thinking + TURN climbing + solid yellow bar  one long generation; minutes are normal, tens are not',
     '  █▒█▒▒█ alternating                          a healthy loop: tool, think, tool, think',
     '  CTX drops sharply and CMP ticks up          a compaction; peek says why',
@@ -6322,7 +6355,7 @@ function Show-Help {
     '         since the call · green working · yellow thinking, orphaned ·',
     '         cyan awaiting, polling, a job''s running · dim idle, stopped, gone',
     '  TURN yellow at 10m, red at 30m · COST yellow at $100 · CACHE yellow about to go cold, dim cold ·',
-    '  IDLE dim after 30 min idle · cyan a worktree BRANCH (wt:), a moved CWD, a subagent KIND ·',
+    '  cyan a worktree BRANCH (wt:), a moved CWD, a subagent KIND ·',
     '  bold a session''s peer ID (after NAME) · purple a highlighted MODEL,',
     '  a CMP within 10 min (yellow after), ▼ in ACTIVITY ·',
     '  dim TITLE (untitled), or = NAME',

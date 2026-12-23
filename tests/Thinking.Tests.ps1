@@ -80,7 +80,7 @@ Describe 'the thinking level in peek and the MODEL hover box' {
     Get-ThinkingLevel @{ Effort = "hi$([char]27)[31mgh" } | Should -Be 'high'
     (Get-ThinkingLevel @{ Effort = ('x' * 40) }).Length | Should -Be 24
   }
-  It 'keeps peek''s lines that fit on a short window: the THINKING line goes, onto the MODEL line where it fits' {
+  It 'moves THINKING onto the MODEL line in a short window, or leaves its line, for peek to scroll to, where it does not fit' {
     $lines = @('  title', '  CTX          5K tokens in context      MODEL opus-5-5      BRANCH main', '  THINKING     high', '  EVENTS       x')
     $same = Fit-PeekThinking $lines 4 80
     $same | Should -Be $lines
@@ -88,7 +88,7 @@ Describe 'the thinking level in peek and the MODEL hover box' {
     $fit = Fit-PeekThinking $lines 3 90
     $fit | Should -Be @('  title', '  CTX          5K tokens in context      MODEL opus-5-5 (high effort)      BRANCH main', '  EVENTS       x')
     $narrow = Fit-PeekThinking $lines 3 80
-    $narrow | Should -Be @('  title', '  CTX          5K tokens in context      MODEL opus-5-5      BRANCH main', '  EVENTS       x')
+    $narrow | Should -Be $lines
   }
   It 'shows the level in the MODEL box' {
     $r = [pscustomobject]@{ NAME = 'a'; MODEL = 'opus-5-5'; _Act = @{ Effort = 'high' } }

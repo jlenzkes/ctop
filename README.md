@@ -100,7 +100,8 @@ The columns that matter most:
 | **STATE** | `working` (a tool call is running), `thinking` (the model is generating), `idle` (its turn is over: your move), `waiting` (blocked mid-turn on you: a question or a permission prompt; red), `awaiting` (waiting on its own subagent or background job, not on you), `polling` (a wait loop), `error`, `gone` (closed). `working` also turns red after 2 minutes when nothing is running behind the call: usually a permission prompt. |
 | **CACHE** | Estimated minutes until the prompt cache expires; `cold` once it has, or after a compaction; `-` when unknown. Yellow near the end. Claude Code sessions. |
 | **RECACHE** | Estimated cost of writing the whole context back into the cache once it is cold, at the cache-write price. The next turn's new input and output come on top. |
-| **TURN** | How long the current turn has run. Yellow at 10 minutes, red at 30. |
+| **TURN** | How long the current turn has run. Your prompt starts one, and so can a task notification, another session's message or a subagent's report. Yellow at 10 minutes, red at 30. |
+| **AGE** | How long the session has run; once it has ended, how long it ran. |
 | **CTX** / **CMP** | Context size in thousands of tokens, and under it the latest point at which Claude Code compacts it (Claude Code rows; by default a 1M model is compacted sooner, at about 367K); compactions so far. |
 | **LAST ACTION** | The newest tool call and its main argument, the start of the last reply (`text:`), a question for you (`asks:`), or a subagent's report (`handback:`). |
 | **COST** | Spend at API list price, per session; `Σ` sums the session with its subagents and the sessions its jobs launched, ended ones too; ctop knows of a launch only while it runs, so after a restart it leaves out those that ended before. Yellow at $100. |
@@ -111,7 +112,7 @@ With `j` (or `-Jobs` at start), a background job a session (or subagent) is wait
 too (`└ bash`): its command, STATE `running` with how long it has run (`running 46m`), and its CPU in LAST
 ACTION. Job rows start hidden; the session's STATE (`awaiting job`) and peek name its jobs either way.
 A narrow window hides the least important columns (the strip says how many); peek always shows
-everything. The rest (BRANCH, CWD, AGE, PID, CPU, MEM, TURNS, TOOLS, KIND, VIA, RATE, the ACTIVITY
+everything. The rest (BRANCH, CWD, PID, CPU, MEM, TURNS, TOOLS, KIND, VIA, RATE, the ACTIVITY
 sparkline) are described under `h`, and in the box the mouse shows over each cell.
 
 **Peek** (`Enter`) is a live page for one session: its whole title and last action (with how long, and at what

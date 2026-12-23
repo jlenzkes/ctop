@@ -161,10 +161,15 @@ Describe 'Format-Rate (COST per hour since start)' {
   It 'divides cost by hours since start' {
     Format-Rate -Cost 10 -Started $now.AddHours(-2) -Now $now | Should -Be '$5.00'
   }
-  It 'shows - with no cost, no start, or under 3 minutes of age' {
+  It 'shows - with no cost, no start, or in a live session''s first 3 minutes' {
     Format-Rate -Cost 0 -Started $now.AddHours(-2) -Now $now | Should -Be '-'
     Format-Rate -Cost 5 -Started $null -Now $now | Should -Be '-'
-    Format-Rate -Cost 5 -Started $now.AddMinutes(-2) -Now $now | Should -Be '-'
+    Format-Rate -Cost 5 -Started (Get-Date).AddMinutes(-2) -Now $null | Should -Be '-'
+    Format-Rate -Cost 5 -Started (Get-Date).AddMinutes(-4) -Now $null | Should -Not -Be '-'
+  }
+  It 'shows an ended session''s however short it was' {
+    Format-Rate -Cost 5 -Started $now.AddMinutes(-2) -Now $now | Should -Be '$150.00'
+    Format-Rate -Cost 5 -Started $now -Now $now | Should -Be '-'
   }
 }
 
@@ -178,13 +183,13 @@ Describe 'Update-GoneRow (refresh the clock-dependent cells of a gone row)' {
                          STATE = 'stale'; AGE = 'stale'; IDLE = 'stale'; RATE = 'stale'; ACTIVITY = 'stale'; CACHE = 'stale'; _Cache = $null; _Dirty = $false }
     }
   }
-  It 'sets STATE, AGE, IDLE, RATE and ACTIVITY from the clock and marks the row changed' {
+  It 'sets STATE, IDLE and ACTIVITY from the clock, leaves AGE and RATE as they were built, and marks the row changed' {
     $r = GoneRow $false
     Update-GoneRow $r
     $r.STATE | Should -Be 'gone 7m'
-    $r.AGE | Should -Match '^(2h59m|3h00m)$'
     $r.IDLE | Should -Be '-'          # no transcript on disk
-    $r.RATE | Should -Be '$2.00'      # $6 over 3 h
+    $r.AGE | Should -Be 'stale'       # its life is over: Build-Rows wrote how long it was, and what it cost an hour
+    $r.RATE | Should -Be 'stale'
     $r.ACTIVITY | Should -Be '▒█·   '
     $r._Dirty | Should -BeTrue
   }

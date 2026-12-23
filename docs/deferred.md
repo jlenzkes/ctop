@@ -4,6 +4,19 @@ Known problems left in place on purpose. Each entry says where it is, what happe
 
 Flaky tests are listed in `CLAUDE.md`.
 
+## What to fix, in order
+
+The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
+
+1. **Wrong figures, wrong states and crashes:** D89 first, then D1, D2, D3, D4, D9, D14, D16, D18, D25, D26, D30, D35,
+   D52, D54, D60, D63, D64, D68, D70, D71, D72, D80, D81
+2. **Display and help:** D13, D20, D40, D41, D42, D44, D45, D46, D47, D49, D53, D56, D61, D62, D67, D69, D78, D82, D90, D91
+3. **Code that only a maintainer meets:** D24, D34, D36, D37, D48
+4. **Larger, each with a design first:** D7, D12, D29, D31, D32, D38, D74, D88
+5. **Not in the queue:** no fix is known, it waits on evidence ctop does not have, or the fix costs more than the fault.
+   Each entry keeps what would change that: D5, D6, D8, D11, D15, D17, D22, D23, D39, D43, D50, D51, D55, D57, D58, D59,
+   D65, D66, D75, D76, D77, D79, D83, D84, D87
+
 ## Behaviour
 
 ### D1. A kept registry session shows a frozen status while its entry stays unreadable
@@ -669,7 +682,10 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
   one machine (12,211 notifications and 49 interruptions). So would a notification or command output without its closing
   tag, or with text after it: one of those notifications, a cloud review's, has its findings after the tag. So would one
   whose text holds its own closing tag. `main` counted them all. The other way round, a prompt that is nothing but a
-  pasted notification or command output is not counted.
+  pasted notification or command output is not counted, nor is a prompt typed while Claude worked that does not say who
+  sent it (no `origin`: 13 of 1,256 on the same machine, from older versions). A prompt typed while Claude worked is known
+  by its exact JSON text, which another spacing would hide and another attachment that quotes it would add (none of 234 on
+  that machine).
 - **Possible fix:** read the entry's own mark of where it came from (`origin`, `promptSource`), once it is documented.
 
 ### D67. Peek keys typed faster than frames come can scroll past the end, or back to an old place
@@ -722,13 +738,6 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
   fail; the worker ends, and ctop goes on in one process, or ends if it cannot read the file either. Starting it again
   is enough. Seen only with a file held open on purpose.
 - **Possible fix:** read it through `Open-Shared`, as transcripts are, and set `HistoryKeep` only after a read that worked.
-
-### D73. Peek can lose THINKING when it is one line too long for the window
-
-- **Where:** `Fit-PeekThinking`, which moves the thinking level into the CTX / MODEL line when peek does not fit.
-- **What happens:** if that line has no room for it either, the level is not shown, though peek now scrolls. The VS CODE
-  line (2026.12.21.5) can be the line too many. A taller window shows it.
-- **Possible fix:** keep the THINKING line when it cannot move, and let peek scroll to it.
 
 ### D74. The running command: what telling it apart from the background jobs leaves out
 
@@ -830,44 +839,62 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 - **Possible fix:** drop a held width before dropping a column. Not done: the column would come and go with each state, which
   is what the hold is for. The owner's window is 208 wide; ask if someone on a narrower one minds.
 
-### D84. TURN restarts partway through a turn when Claude loads a skill
+### D84. TURN can still restart partway through a turn
 
-- **Where:** `Update-Scan`, which moves `TurnStart` on every user entry that is neither a tool result nor a compaction's
-  summary. A skill's text is such an entry (`isMeta`).
-- **Problem:** TURN reads short, and its yellow and red come late. ctop's own reader gave 23:03, when a skill loaded, for a
-  turn that began at 22:48. Over 73 transcripts of 14 days on one machine, 51 of 163 turns of 10 minutes or more lost a
-  minute or more, about two thirds of them to a skill's text. The rest are nearly all reports or messages that arrived
-  before Claude's first reply, where the transcript does not say which one started the work. A stop hook's feedback
-  restarts TURN too. Help calls TURN the time since your last prompt; a subagent's report starts a turn as well.
-- **Possible fix:** leave `TurnStart` alone on an entry that carries `sourceToolUseID`: tried in a scratch copy, it cures the
-  skills' share (51 falls to 18). Asked of the owner (ledger 1222-UM 10, 23 Dec 2026).
+- **Where:** `Update-Scan`, which moves `TurnStart` on every user entry but a tool result, a compaction's summary, and three
+  it knows by their shape: a skill's text with its link to the call, a stop hook's feedback and a goal's check-in as text.
+- **What happens:** a report or a message that arrives before Claude's first reply moves it: the transcript does not say
+  which of them started the work. Over 73 transcripts of 14 days on one machine, at most 18 of 163 turns of 10 minutes or
+  more read a minute or more short for it.
+- **Possible fix:** none known.
 
-### D85. TURNS leaves out the prompts you type while Claude is working
-
-- **Where:** `Update-Scan`. Claude Code writes such a prompt as an attachment (`queued_command`, origin `human`), not as a
-  user entry, and ctop does not read those.
-- **Problem:** over the same 73 transcripts it missed 100 prompts, in 36 of them, and counted 530. Two sessions checked by
-  hand showed 17 for 20 and 3 for 6. The 2026.12.21.3 changelog entry says that TURNS counts what you sent.
-- **Possible fix:** count them, in both transcript readers; not tried. Asked with D84.
-
-### D86. AGE keeps counting after a session has ended
-
-- **Where:** `Get-Age`, from the start to now, for gone rows too (`Update-GoneRow`); a stopped subagent's AGE the same way.
-- **Problem:** it is what help says (time since the start), but beside `gone 13m` an AGE of 15m that still climbs reads as a
-  session still running; this one ran for under 2 minutes. The owner asked about it (23 Dec 2026). RATE divides by the same
-  time, so a gone session's rate falls as it sits there (read in the code).
-- **Possible fix:** for a gone row, count from the start to when it closed, which ctop has; the same for RATE.
-
-### D87. A `claude -p` run that saves no transcript shows no cost
+### D87. The cost of a `claude -p` run that saves no transcript is in no total
 
 - **Where:** a row's CTX, CMP, LAST ACTION, MODEL and COST come from its transcript; `--no-session-persistence` writes none.
-- **Problem:** the row shows `-` in them, and its cost is not in the launcher's `Σ` or any total. Five such runs seen on 23 Dec
-  2026 cost $5.14 by their own JSON output.
-- **Possible fix:** none in ctop: nothing it reads holds the figure. Help could say why the row is empty.
+  Its row shows `-`, and help says why.
+- **What happens:** its cost is not in the launcher's `Σ` or any total, and nothing marks that. Five such runs
+  seen on 23 Dec 2026 cost $5.14 by their own JSON output.
+- **Possible fix:** none in ctop: nothing it reads holds the figure.
+
+### D88. The first start after an update that reads transcripts differently shows no session until it has read the live ones
+
+- **Where:** `Update-Scan` and `Load-ScanCache`: saved figures from an older `$script:ScanVer` are dropped, and the first
+  poll reads every live session's transcript, and its subagents', from the beginning. Ended ones can wait for later frames.
+- **What happens:** with 371 transcripts, 795 MB in all, the table stayed empty for 18 to 43 s (23 Dec 2026, three starts
+  on a busy machine); a start with its saved figures took 7.7 s. The screen says `(polling…)`, then that the worker is
+  busy, not what it reads or how far it is.
+- **Possible fix:** list the rows first and fill in the figures as each transcript is read; or, smaller, say on the screen
+  what is being read, and how much is left.
+
+### D89. What a resumed session cost an hour is not known
+
+- **Where:** `Build-Rows` for Claude Code, whose start is its process's; `Update-CopilotCliScan`'s `session.resume`, which
+  keeps the first start.
+- **What happens:** a Claude Code session you resume counts AGE from the resume, and its COST is all it ever cost, so it has
+  no RATE. That is common: 316 of 1,092 runs in one closed-sessions log (23 Dec 2026). A Copilot CLI session you resume
+  counts AGE and RATE from its first start, the time it was closed included. ctop knows a resumed one by its first
+  prompt, over a second before this start: one whose transcript holds a cost and no prompt would get a RATE (none in 129
+  transcripts).
+- **Possible fix:** RATE from the cost since this run began, with AGE of the same run in both.
+
+### D90. At 80 columns, Copilot CLI's peek cuts the thinking level
+
+- **Where:** the CTX line of `Build-CopilotCliPeek`, which carries the model and its level.
+- **What happens:** `(high effort)` shows as `high ef` when the context's size and limit and the model fill the line.
+- **Possible fix:** a THINKING line of its own, as the other peeks have.
+
+### D91. A RATE of $1,000 an hour or more is cut in its cell
+
+- **Where:** the RATE column, 7 cells wide.
+- **What happens:** `$21,600.00` shows as `$21,60…`. Mostly a short run's, now that an ended one has a RATE however short.
+  The hover box shows it whole, on Windows; so does peek, except a Copilot chat's, which leaves RATE out.
+- **Possible fix:** leave out the cents from $1,000.
 
 ## Not yet checked (not bugs)
 
 - **Cline's `cost`:** that it is in dollars is inference. Whether it equals the manifest's `metadata.totalCost` is unverified. A run that prints both would settle it.
+- **AGE and RATE after a /clear:** whether Claude Code gives the new session a start of its own is not known: no such pair in
+  the closed-sessions log here. If it keeps the process's, both count the time before the /clear.
 - **The `cli` VIA label:** never seen from a real terminal `claude` session.
 - **A Copilot chat that VS Code moves between workspaces:** not yet seen on a real machine; ctop keys chat rows on the chat's id across every chat folder, so a copy should show as one row.
 - **A Copilot chat after File > Add Folder to Workspace:** its workspace is then an untitled multi-root workspace, whose `workspace.json` names a `.code-workspace` file rather than a folder, so CWD would show that file's path (inference, not run).
