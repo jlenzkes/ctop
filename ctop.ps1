@@ -4431,15 +4431,18 @@ $script:ProcCpuPrev = @{}   # pid -> @{ Born; Cpu (seconds) } at the previous po
 # Stop-Job waits for the command to finish.
 $script:ProcScript = {
   param($box)
-  $ps = {   # what a ps prints
-    param([string]$exe, [string]$argv)
+  $ps = {   # what a ps prints; with $ms, nothing unless it ends well within that time
+    param([string]$exe, [string]$argv, [int]$ms = -1)
     $psi = [Diagnostics.ProcessStartInfo]::new($exe, $argv)
     $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
     try {
       $p = [Diagnostics.Process]::Start($psi)
       if ($box) { $box.Proc = $p; if ($box.Cancel) { try { $p.Kill($true) } catch {} } }
       $null = $p.StandardError.ReadToEndAsync()
-      $p.StandardOutput.ReadToEnd(); $p.WaitForExit()
+      $out = $p.StandardOutput.ReadToEndAsync()
+      if (-not $out.Wait($ms)) { $p.Kill(); return }
+      $p.WaitForExit()
+      if ($ms -lt 0 -or $p.ExitCode -eq 0) { $out.Result }
     } catch {}
   }
   if ($IsWindows -or $env:OS -eq 'Windows_NT') {
@@ -4453,10 +4456,10 @@ $script:ProcScript = {
     # from nothing. Git's own ps knows the parent (columns PID PPID PGID WINPID: its own ids, then Windows'); 1: not Git's.
     if ($gitPs) {
       $win = @{}; $up = @{}
-      foreach ($l in (& $ps $gitPs '-e') -split "`n") { if ($l -match '^[A-Z]?\s*(\d+)\s+(\d+)\s+\d+\s+(\d+)\s') { $win[$Matches[1]] = [int]$Matches[3]; $up[$Matches[1]] = $Matches[2] } }
+      foreach ($l in (& $ps $gitPs '-e' 5000) -split "`n") { if ($l -match '^[A-Z]?\s*(\d+)\s+(\d+)\s+\d+\s+(\d+)\s') { $win[$Matches[1]] = [int]$Matches[3]; $up[$Matches[1]] = $Matches[2] } }
       foreach ($k in $up.Keys) {
         $c = $byPid[$win[$k]]; $to = $win[$up[$k]]
-        if ($c -and $to -and $to -ne $c.Pid) { $c.Ppid = $to }
+        if ($c -and $to -and $byPid.ContainsKey($to) -and $to -ne $c.Pid) { $c.Ppid = $to }   # one that has ended since is no better than what Windows says
       }
     }
     $byPid.Values
@@ -4666,123 +4669,130 @@ function Complete-RunAction($act, $run, $began, [object[]]$jobs, [bool]$streams)
   }
   if ($act.Last -eq '-') { $act.Last = 'one prompt, saves no transcript' }
 }
+# What is known of a session run with --no-session-persistence, by its command line; nothing for any other session.
+# $root: its process; $was: what the poll before knew of it.
+function Get-UnsavedRun($s, $root, $was) {
+  if (-not $root) { if ($was.Id -ceq [string]$s.sessionId) { return $was }; return }   # it has ended, and the roster lists it for one more poll
+  if ($root.Cmd -notmatch '--no-session-persistence') { return }
+  $argv = @(Get-RunArgs $root); $told = Read-RunArgs $argv
+  if ($argv -and -not $told['--no-session-persistence']) { return }   # in its prompt: where its arguments can be told apart, they say
+  $model = $told['--model']; $stream = $null
+  if ($root.Cmd -match 'stream-json') {
+    if ($was.Id -ceq [string]$s.sessionId) { $stream = $was.Stream }
+    if (-not $stream -and $root.Start) { $stream = Find-OutputStream $s.sessionId ([string]$s.cwd) ([datetime]$root.Start).AddSeconds(-2) (Get-LauncherId $s.sessionId) }   # -2: ps gives whole seconds
+  }
+  @{ Id = [string]$s.sessionId; Model = $(if ($model) { $model -replace '^claude-', '' } else { '-' }); Effort = [string]$told['--effort']
+     Title = [string]$told.Title; Stream = $stream }
+}
+# What a process that Claude Code started is: 'bash' or 'ps' (a command of its Bash or PowerShell tool: a job),
+# 'hook', or '' (its own plumbing). $root: Claude Code's process; $own: what $c started.
+function Get-ChildKind($c, $root, $own) {
+  # The PowerShell tool (verified on Windows, 2026-10-01): cmd.exe /c "chcp 65001 & pwsh.exe
+  # -Command "$_claudeCodeScript = $env:CLAUDE_CODE_SHELL_LAUNCH..."". Its script travels in an
+  # environment variable, which can't be read from outside, so it is labeled by what it runs.
+  foreach ($x in @($c) + @($own)) { if ($x -and [string]$x.Cmd -match '_claudeCodeScript|CLAUDE_CODE_SHELL') { return 'ps' } }
+  # Claude Code's Bash tool runs every command through a wrapper that sources a snapshot from
+  # ~/.claude/shell-snapshots (verified on Windows, 2026-10-01): that is always a job, even if
+  # the command mentions "mcp" or started early. Everything else is checked against helpers.
+  if ([string]$c.Cmd -match 'shell-snapshots[\\/]snapshot-') { return 'bash' }
+  # Not one of the two verified tool wrappers. A shell started by Claude Code that isn't a tool
+  # call is a hook run (e.g. bash -c "gk.exe ai hook run --host claude-code", seen 2026-10-01):
+  # shown in peek, never treated as work the session is waiting on. What it starts directly (git for
+  # branch info, ripgrep, MCP servers, console hosts) is its own plumbing.
+  $early = $root.Start -and $c.Start -and (([datetime]$c.Start) - ([datetime]$root.Start)).TotalSeconds -lt 15
+  if ([string]$c.Name -match $script:ShellRx -and -not ($early -or "$($c.Name) $($c.Cmd)" -match $script:HelperRx)) { return 'hook' }
+  return ''
+}
+# One walk over a job's processes, from the one it began with. $known: the poll before saw the job.
+#   Procs  each process P and its Depth under the first
+#   Grow   the CPU seconds they used since the poll before; $null where that cannot be told
+#   Leaf   the deepest of them, console hosts aside
+#   Now    the program doing the work, and how many of it; '' where there is none to name
+function Read-JobTree($c, $kids, [bool]$known) {
+  $procs = [System.Collections.Generic.List[object]]::new(); $leaf = $c; $best = 0; $grow = 0.0; $unsure = $false
+  $deep = @{}                 # depth -> processes at that depth (not console hosts)
+  $byProg = @{}; $busyN = @{}   # program name -> CPU growth this window / processes of it that used CPU
+  $q = [System.Collections.Generic.Queue[object]]::new(); $q.Enqueue(@($c, 0))
+  while ($q.Count) {
+    $it = $q.Dequeue(); $p = $it[0]; $d = $it[1]; $procs.Add(@{ P = $p; Depth = $d })
+    # CPU growth per process since the previous poll. Summing totals instead would let a process
+    # that exits between polls take its whole history with it and drag the job's rate below zero;
+    # a job of many short-lived processes would read 0% exactly when it is busiest.
+    $pp = $script:ProcCpuPrev[$p.Pid]; $g = 0.0
+    if ($pp -and $pp.Born -ceq $p.Born) { $g = [math]::Max(0.0, [double]$p.Cpu - $pp.Cpu) }   # 0.0, not 0: Max(0, x) picks the integer overload and rounds x away
+    elseif ($pp -and -not ($pp.Born -and $p.Born)) { $unsure = $true }   # its start could not be read, then or now: new or not, it cannot be told
+    elseif ($known) { $g = [double]$p.Cpu }   # new since the last poll: all of its CPU was spent in this window
+    $grow += $g
+    if ($p.Name -notmatch '(?i)conhost|openconsole') {
+      if ($g -gt 0 -and $p.Name -notmatch $script:ShellRx) { $byProg[$p.Name] = [double]$byProg[$p.Name] + $g; $busyN[$p.Name] = [int]$busyN[$p.Name] + 1 }
+      $deep[$d] = @($deep[$d]) + $p
+      if ($d -gt $best) { $leaf = $p; $best = $d }
+    }
+    if ($kids.ContainsKey($p.Pid) -and $d -lt 10) { foreach ($k in $kids[$p.Pid]) { $q.Enqueue(@($k, ($d + 1))) } }
+  }
+  if ($byProg.Count) {
+    # where the CPU went this window, and how many of that program's processes were busy
+    $top = $byProg.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 1
+    $now = [string]$top.Key; $n = [int]$busyN[$top.Key]
+  } else {
+    # first poll (no CPU history yet) or nothing used CPU: the deepest process, and its siblings
+    $now = if ($leaf -ne $c -and $leaf.Name -notmatch $script:ShellRx) { [string]$leaf.Name } else { '' }
+    $n = if ($best -gt 0) { @($deep[$best] | Where-Object { $_.Name -eq $leaf.Name }).Count } else { 0 }
+  }
+  if ($now -and $n -gt 1) { $now = "$now ×$n" }
+  @{ Procs = $procs; Grow = $(if (-not $unsure) { $grow }); Leaf = $leaf; Now = $now }
+}
+# What a job is called by, for its row: the process whose command line says what the session asked for. A Bash-tool
+# job has it in its wrapper, which stays put while the work runs. The deepest process changes as it goes (a test
+# script shelling out to git, say), so it is shown separately as a sign of progress, not as the name.
+function Get-JobSource($c, [string]$kind, $leaf) {
+  if ($kind -eq 'bash') { return $c }
+  $bare = -not ([string]$leaf.Cmd -match '\S\s+\S')   # no arguments visible
+  if ($leaf -ne $c -and ($leaf.Name -match $script:ShellRx -or $bare)) { return $c }
+  return $leaf
+}
 function Update-JobMap {
-  $script:ProcSeen = @{}   # this poll's per-process CPU, becomes ProcCpuPrev at the end
   $byPid = @{}; $kids = @{}
   foreach ($p in $script:ProcTable) {
     $byPid[$p.Pid] = $p
     if (-not $kids.ContainsKey($p.Ppid)) { $kids[$p.Ppid] = [System.Collections.Generic.List[object]]::new() }
     $kids[$p.Ppid].Add($p)
   }
-  $map = @{}; $launched = @{}; $was = $script:Unsaved; $script:Unsaved = @{}
+  # what this poll finds, each in the place of what the poll before found: read below, replaced at the end
+  $map = @{}; $launched = @{}; $unsaved = @{}; $cpu = @{}; $sampled = @{}
   foreach ($s in $script:Roster) {
     if (-not $s.pid) { continue }
     $sp = [int]$s.pid; $root = $byPid[$sp]
-    $told = $null
-    if ($root.Cmd -match '--no-session-persistence') {   # in its prompt, maybe: where its arguments can be told apart, they say
-      $argv = @(Get-RunArgs $root); $told = Read-RunArgs $argv; if ($argv -and -not $told['--no-session-persistence']) { $told = $null }
-    }
-    if ($told) {
-      $model = $told['--model']; $stream = $null
-      if ($root.Cmd -match 'stream-json') {
-        if ($was[$sp].Id -ceq [string]$s.sessionId) { $stream = $was[$sp].Stream }
-        if (-not $stream -and $root.Start) { $stream = Find-OutputStream $s.sessionId ([string]$s.cwd) ([datetime]$root.Start).AddSeconds(-2) (Get-LauncherId $s.sessionId) }   # -2: ps gives whole seconds
-      }
-      $script:Unsaved[$sp] = @{ Id = [string]$s.sessionId; Model = $(if ($model) { $model -replace '^claude-', '' } else { '-' }); Effort = [string]$told['--effort']
-                                Title = [string]$told.Title; Stream = $stream }
-    } elseif (-not $root -and $was[$sp].Id -ceq [string]$s.sessionId) {   # it has ended, and the roster lists it for one more poll
-      $script:Unsaved[$sp] = $was[$sp]; if ($script:LaunchedBy[$sp]) { $launched[$sp] = $script:LaunchedBy[$sp] }
-    }
+    $run = Get-UnsavedRun $s $root $script:Unsaved[$sp]
+    if ($run) { $unsaved[$sp] = $run; if (-not $root -and $script:LaunchedBy[$sp]) { $launched[$sp] = $script:LaunchedBy[$sp] } }
     if (-not $root -or -not $kids.ContainsKey($sp)) { continue }
     $jobs = @(); $helpers = 0; $hooks = @()
     foreach ($c in $kids[$sp]) {
-      # Claude Code's Bash tool runs every command through a wrapper that sources a snapshot from
-      # ~/.claude/shell-snapshots (verified on Windows, 2026-10-01): that is always a job, even if
-      # the command mentions "mcp" or started early. Everything else is checked against helpers.
-      $isBashTool = [string]$c.Cmd -match 'shell-snapshots[\\/]snapshot-'
-      # The PowerShell tool (verified on Windows, 2026-10-01): cmd.exe /c "chcp 65001 & pwsh.exe
-      # -Command "$_claudeCodeScript = $env:CLAUDE_CODE_SHELL_LAUNCH..."". Its script travels in an
-      # environment variable, which can't be read from outside, so it is labeled by what it runs.
-      $psTool = $false
-      foreach ($x in @($c) + @($kids[$c.Pid])) { if ($x -and [string]$x.Cmd -match '_claudeCodeScript|CLAUDE_CODE_SHELL') { $psTool = $true } }
-      if ($psTool) { $isBashTool = $false }
-      # Claude Code's tools run commands through a shell; what it starts directly (git for branch
-      # info, ripgrep, MCP servers, console hosts) is its own plumbing. So a job must be rooted in a
-      # shell: any other direct child is a helper, whatever its name.
-      $isShell = [string]$c.Name -match $script:ShellRx
-      $early = $root.Start -and $c.Start -and (([datetime]$c.Start) - ([datetime]$root.Start)).TotalSeconds -lt 15
-      if (-not $isBashTool -and -not $psTool) {
-        # Not one of the two verified tool wrappers. A shell started by Claude Code that isn't a tool
-        # call is a hook run (e.g. bash -c "gk.exe ai hook run --host claude-code", seen 2026-10-01):
-        # shown in peek, never treated as work the session is waiting on. Anything else is plumbing.
-        if ($isShell -and -not ((("$($c.Name) $($c.Cmd)") -match $script:HelperRx) -or $early)) {
-          $hooks += @{ Label = (Get-JobLabel ([string]$c.Cmd -replace '^.*?\s-c\s+', '' -replace '\\"', '"' -replace '^"(.*)"$', '$1') ''); Since = $c.Start; Pid = $c.Pid }
-        } else { $helpers++ }
+      $kind = Get-ChildKind $c $root $kids[$c.Pid]
+      if (-not $kind) { $helpers++; continue }
+      if ($kind -eq 'hook') {
+        $hooks += @{ Label = (Get-JobLabel ([string]$c.Cmd -replace '^.*?\s-c\s+', '' -replace '\\"', '"' -replace '^"(.*)"$', '$1') ''); Since = $c.Start; Pid = $c.Pid }
         continue
       }
-      # label from the deepest descendant that isn't a console host
-      $leaf = $c; $best = 0; $cpuGrow = 0.0; $unsure = $false; $deep = @{}   # depth -> processes at that depth (not console hosts)
-      $byProg = @{}; $busyN = @{}   # program name -> CPU growth this window / processes of it that used CPU
       $key = "$($c.Pid)@$($c.Born)"; $prev = $script:JobCpuPrev[$key]
-      $q = [System.Collections.Generic.Queue[object]]::new(); $q.Enqueue(@($c, 0))
-      $treePids = [System.Collections.Generic.List[int]]::new()
-      while ($q.Count) {
-        $it = $q.Dequeue(); $p = $it[0]; $d = $it[1]
-        $treePids.Add([int]$p.Pid)
-        # CPU growth per process since the previous poll. Summing totals instead would let a process
-        # that exits between polls take its whole history with it and drag the job's rate below zero;
-        # a job of many short-lived processes would read 0% exactly when it is busiest.
-        $pp = $script:ProcCpuPrev[$p.Pid]; $g = 0.0
-        if ($pp -and $pp.Born -ceq $p.Born) { $g = [math]::Max(0.0, [double]$p.Cpu - $pp.Cpu) }   # 0.0, not 0: Max(0, x) picks the integer overload and rounds x away
-        elseif ($pp -and -not ($pp.Born -and $p.Born)) { $unsure = $true }   # its start could not be read, then or now: new or not, it cannot be told
-        elseif ($prev) { $g = [double]$p.Cpu }   # new since the last poll: all of its CPU was spent in this window
-        $cpuGrow += $g
-        # which program is doing the work: CPU growth per program name (shells and console hosts aside)
-        if ($g -gt 0 -and $p.Name -notmatch $script:ShellRx -and -not ("$($p.Name)" -match '(?i)conhost|openconsole')) {
-          $byProg[$p.Name] = [double]$byProg[$p.Name] + $g; $busyN[$p.Name] = [int]$busyN[$p.Name] + 1
-        }
-        $script:ProcSeen[$p.Pid] = @{ Born = $p.Born; Cpu = [double]$p.Cpu }
-        if (-not ("$($p.Name) $($p.Cmd)" -match '(?i)conhost|openconsole')) {
-          if (-not $deep.ContainsKey($d)) { $deep[$d] = @() }; $deep[$d] += $p
-          if ($d -gt $best) { $leaf = $p; $best = $d }
-        }
-        if ($kids.ContainsKey($p.Pid) -and $d -lt 10) { foreach ($k in $kids[$p.Pid]) { $q.Enqueue(@($k, ($d + 1))) } }
-      }
+      $tree = Read-JobTree $c $kids ([bool]$prev); $src = Get-JobSource $c $kind $tree.Leaf
       # CPU rate across the job's whole process tree since the previous poll (needs two polls)
       $rate = $null
-      if ($prev -and -not $unsure) { $dt = (Get-Elapsed $prev.At $script:ProcAt).TotalSeconds; if ($dt -gt 0.5) { $rate = $cpuGrow / $dt * 100 } }
-      $script:JobCpuPrev[$key] = @{ At = $script:ProcAt }
-      # Name the job by what the session asked for: a Bash-tool job by the command in its wrapper,
-      # which stays put while the work runs. The deepest process changes as it goes (a test script
-      # shelling out to git, say), so it is shown separately as a sign of progress, not as the name.
-      $src = $c
-      if (-not $isBashTool) {
-        $src = $leaf
-        $bare = -not ([string]$leaf.Cmd -match '\S\s+\S')   # no arguments visible
-        if ($leaf -ne $c -and ($leaf.Name -match $script:ShellRx -or $bare)) { $src = $c }
-      }
+      if ($prev -and $null -ne $tree.Grow) { $dt = (Get-Elapsed $prev.At $script:ProcAt).TotalSeconds; if ($dt -gt 0.5) { $rate = $tree.Grow / $dt * 100 } }
+      $sampled[$key] = @{ At = $script:ProcAt }
       $label = Get-JobLabel $src.Cmd $src.Name
-      $full = if ($psTool) { '' } else { Get-JobCommand ([string]$src.Cmd) ([string]$src.Name) }   # the PowerShell tool's script can't be read
-      if ($byProg.Count) {
-        # where the CPU went this window, and how many of that program's processes were busy
-        $top = $byProg.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 1
-        $now = [string]$top.Key; $workers = [int]$busyN[$top.Key]
-      } else {
-        # first poll (no CPU history yet) or nothing used CPU: the deepest process, and its siblings
-        $now = if ($leaf -ne $c -and $leaf.Name -notmatch $script:ShellRx) { [string]$leaf.Name } else { '' }
-        $workers = if ($best -gt 0) { @($deep[$best] | Where-Object { $_.Name -eq $leaf.Name }).Count } else { 0 }
+      foreach ($t in $tree.Procs) {
+        $id = [int]$t.P.Pid; $cpu[$id] = @{ Born = $t.P.Born; Cpu = [double]$t.P.Cpu }
+        # a job can hold a session that has a job of its own: the nearest session's is what launched the process
+        if (-not $launched[$id] -or $t.Depth -lt $launched[$id].Depth) { $launched[$id] = @{ SessPid = $sp; JobPid = [int]$c.Pid; Label = $label; Depth = $t.Depth } }
       }
-      if ($now -and $workers -gt 1) { $now = "$now ×$workers" }
-      foreach ($tp in $treePids) { $launched[$tp] = @{ SessPid = $sp; JobPid = [int]$c.Pid; Label = $label } }
-      $jobs += @{ Label = $label; Full = $full; Since = $c.Start; Pid = $c.Pid; Now = $now; Cpu = $rate; Via = $(if ($psTool) { 'PowerShell tool' } else { '' }); Kind = $(if ($psTool) { 'ps' } elseif ($isBashTool) { 'bash' } else { '' }) }
+      $jobs += @{ Label = $label; Since = $c.Start; Pid = $c.Pid; Now = $tree.Now; Cpu = $rate; Kind = $kind; Via = $(if ($kind -eq 'ps') { 'PowerShell tool' } else { '' })
+                  Full = $(if ($kind -eq 'ps') { '' } else { Get-JobCommand ([string]$src.Cmd) ([string]$src.Name) }) }   # the PowerShell tool's script can't be read
     }
     $map[$sp] = @{ Jobs = $jobs; Helpers = $helpers; Hooks = $hooks }
   }
-  $script:JobMap = $map
-  $script:LaunchedBy = $launched
-  $script:ProcCpuPrev = $script:ProcSeen   # processes that exited simply drop out
-  $live = @{}; foreach ($m in $map.Values) { foreach ($jb in $m.Jobs) { $live["$($jb.Pid)"] = $true } }
-  foreach ($k in @($script:JobCpuPrev.Keys)) { if (-not $live[$k.Split('@')[0]]) { $script:JobCpuPrev.Remove($k) } }
+  $script:JobMap = $map; $script:LaunchedBy = $launched; $script:Unsaved = $unsaved
+  $script:ProcCpuPrev = $cpu; $script:JobCpuPrev = $sampled   # processes and jobs that ended simply drop out
 }
 
 # End a poll's process and everything it started. PowerShell 7 (.NET Core 3+) has Kill($true). Windows
@@ -4909,10 +4919,10 @@ function Read-Roster {
     Write-ClosedLog $d.Session (Get-Date) $d.Why $d.Successor $cost
     # a launched session can have written since the last frame that showed it, and no later one reads it when ended
     # sessions are hidden: its cost is read once more, for its launcher's Σ (Sort-Rows)
-    $x = if ($script:Launched) { $script:Launched[$id] }
-    if ($x -and $x.Pid -ceq [string]$d.Session.pid) {   # (never less than was seen: its transcript can have been emptied)
+    $launch = if ($script:Launched) { $script:Launched[$id] }
+    if ($launch -and $launch.Pid -ceq [string]$d.Session.pid) {   # (never less than was seen: its transcript can have been emptied)
       if ($f) { $null = Get-AgentFiles $f $id; $cost = [double](Update-Scan $f $id).Cost + (Get-AgentCost $id) }
-      if ($null -ne $cost) { $x.Cost = if ($x.Least) { $cost } else { [math]::Max([double]$x.Cost, [double]$cost) }; $x.Least = $false }
+      if ($null -ne $cost) { $launch.Cost = if ($launch.Least) { $cost } else { [math]::Max([double]$launch.Cost, [double]$cost) }; $launch.Least = $false }
     }
   }
   $script:Roster = $live
@@ -5539,18 +5549,21 @@ function Sort-Rows([object[]]$rows) {
     }
     foreach ($id in $script:Launched.Keys) { $by = $script:Launched[$id].By; $launchedBy[$by] = @($launchedBy[$by]) + $id }
   }
-  function Sum-Launched([string]$by, [hashtable]$seen) {   # $seen: two sessions can have launched each other (one resumed the other)
-    $seen[$by] = $true; $sum = 0.0
-    foreach ($id in $launchedBy[$by]) { if ($id -and -not $seen.ContainsKey($id)) { $sum += [double]$script:Launched[$id].Cost + (Sum-Launched $id $seen) } }
-    return $sum
-  }
   foreach ($r in $rows) {
     if ($r._Parent) { continue }
     $own = [double]$r._Act.Cost + [double]$r._AgentCost; $r._LaunchCost = 0.0; $r._LaunchN = $r._LaunchUnk = 0; $r._LaunchMore = ''
     if ($launchedBy.ContainsKey([string]$r._SessionId)) {   # (no call for the rest: a long history is most of the rows)
-      $seen = @{}; $r._LaunchCost = Sum-Launched ([string]$r._SessionId) $seen
-      foreach ($id in $seen.Keys) { if ($id -cne $r._SessionId -and ($script:Launched[$id].Least -or $null -eq $script:Launched[$id].Cost)) { $r._LaunchMore = '+' } }
-      foreach ($id in $launchedBy[[string]$r._SessionId]) { if ($id) { $r._LaunchN++; if ($null -eq $script:Launched[$id].Cost) { $r._LaunchUnk++ } } }
+      # every one it launched, and what those launched in their turn; $seen: two can have launched each other (one resumed the other)
+      $seen = @{ [string]$r._SessionId = $true }; $todo = [System.Collections.Generic.Queue[string]]::new(); $todo.Enqueue([string]$r._SessionId)
+      while ($todo.Count) {
+        foreach ($id in $launchedBy[$todo.Dequeue()]) {
+          if (-not $id -or $seen.ContainsKey($id)) { continue }
+          $seen[$id] = $true; $todo.Enqueue($id); $x = $script:Launched[$id]
+          $r._LaunchN++; $r._LaunchCost += [double]$x.Cost
+          if ($null -eq $x.Cost) { $r._LaunchUnk++ }
+          if ($null -eq $x.Cost -or $x.Least) { $r._LaunchMore = '+' }
+        }
+      }
     }
     $r._TreeCost = $own + $r._LaunchCost
   }
@@ -5636,6 +5649,8 @@ function Paint([string]$text, [string]$color) {
   if (-not $script:Color -or -not $color -or -not $text.Trim()) { return $text }
   $script:Palette[$color] + $text + $script:Palette.off
 }
+# Whether the last compaction is under 10 minutes old: CMP is purple until then.
+function Test-CompactedLately($act) { [bool]($act.LastCompactAt -and (Get-Elapsed $act.LastCompactAt).TotalMinutes -lt 10) }
 # Decide a cell's color from the row. Returns '' for default.
 function Cell-Color([string]$col, $r) {
   switch ($col) {
@@ -5652,7 +5667,7 @@ function Cell-Color([string]$col, $r) {
     'IDLE'     { if ($r.STATE -eq 'idle' -and (Minutes $r.IDLE) -ge 30) { 'dim' } else { '' } }
     'MODEL'    { if ($r.MODEL -match $HighlightModel) { 'magenta' } else { '' } }
     'ACTIVITY' { 'spark' }
-    'CMP'      { if (-not $r.CMP) { '' } elseif ($r._Act.LastCompactAt -and (Get-Elapsed $r._Act.LastCompactAt).TotalMinutes -lt 10) { 'magenta' } else { 'yellow' } }
+    'CMP'      { if (-not $r.CMP) { '' } elseif (Test-CompactedLately $r._Act) { 'magenta' } else { 'yellow' } }
     'TITLE'    { if ($r.TITLE -eq '(untitled)' -or (Test-SameTitle $r)) { 'dim' } else { '' } }
     'BRANCH'   { if ($r.BRANCH -like 'wt:*') { 'cyan' } else { '' } }
     'KIND'     { if ($r.KIND -like 'subagent*') { 'cyan' } else { '' } }
@@ -6021,10 +6036,8 @@ function Row-Key([object[]]$cols, $r, [string]$sig) {
   $ctx = $false
   foreach ($c in $cols) { [void]$sb.Append([char]31).Append([string]$r.($c.Name)); if ($c.Name -eq 'CTX') { $ctx = $true } }
   if ($ctx) { $ceil = Get-RowCeiling $r; if ($ceil) { [void]$sb.Append([char]31).Append($ceil.Tokens) } }   # CTX's second line
-  $cmpRecent = $false
-  if ($r._Act -and $r._Act.LastCompactAt) { try { $cmpRecent = (Get-Elapsed $r._Act.LastCompactAt).TotalMinutes -lt 10 } catch {} }
   # with MODEL, the ids CACHE's cold cost is priced by (Get-PriceModel): two ids of one MODEL can be priced apart
-  [void]$sb.Append([char]30).Append("$([bool]$r._Gone)|$(if ($r._Cache) { "$($r._Cache.Ttl)/$($r._Cache.RecacheTokens)" })|$($r._Act.Model)|$($r._Act.CacheModel)|$($r._Act.CacheSpeed)|$($r._Act.CacheFactor)|$($r._Act.ModelId)|$((Minutes $r.IDLE) -ge 2)|$($r._LaunchCwd)|$cmpRecent|$(Test-CallStarted $r._Act $r._Jobs)|$($r._LiveKids)|$($r._Focus)|$(Get-NameTail $r)|$($r._TreeLast)|$($r._Depth)|$($r._Done)|$($r._Orphaned)|$($r._Parent -ne $null)|$([math]::Round([double]$r._TreeCost, 2))$(Get-TreeMore $r)")
+  [void]$sb.Append([char]30).Append("$([bool]$r._Gone)|$(if ($r._Cache) { "$($r._Cache.Ttl)/$($r._Cache.RecacheTokens)" })|$($r._Act.Model)|$($r._Act.CacheModel)|$($r._Act.CacheSpeed)|$($r._Act.CacheFactor)|$($r._Act.ModelId)|$((Minutes $r.IDLE) -ge 2)|$($r._LaunchCwd)|$(Test-CompactedLately $r._Act)|$(Test-CallStarted $r._Act $r._Jobs)|$($r._LiveKids)|$($r._Focus)|$(Get-NameTail $r)|$($r._TreeLast)|$($r._Depth)|$($r._Done)|$($r._Orphaned)|$($r._Parent -ne $null)|$([math]::Round([double]$r._TreeCost, 2))$(Get-TreeMore $r)")
   return $sb.ToString()
 }
 function Get-RowLines([object[]]$cols, $r, [string]$sep, [int]$maxLines, [string]$sig) {

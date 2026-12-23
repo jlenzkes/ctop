@@ -108,7 +108,7 @@ Describe 'Update-JobMap: a job''s CPU between two polls' {
       $script:JobMap[10].Jobs[0].Cpu
     }
   }
-  BeforeEach { $script:Roster = @([pscustomobject]@{ pid = 10 }); $script:JobCpuPrev = @{}; $script:ProcCpuPrev = @{}; $script:JobMap = @{} }
+  BeforeEach { $script:Roster = @([pscustomobject]@{ pid = 10 }); $script:JobCpuPrev = @{}; $script:ProcCpuPrev = @{}; $script:JobMap = @{}; $script:Unsaved = @{}; $script:LaunchedBy = @{} }
   It 'reads the same rate when a start reads a second apart from poll to poll' {
     Poll 0 60 0 | Should -BeNullOrEmpty -Because 'one poll gives no rate'
     Poll 2 62 1 | Should -Be 100
@@ -278,6 +278,17 @@ Describe 'Update-JobMap: a job''s CPU between two polls' {
     { Update-JobMap } | Should -Not -Throw
     "$(@($script:JobMap[5].Jobs).Count) $($script:Unsaved[10].Title)" | Should -Be '1 Say hi'
   }
+  It 'gives a run to the nearest listed session whose job started it, in any order of the list (<Order>)' -ForEach @(
+    @{ Order = @(10, 30, 50) }, @{ Order = @(50, 30, 10) }, @{ Order = @(30, 10, 50) }
+  ) {
+    $sh = "bash -c source /x/shell-snapshots/snapshot-bash-1.sh && eval './batch'"
+    $script:Unsaved = @{}; $script:LaunchedBy = @{}
+    $script:ProcTable = @(foreach ($p in @(10, 1, 'claude', 'claude'), @(20, 10, 'bash', $sh), @(30, 20, 'claude', 'claude -p one'), @(40, 30, 'bash', $sh), @(50, 40, 'claude', 'claude -p two')) {
+      [pscustomobject]@{ Pid = $p[0]; Ppid = $p[1]; Name = $p[2]; Cmd = $p[3]; Start = $t0; Born = "$($p[0])"; Cpu = 1.0 } })
+    $script:Roster = @(foreach ($n in $Order) { [pscustomobject]@{ pid = $n; sessionId = "s-$n"; cwd = '/w' } })
+    Update-JobMap
+    @(foreach ($n in 30, 50) { "$($script:LaunchedBy[$n].SessPid)/$($script:LaunchedBy[$n].JobPid)" }) | Should -Be @('10/20', '30/40')
+  }
   It 'reads the arguments of such a run whole on Linux' -Skip:(-not $IsLinux) {
     $p = Start-Process -FilePath 'sleep' -ArgumentList '31' -PassThru
     $q = Start-Process -FilePath 'bash' -ArgumentList '-c', '"sleep 31; true"', '--no-session-persistence', '"a b"' -PassThru
@@ -323,6 +334,32 @@ Describe 'the process table finds the parent of what a Git Bash script starts' -
       $up = @(); $p = $ping; while ($p -and $up.Count -lt 10) { $up += $p.Pid; $p = $by[$p.Ppid] }
       $up | Should -Contain $root.Id
     } finally { foreach ($id in @($ping.Pid) + @($root.Id)) { if ($id) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue } } }
+  }
+  Context 'where that ps misleads' {
+    BeforeAll {
+      foreach ($a in $ctopAst.FindAll({ param($n) $n.GetType().Name -eq 'AssignmentStatementAst' }, $false)) { if ($a.Left.Extent.Text -eq '$script:ProcScript') { . ([scriptblock]::Create($a.Extent.Text)) } }
+      $ps = $script:ProcScript.Ast.Find({ param($n) $n.GetType().Name -eq 'AssignmentStatementAst' -and $n.Left.Extent.Text -eq '$ps' }, $true)
+      $run = [scriptblock]::Create("param(`$box, `$exe, `$argv, `$ms)`n$($ps.Extent.Text)`n& `$ps `"`$env:SystemRoot\System32\`$exe`" `$argv `$ms")
+    }
+    It 'keeps the parent Windows gives, unless ps names one that Windows lists too' {
+      $bin = Join-Path $TestDrive 'usr\bin'; New-Item -ItemType Directory -Force -Path $bin | Out-Null; [IO.File]::WriteAllText("$bin\ps.exe", '')
+      Mock Get-CimInstance { foreach ($p in @(10, 1), @(20, 10), @(30, 20), @(40, 999)) { [pscustomobject]@{ ProcessId = $p[0]; ParentProcessId = $p[1]; Name = 'bash.exe'; ExecutablePath = "$bin\bash.exe" } } }
+      $text = $script:ProcScript.ToString() -replace '\(& \$ps \$gitPs ''-e''[^)]*\)', '$script:PsSays'; $text | Should -Match 'PsSays'
+      # its ids are its own (1xx); 300's parent, 77, has ended; 400's is one Windows lists
+      $script:PsSays = "      PID    PPID    PGID     WINPID   TTY`n      200     100     100         20  ?`n      300     177     100         30  ?`n      177       1     177         77  ?`n      400     200     100         40  ?`n      100       1     100         10  ?`n"
+      $by = @{}; foreach ($p in @(& ([scriptblock]::Create($text)) $null)) { $by[$p.Pid] = $p.Ppid }
+      "$($by[20]) $($by[30]) $($by[40])" | Should -Be '10 20 20'
+    }
+    It 'says nothing for a program that <Case>' -ForEach @(
+      @{ Case = 'does not end in time'; Exe = 'PING.EXE'; Argv = '-n 20 127.0.0.1'; Ms = 700; Want = '' }
+      @{ Case = 'fails after a part of it'; Exe = 'cmd.exe'; Argv = '/c echo part& exit 3'; Ms = 9000; Want = '' }
+      @{ Case = 'ends well'; Exe = 'cmd.exe'; Argv = '/c echo whole'; Ms = 9000; Want = 'whole' }
+    ) {
+      $box = @{}; $sw = [Diagnostics.Stopwatch]::StartNew()
+      "$(& $run $box $Exe $Argv $Ms)".Trim() | Should -Be $Want
+      $sw.Elapsed.TotalSeconds | Should -BeLessThan 8
+      $box.Proc.HasExited | Should -BeTrue
+    }
   }
 }
 

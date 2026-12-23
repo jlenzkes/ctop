@@ -132,8 +132,8 @@ Describe 'Sort-Rows: a session''s tree cost keeps what the sessions it launched 
   }
   It 'keeps what a launched session launched in its turn' {
     $null = Tree @((Live 'P' 1 1.0), (Live 'C' 2 1.0 1), (Live 'G' 3 4.0 2))
-    Tree @((Live 'P' 1 1.0), (Live 'C' 2 1.0 1)) | Should -Be @(6.0, 5.0, 1)
-    Tree @(Live 'P' 1 1.0) | Should -Be @(6.0, 5.0, 1)
+    Tree @((Live 'P' 1 1.0), (Live 'C' 2 1.0 1)) | Should -Be @(6.0, 5.0, 2)
+    Tree @(Live 'P' 1 1.0) | Should -Be @(6.0, 5.0, 2)
   }
   It 'counts each once when two sessions launched each other' {
     $null = Tree @((Live 'P' 1 1.0), (Live 'C' 2 2.0 1))
@@ -149,6 +149,11 @@ Describe 'Sort-Rows: a session''s tree cost keeps what the sessions it launched 
     $script:Launched['C'].Cost = 1.5   # its own output said so, as it ended
     Unknown @((Live 'P' 1 1.0), (NoFile (Gone 'D' 3 0))) | Should -Be 0
     Tree @((Live 'P' 1 1.0), (NoFile (Gone 'D' 3 0))) | Should -Be @(4.5, 3.5, 2)
+  }
+  It 'counts those that a launched session launched in its turn, whose cost is not known' {
+    function NoFile($r) { $r | Add-Member -NotePropertyName _Transcript -NotePropertyValue '-' -PassThru }
+    $p = @(Sort-Rows @((Live 'P' 1 1.0), (Live 'C' 2 2.0 1), (NoFile (Live 'G' 3 0 2)), (Live 'H' 4 4.0 2))) | Where-Object { $_._SessionId -eq 'P' }
+    $p._LaunchN, $p._LaunchCost, $p._LaunchUnk, $p._LaunchMore | Should -Be @(3, 6.0, 1, '+')
   }
   It 'keeps the cost last seen of one whose transcript was <Case>' -ForEach @(
     @{ Case = 'deleted while it runs'; Now = { NoFile (Live 'C' 2 0 1) } }
