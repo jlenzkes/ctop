@@ -4543,13 +4543,13 @@ function Get-RunArgs($p, [bool]$winArgv = ($IsWindows -or $env:OS -eq 'Windows_N
 }
 # What a claude -p run was told: each option with the value it was given last ($true for one that takes none), and
 # Title, what to call the run: its --name, else its prompt's first line. The prompt is the first argument that is no
-# option and no option's value; it can come by stdin instead. As Claude Code reads them (2.1.329, tried with --model, --name
-# and --system-prompt): what follows an option that needs a value is its value, whatever it says, and -- ends the options.
+# option and no option's value; it can come by stdin instead. As Claude Code reads them (2.1.329, tried with --model, --add-dir
+# and two of the prompt options): what follows an option that needs a value is its value, whatever it says, and -- ends the options.
 # The lists are its --help and its CLI reference (23 Dec 2026). One not known here may take a value.
 function Read-RunArgs([string[]]$argv) {
   $plain = '^(-[pcv]+|--(print|verbose|bare|brief|chrome|no-chrome|ide|restricted|safe-mode|continue|fork-session|no-session-persistence|strict-mcp-config|disable-slash-commands|(allow-)?dangerously-skip-permissions|exclude-dynamic-system-prompt-sections|forward-subagent-text|include-hook-events|include-partial-messages|replay-user-messages|ax-screen-reader|init|maintenance))$'
   $text = '^(-n|--(name|model|effort|(append-(subagent-)?)?system-prompt(-file)?|system-prompt-snapshot|advisor|agents?|autocompact|correlation-id|debug-file|environment|fallback-model|(in|out)put-format|json-schema|max-budget-usd|max-turns|metadata|permission-(mode|prompts|prompt-tool)|plugin-(dir|url)|ref|remote-control-session-name-prefix|session-id|setting-sources|settings|teammate-mode))$'
-  $many = '^--(add-dir|(dis)?allowed-?tools|betas|file|mcp-config|tools)$'   # these take every word up to the next option
+  $many = '^--(add-dir|(dis)?allowed-?tools|betas|file|mcp-config|tools)$'   # these take a word, then every one up to the next option
   $o = @{}; $opt = ''; $prompt = ''; $end = $false
   for ($i = $(if ("$($argv | Select-Object -First 1)" -match '(^|[\\/])node(\.exe)?$') { 2 } else { 1 }); $i -lt $argv.Count; $i++) {
     $a = $argv[$i]
@@ -4561,6 +4561,7 @@ function Read-RunArgs([string[]]$argv) {
     if ($a -ceq '--') { $end = $true }
     elseif ($a -match '(?s)^(--[^=]+)=(.*)$') { $o[$Matches[1]] = $Matches[2] }
     elseif ($a -match $text) { $i++; $o[$(if ($a -ceq '-n') { '--name' } else { $a })] = $argv[$i] }
+    elseif ($a -match $many) { $i++; $opt = $a }
     elseif ($a -match $plain) { $o[$a] = $true }
     else { $opt = $a }
   }
