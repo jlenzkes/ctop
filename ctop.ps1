@@ -6660,8 +6660,9 @@ function Show-Help {
     '  Windows only; -NoMouse turns it off.',
     '  Click a row to select it, click it again or double-click to peek, wheel to',
     '  move (in this help and in x, to scroll), click a key of the bottom line to',
-    '  press it, click in peek to close it. To select text in the terminal while',
-    '  ctop runs, hold Shift while dragging.',
+    '  press it, click in peek to close it. In peek the wheel scrolls where there',
+    '  is more than the window shows, else it goes to the next row''s. To select',
+    '  text in the terminal while ctop runs, hold Shift while dragging.',
     '  Rest the pointer on a cell, and a box under it shows the cell whole, with',
     '  what its column means. Rest it on a key of the bottom line, and a box above',
     '  it says what the key does. Either box closes at a key press, or when the',
@@ -7265,13 +7266,14 @@ function Show-Pager([object[]]$lines) {
     $top = $s.Top
   }
 }
-# A mouse event, as what it means here: @{ Select = <row ordinal> } or @{ Key = ConsoleKeyInfo } or $null.
+# A mouse event, as what it means here: @{ Select = <row ordinal> } or @{ Key = ConsoleKeyInfo } (the wheel: with its
+# Notches, which scroll a long peek instead: Read-Keys) or $null.
 #   left click on a row: select it (on the already selected row: open its peek); double-click: peek
 #   wheel: one row per notch; click a footer item: that item's key; in peek, a click closes it
 function Resolve-Mouse($e, [string]$footer, [bool]$inPeek, [int]$selOrd) {
   $y = $e.Y - $(try { [Console]::WindowTop } catch { 0 })
   $n = Get-WheelNotches $e
-  if ($n) { return @{ Key = (Key-Of $(if ($n -gt 0) { 'Up' } else { 'Down' })) } }
+  if ($n) { return @{ Notches = $n; Key = (Key-Of $(if ($n -gt 0) { 'Up' } else { 'Down' })) } }
   if ($e.Flags -band 4) { return $null }   # a wheel event with no delta
   $left = ($e.Buttons -band 1) -ne 0
   $dbl  = ($e.Flags -band 2) -ne 0
@@ -7764,10 +7766,11 @@ function Invoke-Frame($view) {
     else { $script:PeekId = $null }
   }
   # a peek longer than the window shows from the line it is scrolled to, under its title
-  $peekTop = 0; $room = [math]::Max(2, (Get-WindowHeight) - 1)
-  if ($script:PeekId -and $lines.Count -gt $room) {
-    $peekTop = [math]::Min((Get-PeekTop $view $script:PeekId), $lines.Count - $room)
-    $footer = $footer -replace '^  \w+ peek', "  lines $(if ($peekTop) { $peekTop + 2 } else { 1 })–$($peekTop + $room) of $($lines.Count)   PgUp/PgDn scroll"
+  $peekTop = 0; $room = [math]::Max(2, (Get-WindowHeight) - 1); $peekMax = if ($script:PeekId) { [math]::Max(0, $lines.Count - $room) } else { 0 }
+  if ($script:PeekId -and $view.Mouse -and -not (Test-WheelScrolls $view $peekMax)) { $footer = $footer -replace '↑↓ other row', '↑↓/wheel other row' }
+  if ($peekMax) {
+    $peekTop = [math]::Min((Get-PeekTop $view $script:PeekId), $peekMax)
+    $footer = $footer -replace '^  \w+ peek', "  lines $(if ($peekTop) { $peekTop + 2 } else { 1 })–$($peekTop + $room) of $($lines.Count)   PgUp/PgDn$(if ($view.Mouse) { '/wheel' }) scroll"
     $lines = @($lines[0]) + @($lines[($peekTop + 1)..($peekTop + $room - 1)])
   }
   # what p / t / y / n / d copy: for the session a waiting copy asked for (CopyFor), else the selected row
@@ -7787,7 +7790,7 @@ function Invoke-Frame($view) {
   $script:LastFrameMs = [int]$frameSw.ElapsedMilliseconds
   Write-SwallowedErrors
   return @{ Lines = @($lines); Footer = $footer; Ids = @(foreach ($r in $sorted) { [string]$r._SessionId }); SelectedId = $selectedId
-            PeekId = $script:PeekId; PeekTop = $peekTop; PageRows = [int]$script:PageRows; BodyMap = @($script:BodyMap); BodyY0 = [int]$script:BodyY0; Copy = $copy
+            PeekId = $script:PeekId; PeekTop = $peekTop; PeekMax = $peekMax; PageRows = [int]$script:PageRows; BodyMap = @($script:BodyMap); BodyY0 = [int]$script:BodyY0; Copy = $copy
             PollBusy = [bool]$script:Poll; Rev = $view.Rev; Front = [string]$script:CodeFront; FrontWhy = [string]$script:CodeWhy; Follow = $script:Follow }
 }
 
@@ -7800,11 +7803,22 @@ function New-View {
                      LayoutMode = [int]$script:LayoutMode; ShowGone = [bool]$script:ShowGone; Actions = @(); PendingCopies = @(); CopyFor = $null
                      FrontFor = $null     # f pressed: the Rev of the frame that answers it (Complete-Front)
                      FollowSeen = $null   # the worker's last move to VS Code's session (Follow.Seq) taken, so each is taken once
+                     Mouse = [bool]$script:Mouse   # the bottom line names the wheel only where there is one
                      Hover = $null }   # the pointer, in window cells (the hover line); not a reason to redraw at once
 }
-# How far an open peek is scrolled (PgUp/PgDn), in lines: kept for the session it was scrolled on (PeekTopId), so
+# How far an open peek is scrolled (PgUp/PgDn, the wheel), in lines: kept for the session it was scrolled on (PeekTopId), so
 # another session's peek starts at the top. The frame holds it to the peek's length and sends back what it drew.
 function Get-PeekTop($view, [string]$id = $view.PeekId) { if ([string]$view.PeekTopId -ceq $id) { [int]$view.PeekTop } else { 0 } }
+# The wheel scrolls an open peek that is $max lines longer than the window; from one that fits it goes to the next row's,
+# as ↑/↓ do. One that was scrolled keeps the wheel when it gets shorter, as a live peek does: the next notch would open another.
+function Test-WheelScrolls($view, [int]$max) { $max -gt 0 -or [string]$view.PeekTopId -ceq [string]$view.PeekId }
+function Step-Peek($view, [int]$by, $packet) {
+  $was = Get-PeekTop $view; $top = [math]::Max(0, $was + $by)
+  if ($null -ne $packet.PeekMax -and [string]$packet.PeekId -ceq [string]$view.PeekId) {   # else it is not drawn yet, and the frame holds it to its length
+    $top = [math]::Min($top, [int]$packet.PeekMax); if ($top -eq $was) { return }
+  }
+  $view.PeekTop = $top; $view.PeekTopId = $view.PeekId; $view.Rev++
+}
 # One key against the view and the last frame drawn (its row ids, page size). Returns what the loop must
 # do beyond redrawing: quit, help, closed (the log), poll, or copy-<p|t|y|n|d>; $null for nothing more.
 function Apply-Key($view, $k, $packet) {
@@ -7821,8 +7835,7 @@ function Apply-Key($view, $k, $packet) {
   $ids = @($packet.Ids); $idx = [array]::IndexOf($ids, [string]$view.SelectedId); $page = [math]::Max(1, [int]$packet.PageRows)
   if ($view.PeekId -and $k.Key -in [ConsoleKey]::PageUp, [ConsoleKey]::PageDown) {
     $by = [math]::Max(1, (Get-WindowHeight) - 2)   # the peek's title and the footer stay
-    if ($k.Key -eq [ConsoleKey]::PageUp) { $by = -$by }
-    $view.PeekTop = [math]::Max(0, (Get-PeekTop $view) + $by); $view.PeekTopId = $view.PeekId; $view.Rev++
+    Step-Peek $view $(if ($k.Key -eq [ConsoleKey]::PageUp) { -$by } else { $by }) $packet
     return $null
   }
   $to = $null
@@ -7833,7 +7846,7 @@ function Apply-Key($view, $k, $packet) {
     'PageDown'  { if ($ids.Count) { $to = [math]::Min($ids.Count - 1, [math]::Max(0, $idx) + $page) } }
     'Home'      { if ($ids.Count) { $to = 0 } }
     'End'       { if ($ids.Count) { $to = $ids.Count - 1 } }
-    { $_ -in 'Enter', 'Spacebar' } { $view.PeekId = if ($view.PeekId) { $null } else { $view.SelectedId }; $view.PeekTop = 0; $view.Rev++; return $null }
+    { $_ -in 'Enter', 'Spacebar' } { $view.PeekId = if ($view.PeekId) { $null } else { $view.SelectedId }; $view.PeekTop = 0; $view.PeekTopId = $null; $view.Rev++; return $null }
     'Escape'    { if ($view.PeekId) { $view.PeekId = $null; $view.Rev++ }; return $null }
   }
   if ($null -ne $to) {
@@ -7956,6 +7969,9 @@ function Read-Keys($view, $packet) {
       $ids = @($packet.Ids)
       $act = Resolve-Mouse $inp $script:ShownItems ([bool]$view.PeekId) ([array]::IndexOf($ids, [string]$view.SelectedId))
       if (-not $act) { continue }
+      if ($act.Notches -and $view.PeekId -and [string]$packet.PeekId -ceq [string]$view.PeekId -and (Test-WheelScrolls $view $packet.PeekMax)) {
+        Step-Peek $view (-$act.Notches * $script:WheelLines) $packet; continue
+      }
       if ($null -ne $act.Select -and $act.Select -lt $ids.Count) { $view.SelectedId = $ids[$act.Select]; $view.Rev++ }
       if (-not $act.Key) { continue }
       $k = $act.Key

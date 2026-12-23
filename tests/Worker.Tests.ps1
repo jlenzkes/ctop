@@ -54,6 +54,14 @@ Describe 'Apply-Key' {
     Apply-Key $v (Key 'Enter' "`r") $packet | Out-Null
     $v.PeekId, (Get-PeekTop $v) | Should -Be @('c', 0)
   }
+  It 'does nothing at PgDn or PgUp in a peek that fits its window, or is at its end' {
+    Mock Get-WindowHeight { 24 }
+    $v = View; $v.PeekId = 'b'
+    foreach ($k in 'PageDown', 'PageUp') { Apply-Key $v (Key $k) @{ Ids = @('a', 'b'); PageRows = 2; PeekId = 'b'; PeekMax = 0 } | Out-Null }
+    $v.PeekTop, $v.PeekTopId, $v.Rev | Should -Be @(0, $null, 0)
+    foreach ($n in 1..3) { Apply-Key $v (Key 'PageDown') @{ Ids = @('a', 'b'); PageRows = 2; PeekId = 'b'; PeekMax = 30 } | Out-Null }
+    (Get-PeekTop $v), $v.Rev | Should -Be @(30, 2)
+  }
   It 'changes the view for <Ch>' -ForEach @(
     @{ Ch = '+'; Prop = 'KeepMin'; Want = 30 }, @{ Ch = '-'; Prop = 'KeepMin'; Want = 0 }, @{ Ch = 's'; Prop = 'ShowSubagents'; Want = $false }, @{ Ch = 'j'; Prop = 'ShowJobs'; Want = $false }
     @{ Ch = 'c'; Prop = 'Compact'; Want = $true }, @{ Ch = 'g'; Prop = 'ShowGone'; Want = $false }, @{ Ch = 'o'; Prop = 'SortMode'; Want = 1 }

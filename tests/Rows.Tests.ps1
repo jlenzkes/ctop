@@ -920,6 +920,19 @@ Describe 'a job row in the title bar and under the keys' {
     $p.Footer | Should -Match 'PgUp/PgDn'
     (Limit-Cells $p.Footer 79) | Should -Match 'close' -Because 'the way out must show in an 80-column window'
   }
+  It 'says what the wheel does in a peek, where there is a mouse (<Case>)' -ForEach @(
+    @{ Case = 'it fits'; Lines = 20; Scrolled = $null; Mouse = $true; Want = '↑↓/wheel other row' }
+    @{ Case = 'it fits, no mouse'; Lines = 20; Scrolled = $null; Mouse = $false; Want = '↑↓ other row' }
+    @{ Case = 'longer than the window'; Lines = 140; Scrolled = $null; Mouse = $true; Want = 'PgUp/PgDn/wheel scroll   ↑↓ other row' }
+    @{ Case = 'longer, no mouse'; Lines = 140; Scrolled = $null; Mouse = $false; Want = 'PgUp/PgDn scroll   ↑↓ other row' }
+    @{ Case = 'it fits by now, and was scrolled'; Lines = 20; Scrolled = 's1'; Mouse = $true; Want = 'peek   ↑↓ other row' }
+  ) {
+    $view = New-View; $view.SelectedId = 's1'; $view.PeekId = 's1'; $view.PeekTopId = $Scrolled; $view.Mouse = $Mouse
+    $p = Frame-With @((SessionRow 's1')) $view -PeekLines @(@('title') + @(1..$Lines | ForEach-Object { "line $_" }))
+    $p.Footer | Should -Match ([regex]::Escape($Want))
+    $p.PeekMax | Should -Be ([math]::Max(0, $Lines + 1 - 29))
+    (Limit-Cells $p.Footer 79) | Should -Match 'close' -Because 'the way out must show in an 80-column window'
+  }
   It 'leaves a peek that fits as it is, with no word of scrolling' {
     $view = New-View; $view.SelectedId = 's1'; $view.PeekId = 's1'; $view.PeekTopId = 's1'; $view.PeekTop = 5
     $lines = @(@('title') + @(1..28 | ForEach-Object { "line $_" }))

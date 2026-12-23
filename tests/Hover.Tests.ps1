@@ -418,6 +418,43 @@ Describe 'Read-Keys and Show-Packet with a hover' {
     Read-Keys $view @{ Ids = @('a'); PageRows = 1 } | Out-Null
     $view.Hover | Should -BeNullOrEmpty
   }
+  # the owner's finding of 23 Dec 2026: the wheel went to the next row's peek where there was more of this one to read
+  Context 'the wheel in a peek' {
+    BeforeAll {
+      function Turn($view, [int]$notches, $packet) {
+        foreach ($n in 1..[math]::Abs($notches)) { $script:InQ.Enqueue([pscustomobject]@{ Kind = 2; X = 5; Y = 5; Buttons = [uint32]([long]((120 * [math]::Sign($notches)) -band 0xFFFF) -shl 16); Flags = [uint32]4 }) }
+        Read-Keys $view $packet | Out-Null
+      }
+      function Drawn([string]$id, [int]$max) { @{ Ids = @('a', 'b', 'c', 'd'); PageRows = 2; PeekId = $id; PeekMax = $max } }
+    }
+    BeforeEach {
+      $script:WheelLines = 3; $script:ShownItems = ''
+      Mock Next-Input { if ($script:InQ.Count) { $script:InQ.Dequeue() } else { $null } }
+      $view = New-View; $view.SelectedId = 'b'; $view.PeekId = 'b'
+    }
+    It 'scrolls one longer than the window, three lines a notch, and stops at its ends' {
+      Turn $view -2 (Drawn 'b' 10); $view.PeekId, (Get-PeekTop $view) | Should -Be @('b', 6)
+      Turn $view -3 (Drawn 'b' 10); $view.PeekId, (Get-PeekTop $view) | Should -Be @('b', 10)
+      $rev = $view.Rev; Turn $view -1 (Drawn 'b' 10); $view.PeekId, $view.Rev | Should -Be @('b', $rev) -Because 'at the end: nothing to draw, and no other row'
+      Turn $view 9 (Drawn 'b' 10); $view.PeekId, (Get-PeekTop $view) | Should -Be @('b', 0)
+    }
+    It 'goes to the next row''s from one that fits' {
+      Turn $view -1 (Drawn 'b' 0); $view.PeekId, $view.SelectedId | Should -Be @('c', 'c')
+      Turn $view 1 (Drawn 'c' 0); $view.PeekId | Should -Be 'b'
+    }
+    It 'passes one that is not drawn yet' { Turn $view -2 (Drawn 'b' 0); $view.PeekId | Should -Be 'd' }
+    It 'stays with one it has scrolled that gets shorter meanwhile, until another row''s is open' {
+      Turn $view -1 (Drawn 'b' 4)
+      Turn $view -1 (Drawn 'b' 0); $view.PeekId | Should -Be 'b' -Because 'a live peek gets shorter by itself: the next notch must not open another session'
+      Apply-Key $view ([ConsoleKeyInfo]::new([char]0, [ConsoleKey]::DownArrow, $false, $false, $false)) (Drawn 'b' 0) | Out-Null
+      Turn $view -1 (Drawn 'c' 0); $view.PeekId | Should -Be 'd'
+    }
+    It 'forgets that when the peek is closed and opened again' {
+      Turn $view -1 (Drawn 'b' 4)
+      foreach ($k in 'Escape', 'Enter') { Apply-Key $view ([ConsoleKeyInfo]::new([char]0, [ConsoleKey]$k, $false, $false, $false)) (Drawn 'b' 0) | Out-Null }
+      Turn $view -1 (Drawn 'b' 0); $view.PeekId | Should -Be 'c'
+    }
+  }
   # leaving the window by its lower edge crosses the bottom line, and nothing reports that the pointer left (D17)
   It 'closes the box over the bottom line after 10 s with no pointer move, and never one over a cell (line <Y>, <After> s)' -ForEach @(
     @{ Y = 39; After = 9; Stays = $true }, @{ Y = 39; After = 11; Stays = $false }, @{ Y = 20; After = 60; Stays = $true }
