@@ -3795,7 +3795,7 @@ function Get-CopilotCliOwner([IO.FileInfo[]]$locks, [scriptblock]$getStart) {
 function Get-CopilotCliModel([string]$id) { ((("$id".Trim()) -split '/')[-1]) -replace '^claude-', '' }
 # One events.jsonl, read as it grows: each call reads only the lines appended since the last (as Update-Scan
 # does for a transcript), and starts over when the file was cut, rewritten in place or replaced (its first
-# 256 bytes differ), or the price table changed. Only the event types below are parsed: a tool's result,
+# 256 bytes differ, or no line ends where the last read did), or the price table changed. Only the event types below are parsed: a tool's result,
 # a hook's output and the like are skipped by their type, which every line starts with.
 # A log that can't be opened (held exclusively for a moment) is not a replaced one: the scan comes back
 # unchanged with Unread set, and the roster keeps its last read and tries again.
@@ -3834,6 +3834,12 @@ function Update-CopilotCliScan([IO.FileInfo]$f) {
       $h = Get-HeadPrint $f.FullName $hn
       if ($hn -and -not $h) { $st.Unread = $true; return $st }
       $stale = $h -cne $st.Head
+      if (-not $stale) {
+        # what was read ended a line: with no line end there now, the log was written anew from the same start
+        $fs = $null
+        try { $fs = Open-Shared $f.FullName; $null = $fs.Seek($st.Offset - 1, 'Begin'); $stale = $fs.ReadByte() -ne 10 }
+        catch { $st.Unread = $true; return $st } finally { if ($fs) { $fs.Dispose() } }
+      }
     }
     if ($stale) { $st = $null }
   }

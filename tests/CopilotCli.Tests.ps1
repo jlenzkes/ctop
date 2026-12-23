@@ -218,6 +218,14 @@ Describe 'Update-CopilotCliScan: what a session log says' {
     $a = Scan $p
     $a.Turns | Should -Be 1; $a.Model | Should -Be 'sonnet-5-5'
   }
+  It 'reads a log again from the start when it was written anew, longer, with the same first event' {
+    $start = Start-Ev; $start.Length | Should -BeGreaterThan 256 -Because 'the check of the first 256 bytes sees no change'
+    [IO.File]::WriteAllText($p, ($start, (Ev 'user.message' @{ content = 'one' }), (Ev 'user.message' @{ content = 'two' }) -join "`n") + "`n")
+    (Scan $p).Turns | Should -Be 2
+    [IO.File]::WriteAllText($p, ($start, (Ev 'user.message' @{ content = 'only one, and a longer log than before' }), (Ev 'assistant.message' @{ content = 'and a reply' }) -join "`n") + "`n")
+    $a = Scan $p
+    $a.Turns | Should -Be 1; $a.First | Should -Be 'only one, and a longer log than before'; $a.Last | Should -Be 'and a reply'
+  }
   It 'records the shutdown, and a resume opens the session again' {
     [IO.File]::WriteAllText($p, ((Start-Ev), (Ev 'user.message' @{ content = 'go' }), (Ev 'session.shutdown' @{ shutdownType = 'routine' }) -join "`n") + "`n")
     $a = Scan $p
