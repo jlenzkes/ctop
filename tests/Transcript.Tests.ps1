@@ -172,6 +172,8 @@ Describe 'Update-Scan: what counts as a human prompt' {
          Line = '{"type":"user","message":{"role":"user","content":[{"type":"text","text":"Base directory for this skill: C:\\x"}]},"isMeta":true,"sourceToolUseID":"toolu_1","timestamp":"2026-10-31T05:30:00Z"}' }
       @{ Reader = $reader; Want = 0; Name = 'a stop hook''s feedback'
          Line = '{"type":"user","message":{"role":"user","content":"Stop hook feedback:\n[x.py]: go on"},"isMeta":true,"timestamp":"2026-10-31T05:30:00Z"}' }
+      @{ Reader = $reader; Want = 0; Name = 'a goal''s check-in'
+         Line = '{"type":"user","message":{"role":"user","content":"Goal check-in: the tests pass. Not met yet: go on"},"isMeta":true,"timestamp":"2026-10-31T05:30:00Z"}' }
       @{ Reader = $reader; Want = 1; Name = 'a prompt typed while Claude works'
          Line = '{"attachment":{"type":"queued_command","prompt":[{"type":"text","text":"and the \"tests\" too"}],"commandMode":"prompt","origin":{"kind":"human"},"humanTurn":true},"type":"attachment","timestamp":"2026-10-31T05:30:00Z"}' }
       @{ Reader = $reader; Want = 0; Name = 'another session''s message that comes while Claude works'
@@ -191,6 +193,25 @@ Describe 'Update-Scan: what counts as a human prompt' {
       $st = Update-Scan (Get-Item -LiteralPath $f) 'm'
       $st.Turns | Should -Be (1 + $Want)
       $st.TurnStart | Should -Be ([datetime]'2026-10-31T05:19:00Z')
+    } finally { $script:EntryReader = $keep }
+  }
+}
+
+Describe 'Update-Scan: a forked subagent' {
+  # its prompt comes in one entry with the result of the call that forked it (seen in a real transcript, 23 Dec 2026)
+  It 'starts its turn at its first entry, and not again at a later tool result (<Reader> reader)' -ForEach @(@{ Reader = 'rx' }, @{ Reader = 'cs' }) {
+    $keep = Get-EntryReader
+    try {
+      $script:EntryReader = $Reader
+      if ($Reader -eq 'cs' -and $keep -ne 'cs') { Set-ItResult -Skipped -Because 'CtopJson does not compile here'; return }
+      $script:ScanVerified = @{}; $script:PriceVer = 2; $script:ScanVer = 2; $script:ScanCache = @{}
+      $dir = Join-Path $TestDrive "$([guid]::NewGuid().ToString('N'))/subagents"; New-Item -ItemType Directory -Force -Path $dir | Out-Null
+      $f = Join-Path $dir 'agent-k.jsonl'; $main = Join-Path (Split-Path $dir) 'k.jsonl'
+      $entry = { param($id, $more, $at) '{"isSidechain":true,"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"' + $id + '","content":"ok"}' + $more + ']},"timestamp":"2026-10-31T' + $at + 'Z"}' }
+      [IO.File]::WriteAllText($f, (& $entry 't1' ',{"type":"text","text":"build it"}' '05:19:00') + "`n" + (& $entry 't2' '' '05:30:00') + "`n")
+      (Update-Scan (Get-Item -LiteralPath $f) 'sub:k').TurnStart | Should -Be ([datetime]'2026-10-31T05:19:00Z')
+      Copy-Item -LiteralPath $f -Destination $main   # a session's own transcript: a result starts no turn
+      (Update-Scan (Get-Item -LiteralPath $main) 'k').TurnStart | Should -BeNullOrEmpty
     } finally { $script:EntryReader = $keep }
   }
 }

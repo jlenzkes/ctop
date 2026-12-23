@@ -1719,14 +1719,18 @@ function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
         # a tool_result content block, not the word: a prompt may well mention tool_result
         $isResult = $false
         foreach ($b in $e.Blocks) { if ($b.Type -ceq 'tool_result') { $isResult = $true; break } }
-        if ($isResult) { continue }
+        if ($isResult) {   # a forked subagent's prompt comes in one entry with a result
+          if ($isSub -and -not $st.TurnStart -and $ts) { try { $st.TurnStart = [datetime]$ts } catch {} }
+          continue
+        }
         # TURNS counts what the user sent: a typed prompt, a slash command, an image. Not what Claude Code writes in
         # their place: an entry it marks isMeta (a message from another session, a skill's text), a notification that a
         # task ended or the output of a slash or ! command (the entry is that alone: typed text after it is a prompt
         # that quotes one), and an interruption with nothing typed after it (the raw line: a quote inside a prompt's
         # text is escaped, so this matches the content itself).
         # TurnStart below moves on them too (Claude starts working on a notification as it does on a prompt), but not
-        # on what comes in the middle of a turn: the text of a skill Claude loads, and a stop hook sending it back to work.
+        # on what comes in the middle of a turn: the text of a skill Claude loads, and a stop hook or a goal's check-in
+        # sending it back to work.
         if (-not $e.IsMeta -and "$($e.ContentText)" -notmatch '(?s)^\s*(?:<(task-notification|(?:local-command|bash)-std(?:out|err))>(?>.*?</\1>)\s*)+$' -and
             $line -notmatch '"content":\[\{"type":"text","text":"\[Request interrupted by user[^"\\]*"\}\]') { $st.Turns++ }
         if (-not $st.First -and $null -ne $e.ContentText) {
@@ -1736,7 +1740,7 @@ function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
           # only accept something that reads like a human prompt
           if ($f.Length -ge 4 -and $f -notmatch '^[\[<{]' -and $f -notmatch 'toolu_|hook feedback|^Caveat:|^This session is being continued|^Another Claude session|^\[Request interrupted' -and $f -match '\p{L}{3}') { $st.First = $f }   # three letters in a row, any script ([a-zA-Z] left Hebrew, Chinese, Russian... untitled; marks between letters, as in Hindi, still break the run)
         }
-        $midTurn = $e.IsMeta -and ($line.Contains('"sourceToolUseID":"') -or "$($e.ContentText)".StartsWith('Stop hook feedback:', [StringComparison]::Ordinal))
+        $midTurn = $e.IsMeta -and ($line.Contains('"sourceToolUseID":"') -or "$($e.ContentText)" -cmatch '^(?:Stop hook feedback|Goal check-in):')
         if ($ts -and -not $midTurn) { try { $st.TurnStart = [datetime]$ts } catch {} }
         continue
       }
@@ -2683,7 +2687,7 @@ function Import-ClosedHistory([int]$KeepMin) {
 # Peek's line for a gone row. Claude Code deletes transcripts after cleanupPeriodDays (30 by default),
 # so an old entry may no longer be resumable.
 function Format-GoneNote([string]$Ago, [bool]$Cleared, [string]$Successor, [bool]$HasTranscript) {
-  $gone = 'no longer on disk, so it cannot be resumed'
+  $gone = 'not on disk, so it cannot be resumed'
   if ($Cleared) {
     $as = if ($Successor) { "session $($Successor.Substring(0, [math]::Min(8, $Successor.Length)))…" } else { 'a new session id' }
     if ($HasTranscript) { return "  CLEARED      /clear $Ago ago — the process continues as $as; this pre-clear conversation is still resumable (below)" }

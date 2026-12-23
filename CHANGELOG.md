@@ -9,11 +9,13 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
   doing. Copilot CLI's MODEL CALLS is on the TURNS line. A subagent's peek has no TURNS: you type to its session.
 - AGE is how long a session has run, and once it has ended, how long it ran. It kept counting on a closed session and on a
   stopped subagent. RATE divides by the same time, so a closed session's no longer falls while it is listed.
-- TURN no longer starts again when Claude loads a skill in the middle of a turn, or when a stop hook sends it back to work.
+- TURN no longer starts again when Claude loads a skill in the middle of a turn, or when a stop hook or a goal's check-in
+  sends it back to work. A forked subagent has a TURN: it showed `-`.
 - TURNS counts the prompts you type while Claude works. It left them out.
 - Peek keeps the THINKING line when it does not fit the window and the MODEL line has no room for the level: scroll to it.
   It was left out.
 - Peek's SUBAGENT JOBS is AGENT JOBS, and lines up with the rest.
+- Peek of a closed session with no transcript says that it is not on disk, not that it no longer is: some save none.
 - Help says what starts a turn, and why a `claude -p --no-session-persistence` run shows `-` for its cost.
 - The first start reads each transcript again from its beginning, once.
 

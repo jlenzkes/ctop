@@ -452,11 +452,11 @@ Describe 'Format-GoneNote (the peek line for a gone row)' {
     @{ Case = 'closed, transcript on disk'; Cleared = $false; Successor = ''; Disk = $true
        Text = '  GONE         left the roster 5m ago (transcript still on disk; resume below)' }
     @{ Case = 'closed, transcript deleted'; Cleared = $false; Successor = ''; Disk = $false
-       Text = '  GONE         left the roster 5m ago; its transcript is no longer on disk, so it cannot be resumed' }
+       Text = '  GONE         left the roster 5m ago; its transcript is not on disk, so it cannot be resumed' }
     @{ Case = 'cleared, transcript on disk'; Cleared = $true; Successor = 'abcdef1234567890'; Disk = $true
        Text = '  CLEARED      /clear 5m ago — the process continues as session abcdef12…; this pre-clear conversation is still resumable (below)' }
     @{ Case = 'cleared, transcript deleted'; Cleared = $true; Successor = 'abcdef1234567890'; Disk = $false
-       Text = '  CLEARED      /clear 5m ago — the process continued as session abcdef12…; the pre-clear transcript is no longer on disk, so it cannot be resumed' }
+       Text = '  CLEARED      /clear 5m ago — the process continued as session abcdef12…; the pre-clear transcript is not on disk, so it cannot be resumed' }
     @{ Case = 'cleared, successor not logged (older log entries)'; Cleared = $true; Successor = ''; Disk = $true
        Text = '  CLEARED      /clear 5m ago — the process continues as a new session id; this pre-clear conversation is still resumable (below)' }
     @{ Case = 'cleared, short successor id'; Cleared = $true; Successor = 'abc'; Disk = $true
