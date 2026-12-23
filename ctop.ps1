@@ -3758,7 +3758,7 @@ function Read-CopilotCliYaml([string]$path) {
   $h = @{}; $block = $null
   foreach ($line in ($text -split "`r?`n")) {
     if ($block) {
-      if ($line -match '^\s+\S' -or $line -eq '') { $h[$block] = $(if ($h[$block]) { $h[$block] + "`n" }) + $line.Trim(); continue }
+      if ($line -match '^(\s|$)') { $h[$block] = $(if ($h[$block]) { $h[$block] + "`n" }) + $line.Trim(); continue }
       $block = $null
     }
     if ($line -notmatch '^([A-Za-z_][\w-]*):[ \t]*(.*)$') { continue }
@@ -3783,6 +3783,7 @@ function Get-CopilotCliOwner([IO.FileInfo[]]$locks, [scriptblock]$getStart) {
   foreach ($f in $locks) {
     if ($f.Name -notmatch '^inuse\.(\d{1,9})\.lock$') { continue }
     $p = [int]$Matches[1]
+    $f.Refresh()   # the list is kept while the folder is unchanged, and a lock written again in place does not change it
     $k = $f.FullName + '|' + $f.LastWriteTimeUtc.Ticks
     if ($script:CopilotCliDeadLocks.ContainsKey($k)) { continue }
     if (Test-ProcessSince $p $f.LastWriteTimeUtc $getStart -Verified) { return $p }

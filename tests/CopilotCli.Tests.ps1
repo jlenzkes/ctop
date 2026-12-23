@@ -53,6 +53,12 @@ Describe 'Read-CopilotCliYaml' {
     $y.client_name | Should -Be 'github/cli'
     $y.ContainsKey('key') | Should -BeFalse
   }
+  It 'reads a block value on past a line of only spaces' {
+    $p = Join-Path $TestDrive 'b.yaml'
+    [IO.File]::WriteAllText($p, "summary: |-`n  first line`n  `n  second line`nbranch: main`n")
+    $y = Read-CopilotCliYaml $p
+    $y.summary | Should -Be "first line`n`nsecond line"; $y.branch | Should -Be 'main'
+  }
   It 'gives $null for a file that is not there' { Read-CopilotCliYaml (Join-Path $TestDrive 'nope.yaml') | Should -BeNullOrEmpty }
 }
 
@@ -412,6 +418,14 @@ Describe 'Get-CopilotCliOwner: a process whose start time cannot be read' {
   }
   It 'is the owner when its start time is read and is before the lock' {
     Get-CopilotCliOwner @([IO.FileInfo]::new($lf)) { param($id) (Get-Date).AddHours(-1) } | Should -Be 4242
+  }
+  It 'sees a lock written again in place by a later process with the same pid, its folder unchanged' {
+    # as Update-CopilotCliRoster keeps it: the FileInfo from when the folder last changed
+    $kept = @([IO.FileInfo]::new($lf)); $null = $kept[0].LastWriteTimeUtc
+    $start = { param($id) (Get-Date).AddMinutes(10) }   # a process started after the lock was written: not its writer
+    Get-CopilotCliOwner $kept $start | Should -BeNullOrEmpty
+    [IO.File]::SetLastWriteTime($lf, (Get-Date).AddMinutes(11))   # that process has now opened the session
+    Get-CopilotCliOwner $kept $start | Should -Be 4242
   }
   It 'leaves Test-ProcessSince taking an unreadable start time as live for its other callers (a Claude Code registry entry, a Cline session)' {
     Test-ProcessSince 4242 (Get-Date) { param($id) 'unknown' } | Should -BeTrue
