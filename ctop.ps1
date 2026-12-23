@@ -7905,6 +7905,8 @@ try {
       $pending = Get-Variable -Scope Script -ValueOnly -Name $feed.Pending
       if ($pending) { [Console]::Out.WriteLine("note: $pending $($feed.PendingFiles) not read yet: their rows show what was read before") }
     }
+    $unread = @(@($script:ClineManifests.Values) + @($script:ClineMsgCache.Values) | Where-Object { $_.Failed }).Count
+    if ($unread) { [Console]::Out.WriteLine("note: $unread Cline file(s) could not be read: a session is not listed, or its row has no figures") }
   }
   else {
     [Console]::CursorVisible = $false
