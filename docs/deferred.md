@@ -830,6 +830,41 @@ Each was run on PowerShell 7.6.10 and Windows PowerShell 5.1 (2026-11-23); what 
 - **Possible fix:** drop a held width before dropping a column. Not done: the column would come and go with each state, which
   is what the hold is for. The owner's window is 208 wide; ask if someone on a narrower one minds.
 
+### D84. TURN restarts partway through a turn when Claude loads a skill
+
+- **Where:** `Update-Scan`, which moves `TurnStart` on every user entry that is neither a tool result nor a compaction's
+  summary. A skill's text is such an entry (`isMeta`).
+- **Problem:** TURN reads short, and its yellow and red come late. ctop's own reader gave 23:03, when a skill loaded, for a
+  turn that began at 22:48. Over 73 transcripts of 14 days on one machine, 51 of 163 turns of 10 minutes or more lost a
+  minute or more, about two thirds of them to a skill's text. The rest are nearly all reports or messages that arrived
+  before Claude's first reply, where the transcript does not say which one started the work. A stop hook's feedback
+  restarts TURN too. Help calls TURN the time since your last prompt; a subagent's report starts a turn as well.
+- **Possible fix:** leave `TurnStart` alone on an entry that carries `sourceToolUseID`: tried in a scratch copy, it cures the
+  skills' share (51 falls to 18). Asked of the owner (ledger 1222-UM 10, 23 Dec 2026).
+
+### D85. TURNS leaves out the prompts you type while Claude is working
+
+- **Where:** `Update-Scan`. Claude Code writes such a prompt as an attachment (`queued_command`, origin `human`), not as a
+  user entry, and ctop does not read those.
+- **Problem:** over the same 73 transcripts it missed 100 prompts, in 36 of them, and counted 530. Two sessions checked by
+  hand showed 17 for 20 and 3 for 6. The 2026.12.21.3 changelog entry says that TURNS counts what you sent.
+- **Possible fix:** count them, in both transcript readers; not tried. Asked with D84.
+
+### D86. AGE keeps counting after a session has ended
+
+- **Where:** `Get-Age`, from the start to now, for gone rows too (`Update-GoneRow`); a stopped subagent's AGE the same way.
+- **Problem:** it is what help says (time since the start), but beside `gone 13m` an AGE of 15m that still climbs reads as a
+  session still running; this one ran for under 2 minutes. The owner asked about it (23 Dec 2026). RATE divides by the same
+  time, so a gone session's rate falls as it sits there (read in the code).
+- **Possible fix:** for a gone row, count from the start to when it closed, which ctop has; the same for RATE.
+
+### D87. A `claude -p` run that saves no transcript shows no cost
+
+- **Where:** a row's CTX, CMP, LAST ACTION, MODEL and COST come from its transcript; `--no-session-persistence` writes none.
+- **Problem:** the row shows `-` in them, and its cost is not in the launcher's `Σ` or any total. Five such runs seen on 23 Dec
+  2026 cost $5.14 by their own JSON output.
+- **Possible fix:** none in ctop: nothing it reads holds the figure. Help could say why the row is empty.
+
 ## Not yet checked (not bugs)
 
 - **Cline's `cost`:** that it is in dollars is inference. Whether it equals the manifest's `metadata.totalCost` is unverified. A run that prints both would settle it.
