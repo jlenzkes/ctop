@@ -1674,10 +1674,11 @@ function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
     $st.Offset += $lastNl + 1
     $st.Write = $write
     $text = [Text.Encoding]::UTF8.GetString($buf, 0, $lastNl)
-    $cs = (Get-EntryReader) -eq 'cs'
+    $cs = (Get-EntryReader) -eq 'cs'; $run = $file.Run
     $lines = $text.Split("`n"); $cwdAt = -1; $branchAt = -1
     for ($li = 0; $li -lt $lines.Length; $li++) {
       $line = $lines[$li]
+      if ($run -and -not $line.Contains($run)) { continue }   # another run's, in the same file
       $e = if ($cs) { [CtopJson.Reader]::Read($line) } else { Read-EntryRx $line }
       if ($null -eq $e) { continue }   # not exactly one JSON object (cut short, say): nothing is read from it
       # the newest entry's cwd and branch win, whatever its kind (a session that moved into a worktree, by /cd
@@ -1720,7 +1721,7 @@ function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
       if ($type -ceq 'attachment') { if ($line.Contains('"type":"queued_command"') -and $line.Contains('"origin":{"kind":"human"}')) { $st.Turns++ }; continue }
       $isUser = $type -ceq 'user'
       if (-not $isUser -and $type -cne 'assistant') { continue }
-      $ofAgent = $line.Contains('"parent_tool_use_id":"')   # in a run's stream (Find-OutputStream) only: a subagent's record
+      $ofAgent = $run -and $line.Contains('"parent_tool_use_id":"')   # a subagent's record
       $side = $e.IsSidechain -or $ofAgent
       if ($isUser) {
         if (-not $st.Began -and $ts) { try { $st.Began = [datetime]$ts } catch {} }
@@ -2088,9 +2089,10 @@ function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
   # its prompt followed by ~10 setup attachments (environment, skill_listing, prompt_snapshot, …;
   # seen 2026-10-27), which can fill a 256 KB tail. So widen until the window holds a user or
   # assistant line, or covers the whole file.
-  $lastObj = $null; $lines = @()
+  $lastObj = $null; $lines = @(); $run = $file.Run
   foreach ($win in 262144, 4194304, 16777216) {
-    $lines = @(Read-TailLines $file.FullName $win | Where-Object { -not $_.Contains('"parent_tool_use_id":"') })   # as in Update-Scan
+    $lines = @(Read-TailLines $file.FullName $win)
+    if ($run) { $lines = @($lines | Where-Object { $_.Contains($run) -and -not $_.Contains('"parent_tool_use_id":"') }) }   # as in Update-Scan
     for ($j = $lines.Count - 1; $j -ge 0; $j--) {
       $ln = $lines[$j]
       if (-not ($ln.Contains('"type":"user"') -or $ln.Contains('"type":"assistant"'))) { continue }   # cheap: no JSON parse of big attachments
@@ -2762,10 +2764,12 @@ function Get-OutputCost([string]$id, [string]$cwd, [hashtable]$read = @{}, [stri
 }
 # The file a running stream-json run writes: its records are a transcript's, one a line as they come, and the first
 # names the session. (A line of errors can come before it: a launcher's tasks folder has both outputs in one file.)
+# Its Run is what each record of this run has in it: other runs can write there too.
 function Find-OutputStream([string]$id, [string]$cwd, $since, [string]$launcher) {
+  $run = '"session_id":"' + $id + '"'
   foreach ($f in @(Get-OutputFiles $cwd $since $launcher)) {
-    $first = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String((Get-HeadPrint $f.FullName 4096))).Split("`n") | Where-Object { $_.StartsWith('{"type":"system"') } | Select-Object -First 1
-    if ("$first".Contains('"session_id":"' + $id + '"')) { return $f }
+    $first = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String((Get-HeadPrint $f.FullName 4096))).Split("`n") | Where-Object { $_.StartsWith('{"type":"system"') -and $_.Contains($run) } | Select-Object -First 1
+    if ($first) { return ($f | Add-Member -NotePropertyName Run -NotePropertyValue $run -PassThru) }
   }
 }
 # Peek's line for a gone row. Claude Code deletes transcripts after cleanupPeriodDays (30 by default),
@@ -3218,7 +3222,7 @@ function New-ClineRow($e, [bool]$sample) {
     _StartedAt  = $e.Began
     _Src        = [pscustomobject]@{ sessionId = $id; startedAt = $startMs; cwd = [string]$m.cwd; pid = $m.pid; kind = $e.Kind; title = $title }
     _LiveKids   = 0
-    _Group = $null; _TreeCost = $null; _LaunchCost = $null; _LaunchN = $null; _LaunchUnk = $null; _Launcher = $null; _LaunchedNames = $null; _TreeLast = $null
+    _Group = $null; _TreeCost = $null; _LaunchCost = $null; _LaunchN = $null; _LaunchUnk = $null; _LaunchMore = $null; _Launcher = $null; _LaunchedNames = $null; _TreeLast = $null
     _Lines = $null; _LinesSig = $null; _Dirty = $true; _Widths = $null
   }
 }
@@ -3760,7 +3764,7 @@ function New-CopilotRow($e, [bool]$sample) {
     _StartedAt  = $began
     _Src        = [pscustomobject]@{ sessionId = $id; startedAt = $startMs; cwd = $cwd; pid = $null; kind = 'interactive'; title = $act.Title }
     _LiveKids   = 0
-    _Group = $null; _TreeCost = $null; _LaunchCost = $null; _LaunchN = $null; _LaunchUnk = $null; _Launcher = $null; _LaunchedNames = $null; _TreeLast = $null
+    _Group = $null; _TreeCost = $null; _LaunchCost = $null; _LaunchN = $null; _LaunchUnk = $null; _LaunchMore = $null; _Launcher = $null; _LaunchedNames = $null; _TreeLast = $null
     _Lines = $null; _LinesSig = $null; _Dirty = $true; _Widths = $null
   }
 }
@@ -4224,7 +4228,7 @@ function New-CopilotCliRow($e, [bool]$sample) {
     _StartedAt  = $began
     _Src        = [pscustomobject]@{ sessionId = $id; startedAt = $startMs; cwd = $cwd; pid = $e.Pid; kind = $kind; title = $title }
     _LiveKids   = 0
-    _Group = $null; _TreeCost = $null; _LaunchCost = $null; _LaunchN = $null; _LaunchUnk = $null; _Launcher = $null; _LaunchedNames = $null; _TreeLast = $null
+    _Group = $null; _TreeCost = $null; _LaunchCost = $null; _LaunchN = $null; _LaunchUnk = $null; _LaunchMore = $null; _Launcher = $null; _LaunchedNames = $null; _TreeLast = $null
     _Lines = $null; _LinesSig = $null; _Dirty = $true; _Widths = $null
   }
 }
@@ -4527,44 +4531,48 @@ function Get-RunArgs($p, [bool]$winArgv = ($IsWindows -or $env:OS -eq 'Windows_N
   # none), is none of them the prompt's.
   if ($cmd -match '^(\S*node\S*\s+)?\S+(\s+(-p|--print)(?=\s+-|\s*$)|\s+-(?!(p|-print)(\s|$))\S+(\s+[^-\s]\S*)?)*\s*$') { return $cmd.Trim() -split '\s+' }
 }
-# The value an option was given last, as --name value or --name=value; $null when it was not. As Claude Code reads
-# them (2.1.329, tried): what follows an option that takes text is its value, whatever it says, and -- ends the options.
-function Get-RunOption([string[]]$argv, [string]$name) {
-  $v = $null
-  for ($i = 1; $i -lt $argv.Count -and $argv[$i] -cne '--'; $i++) {
-    if ($argv[$i] -ceq $name) { $i++; $v = $argv[$i] }
-    elseif ($argv[$i].StartsWith("$name=", [StringComparison]::Ordinal)) { $v = $argv[$i].Substring($name.Length + 1) }
-    elseif ($argv[$i] -cin '--system-prompt', '--append-system-prompt') { $i++ }
-  }
-  $v
-}
-# What to call a claude -p run: its --name, else its prompt's first line. The prompt is the argument that is no option
-# and no option's value, if it is there at all (it can come by stdin). An option not known here may take a value.
-function Get-RunTitle([string[]]$argv) {
-  foreach ($n in '--name', '-n') { $v = Get-RunOption $argv $n; if ($v) { return $v } }
-  $plain = '^(--|-[pcv]+|--(print|verbose|bare|brief|chrome|no-chrome|ide|restricted|safe-mode|continue|fork-session|no-session-persistence|strict-mcp-config|disable-slash-commands|(allow-)?dangerously-skip-permissions|exclude-dynamic-system-prompt-sections|forward-subagent-text|include-hook-events|include-partial-messages|replay-user-messages|ax-screen-reader)|--.*=.*)$'
+# What a claude -p run was told: each option with the value it was given last ($true for one that takes none), and
+# Title, what to call the run: its --name, else its prompt's first line. The prompt is the first argument that is no
+# option and no option's value; it can come by stdin instead. As Claude Code reads them (2.1.329, tried): what follows
+# an option that takes text is its value, whatever it says, and -- ends the options. One not known here may take a value.
+function Read-RunArgs([string[]]$argv) {
+  $plain = '^(-[pcv]+|--(print|verbose|bare|brief|chrome|no-chrome|ide|restricted|safe-mode|continue|fork-session|no-session-persistence|strict-mcp-config|disable-slash-commands|(allow-)?dangerously-skip-permissions|exclude-dynamic-system-prompt-sections|forward-subagent-text|include-hook-events|include-partial-messages|replay-user-messages|ax-screen-reader))$'
+  $text = '^(-n|--(name|model|effort|(append-)?system-prompt))$'
   $many = '^--(add-dir|(dis)?allowed-?tools|betas|file|mcp-config|tools)$'   # these take every word up to the next option
-  $opt = ''
+  $o = @{}; $opt = ''; $prompt = ''; $end = $false
   for ($i = $(if ("$($argv | Select-Object -First 1)" -match '(^|[\\/])node(\.exe)?$') { 2 } else { 1 }); $i -lt $argv.Count; $i++) {
     $a = $argv[$i]
-    if ($a.StartsWith('-')) { $opt = if ($a -match $plain) { '' } else { $a } }
-    elseif (-not $opt) { return ($a -split "`n" | ForEach-Object { ($_ -replace '\s+', ' ').Trim() } | Where-Object { $_ } | Select-Object -First 1) }
-    elseif ($opt -notmatch $many) { $opt = '' }
+    if ($end -or -not $a.StartsWith('-')) {
+      if ($end -or -not $opt) { if (-not $prompt) { $prompt = $a } } elseif ($opt -notmatch $many) { $opt = '' }
+      continue
+    }
+    $opt = ''
+    if ($a -ceq '--') { $end = $true }
+    elseif ($a -match '(?s)^(--[^=]+)=(.*)$') { $o[$Matches[1]] = $Matches[2] }
+    elseif ($a -match $text) { $i++; $o[$(if ($a -ceq '-n') { '--name' } else { $a })] = $argv[$i] }
+    elseif ($a -match $plain) { $o[$a] = $true }
+    else { $opt = $a }
   }
+  $o.Title = if ($o['--name']) { $o['--name'] } else { [string]($prompt -split "`n" | ForEach-Object { ($_ -replace '\s+', ' ').Trim() } | Where-Object { $_ } | Select-Object -First 1) }
+  $o
 }
 # What a row shows of a claude -p run that saves no transcript, beyond its stream's records ($act; none if $streams is
-# $false): what its command line says, and the commands it is running ($jobs).
+# $false): what its command line says, and the commands it is running ($jobs). With a stream, the newest record can be
+# the result of a call made beside one that still runs.
 function Complete-RunAction($act, $run, $began, [object[]]$jobs, [bool]$streams) {
   if ($act.Model -eq '-') { $act.Model = $run.Model }
   if ($run.Effort) { $act.Effort = $run.Effort }
   $act.Turns = 1; $act.TurnStart = $began   # one prompt, given at its start
   $jobs = @($jobs | Where-Object { $_ } | Sort-Object { $_.Since } -Descending)
-  if (-not $streams -and $jobs) {   # no record says which calls are open: each of its commands is one, for a run ends with them
-    $act.State = 'working'
+  $text = ''
+  if ($streams) { if ($act.State -eq 'thinking') { $text = [string]@(Get-RunningCalls $act $jobs)[0].Text } }
+  elseif ($jobs) {   # no record says which calls are open: each of its commands is one, for a run ends with them
     $act.OpenCalls = @(foreach ($jb in $jobs) { @{ Tool = $(if ($jb.Kind -eq 'ps') { 'PowerShell' } else { 'Bash' }); Cmd = $jb.Full; At = $(if ($jb.Since) { ([datetime]$jb.Since).ToUniversalTime() }) } })
-    $cmd = ((Get-PlainSessionText $(if ($jobs[0].Full) { $jobs[0].Full } else { $jobs[0].Label })) -replace '\s+', ' ').Trim()
-    $act.LastFull = "$($act.OpenCalls[0].Tool) $cmd"
-    $act.Last = "$($act.OpenCalls[0].Tool) $(if ($cmd.Length -gt 120) { (Limit-Chars $cmd 119) + '…' } else { $cmd })"
+    $text = "$($act.OpenCalls[0].Tool) $(if ($jobs[0].Full) { $jobs[0].Full } else { $jobs[0].Label })"
+  }
+  if ($text) {
+    $act.State = 'working'; $act.LastFull = ((Get-PlainSessionText $text) -replace '\s+', ' ').Trim()
+    $act.Last = if ($act.LastFull.Length -gt 120) { (Limit-Chars $act.LastFull 119) + '…' } else { $act.LastFull }
   }
   if ($act.Last -eq '-') { $act.Last = 'one prompt, saves no transcript' }
 }
@@ -4580,14 +4588,18 @@ function Update-JobMap {
   foreach ($s in $script:Roster) {
     if (-not $s.pid) { continue }
     $sp = [int]$s.pid; $root = $byPid[$sp]
-    if ($root.Cmd -match '\s--no-session-persistence(\s|$)') {
-      $argv = @(Get-RunArgs $root); $model = Get-RunOption $argv '--model'; $stream = $null
+    $told = $null
+    if ($root.Cmd -match '--no-session-persistence') {   # in its prompt, maybe: where its arguments can be told apart, they say
+      $argv = @(Get-RunArgs $root); $told = Read-RunArgs $argv; if ($argv -and -not $told['--no-session-persistence']) { $told = $null }
+    }
+    if ($told) {
+      $model = $told['--model']; $stream = $null
       if ($root.Cmd -match 'stream-json') {
         if ($was[$sp].Id -ceq [string]$s.sessionId) { $stream = $was[$sp].Stream }
         if (-not $stream -and $root.Start) { $stream = Find-OutputStream $s.sessionId ([string]$s.cwd) ([datetime]$root.Start).AddSeconds(-2) (Get-LauncherId $s.sessionId) }   # -2: ps gives whole seconds
       }
-      $script:Unsaved[$sp] = @{ Id = [string]$s.sessionId; Model = $(if ($model) { $model -replace '^claude-', '' } else { '-' }); Effort = [string](Get-RunOption $argv '--effort')
-                                Title = [string](Get-RunTitle $argv); Stream = $stream }
+      $script:Unsaved[$sp] = @{ Id = [string]$s.sessionId; Model = $(if ($model) { $model -replace '^claude-', '' } else { '-' }); Effort = [string]$told['--effort']
+                                Title = [string]$told.Title; Stream = $stream }
     } elseif (-not $root -and $was[$sp].Id -ceq [string]$s.sessionId) {   # it has ended, and the roster lists it for one more poll
       $script:Unsaved[$sp] = $was[$sp]; if ($script:LaunchedBy[$sp]) { $launched[$sp] = $script:LaunchedBy[$sp] }
     }
@@ -4805,7 +4817,7 @@ function Read-Roster {
     $x = if ($script:Launched) { $script:Launched[$id] }
     if ($x -and $x.Pid -ceq [string]$d.Session.pid) {
       if ($f) { $null = Get-AgentFiles $f $id; $cost = [double](Update-Scan $f $id).Cost + (Get-AgentCost $id) }
-      if ($null -ne $cost) { $x.Cost = $cost }
+      if ($null -ne $cost) { $x.Cost = $cost; $x.Least = $false }
     }
   }
   $script:Roster = $live
@@ -4950,7 +4962,7 @@ function New-JobRow($jb, [string]$sessionId, [string]$ownerId, $spawner, [int]$d
     _Transcript = '-'
     _JobRec     = $jb   # its peek page reads the job itself
     _StartedAt  = $(if ($since) { $since } else { [datetime]::MaxValue })
-    _Group = $null; _TreeCost = $null; _LaunchCost = $null; _LaunchN = $null; _LaunchUnk = $null; _Launcher = $null; _LaunchedNames = $null; _TreeLast = $null
+    _Group = $null; _TreeCost = $null; _LaunchCost = $null; _LaunchN = $null; _LaunchUnk = $null; _LaunchMore = $null; _Launcher = $null; _LaunchedNames = $null; _TreeLast = $null
     _Lines = $null; _LinesSig = $null; _Dirty = $true; _Widths = $null
   }
 }
@@ -5102,7 +5114,7 @@ function Build-Rows {
           _NoSave     = -not $sf.Exists
           _StartedAt  = $began
           _LastWrite  = $stat.LastWriteTime
-          _Group = $null; _TreeCost = $null; _LaunchCost = $null; _LaunchN = $null; _LaunchUnk = $null; _Launcher = $null; _LaunchedNames = $null; _TreeLast = $null   # Sort-Rows / Render-Table fill these
+          _Group = $null; _TreeCost = $null; _LaunchCost = $null; _LaunchN = $null; _LaunchUnk = $null; _LaunchMore = $null; _Launcher = $null; _LaunchedNames = $null; _TreeLast = $null   # Sort-Rows / Render-Table fill these
       _Lines = $null; _LinesSig = $null; _Dirty = $true; _Widths = $null   # Render-Table's formatted lines and cell widths, reused while the row is unchanged
         }
       }
@@ -5219,7 +5231,7 @@ function Build-Rows {
       _Transcript = if ($file) { $file.FullName } else { '-' }
       _StartedAt  = ConvertFrom-UnixMs $s.startedAt
       _Src        = $s
-      _Group = $null; _TreeCost = $null; _LaunchCost = $null; _LaunchN = $null; _LaunchUnk = $null; _Launcher = $null; _LaunchedNames = $null; _TreeLast = $null   # Sort-Rows / Render-Table fill these
+      _Group = $null; _TreeCost = $null; _LaunchCost = $null; _LaunchN = $null; _LaunchUnk = $null; _LaunchMore = $null; _Launcher = $null; _LaunchedNames = $null; _TreeLast = $null   # Sort-Rows / Render-Table fill these
       _Lines = $null; _LinesSig = $null; _Dirty = $true; _Widths = $null   # Render-Table's formatted lines and cell widths, reused while the row is unchanged
       _Focus = ''   # a VS Code window shows it (Update-CodeFocus): the mark after STATE, ◆ (the window used last) or ◇
     }
@@ -5302,7 +5314,7 @@ function Sort-Rows([object[]]$rows) {
   # elsewhere (tests) get them here.
   foreach ($r in $rows) {
     if ($r.PSObject.Properties['_Group']) { continue }
-    foreach ($n in '_Group', '_TreeCost', '_LaunchCost', '_LaunchN', '_LaunchUnk', '_Launcher', '_LaunchedNames', '_TreeLast') { if (-not $r.PSObject.Properties[$n]) { $r.PSObject.Properties.Add([psnoteproperty]::new($n, $null)) } }
+    foreach ($n in '_Group', '_TreeCost', '_LaunchCost', '_LaunchN', '_LaunchUnk', '_LaunchMore', '_Launcher', '_LaunchedNames', '_TreeLast') { if (-not $r.PSObject.Properties[$n]) { $r.PSObject.Properties.Add([psnoteproperty]::new($n, $null)) } }
   }
   $mode = $script:SortModes[$script:SortMode]
   # one clock reading for the whole sort: rows with the same cache deadline get the same key, and the tiebreaks
@@ -5400,7 +5412,7 @@ function Sort-Rows([object[]]$rows) {
     foreach ($r in $rows) {
       if ($r._Parent) { continue }
       $x = $script:Launched[[string]$r._SessionId]
-      if ($x -and $x.Pid -ceq [string]$r.PID -and $r._Transcript -ne '-') { $x.Cost = [double]$r._Act.Cost + [double]$r._AgentCost }
+      if ($x -and $x.Pid -ceq [string]$r.PID -and $r._Transcript -ne '-') { $x.Cost = [double]$r._Act.Cost + [double]$r._AgentCost; $x.Least = [bool]$r._NoSave }   # Least: until its own result says the whole
     }
     foreach ($id in $script:Launched.Keys) { $by = $script:Launched[$id].By; $launchedBy[$by] = @($launchedBy[$by]) + $id }
   }
@@ -5411,9 +5423,10 @@ function Sort-Rows([object[]]$rows) {
   }
   foreach ($r in $rows) {
     if ($r._Parent) { continue }
-    $own = [double]$r._Act.Cost + [double]$r._AgentCost; $r._LaunchCost = 0.0; $r._LaunchN = $r._LaunchUnk = 0
+    $own = [double]$r._Act.Cost + [double]$r._AgentCost; $r._LaunchCost = 0.0; $r._LaunchN = $r._LaunchUnk = 0; $r._LaunchMore = ''
     if ($launchedBy.ContainsKey([string]$r._SessionId)) {   # (no call for the rest: a long history is most of the rows)
-      $r._LaunchCost = Sum-Launched ([string]$r._SessionId) @{}
+      $seen = @{}; $r._LaunchCost = Sum-Launched ([string]$r._SessionId) $seen
+      foreach ($id in $seen.Keys) { if ($id -cne $r._SessionId -and ($script:Launched[$id].Least -or $null -eq $script:Launched[$id].Cost)) { $r._LaunchMore = '+' } }
       foreach ($id in $launchedBy[[string]$r._SessionId]) { if ($id) { $r._LaunchN++; if ($null -eq $script:Launched[$id].Cost) { $r._LaunchUnk++ } } }
     }
     $r._TreeCost = $own + $r._LaunchCost
@@ -5751,6 +5764,8 @@ function Test-SameTitle($r) {
   $t = Clean ([string]$r.TITLE)
   $t -and -not $r._Parent -and [string]::Equals($t, ((Clean ([string]$r.NAME)) -replace '^\s*[└├] ', ''), [StringComparison]::Ordinal)
 }
+# + after a tree's cost that is a least amount: a claude -p run in it has not given its whole cost, or gave none.
+function Get-TreeMore($r) { if ($r._NoSave -or $r._LaunchMore) { '+' } else { '' } }
 function Get-ShownText([string]$col, $r) {
   if ($col -eq 'TITLE' -and (Test-SameTitle $r)) { return '= NAME' }
   [string]$r.$col
@@ -5807,8 +5822,8 @@ function Format-Row([object[]]$cols, $r, [string]$sep, [int]$maxLines) {
       $cont = $lead + $cont
     }
     elseif ($c.Name -eq 'COST' -and $maxLines -gt 1 -and -not $r._Parent -and [double]$r._TreeCost -ge [double]$r._Act.Cost + 0.005) {
-      $t = [double]$r._TreeCost
-      $sig = if ($t -ge 1000) { 'Σ${0:N0}k' -f ($t / 1000) } elseif ($t -ge 100) { 'Σ${0:N0}' -f $t } else { 'Σ${0:N2}' -f $t }
+      $t = [double]$r._TreeCost; $more = Get-TreeMore $r
+      $sig = $(if ($t -ge 1000) { 'Σ${0:N0}k' -f ($t / 1000) } elseif ($t -ge $(if ($more) { 9.995 } else { 100 })) { 'Σ${0:N0}' -f $t } else { 'Σ${0:N2}' -f $t }) + $more
       $pieces = @(((Fit $v $c.Width $c.Align)).TrimEnd(), ((Fit $sig $c.Width $c.Align)).TrimEnd())
     }
     elseif ($c.Name -eq 'CTX' -and $maxLines -gt 1 -and ($ceil = Get-RowCeiling $r)) {
@@ -5885,7 +5900,7 @@ function Row-Key([object[]]$cols, $r, [string]$sig) {
   $cmpRecent = $false
   if ($r._Act -and $r._Act.LastCompactAt) { try { $cmpRecent = ((Get-Date) - [datetime]$r._Act.LastCompactAt).TotalMinutes -lt 10 } catch {} }
   # with MODEL, the ids CACHE's cold cost is priced by (Get-PriceModel): two ids of one MODEL can be priced apart
-  [void]$sb.Append([char]30).Append("$([bool]$r._Gone)|$(if ($r._Cache) { "$($r._Cache.Ttl)/$($r._Cache.RecacheTokens)" })|$($r._Act.Model)|$($r._Act.CacheModel)|$($r._Act.CacheSpeed)|$($r._Act.CacheFactor)|$($r._Act.ModelId)|$((Minutes $r.IDLE) -ge 2)|$($r._LaunchCwd)|$cmpRecent|$(Test-CallStarted $r._Act $r._Jobs)|$($r._LiveKids)|$($r._Focus)|$(Get-NameTail $r)|$($r._TreeLast)|$($r._Depth)|$($r._Done)|$($r._Orphaned)|$($r._Parent -ne $null)|$([math]::Round([double]$r._TreeCost, 2))")
+  [void]$sb.Append([char]30).Append("$([bool]$r._Gone)|$(if ($r._Cache) { "$($r._Cache.Ttl)/$($r._Cache.RecacheTokens)" })|$($r._Act.Model)|$($r._Act.CacheModel)|$($r._Act.CacheSpeed)|$($r._Act.CacheFactor)|$($r._Act.ModelId)|$((Minutes $r.IDLE) -ge 2)|$($r._LaunchCwd)|$cmpRecent|$(Test-CallStarted $r._Act $r._Jobs)|$($r._LiveKids)|$($r._Focus)|$(Get-NameTail $r)|$($r._TreeLast)|$($r._Depth)|$($r._Done)|$($r._Orphaned)|$($r._Parent -ne $null)|$([math]::Round([double]$r._TreeCost, 2))$(Get-TreeMore $r)")
   return $sb.ToString()
 }
 function Get-RowLines([object[]]$cols, $r, [string]$sep, [int]$maxLines, [string]$sig) {
@@ -6099,8 +6114,8 @@ function Build-Peek([object]$r, [object]$owner = $null) {
     "  CTX          $(Get-PlainSessionText $r.CTX) tokens in context      MODEL $(Paint (Get-PlainSessionText $r.MODEL) (Cell-Color 'MODEL' $r))      BRANCH $(Get-PlainSessionText $r.BRANCH)",
     $(Get-PeekThinkingLine $r._Act),
     $(Peek-Block 'COMPACTIONS' $(if ($r._Act.Compacts) { "$(Format-Compactions $r._Act). The context now holds a summary, not the full history" } else { 'none' }) $pw),
-    $(if ($r._NoSave -and $r._Transcript -eq '-') { Peek-Block 'COST' $(if ($r._Parent) { 'not known: it is in its run''s' } else { 'not known while it runs: its output gives it as it ends, if that is json or stream-json' }) $pw }
-      else { "  COST         $(Get-PlainSessionText $r.COST) at list price$(if ($r.RATE -and $r.RATE -ne '-') { "   ($(Get-PlainSessionText $r.RATE)/h)" })     tokens: in $(Get-PlainSessionText $r._Act.InTok)  out $(Get-PlainSessionText $r._Act.OutTok)  cache read $(Get-PlainSessionText $r._Act.CacheR)  cache write $(Get-PlainSessionText $r._Act.CacheW)" }),
+    $(if ($r._NoSave -and ($r._Transcript -eq '-' -or -not $r._Act.Cost)) { Peek-Block 'COST' $(if ($r._Parent) { 'not known: it is in its run''s' } elseif ($r._Transcript -ne '-') { 'not known yet' } else { 'not known while it runs: its output gives it as it ends, if that is json or stream-json' }) $pw }
+      else { "  COST         $(Get-PlainSessionText $r.COST) at list price$(if ($r.RATE -and $r.RATE -ne '-') { "   ($(Get-PlainSessionText $r.RATE)/h)" })     tokens: in $(Get-PlainSessionText $r._Act.InTok)  out $(Get-PlainSessionText $r._Act.OutTok)$(if ($r._NoSave) { '+' })  cache read $(Get-PlainSessionText $r._Act.CacheR)  cache write $(Get-PlainSessionText $r._Act.CacheW)" }),
     $(Get-PeekCacheUseLine $r._Act),
     "  PRICES       $(Get-PlainSessionText $script:PriceFrom)",
     "  ACTIVITY     $(Paint-Spark (Get-PlainSessionText $r.ACTIVITY))   ($(Paint-Spark '█') working  $(Paint-Spark '▒') thinking  $(Paint-Spark '·') idle  $(Paint-Spark '▁') waiting on you  $(Paint-Spark '▼') compaction, 1 char = 2 s, newest right)",
@@ -6115,12 +6130,12 @@ function Build-Peek([object]$r, [object]$owner = $null) {
     $(if ($launchCwd -and -not [string]::Equals($launchCwd, $cwd, [StringComparison]::OrdinalIgnoreCase)) { "  LAUNCHED IN  $launchCwd   (session has since moved)" } else { $null }),
     $(if ($r._Parent) { "  PARENT       session $(Get-PlainSessionText $r._Parent)" + $(if ($r._Depth) { "   depth $(Get-PlainSessionText $r._Depth)" }) + $(if ($r._Spawner) { "   spawned by agent " + $spawner.Substring(0, [math]::Min(8, $spawner.Length)) } else { '   spawned by the session' }) } else { "  SESSION ID   $(Get-PlainSessionText $r._SessionId)" }),
     $(if (-not $r._Parent -and ($r._LaunchUnk -or [double]$r._TreeCost -ge [double]$r._Act.Cost + 0.005)) {
-        "  TREE COST    " + ('${0:N2}' -f [double]$r._TreeCost) + " at list price:  this session " + ('${0:N2}' -f [double]$r._Act.Cost) +
+        "  TREE COST    " + ('${0:N2}' -f [double]$r._TreeCost) + (Get-TreeMore $r) + " at list price:  this session " + ('${0:N2}' -f [double]$r._Act.Cost) + $(if ($r._NoSave) { '+' }) +
         " · $(Get-PlainSessionText $r._AgentN) subagent$(if ($r._AgentN -ne 1) { 's' }) " + ('${0:N2}' -f [double]$r._AgentCost) +
         $(if ($r._LaunchN) {
             " · $(Get-PlainSessionText $r._LaunchN) launched session$(if ($r._LaunchN -ne 1) { 's' })" +
             $(if ($r._LaunchUnk -and -not [double]$r._LaunchCost) { ', cost not known' }
-              else { ' ${0:N2} (with their agents; ended ones count too{1})' -f [double]$r._LaunchCost, $(if ($r._LaunchUnk) { "; the cost of $($r._LaunchUnk) is not known" }) }) }) } else { $null }),
+              else { ' ${0:N2}{2} (with their agents; ended ones count too{1})' -f [double]$r._LaunchCost, $(if ($r._LaunchUnk) { "; the cost of $($r._LaunchUnk) is not known" }), $r._LaunchMore }) }) } else { $null }),
     $(if ($r._Launcher) { Peek-Block 'LAUNCHED BY' "$($r._Launcher), from its job (pid $($r._LaunchedBy.JobPid)): $($r._LaunchedBy.Label)" $pw } else { $null }),
     $(if ($r._LaunchedNames) { Peek-Block 'LAUNCHED' $r._LaunchedNames $pw } else { $null }),
     $(if (-not $r._NoSave) { "  TRANSCRIPT   $(Get-PlainSessionText $r._Transcript)" }
@@ -6278,7 +6293,8 @@ function Get-ColumnDescriptions {
       'launcher, or in a file in its folder or the one above), into',
       'its launcher''s Σ. If that is --output-format stream-json, its',
       'row is filled from it as it runs: a + is for output tokens',
-      'it counts only at its end.',
+      'it counts only at its end. Σ has a + while a launched one''s',
+      'cost is not known, or not whole.',
       'Yellow >= $100',
       "Prices: $script:PriceFrom") }
   @{ Source = 'T'; Name = 'RATE'; Meaning = @('COST / session age, $ per hour. - for a Claude Code session you',
@@ -7360,7 +7376,7 @@ function Get-HoverParts($r, [string]$name) {
     'MODEL'       { $t = [string]$r.MODEL; $e = Get-ThinkingLevel $r._Act
                     if ($e) { "$t · thinking $e" } else { $t } }
     'COST'        { $t = [string]$r.COST
-                    if (-not $r._Parent -and $null -ne $r._TreeCost -and [double]$r._TreeCost -ge [double]$r._Act.Cost + 0.005) { $t += ' · whole tree Σ$' + ([double]$r._TreeCost).ToString('0.00', $inv) }
+                    if (-not $r._Parent -and $null -ne $r._TreeCost -and [double]$r._TreeCost -ge [double]$r._Act.Cost + 0.005) { $t += ' · whole tree Σ$' + ([double]$r._TreeCost).ToString('0.00', $inv) + (Get-TreeMore $r) }
                     $t }
     'STATE'       { if ($r._Focus) { "$([string]$r.STATE) · $($r._Focus) open in VS Code: $(Get-FocusWords $r._Focus)" } else { [string]$r.STATE } }
     default       { [string]$r.$name }

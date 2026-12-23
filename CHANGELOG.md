@@ -10,7 +10,8 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
   said the same thing whatever it did.
 - A run with `--output-format stream-json` is read as it runs, as a transcript is: CTX, CACHE, TOOLS, tokens, COST, RATE and
   LAST ACTION are live. COST and RATE end in `+`: the output gives each reply's output tokens as it begins, and the whole
-  count only at the end. `x` and the launcher's `Σ` have the final cost.
+  count only at the end. `x` and the launcher's `Σ` have the final cost. Until then that `Σ` ends in `+` too, as it does while
+  a launched session's cost is not known.
 - A run's output is found where it is not redirected, too: it goes to the session that launched the run, first into a file of
   Claude Code's temporary folder, then into that session's transcript. (In a file in the run's folder or the one above, as before.)
 - Its subagents have rows under it: name, type, title, model, and whether they still run. Their CTX, TOOLS and COST show `-`:
