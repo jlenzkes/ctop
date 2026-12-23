@@ -795,7 +795,7 @@ Describe 'newest live Copilot copy' {
     $chosen | Should -Be @($newer.File.FullName, $newer.File.FullName)
   }
 
-  It 'copies the newest live Copilot copy with t and uses it for the table, hover and peek' {
+  It 'copies the newest live Copilot copy with t and uses it for the table, hover, peek and the title bar''s counts' {
     Mock Read-Roster { }; Mock Read-ProcPoll { }; Mock Update-ClineRoster { }; Mock Update-CopilotRoster { }; Mock Update-CopilotCliRoster { }; Mock Write-SwallowedErrors { }
     Mock Next-Input { $key = $script:CopyKey; $script:CopyKey = $null; $key }
     Mock Copy-Text { $script:CopiedChat = $text }
@@ -816,6 +816,7 @@ Describe 'newest live Copilot copy' {
       Read-Keys $view $frame | Out-Null
       $script:CopiedChat | Should -BeExactly $newer.File.FullName
       $frame.Ids | Should -Be @('shared-chat')
+      $frame.Lines[0].Text | Should -Match ' 1 sessions  ·  0 working  ·  1 idle'
       $frame.Lines[$frame.BodyY0].Text | Should -Match 'newer copy'
       ($frame.Lines -join "`n") | Should -Match '│ newer copy'
       $view.PeekId = $view.SelectedId

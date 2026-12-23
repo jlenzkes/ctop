@@ -7393,9 +7393,10 @@ function Invoke-Frame($view) {
   $script:KeptGone = @(Get-KeptDeparted $script:Departed (Get-Date) $script:KeepMin)   # once per frame: rows and the strip's count
   $rows = @(Build-Rows)
   Update-CodeFocus $rows   # ◆ / ◇ on the sessions VS Code's windows show; what f goes to
+  $sorted = @(Sort-Rows $rows)   # before the counts: it drops the older copy of a chat two VS Codes have open
   # one pass (five Where-Object pipelines over a long history cost more than the rest of the header)
   $topL = [System.Collections.Generic.List[object]]::new(); $goneN = 0; $subs = 0; $subsDone = 0; $subsOrph = 0
-  foreach ($r in $rows) {
+  foreach ($r in $sorted) {
     if ($r._Job) { continue }   # a background job's row: its owner already reads awaiting
     if ($r._Parent) { if ($r._Done) { $subsDone++ } else { $subs++ }; if ($r._Orphaned) { $subsOrph++ } }
     elseif ($r._Gone) { $goneN++ }
@@ -7444,7 +7445,6 @@ function Invoke-Frame($view) {
               elseif ($script:PollFail) { "('claude agents --json' failed: $($script:PollFail); retrying every $RosterInterval s)" }
               else { '(polling…)' }
   } else {
-    $sorted = @(Sort-Rows $rows)
     if (-not $selectedId -or -not ($sorted._SessionId -contains $selectedId)) {
       # a job row that went (its job ended, or its owner took a turn) hands the cursor to its owner
       $owner = Get-JobOwnerId $selectedId
