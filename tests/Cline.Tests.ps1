@@ -275,6 +275,8 @@ Describe 'Update-ClineRoster: what changed is read again, and a bad file does no
     foreach ($n in 1, 2) { New-ClineSession $root "8_end$n" @{ status = 'completed'; pid = 1; ended_at = (Iso (Get-Date)) } @((Prompt 'p'), (Reply @(@{ type = 'text'; text = 'one' }) @{ cost = 0.5 })) | Out-Null }
     Update-ClineRoster $alive    # everything read: no budget given
     foreach ($n in 1, 2) { New-ClineSession $root "8_end$n" @{ status = 'completed'; pid = 1; ended_at = (Iso (Get-Date)) } @((Prompt 'p'), (Reply @(@{ type = 'text'; text = 'two' }) @{ cost = 2.0 })) | Out-Null }
+    # as long as before, and maybe within one tick of the file clock: told apart by the time alone (D5)
+    Get-ChildItem $root -Recurse -File | ForEach-Object { [IO.File]::SetLastWriteTime($_.FullName, (Get-Date).AddSeconds(2)) }
     Update-ClineRoster $alive 0  # no time: one file is read a call, the rest is counted (manifests were rewritten too)
     $script:ClinePending | Should -BeGreaterThan 0
     for ($n = 0; $n -lt 4 -and $script:ClinePending; $n++) { Update-ClineRoster $alive 0 }

@@ -3736,10 +3736,11 @@ function Update-CopilotRoster([scriptblock]$running = ${function:Test-VSCodeRunn
         if (-not $fresh) { $readOne = $true; $readBytes += $f.Length }
       } else {
         $pending++; $pendingBytes += $f.Length
-        $act = if ($cached) { $cached.Result } else { $null }   # what Read-CopilotChat -CachedOnly gives, without a call per file
+        if (-not $cached) { continue }   # not read yet: nothing to show (it read as idle, whatever it was doing)
+        $act = $cached.Result   # what Read-CopilotChat -CachedOnly gives, without a call per file
       }
       if ($null -eq $act) {
-        if ($old) { continue }   # not read yet: nothing to show (an empty summary for each cost ~0.3 ms)
+        if ($old) { continue }   # it could not be read
         $act = Get-ChatSummary $null
       }
       $unfinished = $act.ChatState -in 0, 4
