@@ -2622,7 +2622,13 @@ function Resolve-Keep([string]$Keep, [Nullable[int]]$SubagentWindowSeconds) {
 function Test-KeepWindow([datetime]$At, [datetime]$Now, [int]$KeepMinutes) {
   if ($KeepMinutes -lt 0) { return $true }
   if ($KeepMinutes -eq 0) { return $false }
-  return ($Now - $At).TotalMinutes -le $KeepMinutes   # a future stamp (clock skew) counts as inside
+  # a future stamp (clock skew) counts as inside; the second time in UTC, for the hour local clocks skip in spring
+  return ($Now - $At).TotalMinutes -le $KeepMinutes -or ($Now.ToUniversalTime() - $At.ToUniversalTime()).TotalMinutes -le $KeepMinutes
+}
+# The same window as one local cut-off time, for lists too long to call Test-KeepWindow on each entry.
+function Get-KeepCut([datetime]$Now, [int]$KeepMinutes) {
+  $a = $Now.AddMinutes(-$KeepMinutes); $b = $Now.ToUniversalTime().AddMinutes(-$KeepMinutes).ToLocalTime()
+  if ($b -lt $a) { $b } else { $a }
 }
 # A working agent is always listed, however long its tool call runs. A stopped one stays for the keep
 # window. A thinking one that writes nothing for 15 min is a transcript ending ctop misreads rather
@@ -2641,7 +2647,7 @@ function Test-SubagentListed([datetime]$LastWrite, [datetime]$Now, [int]$KeepMin
 function Test-KindListed([string]$Kind, [bool]$All) { $All -or $Kind -eq 'interactive' }
 function Get-KeptDeparted([hashtable]$Departed, [datetime]$Now, [int]$KeepMinutes) {
   if ($KeepMinutes -eq 0) { return }
-  $cut = if ($KeepMinutes -gt 0) { $Now.AddMinutes(-$KeepMinutes) } else { [datetime]::MinValue }
+  $cut = if ($KeepMinutes -gt 0) { Get-KeepCut $Now $KeepMinutes } else { [datetime]::MinValue }
   $kept = [object[]]@(foreach ($e in @($Departed.Values)) { if ($e.GoneAt -ge $cut) { $e } })
   $keys = [long[]]::new($kept.Count)
   for ($i = 0; $i -lt $kept.Count; $i++) { $keys[$i] = -([datetime]$kept[$i].GoneAt).Ticks }
@@ -3582,7 +3588,7 @@ function Update-CopilotRoster([scriptblock]$running = ${function:Test-VSCodeRunn
   $activeMin = if ($script:CopilotActiveMin) { $script:CopilotActiveMin } else { 60 }
   # the keep window as one cut-off time: Test-KeepWindow per chat file cost ~0.25 ms a call (150 ms for 600)
   $keepMin = [int]$script:KeepMin
-  $keepCut = if ($keepMin -gt 0) { $now.AddMinutes(-$keepMin) } else { $null }
+  $keepCut = if ($keepMin -gt 0) { Get-KeepCut $now $keepMin } else { $null }
   $activeCut = $now.AddMinutes(-$activeMin)
   $scanCut = $now.AddDays(-$(if ($script:CopilotScanDays) { $script:CopilotScanDays } else { 7 }))
   $sw = [Diagnostics.Stopwatch]::StartNew(); $readOne = $false; $pending = 0; $pendingBytes = 0L; $readBytes = 0L
@@ -4044,7 +4050,7 @@ function Update-CopilotCliRoster([scriptblock]$getStart = ${function:Get-Process
   $dirs = @(); if ($root.Exists) { try { $dirs = $root.GetDirectories() } catch { } }
   # the keep window as one cut-off time ($null: keep 0, no ended session is listed)
   $keepMin = [int]$script:KeepMin
-  $keepCut = if ($keepMin -gt 0) { $now.AddMinutes(-$keepMin) } elseif ($keepMin -lt 0) { [datetime]::MinValue } else { $null }
+  $keepCut = if ($keepMin -gt 0) { Get-KeepCut $now $keepMin } elseif ($keepMin -lt 0) { [datetime]::MinValue } else { $null }
   # A folder's own write time moves when a file is made or deleted in it (a lock taken or let go, the log
   # started), so its locks are listed again only then. A folder with no lock is a session no process has
   # open, and its log is not written to (inference: every writer seen holds a lock): its log's last write

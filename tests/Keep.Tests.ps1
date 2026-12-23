@@ -152,6 +152,26 @@ Describe 'Test-KeepWindow' {
   }
 }
 
+# Local clocks skip an hour in spring, so 45 minutes across the change read as 1h45m.
+Describe 'the keep window across the spring change to daylight time' {
+  BeforeDiscovery {
+    $jump = $null; $u = [datetime]::new(2026, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
+    for ($h = 0; $h -lt 8760 -and -not $jump; $h++) { if ([TimeZoneInfo]::Local.GetUtcOffset($u.AddHours($h + 1)) -gt [TimeZoneInfo]::Local.GetUtcOffset($u.AddHours($h))) { $jump = $u.AddHours($h + 1) } }
+  }
+  It 'keeps what ended 45 minutes ago in an hour''s window, and not what ended 75 minutes ago' -Skip:(-not $jump) -ForEach @(@{ Jump = $jump }) {
+    $now = $Jump.AddMinutes(30).ToLocalTime(); $in = $now.ToUniversalTime().AddMinutes(-45).ToLocalTime(); $out = $now.ToUniversalTime().AddMinutes(-75).ToLocalTime()
+    Test-KeepWindow -At $in -Now $now -KeepMinutes 60 | Should -BeTrue
+    Test-KeepWindow -At $out -Now $now -KeepMinutes 60 | Should -BeFalse
+    $d = @{ in = @{ Session = [pscustomobject]@{ sessionId = 'in' }; GoneAt = $in }; out = @{ Session = [pscustomobject]@{ sessionId = 'out' }; GoneAt = $out } }
+    @(Get-KeptDeparted -Departed $d -Now $now -KeepMinutes 60 | ForEach-Object { $_.Session.sessionId }) | Should -Be @('in')
+    Get-KeepCut $now 60 | Should -Be $now.ToUniversalTime().AddMinutes(-60).ToLocalTime() -Because 'what the Copilot readers go by'
+  }
+  It 'starts the window the plain way when no clock change falls in it' {
+    $now = [datetime]'2026-07-01T12:00:00'
+    Get-KeepCut $now 60 | Should -Be $now.AddMinutes(-60)
+  }
+}
+
 Describe 'Test-SubagentListed' {
   BeforeAll { $now = [datetime]'2026-10-31T12:00:00' }
 
