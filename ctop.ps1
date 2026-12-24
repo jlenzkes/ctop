@@ -5929,11 +5929,12 @@ function Add-NameTail([string[]]$pieces, [string]$tail, [int]$width, [int]$maxLi
     $pieces[-1] = $head; $pieces += $cont + $word + $tail
   } else {
     # cut with an ellipsis; where that leaves no letter of the name, a letter without one rather than none
-    $room = $width - $tail.Length
+    $room = $width - $tail.Length; $id = $tail.TrimStart()
     $cut = Limit-Cells $last ($room - 1)
     $bare = Limit-Cells $last $room
+    $rail = Last-Cells ([regex]::Match($last, '^[\s└├│]*').Value) ($width - $id.Length)   # where no letter fits, a child still hangs from its rail
     $pieces[-1] = if ($cut -replace '[\s└├│]', '') { $cut + '…' + $tail }
-                  elseif ($bare -replace '[\s└├│]', '') { $bare + $tail } else { $tail.TrimStart() }
+                  elseif ($bare -replace '[\s└├│]', '') { $bare + $tail } else { $rail + $id }
   }
   ,$pieces
 }

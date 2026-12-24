@@ -78,6 +78,16 @@ Describe 'NAME with its peer ID' {
     $words = Session @{ NAME = '  └ launched by it'; _TreeLast = $false; _Src = [pscustomobject]@{ name = 'launched by it'; pid = 111 } }
     (Lines $words 20 2) -join '|' | Should -Be '  ├ launched by|  │ it  [111]'
   }
+  It 'keeps the rail beside the peer ID in the narrowest NAME cell, 12 wide, where no letter of the name fits (<Case>)' -ForEach @(
+    @{ Case = 'one of several'; Name = '  └ f'; Last = $false; Max = 2; Want = '  ├ [9ace4c]' }
+    @{ Case = 'the last one'; Name = '  └ f'; Last = $true; Max = 2; Want = '  └ [9ace4c]' }
+    @{ Case = 'one line a row'; Name = '  └ launched-by-it'; Last = $false; Max = 1; Want = '  ├ [9ace4c]' }
+    @{ Case = 'a name of two lines'; Name = '  └ launched-by-it'; Last = $false; Max = 2; Want = '  ├ launched|  │ [9ace4c]' }
+    @{ Case = 'launched by a launched one'; Name = '    └ f'; Last = $true; Max = 2; Want = '  └ [9ace4c]' }
+  ) {
+    Mock Get-PeerId { '9ace4c' }
+    (Lines (Session @{ NAME = $Name; _TreeLast = $Last }) 12 $Max) -join '|' | Should -Be $Want
+  }
   It 'is drawn in bright white, and the name in its own color' {
     $script:Color = $true; $script:Palette = @{ white = '<w>'; off = '</w>' }
     (Lines (Session @{}) 20 1)[0] | Should -Be 'footest<w>  [27556]</w>'
