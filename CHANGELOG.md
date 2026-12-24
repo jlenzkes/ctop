@@ -8,7 +8,7 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
 - In help, the closed log and peek, a line longer than the window goes on in the next one, under its own text. It lost its end, with
   no mark: at 80 columns over half of help's lines did, and COST in every session's peek. In a window as wide as the text nothing changes.
 - Help and the closed log follow the window's width, and a light background, while they are open, and stay at the text you were
-  reading. A peek you have scrolled does not yet: in a wider window it can show a later part of the same peek, till you scroll back.
+  reading. A peek you have scrolled does not yet: at another width it can show another part of the same peek, till you scroll back.
 - The bottom line of help and the closed log names the keys that close them: `space: close`, `q: close`. It said `any key`, which the
   keys that scroll do not do. In a window of a few lines it names the lines that show, and `PgDn` skips none.
 - The bottom line leaves out whole hints where they do not fit, in peek too, and keeps the way out, down to a window of 12 columns.

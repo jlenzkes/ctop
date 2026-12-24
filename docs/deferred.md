@@ -675,10 +675,11 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 
 - **Where:** `Invoke-Frame` and the view's `PeekTop`, which is the number of a line as the last frame drew it.
 - **What happens:** at another width the lines above are laid out anew, so that number is another text's. In made-up sessions of
-  every kind, what was on top at 80 columns was still in the window at 60, mostly further down; at 120 it had often left it, above.
-  Scrolling finds it again. The old width does too, unless the peek was near its end and had fewer lines in between. Before
-  2026.12.23.6 only long values, jobs and a job's command were laid out by width, so it happened less: with jobs, 20 of 28 places
-  left the window at 120 columns, and 33 of 38 do now (14 lines). Sol's estimate: 1 to 5% of the times a peek is read (PR #19).
+  every kind, what was on top at 80 columns was still in a window of 14 or 24 lines at 60, mostly further down (not always in a
+  shorter one, nor from 120 to 60); at 120 it had often left it, above. Scrolling finds it again. The old width does too, unless
+  the peek was near its end and had fewer lines in between. Before 2026.12.23.6 only long values, jobs and a job's command were
+  laid out by width, so it happened less: with jobs, 20 of 28 places left the window at 120 columns, and 33 of 38 do now (14
+  lines). Sol's estimate: 1 to 5% of the times a peek is read (PR #19).
 - **Tried in that PR, and taken out:** each frame sought the text of the line that was on top at the last width. In a drag that is
   the start of a line each time, so the peek crept up by pages. It also lost its place where THINKING goes onto the MODEL
   line, at 34 columns, where a job above ended, and where a key came before the frame for the new size (Sol, round 2).
