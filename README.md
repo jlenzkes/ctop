@@ -42,7 +42,7 @@ lose track of. ctop puts them all on one screen and points at the ones that need
   happens.
 - **See compaction coming.** CTX is the context size; the figure under it (`/967K`) is the latest
   point at which Claude Code compacts it, from the model and the settings ctop can see. By default a 1M model is
-  compacted sooner, at about 367K. CMP counts compactions; rest the pointer on it, or peek, to see whether the last
+  compacted sooner, at about 367K. With automatic compaction off, there is no such figure. CMP counts compactions; rest the pointer on it, or peek, to see whether the last
   one came because the context was full or while you were away, and what it saved.
 - **Find any session again.** Closed sessions are logged with their titles and resume commands (`x`).
   `p` copies a running session's peer ID, so you can tell another one which session to message;
@@ -104,7 +104,7 @@ The columns that matter most:
 | **RECACHE** | Estimated cost of writing the whole context back into the cache once it is cold, at the cache-write price. The next turn's new input and output come on top. |
 | **TURN** | How long the current turn has run. Your prompt starts one, and so can a task notification, another session's message or a subagent's report. Yellow at 10 minutes, red at 30. |
 | **AGE** | How long the session has run; once it has ended, how long it ran. |
-| **CTX** / **CMP** | Context size in thousands of tokens, and under it the latest point at which Claude Code compacts it (Claude Code rows; by default a 1M model is compacted sooner, at about 367K); compactions so far. |
+| **CTX** / **CMP** | Context size in thousands of tokens, and under it the latest point at which Claude Code compacts it (Claude Code rows; by default a 1M model is compacted sooner, at about 367K; nothing where automatic compaction is off); compactions so far. |
 | **LAST ACTION** | The newest tool call and its main argument, the start of the last reply (`text:`), a question for you (`asks:`), or a subagent's report (`handback:`). |
 | **COST** | Spend at API list price, per session; `Σ` sums the session with its subagents and the sessions its jobs launched, ended ones too; ctop knows of a launch only while it runs, so after a restart it leaves out those that ended before. A `claude -p` run that saves no transcript counts with the cost its own output gives (below); a `+` after `Σ`'s figure means that a launched session's cost is not known, or not whole yet. Yellow at $100. |
 

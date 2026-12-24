@@ -107,6 +107,21 @@ Describe 'NAME with its peer ID' {
     $null = Layout-Columns @($c) @($r) 200 '  '
     $c.Natural | Should -Be ('footest  [27556]'.Length)
   }
+  # Layout-Columns and Auto-Width decide themselves whether a text needs Clean: this keeps them in step with it
+  It 'measures a text as it is drawn: <Case>' -ForEach @(
+    @{ Case = 'plain'; Text = 'fix the bug' }, @{ Case = 'blanks beside each other'; Text = 'fix  the   bug' }
+    @{ Case = 'a tab, a line feed'; Text = "fix`tthe`nbug" }, @{ Case = 'a tab beside a blank'; Text = "fix `tthe bug" }
+    @{ Case = 'no-break blanks'; Text = "fix$([char]0xA0)$([char]0xA0)the bug" }, @{ Case = 'a color'; Text = "fix $([char]27)[31mthe bug" }
+    @{ Case = 'a color in one character'; Text = "fix $([char]0x9B)31mthe bug" }, @{ Case = 'a title for the terminal'; Text = "fix $([char]27)]0;x$([char]7)the bug" }
+    @{ Case = 'a delete character'; Text = "fix$([char]127)the bug" }
+  ) {
+    $script:HighWater = @{}; $script:AutoWidth = @{}; $script:HiddenCols = @(); $script:Layouts = @('wrap'); $script:LayoutMode = 0; $script:Compact = $false
+    $r = [pscustomobject]@{ TITLE = $Text; BRANCH = $Text; _Widths = $null; _Dirty = $true }
+    $t = [pscustomobject]@{ Name = 'TITLE'; Fixed = 0; Min = 4; Flex = 1; Align = 'L'; Priority = 100; Natural = 0; Width = 0 }
+    $b = [pscustomobject]@{ Name = 'BRANCH'; Fixed = 4; Floor = 4; Auto = $true; Max = 0; Align = 'L'; Priority = 100; Natural = 0; Width = 0 }
+    $null = Layout-Columns @($t, $b) @($r) 200 '  '
+    Clean $Text | Should -BeExactly 'fix the bug'; $t.Natural | Should -Be 11; $b.Natural | Should -Be 11
+  }
   It 'redraws when the peer ID changes (the row cache keys on it)' {
     $cols = @(@{ Name = 'NAME' })
     $r = Session @{}; $r | Add-Member _Jobs @(); $r | Add-Member _Act @{}

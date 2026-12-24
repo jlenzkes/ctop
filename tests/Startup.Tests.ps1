@@ -362,8 +362,9 @@ Describe 'the line between two sessions' {
 Describe 'Test-Ceiling: whether a row has a compaction point, known or not' {
   It 'is <Want> for <Case>, and Get-RowCeiling gives none where it is not' -ForEach @(
     @{ Case = 'a session'; Row = @{ VIA = 'vscode' }; Want = $true }, @{ Case = 'a subagent'; Row = @{ VIA = ''; _Parent = 's' }; Want = $true }
-    @{ Case = 'a job'; Row = @{ VIA = ''; _Job = $true }; Want = $false }, @{ Case = 'a Cline session'; Row = @{ VIA = 'cline' }; Want = $false }
-    @{ Case = 'a Copilot chat'; Row = @{ VIA = 'copilot' }; Want = $false }, @{ Case = 'a Copilot CLI session'; Row = @{ VIA = 'copilot-cli' }; Want = $false }
+    @{ Case = 'a job'; Row = @{ VIA = ''; _Job = $true }; Want = $false }, @{ Case = 'a Cline session'; Row = @{ VIA = 'cline'; _Agent = 'cline' }; Want = $false }
+    @{ Case = 'a Copilot chat'; Row = @{ VIA = 'copilot'; _Agent = 'copilot' }; Want = $false }, @{ Case = 'a Copilot CLI session'; Row = @{ VIA = 'copilot-cli'; _Agent = 'copilot-cli' }; Want = $false }
+    @{ Case = 'another agent''s, whatever its VIA'; Row = @{ VIA = 'new'; _Agent = 'new' }; Want = $false }
   ) {
     Mock Get-CompactCeiling { @{ Tokens = 1 } }; $r = [pscustomobject](@{ CWD = '/w'; _Act = @{ Model = 'opus-5-6'; Ctx = 10 } } + $Row)
     Test-Ceiling $r | Should -Be $Want; [bool](Get-RowCeiling $r) | Should -Be $Want

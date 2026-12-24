@@ -774,6 +774,9 @@ Describe 'ACTIVITY: the newest sample at the right edge, however short the histo
     $line = Strip-Ansi (@(Format-Row $spark ([pscustomobject]@{ ACTIVITY = $Hist }) '  ' 1)[0])
     $line | Should -BeExactly ($Hist.PadLeft(20))
   }
+  It 'takes only samples for samples: a value with a line feed at its end is text' {
+    Strip-Ansi (@(Format-Row $spark ([pscustomobject]@{ ACTIVITY = "▒█`n" }) '  ' 1)[0]) | Should -BeExactly '▒█'.PadRight(20)
+  }
   It 'leaves an empty history blank' {
     (Strip-Ansi (@(Format-Row $spark ([pscustomobject]@{ ACTIVITY = '' }) '  ' 1)[0])).Trim() | Should -BeExactly ''
   }

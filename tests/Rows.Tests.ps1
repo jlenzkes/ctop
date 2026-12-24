@@ -448,6 +448,16 @@ Describe 'Build-Rows: a gone row is built on every frame, however long the frame
 }
 
 Describe 'the feed list' {
+  # a name that is wrong here is read as nothing, with no error: the feed's rows, or its "not read yet", would never show
+  It 'names only variables and functions that are there, and the agent its rows carry' {
+    $set = @($ctopAst.EndBlock.Statements | Where-Object { $_.GetType().Name -eq 'AssignmentStatementAst' } | ForEach-Object { $_.Left.Extent.Text })
+    foreach ($feed in (Get-Feeds)) {
+      foreach ($k in 'Rows', 'At', 'Pending', 'Budget') { $set | Should -Contain "`$script:$($feed[$k])" -Because "it is $($feed.Agent)'s $k" }
+      foreach ($k in 'Poll', 'Row', 'Peek') { Get-Command -CommandType Function -Name $feed[$k] -ErrorAction Ignore | Should -Not -BeNullOrEmpty -Because "$($feed.Agent)'s $k is $($feed[$k])" }
+      $tag = (Get-Command $feed.Row).ScriptBlock.Ast.FindAll({ param($n) $n.GetType().Name -eq 'HashtableAst' }, $true).KeyValuePairs | Where-Object { [string]$_.Item1 -eq '_Agent' }
+      @($tag | ForEach-Object { [string]$_.Item2 }) | Should -Be "'$($feed.Agent)'"
+    }
+  }
   It 'polls, builds rows and peeks, and supplies a resume command from one added entry' -Tag 'Step5Witness' {
     $feeds = Get-Feeds -ErrorAction Stop
     @($feeds | ForEach-Object { $_.Agent }) | Should -Be @('cline', 'copilot', 'copilot-cli')

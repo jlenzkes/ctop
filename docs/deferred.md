@@ -8,9 +8,9 @@ Flaky tests are listed in `CLAUDE.md`.
 
 The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 
-1. **Wrong figures, wrong states and crashes:** D105
+1. **Wrong figures, wrong states and crashes:** none
 2. **Display and help:** D98
-3. **Code that only a maintainer meets:** D24, D34, D36, D37, D48
+3. **Code that only a maintainer meets:** none
 4. **Larger, each with a design first:** D7, D12, D29, D31, D32, D38, D74
 5. **Not in the queue:** no fix is known, it waits on evidence ctop does not have, or the fix costs more than the fault.
    Each entry keeps what would change that: D4, D5, D6, D8, D11, D13, D14, D15, D17, D18, D22, D23, D26, D30, D39, D43,
@@ -163,13 +163,6 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 - **Possible fix:** run one turn with fast mode on and compare COST with the usage page; add a rate where a real
   transcript shows a mode that is not priced; name the mode on peek's PRICES line.
 
-### D24. A helper DLL published while a damaged one is moved aside can be left under a temporary name
-
-- **Where:** `Import-HelperDll`, the branch for a damaged DLL (`$bad`): the DLL is renamed aside, compared there with the bytes read, then deleted or renamed back.
-- **What happens:** if another ctop publishes a valid DLL between this one's read of the damaged DLL and its rename, the rename moves the valid one aside. Until it is renamed back, a lookup with no compiler finds no DLL; a ctop stopped between the two renames leaves the valid DLL under its `ctop-*-tmp-*` name, and `Remove-OldConDlls` deletes it 10 minutes later. Measured with the timing and the interruption injected and compilation disabled, on PowerShell 7.6.10 and Windows PowerShell 5.1: the canonical DLL absent, the valid image under the temporary name, and both lookups (during the gap and after) failing. How often a real process stops there is not estimated.
-- **Why kept (an argument, not verified):** the harm needs a ctop with no compiler, but the DLL it would lose was published by a ctop of the same runtime on the same machine, which compiled it there; so that runtime has a compiler, and the loser compiles the DLL again on its next start. A machine whose compiler goes away between two ctop starts of the same runtime, or a config folder shared between machines, would break the argument.
-- **Possible fix:** when the file renamed aside is not the damaged one, leave it where it lands as the published DLL (rename back only if the canonical name is still free, else load from the aside copy), and have a lookup that finds no DLL also look for a recent valid `ctop-*-tmp-*` before giving up.
-
 ### D26. Copilot CLI STATE: the cases left
 
 - **Where:** `Update-CopilotCliScan` and `Get-CopilotCliSummary`.
@@ -236,51 +229,6 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   the three-round limit.
 - **Possible fix:** one candidate order across products without counting a later product's discovery against
   an earlier product's reads, nor granting extra time when there is one product.
-
-### D34. Nothing checks the shape of a column description
-
-- **Where:** `Get-ColumnDescriptions`, the one list help's COLUMNS lines and hover's meanings are read from
-  (2026.11.29.3), and the two tests in `tests/Cache.Tests.ps1` ('the CACHE column') that search ctop.ps1's
-  text for `@{ Name = '<column>';`.
-- **What happens:** nothing a user sees today. A record written `Meaning = 'text'` (a string, not an array) would
-  make help draw only its first character (`Show-Help` indexes `Meaning[0]`) while hover reads it whole. And the
-  list's records put `Source` before `Name` only so those text searches still find the table's own `Name`
-  declarations: written name-first, the IDLE test fails though the table is right. Found by Claude's round-1
-  review of refactor step 2 (29 Nov 2026), NOTEs N2 and N3; N2 read, N3 shown by that review in memory.
-- **Why kept:** every record is an array and source-first today; a repair round for a latent trap was not worth
-  its cost.
-- **Possible fix:** `@($column.Meaning)` in `Show-Help`, or a test that every `Meaning` is a `string[]`; find
-  `$script:Columns` by its syntax tree in those two tests, as `tests/Display.Tests.ps1:399` does.
-
-### D36. Column measuring repeats `Clean`'s test for what it may change
-
-- **Where:** `Auto-Width` and `Layout-Columns` (2026.11.29.5): each measures a value raw unless it matches
-  `\p{Cc}|\s\s`, and only then passes it through `Clean`.
-- **What happens:** nothing a user sees today. The guard is exact for `Clean` as written (Claude's round-3 review
-  of refactor step 4, 30 Nov 2026, checked 430,180 strings on both runtimes with no difference), but it restates
-  what `Clean` may change, and nothing checks that the two stay in step: a later change to `Clean` would leave
-  layout measuring raw text. No test covers the `\s\s` half (a copy without it passed the unit suite on
-  PowerShell 7), and no timing test covers a frame of changed rows, the case the guard exists for (refactor step
-  4's round 2 measured 1.6x `main` without it).
-- **Why kept:** the step had used its three review rounds; the guard closed the slowdown and changes nothing a
-  user sees.
-- **Possible fix:** give `Clean` the early return itself, so the one rule decides; add a width test for
-  `fix  the   bug` (11); add a timing test for a screenful of changed rows against `main`'s ratio.
-
-### D37. A feed's tag and state names are also spelled outside the feed list
-
-- **Where:** `Get-Feeds` (2026.11.30.1). Each row builder writes its own `_Agent` literal (`New-ClineRow`,
-  `New-CopilotRow`, `New-CopilotCliRow`); `Test-Ceiling` decides "is this a feed row?" by listing the three VIA
-  tags; the list names each feed's state (`Pending`, `At`, `Rows`, `Budget`) by variable name, read with
-  `Get-Variable -ErrorAction Ignore`.
-- **What happens:** nothing a user sees today: the names and tags are correct (read in Claude's round-1 review of
-  refactor step 5, 30 Nov 2026). A later edit that drifts one would fail silently: a wrong `Pending` name stops
-  pending-driven polls and the snapshot's "not read yet" note with no test failing; a builder's tag that differs
-  from its entry gives its rows Claude's peek and no resume command; a new feed gets Claude's compact ceiling.
-- **Why kept:** none of these is among the consumers refactor step 5 names, and no user is worse off than before
-  it; the review weighed them NOTEs.
-- **Possible fix:** let `Build-Rows` stamp `_Agent` from the feed, make `Test-Ceiling` test `[bool]$r._Agent`,
-  and add a test that every name in every feed entry is assigned at ctop's top level.
 
 ### D38. Job rows: what a hidden owner, a wrong match and a narrow window leave out
 
@@ -393,13 +341,6 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   in a job's command goes to the next line's edge, after an empty line. In a window under 4 lines the table shows no row; in one of
   4, the box over a key of the bottom line can cover the selected row. (The bottom line and the rest: Sol's rounds on PR #19.)
 - **Possible fix:** none planned; a window that small shows nothing usable.
-
-### D48. An ACTIVITY value ending in a line feed takes the sparkline path
-
-- **Where:** `Format-Row`'s ACTIVITY branch: the regex `^[...]+$` accepts a value that ends in one line feed.
-- **What happens:** nothing today: every producer gives `Add-Sample`'s glyphs or an empty value. A future
-  producer that appends a line feed would skip `Fit`'s cleanup. Sol's round 1 on PR #3 (`C:/work/jobs/ctop-pr3-round1/final.md`).
-- **Possible fix:** anchor with `\z` so every character must be a sample.
 
 ### D50. Help's first page leaves out the rarer states and glyphs
 
@@ -739,15 +680,6 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   without a reply, or one of a model ctop does not know. A window of 44 lines with 20 of those, and short details, shows 13; it showed 20.
 - **Why kept:** the widths and the rest are in the transcripts, which the list is there not to wait for. Scrolling, or `v`,
   shows the other sessions.
-
-### D105. With automatic compaction off, CTX still names a point at which the session is compacted
-
-- **Where:** `Find-CompactCeiling` (seen by Sol, round 2 on PR #22; in every build that shows the point).
-- **What happens:** Claude Code compacts nothing by itself when a settings file has `"autoCompactEnabled": false` (the Auto-compact row
-  of `/config` writes that), or with `DISABLE_AUTO_COMPACT=1` or `DISABLE_COMPACT=1`. ctop reads none of the three: it still shows
-  `/967K` under CTX, and its hover box says "compacts at ...". Read in Claude Code's documentation (settings-reference and env-vars,
-  24 Dec 2026), not run.
-- **Possible fix:** read the three where the window is read. Off: nothing under CTX, and the hover box says so, and by what.
 
 ## Not yet checked (not bugs)
 

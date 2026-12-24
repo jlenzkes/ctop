@@ -69,7 +69,7 @@ Describe 'files other programs write are opened sharing delete' {
   It 'opens other programs'' files only through Open-Shared (every other read is of ctop''s own files)' {
     $lines = Get-Content (Join-Path (Split-Path -Parent $PSScriptRoot) 'ctop.ps1') | Where-Object { $_ -notmatch '^\s*#' }
     $reads = @($lines | Where-Object { $_ -match 'Get-Content\b|(^|[\s(|;{])gc\s+[-$''"]|Select-String\b|\bsls\s|ReadAll(Text|Lines|Bytes)\(|OpenRead\(|\[IO\.File\]::Open\(|StreamReader\]::new\(\$(path|file)' })
-    $own = 'Get-Content -LiteralPath \$script:(ScanCachePath|ClosedLogPath)|ReadAllText\(\(Resolve-Path -LiteralPath \$path\)|ReadAllLines\(\$Path\)|ReadAllText\("/proc/|ReadAllBytes\(\$(dll|aside)\)|\[IO\.File\]::Open\(\$path, \[IO\.FileMode\]::Open, \[IO\.FileAccess\]::Read, \[IO\.FileShare\]''ReadWrite, Delete''\)'
+    $own = 'Get-Content -LiteralPath \$script:(ScanCachePath|ClosedLogPath)|ReadAllText\(\(Resolve-Path -LiteralPath \$path\)|ReadAllLines\(\$Path\)|ReadAllText\("/proc/|ReadAllBytes\(\$dll\)|\[IO\.File\]::Open\(\$path, \[IO\.FileMode\]::Open, \[IO\.FileAccess\]::Read, \[IO\.FileShare\]''ReadWrite, Delete''\)'
     @($reads | Where-Object { $_ -notmatch $own }) | Should -BeNullOrEmpty -Because 'the scan cache, the closed log, a pricing file, /proc, a helper DLL, and Open-Shared itself are the only other reads'
   }
 }
@@ -228,9 +228,9 @@ Describe 'Save-ScanCache' {
   }
 }
 
-# A ctop that reads a damaged helper DLL must not delete it by name: by then another ctop may have deleted it too
-# and renamed a whole DLL into place, which would be deleted and, with no compiler, lost. The interposition here:
-# right after the damaged bytes are read, the file is replaced by a whole DLL; no compiler.
+# A ctop that reads a damaged helper DLL must not take it away before it has one to put there: by then another ctop may
+# have put a whole DLL in its place, which would be lost where nothing compiles. The interposition here: right after the
+# damaged bytes are read, or while this ctop tries to compile, the file is replaced by a whole DLL; no compiler.
 Describe 'repairing a damaged helper DLL another ctop has replaced' {
   BeforeAll {
     $src = (Get-Command Import-HelperDll).ScriptBlock.ToString()
@@ -244,28 +244,35 @@ Describe 'repairing a damaged helper DLL another ctop has replaced' {
     $script:Reads = 0; $script:Compiles = 0
     [IO.File]::WriteAllText($script:dll, 'not a DLL')
   }
-  It 'keeps the whole DLL put in place after the damaged one was read, and loads it, where nothing compiles' {
+  It 'keeps the whole DLL put in place <When>, and loads it, where nothing compiles' -ForEach @(@{ When = 'after the damaged one was read' }, @{ When = 'while this one tries to compile' }) {
     $repl = Join-Path $script:d 'replacement.bin'
     Push-Location -LiteralPath $script:d
     try { Add-Type -TypeDefinition "namespace $($script:ns) { public class T { } }" -OutputAssembly 'replacement.bin' -OutputType Library } finally { Pop-Location }
     $want = [Convert]::ToBase64String([IO.File]::ReadAllBytes($repl))
     function Read-AndReplace($p) {
       $b = [IO.File]::ReadAllBytes($p)
-      if (++$script:Reads -eq 1) { [IO.File]::Delete($p); [IO.File]::Move($repl, $p) }
+      if (++$script:Reads -eq 1 -and $When -like 'after*') { [IO.File]::Delete($p); [IO.File]::Move($repl, $p) }
       , $b
     }
-    function Add-Type { $script:Compiles++ }   # no compiler
+    function Add-Type {   # no compiler
+      Get-ChildItem -LiteralPath $script:d -Filter '*.dll' -Name | Should -Be 'ctop-r7b-00000000-x.dll' -Because 'nothing is taken away before there is another'
+      if ($When -like 'while*' -and [IO.File]::Exists($repl)) { [IO.File]::Delete($script:dll); [IO.File]::Move($repl, $script:dll) }
+    }
     & $script:Hooked 'class X { }' $script:dll 'ctop-r7b' "$($script:ns).T" | Should -BeTrue
     [IO.File]::Exists($script:dll) | Should -BeTrue -Because 'the replacement is kept'
     [Convert]::ToBase64String([IO.File]::ReadAllBytes($script:dll)) | Should -Be $want
-    $script:Compiles | Should -Be 0
-    @(Get-ChildItem -LiteralPath $script:d -Name) | Should -Be @('ctop-r7b-00000000-x.dll') -Because 'nothing is left aside'
+    @(Get-ChildItem -LiteralPath $script:d -Name) | Should -Be @('ctop-r7b-00000000-x.dll') -Because 'nothing is left beside it'
   }
-  It 'deletes the damaged DLL it read, leaving nothing aside' {
+  It 'compiles over the damaged DLL, leaving nothing beside it' {
+    function Read-AndReplace($p) { , [IO.File]::ReadAllBytes($p) }
+    & $script:Hooked "namespace $($script:ns) { public class T { } }" $script:dll 'ctop-r7b' "$($script:ns).T" | Should -BeTrue
+    @(Get-ChildItem -LiteralPath $script:d -Name) | Should -Be @('ctop-r7b-00000000-x.dll'); (Get-Item -LiteralPath $script:dll).Length | Should -BeGreaterThan 1000
+  }
+  It 'leaves the damaged DLL, tries to compile once and leaves nothing beside it, where nothing compiles' {
     function Read-AndReplace($p) { $script:Reads++; , [IO.File]::ReadAllBytes($p) }
     function Add-Type { $script:Compiles++ }   # no compiler
     & $script:Hooked 'class X { }' $script:dll 'ctop-r7b' "$($script:ns).T" | Should -BeFalse
-    @(Get-ChildItem -LiteralPath $script:d -Name) | Should -BeNullOrEmpty
+    @(Get-ChildItem -LiteralPath $script:d -Name) | Should -Be @('ctop-r7b-00000000-x.dll')
     $script:Compiles | Should -Be 1
   }
 }

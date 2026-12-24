@@ -14,9 +14,9 @@ Describe 'Get-CompactCeiling' {
     $script:CeilingCache = @{}
     $script:ClaudeHome = Join-Path $TestDrive ([guid]::NewGuid().ToString('n'))
     $script:ManagedSettingsPath = Join-Path $TestDrive 'no-managed.json'
-    $env:CLAUDE_CODE_AUTO_COMPACT_WINDOW = $null; $env:CLAUDE_CODE_DISABLE_1M_CONTEXT = $null
+    $env:CLAUDE_CODE_AUTO_COMPACT_WINDOW = $null; $env:CLAUDE_CODE_DISABLE_1M_CONTEXT = $null; $env:DISABLE_AUTO_COMPACT = $null; $env:DISABLE_COMPACT = $null
   }
-  AfterEach { $env:CLAUDE_CODE_AUTO_COMPACT_WINDOW = $null; $env:CLAUDE_CODE_DISABLE_1M_CONTEXT = $null; Remove-Item -LiteralPath $script:ManagedSettingsPath -ErrorAction SilentlyContinue }
+  AfterEach { $env:CLAUDE_CODE_AUTO_COMPACT_WINDOW = $null; $env:CLAUDE_CODE_DISABLE_1M_CONTEXT = $null; $env:DISABLE_AUTO_COMPACT = $null; $env:DISABLE_COMPACT = $null; Remove-Item -LiteralPath $script:ManagedSettingsPath -ErrorAction SilentlyContinue }
 
   It 'is about 967K by default on a native 1M model: <Model>' -ForEach @(
     @{ Model = 'claude-opus-5-5' }, @{ Model = 'claude-opus-4-7' }, @{ Model = 'claude-sonnet-5' }
@@ -53,6 +53,35 @@ Describe 'Get-CompactCeiling' {
     Settings $script:ClaudeHome '{ "autoCompactWindow": 500000, "modelSettings": { "claude-opus-5-5": { "autoCompactWindow": 300000 } } }'
     (Get-CompactCeiling 'claude-opus-5-5-20260101' '' 100).Tokens | Should -Be 300000
     (Get-CompactCeiling 'claude-sonnet-5' '' 100).Tokens | Should -Be 500000
+  }
+  # code.claude.com/docs/en/settings-reference (autoCompactEnabled) and env-vars, read 2026-12-24
+  It 'has no point where automatic compaction is off, and says by what: <Case>' -ForEach @(
+    @{ Case = 'the setting'; User = '{ "autoCompactEnabled": false }'; By = '^autoCompactEnabled in .*settings\.json$' }
+    @{ Case = 'the setting, with a window set too'; User = '{ "autoCompactEnabled": false, "autoCompactWindow": 500000 }'; By = '^autoCompactEnabled in ' }
+    @{ Case = 'the project''s over the user''s'; User = '{ "autoCompactEnabled": true }'; Project = '{ "autoCompactEnabled": false }'; By = '^autoCompactEnabled in .*proj-' }
+    @{ Case = 'DISABLE_AUTO_COMPACT=1'; Env = @{ DISABLE_AUTO_COMPACT = '1' }; By = '^DISABLE_AUTO_COMPACT$' }
+    @{ Case = 'DISABLE_AUTO_COMPACT=1, whatever the setting says'; Env = @{ DISABLE_AUTO_COMPACT = '1' }; User = '{ "autoCompactEnabled": true }'; By = '^DISABLE_AUTO_COMPACT$' }
+    @{ Case = 'DISABLE_COMPACT=1'; Env = @{ DISABLE_COMPACT = '1' }; By = '^DISABLE_COMPACT$' }
+    @{ Case = 'a variable written another way'; Env = @{ DISABLE_AUTO_COMPACT = 'Yes' }; By = '^DISABLE_AUTO_COMPACT$' }
+    @{ Case = 'a variable in a settings file'; User = '{ "env": { "DISABLE_AUTO_COMPACT": "1" } }'; By = '^DISABLE_AUTO_COMPACT in the env block of ' }
+    @{ Case = 'the setting, the variable at 0'; Env = @{ DISABLE_AUTO_COMPACT = '0' }; User = '{ "autoCompactEnabled": false }'; By = '^autoCompactEnabled in ' }
+  ) {
+    if ($Env) { foreach ($k in $Env.Keys) { [Environment]::SetEnvironmentVariable($k, $Env[$k]) } }
+    $proj = Join-Path $TestDrive ('proj-' + [guid]::NewGuid().ToString('n'))
+    if ($User) { Settings $script:ClaudeHome $User }; if ($Project) { Settings (Join-Path $proj '.claude') $Project }
+    $c = Get-CompactCeiling 'claude-opus-5-5' $proj 100
+    $c.Tokens | Should -BeNullOrEmpty; $c.Off | Should -BeTrue; $c.Source | Should -Match $By
+  }
+  It 'keeps its point where automatic compaction is on: <Case>' -ForEach @(
+    @{ Case = 'the setting at true'; User = '{ "autoCompactEnabled": true }' }
+    @{ Case = 'the project''s true over the user''s false'; User = '{ "autoCompactEnabled": false }'; Project = '{ "autoCompactEnabled": true }' }
+    @{ Case = 'the variables at 0 and off'; Env = @{ DISABLE_AUTO_COMPACT = '0'; DISABLE_COMPACT = 'off' } }
+    @{ Case = 'no boolean'; User = '{ "autoCompactEnabled": null }' }
+  ) {
+    if ($Env) { foreach ($k in $Env.Keys) { [Environment]::SetEnvironmentVariable($k, $Env[$k]) } }
+    $proj = Join-Path $TestDrive ('proj-' + [guid]::NewGuid().ToString('n'))
+    if ($User) { Settings $script:ClaudeHome $User }; if ($Project) { Settings (Join-Path $proj '.claude') $Project }
+    (Get-CompactCeiling 'claude-opus-5-5' $proj 100).Tokens | Should -Be 967000
   }
   It 'treats "auto" as the default' {
     Settings $script:ClaudeHome '{ "modelSettings": { "claude-opus-5-5": { "autoCompactWindow": "auto" } } }'
@@ -325,12 +354,22 @@ Describe 'CTX''s second line' {
     $r = [pscustomobject]@{ CTX = '120K'; VIA = 'cli'; CWD = $(if ($Shown -eq 'proj') { $proj } else { $Shown }); _Act = @{ Model = 'fable-5-2'; Ctx = 120; Cwd = $(if ($Act -eq 'proj') { $proj } else { $Act }) } }
     (Get-RowCeiling $r).Tokens | Should -Be 400000
   }
+  It 'shows nothing under CTX where automatic compaction is off, and says so in the hover box' {
+    $r = [pscustomobject]@{ NAME = 'a'; CTX = '806K'; VIA = 'cli'; CWD = '-'; _Act = @{ Model = 'claude-opus-5-5'; Ctx = 806; Cwd = '' } }
+    $script:Color = $false; $cols = @([pscustomobject]@{ Name = 'CTX'; Width = 5; Align = 'R'; Fixed = 5 })
+    $on = Row-Key $cols $r ''; @(foreach ($l in (Format-Row $cols $r '' 2)) { (Strip-Ansi $l).Trim() }) | Should -Be @('806K', '/967K')
+    Settings $script:ClaudeHome '{ "autoCompactEnabled": false }'; $script:CeilingCache = @{}
+    @(foreach ($l in (Format-Row $cols $r '' 2)) { (Strip-Ansi $l).Trim() }) | Should -Be @('806K', ''); Row-Key $cols $r '' | Should -Not -Be $on
+    (Get-HoverParts $r 'CTX').Value | Should -Match '^806K tokens in context; automatic compaction is off \(autoCompactEnabled in .*settings\.json\)$'
+    $r.CTX = '-'; (Get-HoverParts $r 'CTX').Value | Should -Match '^tokens in context not known; automatic compaction is off \('
+  }
   It 'says in the hover box where the ceiling comes from' {
     $r = [pscustomobject]@{ NAME = 'a'; CTX = '806K'; VIA = 'cli'; _Act = @{ Model = 'claude-opus-5-5'; Ctx = 806; Cwd = '' } }
     (Get-HoverParts $r 'CTX').Value | Should -Match '^806K tokens in context; compacts at the latest at about 967K \(the most a 1M window allows; Claude Code''s default is sooner, at about 367K\)$'
     $r.CTX = '-'; $r._Act.Ctx = '-'   # a run that says nothing of its context yet
     (Get-HoverParts $r 'CTX').Value | Should -Match '^tokens in context not known; compacts at the latest at about 967K '
-    foreach ($via in 'copilot', 'cline', 'copilot-cli') { $r.VIA = $via; (Get-HoverParts $r 'CTX').Value | Should -Be 'tokens in context not known' }
+    $r | Add-Member _Agent ''
+    foreach ($via in 'copilot', 'cline', 'copilot-cli') { $r.VIA = $r._Agent = $via; (Get-HoverParts $r 'CTX').Value | Should -Be 'tokens in context not known' }
     $r.CTX = '12K'; (Get-HoverParts $r 'CTX').Value | Should -Be '12K'
   }
 }

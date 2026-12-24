@@ -624,16 +624,15 @@ Describe 'Format-CacheCell' {
 }
 
 Describe 'the CACHE column' {
+  BeforeAll {   # the table's columns, in order, from ctop.ps1 itself (Import-Ctop defines only the functions)
+    $cols = $ctopAst.Find({ param($n) $n.GetType().Name -eq 'AssignmentStatementAst' -and $n.Left.Extent.Text -eq '$script:Columns' }, $true).Right.Extent.Text
+    $script:ColumnNames = @(& ([scriptblock]::Create($cols)) | ForEach-Object { $_.Name })
+  }
   It 'shows CACHE, not IDLE, among the table''s columns (peek has it, as LAST WRITE)' {
-    $src = Get-Content -Raw (Join-Path (Split-Path -Parent $PSScriptRoot) 'ctop.ps1')
-    $src | Should -Match "@\{ Name = 'CACHE';"
-    $src | Should -Not -Match "@\{ Name = 'IDLE';"
+    $script:ColumnNames | Should -Contain 'CACHE'; $script:ColumnNames | Should -Not -Contain 'IDLE'
   }
   It 'stands between STATE and TURN' {
-    $src = Get-Content -Raw (Join-Path (Split-Path -Parent $PSScriptRoot) 'ctop.ps1')
-    $at = @('STATE', 'CACHE', 'TURN' | ForEach-Object { $src.IndexOf("@{ Name = '$_';") })
-    $at[0] | Should -BeLessThan $at[1]
-    $at[1] | Should -BeLessThan $at[2]
+    @($script:ColumnNames | Where-Object { $_ -in 'STATE', 'CACHE', 'TURN' }) | Should -Be @('STATE', 'CACHE', 'TURN')
   }
   It 'sorts warm rows soonest-first, then cold, then unknown' {
     $script:SortModes = @('activity', 'roster', 'start', 'cost', 'ctx', 'cache')
