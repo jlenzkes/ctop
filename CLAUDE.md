@@ -64,7 +64,6 @@ Each has failed once or a few times and passed on rerun, with no code change. Wh
 - **`Process.Tests.ps1`, 'ends a hung parent and its child together' (Windows PowerShell 5.1):** the parent was still alive after the test's 500 ms wait. Cause not known.
 - **`Integration.Tests.ps1`, 'cost about what ASCII titles do (a screenful of Hebrew or Chinese titles, frame median)' (ubuntu:22.04, PowerShell 7.7.0, Expect):** a frame median of 111 against a limit of 103, in PR #5's run 46295649511 (29 Nov 2026); passed on rerun. It failed again there on PowerShell 7.6.10 (82 against 80) in PR #16's run 51417860951 (23 Dec 2026). Inference: a limit relative to one noisy median, as with the 300-gone-rows test.
 - **`Process.Tests.ps1`, 'names a process the same way in two polls (this one, by the real poll)' (debian:12, PowerShell 7.6.10, Expect):** `Cannot convert value "4123168608" to type "System.Int32"`, in PR #13's run 51190256589 (22 Dec 2026). A real, rare fault in ctop (D81), fixed in 2026.12.23.4: `ps` can give a process that has just started an impossible age.
-- **`Copilot.Tests.ps1`, 'copies the newest live Copilot copy with t and uses it for the table, hover and peek' (Linux, Ubuntu 24.04 in WSL):** `Cannot index into a null array`, in 1 run of 3 on 4642e3d and 1 of 4 on the branch that fixes group 1 of the queued faults (23 Dec 2026), and once in eight on Windows PowerShell 5.1 on a busy machine. Cause not known. It has not failed since 56eb464, which gives the first read of a process the time it needs; whether that cured it is not known.
 
 ## CI cost
 

@@ -1,0 +1,195 @@
+﻿# What ctop shows while it starts, and what it reads for it: first the sessions, as Claude Code's own record gives
+# them, then the live ones in full, then the ended ones and the other agents'.
+BeforeAll { . (Join-Path $PSScriptRoot 'Import-Ctop.ps1') }
+
+Describe 'a start, layer by layer' {
+  BeforeAll {
+    Mock Get-GitInfo { @{} }
+    $sid = 'l1'
+    function Entry([string]$type, $content) { @{ type = $type; timestamp = '2026-12-23T12:00:00Z'; message = @{ role = $type; model = 'm'; id = [guid]::NewGuid().ToString(); content = $content; usage = @{ input_tokens = 5000; output_tokens = 10 } } } | ConvertTo-Json -Compress -Depth 6 }
+    function Say([string]$text) { Entry 'assistant' @(@{ type = 'text'; text = $text }) }
+    # a live session (this process) with a subagent at work, an ended session, and a Copilot chat
+    function Reset-Start([string]$status = 'idle') {
+      $root = Join-Path $TestDrive ([guid]::NewGuid().ToString('N')); $script:ProjectsDir = $ProjectsDir = Join-Path $root 'projects'
+      $t = Join-Path $ProjectsDir "-w/$sid.jsonl"; $a = Join-Path $ProjectsDir "-w/$sid/subagents/agent-a1.jsonl"
+      New-Item -ItemType Directory -Force -Path (Split-Path $a) | Out-Null
+      [IO.File]::WriteAllText($t, (Say 'all done') + "`n"); [IO.File]::WriteAllText($a, (Entry 'assistant' @(@{ type = 'tool_use'; id = 'c1'; name = 'Read'; input = @{ file_path = '/x' } })) + "`n")
+      $script:TranscriptIndex = @{ $sid = Get-Item -LiteralPath $t }
+      $script:Roster = @([pscustomobject]@{ sessionId = $sid; pid = $PID; cwd = '/w'; kind = 'interactive'; entrypoint = 'cli'; name = 'one'; startedAt = [DateTimeOffset]::Now.AddMinutes(-9).ToUnixTimeMilliseconds(); status = $status })
+      $gone = @{ Session = [pscustomobject]@{ sessionId = 'g1'; pid = 1; cwd = '/w'; kind = 'interactive'; name = 'ended'; startedAt = 1793400000000 }; GoneAt = (Get-Date).AddMinutes(-3); Cleared = $false; Successor = '' }
+      $script:Departed = @{ g1 = $gone }; $script:KeptGone = @($gone); $script:ShowGone = $script:ShowSubagents = $true; $script:ShowJobs = $false; $script:KeepMin = 15
+      $script:CopilotRows = @(@{ Act = @{ SessionId = 'c1' }; GoneAt = $null; Written = Get-Date; Running = $true; Cwd = ''; File = [IO.FileInfo]'c1.json' }); $script:ClineRows = $script:CopilotCliRows = @()
+      $script:GoneRows = @{}; $script:AgentRows = @{}; $script:History = @{}; $script:RosterAt = $script:HistoryAt = $script:GoneCheckedAt = $script:PollAt = $script:LastSave = Get-Date
+      $script:ClineAt = $script:CopilotAt = $script:CopilotCliAt = [datetime]::MinValue; $script:HistoryFrom = [datetime]::MinValue
+      $script:FreshIds = [Collections.Generic.HashSet[string]]::new(); $script:RefreshIds = [Collections.Generic.HashSet[string]]::new()
+      $script:AllAgents = @{}; $script:SidecarCache = @{}; $script:SpawnerCache = @{}; $script:MetaCache = @{}; $script:MetaWrite = @{}; $script:MetaMiss = @{}
+      $script:ScanCache = @{}; $script:ScanVerified = @{}; $script:TailCache = @{}; $script:LaunchedBy = @{}; $script:JobMap = @{}; $script:GoneBuildMs = 60000
+      $script:Pricing = @(@{ Match = '^m$'; In = 1000; W5 = 0; W1h = 0; Read = 0; Out = 0 }); $script:PriceVer = 2; $script:ScanVer = 2
+      $script:SortModes = @('activity', 'roster', 'start', 'cost', 'ctx', 'cache'); $script:SortMode = 0; $script:RowCache = New-RowCache; $script:AutoWidth = @{}
+      $script:Poll = $script:PollFail = $null; $script:ReadOnly = $script:FeedOwner = $false; $script:Start = 'roster'; $script:LiveRead = @{}; $script:LiveBuildMs = 2000; $script:Launched = $null
+    }
+    Mock New-CopilotRow { [pscustomobject]@{ _SessionId = 'c1'; _Agent = 'copilot'; NAME = 'chat'; STATE = 'idle'; _Gone = $null; _Parent = $null } }
+    Mock Read-Roster { }; Mock Start-RosterPoll { }; Mock Read-ProcPoll { }; Mock Write-SwallowedErrors { }; Mock Save-ScanCache { }; Mock Load-ScanCache { }
+    Mock Update-ClineRoster { }; Mock Update-CopilotRoster { }; Mock Update-CopilotCliRoster { }; Mock Update-CodeFocus { }; Mock Render-Table { $script:Shown = $rows; 'header', 'divider' }; Mock Build-Footer { '' }
+    $other = (Get-Process | Where-Object { $_.Id -gt 0 -and $_.Id -ne $PID } | Select-Object -First 1).Id
+    function Add-Session([string]$id, $procId = $null) {
+      $t = Join-Path $ProjectsDir "-w/$id.jsonl"; [IO.File]::WriteAllText($t, (Say 'done too') + "`n"); $script:TranscriptIndex[$id] = Get-Item -LiteralPath $t
+      $script:Roster += [pscustomobject]@{ sessionId = $id; pid = $procId; cwd = '/w'; kind = 'interactive'; entrypoint = 'cli'; name = $id; startedAt = [DateTimeOffset]::Now.AddMinutes(-9).ToUnixTimeMilliseconds(); status = 'idle' }
+    }
+    function Ids($packet) { @($packet.Ids | ForEach-Object { $_ -replace '^sub:.*(agent-\w+)\.jsonl$', '$1' } | Sort-Object) }
+    function Title($packet) { [string]$packet.Lines[0].Text }
+  }
+  BeforeEach { $script:FixedSize = @{ W = 200; H = 40 } }
+  AfterEach { $script:FixedSize = $script:Start = $null; $script:ReadOnly = $true }
+
+  It 'lists the sessions first, then shows them in full, then everything else' {
+    Reset-Start; $view = New-View
+    $p = Invoke-Frame $view; Ids $p | Should -Be @('l1'); $p.More | Should -BeTrue
+    $p = Invoke-Frame $view; Ids $p | Should -Be @('agent-a1', 'l1'); $p.More | Should -BeTrue
+    $p = Invoke-Frame $view; Ids $p | Should -Be @('agent-a1', 'c1', 'g1', 'l1'); $p.More | Should -BeFalse
+    $p = Invoke-Frame $view; Ids $p | Should -Be @('agent-a1', 'c1', 'g1', 'l1'); $p.More | Should -BeFalse
+  }
+  # with no saved scans every transcript is read from its beginning: over a minute for nine sessions of 1.4 GB (23 Dec 2026)
+  It 'fills the sessions in as they are read, where that takes long, and the rest only then' {
+    Reset-Start; Add-Session 'l2'; Add-Session 'l3'; $script:LiveBuildMs = 0; $view = New-View
+    $read = foreach ($n in 1..5) { $p = Invoke-Frame $view; "$(@($script:Shown | Where-Object { $_.COST -ne '…' -and -not $_._Parent -and $_._SessionId -like 'l*' }).Count) $($p.More) $($p.Ids -contains 'g1')" }
+    $read | Should -Be @('0 True False', '1 True False', '2 True False', '3 True False', '3 False True')
+  }
+  It 'takes the cost of a launched session it has not read yet for not known, not for $0.00' {
+    Reset-Start; Add-Session 'l2' $other; $script:LaunchedBy = @{ $other = @{ SessPid = $PID; JobPid = 1; Label = 'x' } }; $script:LiveBuildMs = 0; $view = New-View
+    $null = Invoke-Frame $view; $null = Invoke-Frame $view; $r = $script:Shown | Where-Object { $_._SessionId -eq 'l1' }
+    $r.COST | Should -Not -Be '…'; $r._LaunchN, $r._LaunchUnk, (Get-TreeMore $r) | Should -Be @(1, 1, '+')
+    $null = Invoke-Frame $view; $r = $script:Shown | Where-Object { $_._SessionId -eq 'l1' }
+    $r._LaunchN, $r._LaunchUnk, (Get-TreeMore $r) | Should -Be @(1, 0, ''); $r._LaunchCost | Should -BeGreaterThan 0
+  }
+  It 'gives a session it has not read yet no total' {
+    Reset-Start; Add-Session 'l2' $other; $script:LaunchedBy = @{ $PID = @{ SessPid = $other; JobPid = 1; Label = 'x' } }; $script:LiveBuildMs = 0; $view = New-View   # l2 launched l1
+    $null = Invoke-Frame $view; $null = Invoke-Frame $view; $r = $script:Shown | Where-Object { $_._SessionId -eq 'l2' }
+    $r.COST | Should -Be '…'; Test-TreeCost $r | Should -BeFalse
+  }
+  It 'opens no transcript for the list, and marks what it has not read' {
+    Reset-Start; Mock Open-Shared { throw 'a file was opened' }; Mock Get-LastAction { throw 'a transcript was read' } -ParameterFilter { $file }
+    $script:Start = 'list'; $r = @(Build-Rows); $r.Count | Should -Be 1
+    $r[0].NAME, $r[0].STATE, $r[0].PID, $r[0].VIA | Should -Be @('one', 'idle', $PID, 'cli')
+    $r[0].AGE | Should -Match '^\d+m\d\ds$'; $r[0].IDLE | Should -Match '^\d+s$'
+    foreach ($c in 'TITLE', 'COST', 'RATE', 'CTX', 'CMP', 'MODEL', 'TURNS', 'TOOLS', 'LAST ACTION', 'CACHE', 'RECACHE', 'BRANCH', 'CWD') { $r[0].$c | Should -Be '…' -Because $c }
+  }
+  It 'gives a session the state Claude Code records: <Status> <For> is <Want>' -ForEach @(
+    @{ Status = 'idle'; For = $null; Want = 'idle' }, @{ Status = 'busy'; For = $null; Want = 'busy' }
+    @{ Status = 'busy'; For = 'permission'; Want = 'waiting: permission' }, @{ Status = ''; For = $null; Want = '…' }
+  ) {
+    Reset-Start $Status; if ($For) { $script:Roster[0] | Add-Member -NotePropertyName waitingFor -NotePropertyValue $For }
+    $script:Start = 'list'; @(Build-Rows)[0].STATE | Should -Be $Want
+  }
+  It 'counts a busy session as working, and says that the counts are not whole yet' {
+    Reset-Start 'busy'; $view = New-View
+    Title (Invoke-Frame $view) | Should -Match '1 session so far +· +1 working +· +0 idle'
+    Title (Invoke-Frame $view) | Should -Match '1 session so far'
+    Title (Invoke-Frame $view) | Should -Not -Match 'so far'
+  }
+  It 'reads the saved scans before the first transcript, and polls the other agents last' {
+    Reset-Start; $view = New-View
+    $null = Invoke-Frame $view; Should -Invoke Load-ScanCache -Times 0 -Exactly; $script:FeedOwner | Should -BeFalse -Because 'what was not loaded must not be saved over'
+    $null = Invoke-Frame $view; Should -Invoke Load-ScanCache -Times 1 -Exactly; $script:FeedOwner | Should -BeTrue; Should -Invoke Update-CopilotRoster -Times 0 -Exactly
+    $null = Invoke-Frame $view; Should -Invoke Load-ScanCache -Times 1 -Exactly; Should -Invoke Update-CopilotRoster -Times 1 -Exactly
+  }
+  It 'shows everything at once where no Claude Code session runs' {
+    Reset-Start; $script:Roster = @()
+    $p = Invoke-Frame (New-View); Ids $p | Should -Be @('c1', 'g1'); $p.More | Should -BeFalse; Should -Invoke Load-ScanCache -Times 1 -Exactly
+  }
+  It 'keeps the first row selected while more rows come in above it, until a key has chosen one' {
+    Mock New-CopilotRow { [pscustomobject]@{ _SessionId = 'c1'; _Agent = 'copilot'; NAME = 'chat'; STATE = 'waiting'; _Gone = $null; _Parent = $null } }
+    Reset-Start; $view = New-View
+    foreach ($want in 'l1', 'l1', 'c1') { $p = Invoke-Frame $view; Sync-View $view $p; $view.SelectedId | Should -Be $want }
+    Reset-Start; $view = New-View; Sync-View $view (Invoke-Frame $view); $view.Rev = 1   # a key
+    foreach ($n in 1, 2) { $p = Invoke-Frame $view; Sync-View $view $p; $view.SelectedId | Should -Be 'l1' }
+  }
+  It 'skips the list where a peek or a box is open, which would say of what is not read that there is none (<Open>)' -ForEach @(
+    @{ Open = 'PeekId'; Is = 'l1' }, @{ Open = 'Hover'; Is = [pscustomobject]@{ X = 1; Y = 1 } }
+  ) {
+    Mock Build-Peek { 'peek' }; Reset-Start; $view = New-View; $view.$Open = $Is; $view.SelectedId = 'l1'
+    $null = Invoke-Frame $view; $script:Start | Should -Be 'live'; Should -Invoke Load-ScanCache -Times 1 -Exactly
+  }
+  It 'saves no scans before it has loaded them, however long ctop has run (its worker stopped)' {
+    Reset-Start; $script:LastSave = (Get-Date).AddMinutes(-5); $null = Invoke-Frame (New-View); Should -Invoke Save-ScanCache -Times 0 -Exactly
+  }
+  It 'shows everything at once in a snapshot' {
+    Reset-Start; $script:ReadOnly = $true
+    $p = Invoke-Frame (New-View); Ids $p | Should -Be @('agent-a1', 'c1', 'g1', 'l1'); $p.More | Should -BeFalse
+  }
+}
+
+Describe 'Initialize-Feed: the first list comes from the registry, before claude has answered' {
+  BeforeEach {
+    $script:ProjectsDir = $ProjectsDir = Join-Path $TestDrive 'none'; $script:TranscriptIndex = @{}
+    $script:Roster = @(); $script:Departed = @{}; $script:Launched = $null; $script:Poll = $script:PollFail = $script:RosterAt = $null; $script:Start = $null; $script:ClaudeCmd = 'claude'
+    $script:Reg = @([pscustomobject]@{ sessionId = 'r1'; pid = 11; kind = 'interactive'; name = 'one' })
+    Mock Get-RegistryRoster { $script:Reg }; Mock Start-ProcPoll { }; Mock Write-ClosedLog { }
+    Mock Start-RosterPoll { $script:Poll = @{ Registry = $script:Later; Started = [Diagnostics.Stopwatch]::StartNew() } }   # claude's answer
+  }
+  It 'lists them at once, and asks claude too' {
+    $script:Later = $script:Reg; Initialize-Feed
+    @($script:Roster.sessionId) | Should -Be @('r1'); $script:Poll | Should -Not -BeNullOrEmpty; $script:Start | Should -Be 'roster'
+  }
+  It 'logs no session as closed because only the registry had it, but does once claude has listed it' {
+    $script:Later = @(); Initialize-Feed; Read-Roster | Should -BeTrue
+    @($script:Roster).Count | Should -Be 0; Should -Invoke Write-ClosedLog -Times 0 -Exactly
+    $script:Later = $script:Reg; Start-RosterPoll; $null = Read-Roster; $script:Later = @(); Start-RosterPoll; $null = Read-Roster
+    Should -Invoke Write-ClosedLog -Times 1 -Exactly
+  }
+  It 'keeps an ended claude -p run that has a transcript, where no session runs' {
+    $script:Reg = @(); $script:Later = @(); $script:HistoryFrom = $null
+    $script:ProjectsDir = $ProjectsDir = Join-Path $TestDrive 'p1'; New-Item -ItemType Directory -Force -Path "$ProjectsDir/-w" | Out-Null; [IO.File]::WriteAllText("$ProjectsDir/-w/e1.jsonl", "{}`n")
+    Mock Read-ClosedHistory { @{ e1 = @{ Session = [pscustomobject]@{ sessionId = 'e1'; kind = 'interactive'; entrypoint = 'sdk-cli' }; GoneAt = Get-Date; Cleared = $false; Successor = '' } } }
+    Initialize-Feed; Import-ClosedHistory 15; @($script:Departed.Keys) | Should -Be @('e1')
+  }
+  It 'waits for claude where the registry has none, and does not say there are none' {
+    $script:Reg = @(); $script:Later = @(); Initialize-Feed; $script:RosterAt | Should -BeNullOrEmpty
+  }
+}
+
+Describe 'the subagents of a live session, at a start' {
+  BeforeAll {
+    function Reset-Agents([int]$n) {
+      $script:ProjectsDir = $ProjectsDir = Join-Path $TestDrive ([guid]::NewGuid().ToString('N')); $dir = Join-Path $ProjectsDir '-w/s1/subagents'; New-Item -ItemType Directory -Force -Path $dir | Out-Null
+      $old = [datetime]::UtcNow.AddHours(-5)
+      for ($i = 1; $i -le $n; $i++) {
+        $f = Join-Path $dir "agent-a$i.jsonl"; [IO.File]::WriteAllText($f, '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t","name":"Bash","input":{}}]}}' + "`n"); [IO.File]::SetLastWriteTimeUtc($f, $old)
+        $m = Join-Path $dir "agent-a$i.meta.json"; [IO.File]::WriteAllText($m, $(if ($i -gt 1) { '{"agentType":"x","finished":true}' } else { '{"agentType":"x"}' })); [IO.File]::SetLastWriteTimeUtc($m, $old)
+      }
+      $script:SidecarCache = @{}; $script:AllAgents = @{}; $script:RosterAt = Get-Date; $script:KeepMin = 15; $script:MetaCache = @{}; $script:MetaWrite = @{}; $script:MetaMiss = @{}
+      $script:ScanCache = @{}; $script:ScanVerified = @{}; $script:TailCache = @{}; $script:Pricing = @(); $script:PriceVer = 2; $script:ScanVer = 2
+    }
+  }
+  It 'opens the transcript of none that Claude Code has marked finished' {
+    Reset-Agents 4; Mock Read-TailLines { '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t","name":"Bash","input":{}}]}}' }
+    @(Find-Subagents $null 's1' | ForEach-Object { $_.Name }) | Should -Be @('agent-a1.jsonl') -Because 'the one with no mark still has a call open'
+    Should -Invoke Read-TailLines -Times 1 -Exactly
+  }
+  It 'reads one marked finished again once it has been written to since' {
+    Reset-Agents 2; $f = Get-ChildItem -LiteralPath $ProjectsDir -Recurse -Filter 'agent-a2.jsonl'; [IO.File]::SetLastWriteTimeUtc($f.FullName, [datetime]::UtcNow.AddHours(-4))
+    @(Find-Subagents $null 's1' | ForEach-Object { $_.Name }) | Should -Be @('agent-a1.jsonl', 'agent-a2.jsonl')
+  }
+  It 'opens no transcript whose saved scan has its length and write time' {
+    Reset-Agents 1; $f = Get-ChildItem -LiteralPath $ProjectsDir -Recurse -Filter 'agent-a1.jsonl'; $null = Update-Scan $f 'k'; $script:ScanVerified = @{}
+    Mock Open-Shared { throw 'opened' }; (Update-Scan $f 'k').Tools | Should -Be 1
+  }
+  # On Windows, PowerShell 7 hands the text of each .NET call's arguments to the virus scanner: a call for each line took
+  # 47 of the 70 s that 1.4 GB of transcripts needed. Against the same work in one call, the best of three each.
+  It 'reads a long transcript in little more time than its JSON takes in one call' {
+    Reset-Agents 1; $f = Get-ChildItem -LiteralPath $ProjectsDir -Recurse -Filter 'agent-a1.jsonl'
+    if ((Get-EntryReader) -ne 'cs') { Set-ItResult -Skipped -Because 'CtopJson does not compile here'; return }
+    $line = '{"type":"progress","data":"' + ('x' * 100000) + '"}'; [IO.File]::WriteAllText($f.FullName, (($line + "`n") * 300)); $f.Refresh()
+    $sw = [Diagnostics.Stopwatch]::new(); $one = $all = [double]::MaxValue
+    foreach ($n in 1..3) {
+      $sw.Restart(); $null = [CtopJson.Reader]::ReadAll([IO.File]::ReadAllText($f.FullName).Split("`n")); $one = [math]::Min($one, $sw.Elapsed.TotalMilliseconds)
+      $script:ScanCache = @{}; $sw.Restart(); $st = Update-Scan $f 'k'; $all = [math]::Min($all, $sw.Elapsed.TotalMilliseconds)
+    }
+    $st.Offset | Should -Be $f.Length; $all | Should -BeLessThan (1.5 * $one + 60)
+  }
+  It 'looks at the project folders once for all sessions, till the next roster' {
+    Reset-Agents 1; $null = Get-AgentFiles $null 's1'; $late = Join-Path $ProjectsDir '-w/s2/subagents'; New-Item -ItemType Directory -Force -Path $late | Out-Null; [IO.File]::WriteAllText((Join-Path $late 'agent-b1.jsonl'), "{}`n")
+    @(Get-AgentFiles $null 's2' | ForEach-Object { $_ }).Count | Should -Be 0
+    $script:RosterAt = (Get-Date).AddSeconds(2); @(Get-AgentFiles $null 's2' | ForEach-Object { $_.Name }) | Should -Be @('agent-b1.jsonl')
+  }
+}

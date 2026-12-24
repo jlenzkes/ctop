@@ -307,7 +307,7 @@ Describe 'the worker process (ctop.ps1 -Worker)' {
     $closed = Join-Path $root 'closed.jsonl'; [IO.File]::WriteAllText($closed, '')
     $ctop = Join-Path (Split-Path -Parent $PSScriptRoot) 'ctop.ps1'
 
-    function Start-TestWorker {
+    function Start-TestWorker([hashtable]$with = @{}) {
       $psi = [Diagnostics.ProcessStartInfo]::new()
       $psi.FileName = (Get-Process -Id $PID).Path
       $psi.Arguments = '-NoProfile -NonInteractive ' + $(if ($onWindows) { '-ExecutionPolicy Bypass ' }) + "-File `"$ctop`" -Worker"
@@ -319,6 +319,7 @@ Describe 'the worker process (ctop.ps1 -Worker)' {
       $psi.EnvironmentVariables['VSCODE_PORTABLE'] = ''
       $psi.EnvironmentVariables['COPILOT_HOME'] = Join-Path $cfg 'no-copilot'           # nor its Copilot CLI sessions
       $psi.EnvironmentVariables['PATH'] = $bin + [IO.Path]::PathSeparator + $env:PATH
+      foreach ($k in $with.Keys) { $psi.EnvironmentVariables[$k] = $with[$k] }
       $p = [Diagnostics.Process]::Start($psi)
       @{ P = $p; Err = $p.StandardError.ReadToEndAsync() }   # stderr drained from the start: reading it later can block
     }
@@ -337,6 +338,19 @@ Describe 'the worker process (ctop.ps1 -Worker)' {
   }
   AfterAll { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
 
+  It 'lists the sessions in Claude Code''s registry without waiting for claude to answer' {
+    $slow = Join-Path $root 'slow'; $reg = Join-Path $root 'reg'; New-Item -ItemType Directory -Force -Path $slow, "$reg/sessions", "$reg/projects" | Out-Null
+    # a claude that takes a minute
+    if ($onWindows) { [IO.File]::WriteAllText("$slow/claude.cmd", "@echo off`r`nping -n 61 127.0.0.1 >nul`r`n") } else { [IO.File]::WriteAllText("$slow/claude", "#!/bin/sh`nexec sleep 60`n"); & chmod +x "$slow/claude" }
+    [IO.File]::WriteAllText("$reg/sessions/$PID.json", ($roster.Trim('[', ']') -replace '"startedAt":\d+', "`"startedAt`":$([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())"))
+    $w = Start-TestWorker @{ CLAUDE_CONFIG_DIR = $reg; PATH = $slow + [IO.Path]::PathSeparator + $env:PATH }
+    try {
+      $w.P.StandardInput.WriteLine('{}')
+      $w.P.StandardInput.WriteLine((ConvertTo-AsciiJson @{ W = 150; H = 30; View = (New-View) })); $w.P.StandardInput.Flush()
+      $f = Read-Reply $w 40 | ConvertFrom-Json
+      $f.Ids | Should -Be @($sid); $f.More | Should -BeTrue; $f.PollBusy | Should -BeTrue -Because 'claude has not answered yet'
+    } finally { $w.P.StandardInput.Close(); if (-not $w.P.WaitForExit(10000)) { $w.P.Kill() } }
+  }
   It 'gives up on a worker that never answers, within its deadline, and leaves no child running' {
     # the harness itself: a child that reads its input and then just sits there, stdout and stderr open
     $psi = [Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path, '-NoProfile -NonInteractive -Command "$null = [Console]::In.ReadLine(); Start-Sleep 300"')

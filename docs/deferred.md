@@ -11,7 +11,7 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 1. **Wrong figures, wrong states and crashes:** none
 2. **Display and help:** D98
 3. **Code that only a maintainer meets:** D24, D34, D36, D37, D48
-4. **Larger, each with a design first:** D7, D12, D29, D31, D32, D38, D74, D88
+4. **Larger, each with a design first:** D7, D12, D29, D31, D32, D38, D74
 5. **Not in the queue:** no fix is known, it waits on evidence ctop does not have, or the fix costs more than the fault.
    Each entry keeps what would change that: D4, D5, D6, D8, D11, D13, D14, D15, D17, D18, D22, D23, D26, D30, D39, D43,
    D50, D51, D52, D55, D57, D58, D59, D65, D66, D67, D75, D76, D77, D78, D79, D83, D84, D87, D89, D91, D95, D96
@@ -630,16 +630,6 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   for the option, until that run's transcript appears.
 - **Possible fix:** a subagent's figures from the run's `stream-json` records; `x` could say of a killed run's cost that it is at
   least that. For the live figures of a `json` or plain-text run, none known.
-
-### D88. The first start after an update that reads transcripts differently shows no session until it has read the live ones
-
-- **Where:** `Update-Scan` and `Load-ScanCache`: saved figures from an older `$script:ScanVer` are dropped, and the first
-  poll reads every live session's transcript, and its subagents', from the beginning. Ended ones can wait for later frames.
-- **What happens:** with 371 transcripts, 795 MB in all, the table stayed empty for 18 to 43 s (23 Dec 2026, three starts
-  on a busy machine); a start with its saved figures took 7.7 s. The screen says `(polling…)`, then that the worker is
-  busy, not what it reads or how far it is.
-- **Possible fix:** list the rows first and fill in the figures as each transcript is read; or, smaller, say on the screen
-  what is being read, and how much is left.
 
 ### D89. A resumed session whose transcript has a cost and no prompt has no RATE
 
