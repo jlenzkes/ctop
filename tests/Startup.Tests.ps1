@@ -229,6 +229,58 @@ Describe 'a start, layer by layer' {
     Reset-Start; $script:ReadOnly = $true
     $p = Invoke-Frame (New-View); Ids $p | Should -Be @('agent-a1', 'c1', 'g1', 'l1'); $p.More | Should -BeFalse
   }
+  # a worker's: the display process has drawn the list itself
+  It 'begins with the details where the list is drawn already, and lists first what claude adds (<Case>)' -ForEach @(
+    @{ Case = 'before the first frame'; At = 1 }, @{ Case = 'between two frames'; At = 2 }
+  ) {
+    Reset-Start; $script:RosterUnasked = $true; $script:LiveRead = @{ l1 = $false }; $view = New-View
+    foreach ($n in 1..($At + 1)) {
+      if ($n -eq $At) { $script:RosterUnasked = $false; Add-Session 'l2' }
+      $p = Invoke-Frame $view; Told 'l1' | Should -Be 'read' -Because "frame $n"
+      Told 'l2' | Should -Be $(if ($n -lt $At) { 'absent' } elseif ($n -eq $At) { 'listed' } else { 'read' }) -Because "frame $n"
+    }
+    Should -Invoke Load-ScanCache -Times 1 -Exactly
+  }
+}
+
+Describe 'the first list, which the display process draws while the worker reads' {
+  BeforeAll {
+    # the columns and the colors, as ctop.ps1 sets them
+    $names = 'Columns', 'Palette', 'DarkPalette', 'LightPalette', 'SortModes', 'Layouts', 'CeilingCache', 'RefreshIds' | ForEach-Object { "`$script:$_" }
+    foreach ($s in $ctopAst.EndBlock.Statements) { if ($s.GetType().Name -eq 'AssignmentStatementAst' -and $s.Left.Extent.Text -in $names) { . ([scriptblock]::Create($s.Extent.Text)) } }
+    foreach ($c in $script:Columns) { if ($c.Auto) { $c.Floor = $c.Fixed } }; $HighlightModel = 'fable'; $script:CtopVersion = '2026.1.1.1'; Mock Sync-SettingsFiles { '' }
+    # what only the feed's owner may do, and what takes long
+    foreach ($f in 'Open-Shared', 'Update-TranscriptIndex', 'Read-Roster', 'Start-RosterPoll', 'Start-ProcPoll', 'Load-ScanCache', 'Update-CodeFocus') { Mock $f { throw 'not here' } }
+    function Entry([string]$id, [int]$procId, [string]$kind = 'interactive', [string]$status = 'busy') { [pscustomobject]@{ sessionId = $id; pid = $procId; kind = $kind; name = "name-$id"; cwd = '/w'; startedAt = [DateTimeOffset]::Now.AddMinutes(-9).ToUnixTimeMilliseconds(); status = $status } }
+    function Text($packet) { @(foreach ($l in $packet.Lines) { Strip-Ansi $(if ($l -is [string]) { $l } else { [string]$l.Text }) }) }
+  }
+  BeforeEach {
+    $script:FixedSize = @{ W = 200; H = 40 }; $script:TranscriptIndex = $script:Start = $script:RosterAt = $script:PollAt = $script:PollFail = $script:Poll = $script:ProcTable = $null; $script:LastFrameMs = 0
+    $script:Roster = @(); $script:LiveRead = @{}; $script:LaunchedBy = @{}; $script:JobMap = @{}; $script:KeptGone = @(); $script:Launched = $null; $script:AutoWidth = @{}; $script:HighWater = @{}; $script:RowCache = New-RowCache
+    $script:Reg = @((Entry 's1' 11), (Entry 's2' 12 'interactive' 'idle')); Mock Get-RegistryRoster { $script:Reg }; Mock Get-Process { }
+  }
+  AfterEach { $script:FixedSize = $script:Start = $null; $script:TranscriptIndex = @{}; $All = $false }
+  It 'names each session, and gives … for all that only its transcript tells' {
+    $p = Get-FirstList (New-View); $p.Ids | Should -Be @('s1', 's2'); $p.SelectedId | Should -Be 's1'
+    $t = Text $p; $t[0] | Should -Match '2 sessions so far +· +1 working +· +1 idle'; ($t -join "`n") | Should -Match 'name-s1'
+    $r = New-ListedRow $script:Reg[0]; foreach ($c in 'IDLE', 'TITLE', 'COST', 'CTX', 'LAST ACTION') { $r.$c | Should -Be '…' -Because "$c is not known yet, which - would not say" }
+    $t[1] | Should -Match 'frame +… .*roster +… .*poll +…' -Because 'nothing was polled for it'
+  }
+  It 'lists the kinds of session that the worker will (all: <Every>)' -ForEach @(@{ Every = $false; Want = @('s1', 's2') }, @{ Every = $true; Want = @('s1', 'b1', 's2') }) {
+    $script:Reg += Entry 'b1' 13 'background'; $All = $Every; (Get-FirstList (New-View)).Ids | Should -Be $Want
+  }
+  It 'has one row for a process that two entries name' {
+    $script:Reg += Entry 's3' 11; $script:Reg[2].startedAt += 5; (Get-FirstList (New-View)).Ids | Should -Be @('s3', 's2')
+  }
+  It 'is none where no session would have a row' { $script:Reg = @(Entry 'b1' 13 'background'); Get-FirstList (New-View) | Should -BeNullOrEmpty }
+  It 'answers nothing but where the cursor is: a copy, a peek and f wait for the worker' {
+    $view = New-View; $p = Get-FirstList $view; Sync-View $view $p; $p.Copy | Should -BeNullOrEmpty; $p.Starting, $p.Unread | Should -Be @($true, $true)
+    Mock Copy-Text { throw 'copied' }; Invoke-CopyKey 'y' $p $view; $view.CopyFor | Should -Be 's1'
+    Apply-Key $view ([ConsoleKeyInfo]::new([char]13, 'Enter', $false, $false, $false)) $p; $view.PeekId | Should -Be 's1'
+  }
+  It 'leaves the feed as it was: a worker that stops hands over to a start from the beginning' {
+    $null = Get-FirstList (New-View); @($script:Roster).Count | Should -Be 0; $script:LiveRead.Count | Should -Be 0; $script:RosterAt | Should -BeNullOrEmpty; $script:TranscriptIndex | Should -BeNullOrEmpty
+  }
 }
 
 Describe 'Initialize-Feed: the first list comes from the registry, before claude has answered' {
@@ -239,9 +291,9 @@ Describe 'Initialize-Feed: the first list comes from the registry, before claude
     Mock Get-RegistryRoster { $script:Reg }; Mock Start-ProcPoll { }; Mock Write-ClosedLog { }
     Mock Start-RosterPoll { $script:Poll = @{ Registry = $script:Later; Started = [Diagnostics.Stopwatch]::StartNew() } }   # claude's answer
   }
-  It 'lists them at once, and asks claude too' {
-    $script:Later = $script:Reg; Initialize-Feed
-    @($script:Roster.sessionId) | Should -Be @('r1'); $script:Poll | Should -Not -BeNullOrEmpty; $script:Start | Should -Be 'roster'
+  It 'lists them at once, and asks claude too (<Case>)' -ForEach @(@{ Case = 'claude is there'; Cmd = 'claude' }, @{ Case = 'it is not: the registry again'; Cmd = $null }) {
+    $script:ClaudeCmd = $Cmd; $script:Later = $script:Reg; Initialize-Feed
+    @($script:Roster.sessionId) | Should -Be @('r1'); $script:Poll | Should -Not -BeNullOrEmpty; $script:Start | Should -Be 'roster'; $script:LiveRead.Count | Should -Be 0
   }
   It 'logs no session as closed because only the registry had it, but does once claude has listed it' {
     $script:Later = @(); Initialize-Feed; Read-Roster | Should -BeTrue
@@ -249,6 +301,7 @@ Describe 'Initialize-Feed: the first list comes from the registry, before claude
     $script:Later = $script:Reg; Start-RosterPoll; $null = Read-Roster; $script:Later = @(); Start-RosterPoll; $null = Read-Roster
     Should -Invoke Write-ClosedLog -Times 1 -Exactly
   }
+  It 'takes them for listed where the display process draws their list' { $script:Later = @(); Initialize-Feed $true; $script:LiveRead.r1 | Should -Be $false; $script:LiveRead.Count | Should -Be 1 }
   It 'keeps an ended claude -p run that has a transcript, where no session runs' {
     $script:Reg = @(); $script:Later = @(); $script:HistoryFrom = $null
     $script:ProjectsDir = $ProjectsDir = Join-Path $TestDrive 'p1'; New-Item -ItemType Directory -Force -Path "$ProjectsDir/-w" | Out-Null; [IO.File]::WriteAllText("$ProjectsDir/-w/e1.jsonl", "{}`n")

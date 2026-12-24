@@ -249,10 +249,10 @@ Describe 'Read-WorkerFrame: what the display accepts from the worker' {
 Describe 'Invoke-FrontendLoop against a worker that misbehaves' {
   BeforeAll {
     # a stand-in worker: answers the first request with the given line, then reads on and never answers again
-    function Start-FakeWorker([string]$reply) {
+    function Start-FakeWorker([string]$reply, [int]$afterMs = 0) {
       $f = Join-Path $TestDrive "fake-$([guid]::NewGuid()).ps1"; $r = Join-Path $TestDrive "reply-$([guid]::NewGuid()).txt"
       [IO.File]::WriteAllText($r, $reply)
-      [IO.File]::WriteAllText($f, "`$null = [Console]::In.ReadLine(); [Console]::Out.WriteLine([IO.File]::ReadAllText('$r')); [Console]::Out.Flush(); while (`$null -ne [Console]::In.ReadLine()) { }")
+      [IO.File]::WriteAllText($f, "`$null = [Console]::In.ReadLine(); Start-Sleep -Milliseconds $afterMs; [Console]::Out.WriteLine([IO.File]::ReadAllText('$r')); [Console]::Out.Flush(); while (`$null -ne [Console]::In.ReadLine()) { }")
       $psi = [Diagnostics.ProcessStartInfo]::new()
       $psi.FileName = (Get-Process -Id $PID).Path
       $psi.Arguments = '-NoProfile -NonInteractive ' + $(if ($IsWindows -or $env:OS -eq 'Windows_NT') { '-ExecutionPolicy Bypass ' }) + "-File `"$f`""
@@ -263,7 +263,7 @@ Describe 'Invoke-FrontendLoop against a worker that misbehaves' {
   }
   BeforeEach {
     $script:notes = [Collections.Generic.List[string]]::new(); $script:why = $null; $script:clock = [Diagnostics.Stopwatch]::StartNew()
-    Mock Show-Packet { $script:notes.Add([string]$note) }
+    Mock Show-Packet { $script:notes.Add([string]$note); $script:drawn.Add(($packet.Ids -join ',')) }; $script:drawn = [Collections.Generic.List[string]]::new(); Mock Get-FirstList { }
     Mock Get-WindowWidth { 120 }; Mock Get-WindowHeight { 40 }
     Mock Invoke-Fallback { $script:why = $why }
   }
@@ -291,6 +291,29 @@ Describe 'Invoke-FrontendLoop against a worker that misbehaves' {
     $stale[0] | Should -Match 'not updated for 5 s: the worker is busy'
     $stale | Should -Contain ($stale[0] -replace '5 s', '6 s')
     $script:clock.Elapsed.TotalSeconds | Should -BeLessThan 15
+  }
+  # the list the display draws itself, while the worker reads
+  Context 'the first list' {
+    BeforeAll {
+      $reply = '{"Lines":["frame one"],"Footer":"f","Ids":["w1"],"Rev":0,"BodyMap":[],"BodyY0":1,"SelectedId":"w1"}'
+      function Run-Loop { try { Invoke-FrontendLoop } finally { try { $script:EarlyWorker.Proc.Kill() } catch {} } }
+      function List { [pscustomobject]@{ Lines = @('list'); Footer = 'f'; Ids = @('l1', 'l2'); SelectedId = 'l1'; PeekId = $null; Rev = 0; BodyMap = @(); BodyY0 = 1; Starting = $true; Unread = $true } }
+    }
+    It 'is drawn, with its first row selected, while the worker has not answered, and the worker''s frame after it' {
+      Mock Get-FirstList { List }; $script:EarlyWorker = Start-FakeWorker $reply 3000
+      Mock Read-Keys { if ($packet.Ids -contains 'l1') { $script:sel = $view.SelectedId }; if ($packet.Ids -contains 'w1' -or $script:clock.Elapsed.TotalSeconds -gt 20) { 'quit' } }
+      Run-Loop; $script:sel | Should -Be 'l1'; @($script:drawn | Where-Object { $_ }) | Select-Object -Unique | Should -Be @('l1,l2', 'w1')
+      Should -Invoke Get-FirstList -Times 1 -Exactly
+    }
+    It 'is not drawn over a frame that came while it was made' {
+      Mock Get-FirstList { $null = $w.Reply.Wait(15000); List }; $script:EarlyWorker = Start-FakeWorker $reply
+      Mock Read-Keys { if ($script:drawn -contains 'w1' -or $script:clock.Elapsed.TotalSeconds -gt 20) { 'quit' } }
+      Run-Loop; $script:drawn | Should -Contain 'w1'; $script:drawn | Should -Not -Contain 'l1,l2'
+    }
+    It 'draws nothing where there is no session to list' {
+      $script:EarlyWorker = Start-FakeWorker $reply 1000; Mock Read-Keys { if ($script:drawn -contains 'w1' -or $script:clock.Elapsed.TotalSeconds -gt 20) { 'quit' } }
+      Run-Loop; @($script:drawn | Select-Object -Unique) | Should -Be @('', 'w1')
+    }
   }
 }
 
@@ -352,6 +375,8 @@ Describe 'the worker process (ctop.ps1 -Worker)' {
       $w.P.StandardInput.WriteLine((ConvertTo-AsciiJson @{ W = 150; H = 30; View = (New-View) })); $w.P.StandardInput.Flush()
       $f = Read-Reply $w 40 | ConvertFrom-Json
       $f.Ids | Should -Be @($sid); $f.More | Should -BeTrue; $f.PollBusy | Should -BeTrue -Because 'claude has not answered yet'
+      $row = @($f.Lines | ForEach-Object { Strip-Ansi $(if ($_ -is [string]) { $_ } else { [string]$_.Text }) } | Where-Object { $_ -match 'live-' })
+      $row.Count | Should -BeGreaterThan 0; $row -join "`n" | Should -Not -Match '…' -Because 'the display draws the list: the worker''s first frame has what it read'
     } finally { $w.P.StandardInput.Close(); if (-not $w.P.WaitForExit(10000)) { $w.P.Kill() } }
   }
   It 'gives up on a worker that never answers, within its deadline, and leaves no child running' {

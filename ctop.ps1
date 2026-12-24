@@ -251,9 +251,9 @@ if ($script:Mode -eq 'Frontend') {
 $ProjectsDir = Join-Path $ConfigDir 'projects'
 
 # Caches so a 1s refresh stays cheap with a large projects/ tree:
-#   $TranscriptIndex : sessionId -> newest transcript FileInfo (rebuilt every roster poll)
+#   $TranscriptIndex : sessionId -> newest transcript FileInfo (rebuilt every roster poll); $null: not looked for yet
 #   $ScanCache  : sessionId -> byte offset + running totals (incremental transcript scan)
-$script:TranscriptIndex = @{}
+$script:TranscriptIndex = $null
 $script:TailCache  = @{}   # sessionId -> @{ Path; Length; Write; Result }  (skip re-parse if the same file is unchanged)
 
 # The roster's startedAt (Unix ms) as local time; $null when missing, not a number or out of range. It
@@ -640,7 +640,7 @@ function Update-TranscriptIndex {
 
 function Find-Transcript([string]$sessionId) {
   if (-not $sessionId) { return $null }
-  $f = $script:TranscriptIndex[$sessionId]
+  $f = if ($script:TranscriptIndex) { $script:TranscriptIndex[$sessionId] }
   if ($f) { $f.Refresh(); if ($f.Exists) { return $f } }
   return $null
 }
@@ -5209,7 +5209,7 @@ function New-ListedRow($s) {
     'CPU(s)' = if ($proc) { [math]::Round($proc.CPU, 1) } else { '-' }
     'MEM(MB)'= if ($proc) { [math]::Round($proc.WorkingSet64 / 1MB) } else { '-' }
     AGE      = if ($s.startedAt) { Get-Age $s.startedAt } else { '-' }
-    IDLE     = if ($file) { Get-Since $file.LastWriteTime } else { '-' }
+    IDLE     = if ($file) { Get-Since $file.LastWriteTime } elseif ($script:TranscriptIndex) { '-' } else { '…' }
     CACHE    = '…'
     RECACHE  = '…'
     TURN     = if ($state -eq 'idle') { '' } else { '…' }
@@ -7903,9 +7903,9 @@ function Format-Frame($view, [object[]]$rows, $selectedId) {
   $title = $left + (' ' * [math]::Max(1, ($w - 1) - $left.Length - $right.Length)) + $right
   # instrument strip: fixed-width cells with explicit dividers
   $strip = '  ' + (Cell 'tick'   "$([int]$view.Tick)ms" 14) + '│ ' +
-                  (Cell 'frame'  "$($script:LastFrameMs)ms" 14) + '│ ' +
+                  (Cell 'frame'  $(if ($script:LastFrameMs) { "$($script:LastFrameMs)ms" } else { '…' }) 14) + '│ ' +
                   (Cell 'roster' "$rosterAge$pollFlag" 12) + '│ ' +
-                  $(if ($script:PollFail) { Cell 'poll' "FAILED×$($script:PollFails)" 16 } else { Cell 'poll' "$($script:PollMs)ms" 16 }) +
+                  $(if ($script:PollFail) { Cell 'poll' "FAILED×$($script:PollFails)" 16 } else { Cell 'poll' $(if ($script:PollAt) { "$($script:PollMs)ms" } else { '…' }) 16 }) +
            $(if ($script:Compact) { '│ compact ' }) +
            $(if ($script:HiddenCols.Count) { '│ ' + (Cell 'hidden' "$($script:HiddenCols.Count) cols" 15) }) +
            '│ ' + (Cell 'keep' (Format-Keep $script:KeepMin) 12) +
@@ -8244,15 +8244,16 @@ function Read-Keys($view, $packet) {
 # poll and the scan cache. In worker mode that is the worker; the display process reads none of it.
 # Only the sessions are looked up here, in Claude Code's registry: a few small files, where claude takes up to a
 # second to list the same ones. What it lists then stands. With none in the registry, ctop waits for claude.
-function Initialize-Feed {
+function Initialize-Feed([bool]$drawn = $false) {   # $drawn: another process draws these sessions' list (Get-FirstList)
   Write-Trace 'feed: start'
   # sessionId -> @{ Session; GoneAt; Cleared; Successor }: every session that left, this run or an earlier
   # one (closed log); the keep window picks which are drawn
   $script:Departed = @{}; $script:HistoryFrom = [datetime]::MaxValue
   $script:Start = 'roster'
-  $listed = @(if ($script:ClaudeCmd) { Get-RegistryRoster })
+  $listed = @(Get-RegistryRoster)
   if ($listed.Count) { $script:Poll = @{ Registry = $listed; First = $true; Started = [Diagnostics.Stopwatch]::StartNew() }; $null = Read-Roster }
   else { Update-TranscriptIndex }   # (the history asks it what is left of a session)
+  if ($drawn) { foreach ($x in $script:Roster) { $script:LiveRead[[string]$x.sessionId] = $false } }
   Start-RosterPoll
   Write-Trace "feed: ready ($($listed.Count) sessions in the registry, roster poll started)"
 }
@@ -8263,7 +8264,8 @@ function Initialize-Feed {
 #   rest   everything: the ended sessions, Cline, Copilot. The title says "so far" until all of it is in, and claude has
 #          answered: it can name sessions that the registry did not. Those too are listed first and read a frame later
 #   $null  from then on
-# Before the first frame it is 'roster'. No figure is shown from the last run, nor half counted: a cell not read is …
+# Before the first frame it is 'roster'. With a worker, the display process draws the list itself (Get-FirstList), and the
+# worker begins with 'live'. No figure is shown from the last run, nor half counted: a cell not read is …
 # With no live session to show first, the rest comes at once, and in a snapshot, which has no later frame, all of it does.
 # With a peek open or a copy waiting (the worker stopped, and this process starts over) its session is read in the first frame.
 $script:Start = $null; $script:LiveBuildMs = 2000
@@ -8273,7 +8275,7 @@ function Test-LiveOnly { $script:Start -in 'roster', 'list', 'live' }   # nothin
 function Step-Start([bool]$asked = $false) {   # before a frame's rows: the layer it draws. $asked: as Build-Rows'
   if (-not (Test-LiveOnly)) { return }
   $unread = @($script:Roster | Where-Object { -not $script:LiveRead[[string]$_.sessionId] }).Count
-  $script:Start = if ($script:ReadOnly) { $null } elseif (-not $unread) { 'rest' } elseif ($script:Start -eq 'roster' -and -not $asked) { 'list' } else { 'live' }
+  $script:Start = if ($script:ReadOnly) { $null } elseif (-not $unread) { 'rest' } elseif ($script:Start -eq 'roster' -and -not $asked -and -not $script:LiveRead.Count) { 'list' } else { 'live' }
   if ($script:Start -ne 'list' -and -not $script:FeedOwner) { Load-ScanCache; $script:LastSave = Get-Date; $script:FeedOwner = -not $script:ReadOnly }   # (its owner saves it: not before it is loaded)
 }
 # Whether every live session is in this frame's rows, and read: claude has answered, or failed to. Until then another can fit f better.
@@ -8338,7 +8340,7 @@ function Get-WorkerFault($w) {
 # The worker's own loop: settings came on its first input line (see the top of the script).
 function Invoke-WorkerLoop {
   try { [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false) } catch {}
-  Initialize-Feed
+  Initialize-Feed $true
   $first = $true
   while ($null -ne ($line = [Console]::In.ReadLine())) {
     if ($first) { Write-Trace 'first request received'; $first = $false }
@@ -8350,13 +8352,20 @@ function Invoke-WorkerLoop {
     if ($env:CTOP_TRACE -and $script:TracedFrames -lt 6) { $script:TracedFrames++; Write-Trace "frame $($script:TracedFrames) sent: $(@($p.Ids).Count) rows, built in $($script:LastFrameMs) ms, $($json.Length) bytes" }
   }
 }
+# The live sessions by name, drawn from Claude Code's registry alone, or $null where it has none to list: what the display
+# process shows while the worker reads. It asks and reads nothing else, and keeps nothing of it: the feed is the worker's.
+function Get-FirstList($view) {
+  $s = @(Select-Sessions @(Get-RegistryRoster)); if (-not $s) { return }
+  $script:Start = 'list'; Set-View $view
+  Format-Frame $view @($s | ForEach-Object { New-ListedRow $_ })
+}
 # The display process: keys, requests, replies, drawing. Falls back to one process if the worker fails.
 function Invoke-FrontendLoop {
   $view = New-View
   $packet = @{ Lines = @(@{ Text = "  ctop  $(Get-Date -Format 'HH:mm:ss')   starting…"; Inverse = $true }); Footer = '  h help   q quit'; Ids = @(); PageRows = 10; BodyMap = @(); BodyY0 = 0; Rev = -1 }
   $w = $script:EarlyWorker   # started at the top of the script
   if (-not $w) { return (Invoke-Fallback $view "worker did not start: $($script:EarlyFault)") }
-  $sent = -1; $tickSw = [Diagnostics.Stopwatch]::StartNew(); $dirty = $true
+  $sent = -1; $tickSw = [Diagnostics.Stopwatch]::StartNew(); $dirty = $true; $listed = $false
   # "updating…": a key changed the view and its frame has not come within 300 ms (the worker is busy).
   # Only a key starts this clock: the first frame being slow is not a key waiting.
   $keySw = [Diagnostics.Stopwatch]::new(); $keyRev = $null; $noted = $false
@@ -8412,6 +8421,10 @@ function Invoke-FrontendLoop {
           catch { return (Invoke-Fallback $view "worker stopped ($(Get-WorkerFault $w))" $w) }
           $w.Reply = $w.Proc.StandardOutput.ReadLineAsync(); $askSw.Restart()
           $sent = $view.Rev; $view.Actions = @(); $tickSw.Restart()
+          if (-not $listed) {
+            $listed = $true; $list = Get-FirstList $view
+            if ($list -and -not $w.Reply.IsCompleted) { $packet = $list; Sync-View $view $packet; $dirty = $true }   # a frame that came meanwhile says more
+          }
         }
       }
       $waitSec = if ($w.Reply) { [int][math]::Floor($askSw.ElapsedMilliseconds / 1000) } else { 0 }
