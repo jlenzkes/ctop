@@ -8013,7 +8013,7 @@ function Format-Frame($view, [object[]]$rows, $selectedId) {
   $pollFlag  = if ($script:Poll) { '*' } else { ' ' }
   $w = if ($MaxWidth -gt 0) { [math]::Min((Get-WindowWidth), $MaxWidth + 1) } else { (Get-WindowWidth) }
   # title bar: name + clock on the left, counts right-aligned (within MaxWidth)
-  $clock = "  ctop  $(Get-Date -Format 'HH:mm:ss')"; $loading = Get-LoadingText $top; $left = if ($loading) { "$clock   $loading" } else { $clock }
+  $clock = "  ctop  $(Get-Date -Format 'HH:mm:ss')"; $loading = Get-LoadingText $top $goneN; $left = if ($loading) { "$clock   $loading" } else { $clock }
   $parts = @("$($top.Count) session$(if ($top.Count -ne 1) { 's' })", "$working working", "$idle idle")
   if ($await) { $parts += "$await awaiting" }
   if ($subs -or $subsDone) { $parts += "$subs subagent$(if ($subs -ne 1) { 's' })" + $(if ($subsDone) { " ($subsDone stopped" + $(if ($subsOrph) { ", $subsOrph orphaned" }) + ")" }) }
@@ -8022,7 +8022,7 @@ function Format-Frame($view, [object[]]$rows, $selectedId) {
   $right = ($parts -join '  ·  ') + '  '
   if ($left.Length + 1 + $right.Length -gt $w - 1) { $right = ($parts -join ' · ') + ' ' }
   if ($loading -and $left.Length + 1 + $right.Length -gt $w - 1) { $left = "$clock   loading…" }
-  while ($left.Length + 1 + $right.Length -gt $w - 1 -and $parts.Count -gt 3) { $parts = $parts[0..($parts.Count - 2)]; $right = ($parts -join ' · ') + ' ' }
+  while ($left.Length + 1 + $right.Length -gt $w - 1 -and $parts.Count -gt 1) { $parts = $parts[0..($parts.Count - 2)]; $right = ($parts -join ' · ') + ' ' }
   $title = $left + (' ' * [math]::Max(1, ($w - 1) - $left.Length - $right.Length)) + $right
   # instrument strip: fixed-width cells with explicit dividers. In its middle, once the table is laid out: how many columns are hidden
   $strip = @(('  ' + (Cell 'tick'   "$([int]$view.Tick)ms" 14) + '│ ' +
@@ -8401,8 +8401,8 @@ function Initialize-Feed([bool]$drawn = $false) {   # $drawn: another process dr
 #   live   those sessions in full, with their subagents; the first start, or one after an update that reads transcripts
 #          differently, has a lot to read: then more of them each frame (LiveBuildMs)
 #   rest   everything: the ended sessions, Cline, Copilot. The title says what is still to come (Get-LoadingText) until all of
-#          it is in, and claude has answered: it can name sessions that the registry did not. Those too are listed first and read
-#          a frame later
+#          it is in, the processes too, and claude has answered: it can name sessions that the registry did not. Those too are
+#          listed first and read a frame later
 #   $null  from then on
 # Before the first frame it is 'roster'. With a worker, the display process draws the list itself (Get-FirstList), and the
 # worker begins with 'live'. No figure is shown from the last run, nor half counted: a cell not read is …
@@ -8421,17 +8421,17 @@ function Step-Start([bool]$asked = $false) {   # before a frame's rows: the laye
 # Whether every live session is in this frame's rows, and read: claude has answered, or failed to. Until then another can fit f better.
 function Test-AllRead { -not $script:LivePending -and [bool]($script:PollFail -or ($script:RosterAt -and -not $script:RosterUnasked)) }
 function Complete-Start {   # after a frame's rows: whether they were the last to come
-  if ($script:Start -ne 'rest' -or -not (Test-AllRead) -or $script:GonePending -or $script:AgentPending) { return }
+  if ($script:Start -ne 'rest' -or -not (Test-AllRead) -or $script:GonePending -or $script:AgentPending -or $null -eq $script:ProcTable) { return }
   foreach ($feed in (Get-Feeds)) { if (Get-Variable -Scope Script -ValueOnly -Name $feed.Pending -ErrorAction Ignore) { return } }
   $script:Start = $null
 }
-# What a start still waits for, for the title; '' once it is over. $top: the live sessions of the frame. Counts, not one
-# percentage of it all: how many other sessions there are is not known until they are read.
-function Get-LoadingText([object[]]$top) {
+# What a start still waits for, for the title; '' once it is over. $top, $goneN: the live sessions of the frame, and how many
+# ended ones it has. Counts, not one percentage of it all: how many other sessions there are is not known until they are read.
+function Get-LoadingText([object[]]$top, [int]$goneN) {
   if (-not $script:Start) { return '' }
-  $unread = @($top | Where-Object { $_._Unread }).Count; $goneN = $script:KeptGone.Count
+  $unread = @($top | Where-Object { $_._Unread }).Count; $goneLeft = $script:GonePending + $script:AgentPending
   if ($unread) { "loading details: $($top.Count - $unread) of $($top.Count) session$(if ($top.Count -ne 1) { 's' })" }
-  elseif ($script:GonePending) { "loading ended sessions: $($goneN - $script:GonePending) of $goneN" }
+  elseif ($goneLeft) { "loading ended sessions: $goneN of $($goneN + $goneLeft)" }
   elseif ($top.Count) { 'loading other sessions' }
   else { 'loading sessions' }
 }

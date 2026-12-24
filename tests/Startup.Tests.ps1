@@ -97,10 +97,21 @@ Describe 'a start, layer by layer' {
     $said = foreach ($n in 1..7) { if ((Title (Invoke-Frame $view)) -match '\d   (loading.*?)  ') { $Matches[1] } else { '-' } }
     $said | Should -Be @('loading details: 0 of 3 sessions', 'loading details: 1 of 3 sessions', 'loading details: 2 of 3 sessions', 'loading other sessions', 'loading ended sessions: 1 of 3', 'loading ended sessions: 2 of 3', '-')
   }
+  It 'counts the ended sessions of every agent, as the title does at its right' {
+    Mock New-CopilotRow { [pscustomobject]@{ _SessionId = $e.Act.SessionId; _Agent = 'copilot'; NAME = 'chat'; STATE = 'gone 2m'; _Gone = $e.GoneAt; _Parent = $null; IDLE = ''; ACTIVITY = ''; _Copilot = $e; _Dirty = $true } }; Mock Get-ActSignature { '' }
+    Reset-Start; $script:Departed['g2'] = @{ Session = [pscustomobject]@{ sessionId = 'g2'; pid = 1; cwd = '/w'; kind = 'interactive'; name = 'x'; startedAt = 1793400000000 }; GoneAt = (Get-Date).AddMinutes(-3); Cleared = $false; Successor = '' }
+    $script:CopilotRows = @(foreach ($n in 1..3) { @{ Act = @{ SessionId = "e$n" }; GoneAt = (Get-Date).AddMinutes(-2); Written = Get-Date; Running = $false; Cwd = ''; File = [IO.FileInfo]"e$n.json" } })
+    $script:LiveBuildMs = 0; $view = New-View; foreach ($n in 1, 2) { $null = Invoke-Frame $view }
+    Title (Invoke-Frame $view) | Should -Match 'loading ended sessions: 2 of 5 .* 2 gone  $'
+    Title (Invoke-Frame $view) | Should -Match 'loading ended sessions: 4 of 5 .* 4 gone  $'
+  }
   It 'says only that it loads where the window has no room for more, and drops a count after that (<W> wide)' -ForEach @(
     @{ W = 96; Want = '  ctop  T   loading details: 0 of 1 session 1 session · 1 working · 0 idle · 1 subagent ' }
     @{ W = 95; Want = '  ctop  T   loading…                       1 session · 1 working · 0 idle · 1 subagent ' }
     @{ W = 73; Want = '  ctop  T   loading… 1 session · 1 working · 0 idle · 1 subagent ' }
+    @{ W = 60; Want = '  ctop  T   loading… 1 session · 1 working · 0 idle ' }
+    @{ W = 59; Want = '  ctop  T   loading…         1 session · 1 working ' }
+    @{ W = 50; Want = '  ctop  T   loading…            1 session ' }
     @{ W = 72; Want = '  ctop  T   loading…             1 session · 1 working · 0 idle ' }
   ) {
     Reset-Start 'busy'; $script:FixedSize = @{ W = $W; H = 40 }; $script:Start = 'list'; $l1 = @(Build-Rows)[0]
@@ -150,13 +161,18 @@ Describe 'a start, layer by layer' {
   It 'does not speak of other sessions where there is none yet' {
     Reset-Start; $script:Roster = $script:CopilotRows = @(); $script:RosterAt = $null; Title (Invoke-Frame (New-View)) | Should -Match '^  ctop  \d\d:\d\d:\d\d   loading sessions  +0 sessions '
   }
+  It 'waits for the first look at the processes, which background jobs come from, and takes one that finds none' {
+    Reset-Start; $script:ProcTable = $null; $view = New-View; foreach ($n in 1..4) { $p = Invoke-Frame $view }
+    Title $p | Should -Match 'loading other sessions'; $p.More | Should -BeFalse
+    Set-ProcTable @(); Title (Invoke-Frame $view) | Should -Not -Match 'loading'
+  }
   It 'waits no longer once claude has failed: what else there is stands' {
     Reset-Start; $script:RosterUnasked = $true; $script:PollFail = 'exit 1'; $view = New-View; foreach ($n in 1..3) { $p = Invoke-Frame $view }
     Ids $p | Should -Be @('agent-a1', 'c1', 'g1', 'l1'); Title $p | Should -Not -Match 'loading'; $p.More | Should -BeFalse
   }
   It 'says that it is not all while <Of> are still to come' -ForEach @(
     @{ Of = 'ended sessions'; Says = 'loading ended sessions: '; Set = { foreach ($n in 2, 3) { $script:Departed["g$n"] = @{ Session = [pscustomobject]@{ sessionId = "g$n"; pid = 1; cwd = '/w'; kind = 'interactive'; name = 'x'; startedAt = 1793400000000 }; GoneAt = (Get-Date).AddMinutes(-3); Cleared = $false; Successor = '' } } } }
-    @{ Of = 'ended chats'; Says = 'loading other sessions'; Set = { $script:CopilotRows = @(foreach ($n in 1..3) { @{ Act = @{ SessionId = "e$n" }; GoneAt = (Get-Date).AddMinutes(-2); Written = Get-Date; Running = $false; Cwd = ''; File = [IO.FileInfo]"e$n.json" } }) } }
+    @{ Of = 'ended chats'; Says = 'loading ended sessions: '; Set = { $script:CopilotRows = @(foreach ($n in 1..3) { @{ Act = @{ SessionId = "e$n" }; GoneAt = (Get-Date).AddMinutes(-2); Written = Get-Date; Running = $false; Cwd = ''; File = [IO.FileInfo]"e$n.json" } }) } }
     @{ Of = 'files of another agent'; Says = 'loading other sessions'; Set = { $script:CopilotPending = 3 } }
   ) {
     Mock New-CopilotRow { [pscustomobject]@{ _SessionId = $e.Act.SessionId; _Agent = 'copilot'; NAME = 'chat'; STATE = 'gone 2m'; _Gone = $e.GoneAt; _Parent = $null; IDLE = ''; ACTIVITY = ''; _Copilot = $e; _Dirty = $true } }; Mock Get-ActSignature { '' }
@@ -218,11 +234,11 @@ Describe 'a start, layer by layer' {
     Reset-Start; $script:ProcTable = $null
     $script:Roster += [pscustomobject]@{ sessionId = 'p1'; pid = $other; cwd = '/w'; kind = 'interactive'; entrypoint = 'sdk-cli'; name = 'run'; startedAt = [DateTimeOffset]::Now.AddMinutes(-9).ToUnixTimeMilliseconds(); status = 'busy' }
     $view = New-View; $view.SelectedId = 'p1'; $view.Rev = 1; foreach ($n in 1..4) { $p = Invoke-Frame $view; $p.Copy | Should -BeNullOrEmpty -Because "frame $n" }
-    Title $p | Should -Not -Match 'loading'; $p.More | Should -BeFalse
+    Title $p | Should -Match 'loading details: 2 of 3 sessions'; $p.More | Should -BeFalse
     $view.PeekId = 'p1'; ((Invoke-Frame $view).Lines -join "`n") | Should -Not -Match 'claude --resume'; $view.PeekId = $null
     $view.SelectedId = 'l1'; (Invoke-Frame $view).Copy.Resume | Should -Be 'claude --resume l1' -Because 'it has a transcript'
     $script:ProcTable = @(); if (-not $Saves) { $script:Unsaved = @{ $other = @{ Id = 'p1'; Model = 'm'; Effort = ''; Title = 'x'; Stream = $null } } }
-    $view.SelectedId = 'p1'; (Invoke-Frame $view).Copy.Resume | Should -Be $(if ($Saves) { 'claude --resume p1' } else { '' })
+    $view.SelectedId = 'p1'; $p = Invoke-Frame $view; $p.Copy.Resume | Should -Be $(if ($Saves) { 'claude --resume p1' } else { '' }); Title $p | Should -Not -Match 'loading'
   }
   # while ctop starts, a row that is not in a frame is still to come: here an ended session's, as the worker stopped
   It 'keeps the cursor and an open peek for a row still to come, and lets go of one that never does' {

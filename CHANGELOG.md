@@ -5,15 +5,18 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
 ## 2026.12.24.7 — a start says how far it is, and no longer drags
 
 - While ctop starts, the title bar says beside the clock what it still reads: `loading details: 6 of 16 sessions`, then
-  `loading other sessions` (the ended ones, Cline, Copilot), with a count where the ended ones take longer than a frame:
-  `loading ended sessions: 30 of 202`. Once that is gone, everything is in. A narrow window has `loading…`. It said `16 sessions so far`.
-- The ended sessions come at once and not one by one. ctop gave them 0.12 s of each refresh, counted from the refresh's start; your running
-  sessions alone could take longer than that, and then each refresh added one ended session. The time now counts from the first
-  ended one, and is up to 2 s as ctop starts.
+  `loading other sessions` (the ended ones, Cline, Copilot), with a count where the ended ones take longer than a refresh:
+  `loading ended sessions: 30 of 202`. Once that is gone, everything has been read once, the processes too. A narrow window has
+  `loading…`. It said `16 sessions so far`.
+- The ended sessions come many to a refresh and not one by one. ctop gave them 0.12 s of each refresh, counted from the refresh's start;
+  your running sessions alone could take longer than that, and then each refresh added one ended session. The time now counts from the
+  first ended one, and is 2 s as ctop starts. ctop looks at it between two sessions: one that takes long is read to its end.
 - Measured on a busy Windows machine with PowerShell 7, 10 to 15 running sessions. With `-Keep 1h`, 42 to 51 ended ones: all of them show
   20 s after the start, and the start is over at 23 to 25 s. With the last build 34 of 51 and 37 of 42 showed after 60 s. With
   `-Keep 6h`, 202 ended ones: all in after 32 to 36 s; it was 20 and 26 of them after 60 s.
-- With `-InProcess`, such a refresh holds the keys for up to 2 s, once or a few times as ctop starts.
+- With `-InProcess`, ctop takes keys between two refreshes only. While it starts, a refresh with many ended sessions is about 2 s longer
+  than it was, or more where one of them takes long.
+- In a window with no room for three counts (about 50 columns) the title bar leaves out the last ones whole. It cut one in the middle.
 - The title bar says `1 session` and `1 subagent`; it said `1 sessions`.
 
 ## 2026.12.24.6 — each background job under the agent that started it

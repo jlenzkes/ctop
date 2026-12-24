@@ -15,7 +15,7 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 5. **Not in the queue:** no fix is known, it waits on evidence ctop does not have, or the fix costs more than the fault.
    Each entry keeps what would change that: D4, D5, D6, D7, D8, D11, D12, D13, D14, D15, D17, D18, D22, D23, D26, D30, D31, D32, D38,
    D39, D43, D50, D51, D52, D55, D57, D58, D59, D65, D66, D74, D75, D76, D77, D78, D79, D83, D84, D87, D89, D91, D95, D96,
-   D99, D100, D102, D103, D104, D106, D107, D108. (D7, D12 and D32 on the owner's word, 24 Dec 2026. Look at
+   D99, D100, D102, D103, D104, D106, D107, D108, D110. (D7, D12 and D32 on the owner's word, 24 Dec 2026. Look at
    one again when what its entry says would call for it has happened.)
 
 ## Behaviour
@@ -677,6 +677,14 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   of size shows for a moment at the new one, cut at the right, as the table does (both: Sol's reviews of the design).
 - **Why kept:** a peek's lines have no names of their own to look for in a later frame, two of a job's can be the same, and scrolling
   puts it right. Leaving out that late page would leave the window empty during a drag.
+
+### D110. Sessions that keep ending while ctop starts keep the start open
+
+- **Where:** `Complete-Start`.
+- **What happens:** a start is over once a frame has nothing left to read. Were a session to end in each refresh, faster than ctop
+  reads them, the title bar would say `loading …` until that stops (Sol, round 1 on PR #27, with made-up sessions; well under 1% of
+  starts, his estimate).
+- **Why kept:** it is true then, nothing waits for it, and `main` did the same with `so far`.
 
 ## Not yet checked (not bugs)
 
