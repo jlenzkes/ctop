@@ -2248,8 +2248,8 @@ function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
       # description, multiSelect); asks: while it waits, asked: once answered.
       $qs = @(foreach ($q in @($tool.input.questions)) {
         if (-not $q) { continue }
-        @{ Text = (Get-ContactText $q.question); Header = (Get-ContactText $q.header); Multi = [bool]$q.multiSelect
-           Options = @(foreach ($op in @($q.options)) { if ($op) { (Get-ContactText $op.label) + $(if ($op.description) { ': ' + (Get-ContactText $op.description) }) } }) }
+        @{ Text = (Clean ([string]$q.question)); Header = (Clean ([string]$q.header)); Multi = [bool]$q.multiSelect
+           Options = @(foreach ($op in @($q.options)) { if ($op) { (Clean ([string]$op.label)) + $(if ($op.description) { ': ' + (Clean ([string]$op.description)) }) } }) }
       })
       $verb = if ($asks) { 'asks' } else { 'asked' }
       $first = if ($qs) { $qs[0].Text } else { '(question not recorded)' }
@@ -2517,8 +2517,9 @@ function Copy-Text([string]$text, [string]$what) {
 
 # n: a session's contact, as text to paste into another Claude session, which can then reach it with
 # Claude Code's own messaging (SendMessage, by name; same machine). ctop itself sends nothing.
-# Session text (names, paths) is cleaned of control characters and escape sequences first.
-function Get-ContactText($v) { return (Clean ([string]$v)) }
+# Session text (names, paths) is cleaned of control characters and escape sequences first, its spaces left as they are:
+# a session is found by its exact name.
+function Get-ContactText($v) { return (Get-PlainSessionText ([string]$v)) }
 function Format-Contact($r, [string]$machine = [Environment]::MachineName) {
   $c = ${function:Get-ContactText}
   $lines = [Collections.Generic.List[string]]::new()
@@ -3002,7 +3003,7 @@ function Get-RegistryRoster {
 # (one prompt, as scripts run it), sdk (the Claude Agent SDK: VS Code's own Claude agent, or any other program built
 # on it), remote (Claude Code on the web); anything else as it is, cleaned and cut short. '-' when unknown.
 function Get-EntrypointLabel([string]$entrypoint) {
-  $e = (Get-ContactText $entrypoint).Trim()
+  $e = (Clean $entrypoint).Trim()
   if (-not $e) { return '-' }
   switch -Regex ($e) {
     '^claude-vscode$' { return 'vscode' }

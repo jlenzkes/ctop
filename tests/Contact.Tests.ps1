@@ -81,6 +81,12 @@ Describe 'Format-Contact' {
     Mock Get-ResumeCommand { 'resume marker' }
     Format-Contact (Row @{ _Agent = $Agent; _Gone = $Gone }) 'box' | Should -Not -Match 'resume marker|(claude|copilot) --resume'
   }
+  It 'gives a name with every space in it, as a message must address it, and no line break' {
+    $src = [pscustomobject]@{ name = "two  spaces   here`nand a break"; sessionId = $uuid; kind = 'interactive' }
+    $t = Format-Contact (Row @{ _Src = $src }) 'box1'
+    $t | Should -Match '(?m)^Name: +two  spaces   here and a break   \(address: two  spaces   here and a break\)$'
+    $t | Should -Match 'to message two  spaces   here and a break\.$'
+  }
   It 'removes control characters and escape sequences from session text' {
     $e = [char]27
     $t = Format-Contact (Row @{ NAME = "evil$e]52;c;cHduZWQ=$([char]7)"; CWD = "/tmp/a$e[2Jb" }) 'box1'
