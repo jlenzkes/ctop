@@ -3420,7 +3420,7 @@ function Invoke-ChatEntry($state, $e) {
 # What a chat says, in the same fields as Get-LastAction, plus the chat's own (title, credits, state).
 function Get-ChatSummary($session) {
   $out = [ordered]@{ State = '-'; Last = '-'; LastFull = ''; Questions = @(); ToolLog = @(); Handback = $false; Synthetic = $false; SysError = $false; Cwd = ''; GitBranch = ''; ToolMix = ''; Compacts = 0; LastCompactAt = $null; LastCompactTrigger = ''; LastCompactPreTokens = 0; Turns = '-'; Model = '-'; Ctx = '-'; Tools = '-'; TurnStart = $null; Cost = 0.0; InTok = 0; OutTok = 0; CacheR = 0; CacheW = 0
-                     Effort = ''; ChatState = $null; Credits = 0.0; TokenCost = 0.0; CostFrom = ''; TurnsPriced = 0; TurnsLastCall = 0; TurnsUnpriced = 0; TurnsWithUsage = 0; ModelId = ''; Title = ''; Created = $null; SessionId = ''; CtxLimit = 0 }
+                     Effort = ''; ChatState = $null; Credits = 0.0; TokenCost = 0.0; CostFrom = ''; TurnsPriced = 0; TurnsLastCall = 0; TurnsUnpriced = 0; TurnsWithUsage = 0; TierUnsure = $false; ModelId = ''; Title = ''; Created = $null; SessionId = ''; CtxLimit = 0 }
   if ($null -eq $session) { return $out }
   $out.SessionId = [string]$session.sessionId
   if ($session.creationDate) { $out.Created = ConvertFrom-UnixMs $session.creationDate }
@@ -3444,7 +3444,9 @@ function Get-ChatSummary($session) {
         $in = [double]$mt.inputTokens; $ca = [double]$mt.cachedTokens; $ou = [double]$mt.outputTokens
         if ($in + $ca + $ou -le 0) { continue }
         $turnUsage = $true
-        $pr = Get-Price (Get-CopilotPricingModel $mt.model) ([long]($in + $ca))
+        $id = Get-CopilotPricingModel $mt.model; $pr = Get-Price $id ([long]($in + $ca))
+        # a sum past the size its price goes up at, of calls that can each have been below it
+        if ($pr -and -not [object]::ReferenceEquals($pr, (Get-Price $id))) { $out.TierUnsure = $true }
         if ($pr) { $turnPriced = $true; $tokCost += ($in * $pr.In + $ca * $pr.Read + $ou * $pr.Out) / 1e6 } else { $turnUnpriced = $true }
       }
     } elseif ($r.promptTokens -or $r.completionTokens) {
@@ -3641,12 +3643,13 @@ function Format-CopilotCost($act) {
   if ($act.TurnsLastCall) { $notes += "partial: $(Get-PlainSessionText $act.TurnsLastCall) turn(s) record only their last model call's input" }
   if ($act.TurnsUnpriced) { $notes += "partial: $(Get-PlainSessionText $act.TurnsUnpriced) of $(Get-PlainSessionText $act.TurnsWithUsage) turns had usage on a model with no price" }
   $basis = if ($notes) { $notes -join '; ' } else { "from each turn's recorded usage" }
+  $tier = if ($act.TierUnsure) { ', or less if its prompts were short' }
   if ($act.Credits -gt 0) {
     $t = (Get-PlainSessionText ('${0:N2}' -f $act.Cost)) + (Get-PlainSessionText ([string]::Format($inv, ' ({0:0.##} Copilot credits at ${1:0.##} each)', $act.Credits, $rate)))
-    if ($act.TokenCost -gt 0) { $t += '; its tokens at the API price: ' + (Get-PlainSessionText ('${0:N2}' -f $act.TokenCost)) + " ($basis)" }
+    if ($act.TokenCost -gt 0) { $t += "; its tokens at the API price${tier}: " + (Get-PlainSessionText ('${0:N2}' -f $act.TokenCost)) + " ($basis)" }
     return $t
   }
-  if ($act.TokenCost -gt 0) { return (Get-PlainSessionText ('${0:N2}' -f $act.TokenCost)) + " (tokens at the model's API price, $basis)" }
+  if ($act.TokenCost -gt 0) { return (Get-PlainSessionText ('${0:N2}' -f $act.TokenCost)) + " (tokens at the model's API price$tier, $basis)" }
   return 'none recorded'
 }
 # The catch-up in progress, for the strip: Read (path -> how much of that file is read), Done and Total in bytes, and when
