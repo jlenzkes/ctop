@@ -15,7 +15,7 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 5. **Not in the queue:** no fix is known, it waits on evidence ctop does not have, or the fix costs more than the fault.
    Each entry keeps what would change that: D4, D5, D6, D8, D11, D13, D14, D15, D17, D18, D22, D23, D26, D30, D39, D43,
    D50, D51, D52, D55, D57, D58, D59, D65, D66, D67, D75, D76, D77, D78, D79, D83, D84, D87, D89, D91, D95, D96,
-   D99, D100
+   D99, D100, D101, D102
 
 ## Behaviour
 
@@ -696,6 +696,26 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   `working` while its session runs, however old it is. A stop that Claude Code records in the transcript reads as stopped.
 - **What would change that:** another sign that a subagent has ended. 529 of 536 had the mark on the owner's machine
   (23 Dec 2026), and none of the other 7 was listed as working.
+
+### D101. A worker that stops can drop a peek or a copy whose row is still to come
+
+- **Where:** `Invoke-Fallback` and `Build-Rows`' `$asked`, which looks for a session's id in the text of the peeked row's id (Sol,
+  round 2 on PR #20).
+- **What happens:** ctop goes on in one process and starts over in layers. A peek closes, and a copy is given up, where its row
+  is not in the first of them: an ended session, one that the registry does not have, or on Windows a subagent whose folder has
+  its session's id in other letter case. The row comes back a moment later, and the key works then.
+- **Why kept:** it needs a worker that stops with a peek open or a copy waiting: under 0.1% of starts, his estimate.
+- **Possible fix:** give up only once the start is over, and find the owner once, by its row, not in the id's text.
+
+### D102. Claude's first answer can leave a launched session wrong in its launcher's total
+
+- **Where:** `Read-Roster`, where the first answer starts the launches (`$script:Launched`) anew (Sol, round 2 on PR #20).
+- **What happens:** a launch seen before that answer is recorded again only if the processes still show who launched whom; if the
+  process between them has ended by then, its cost is left out. And where claude cannot be started, the registry's list stands
+  for its answer: a session that a later, real answer does not have stays in the total, as before 2026.12.23.7.
+- **Why kept:** well under 1% of starts each, his estimate. Before, ctop knew of no launch that early.
+- **Possible fix:** keep who launched a session with the session, by both processes' ids and start times, and the list's source
+  with the list.
 
 ## Not yet checked (not bugs)
 
