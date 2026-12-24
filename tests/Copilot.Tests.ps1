@@ -414,11 +414,14 @@ Describe 'peek''s COST where a chat''s price depends on how long its prompts wer
     @{ Name = 'says so beside a price in credits too'; Model = 'claude-haiku-5-5'; In = 120000; Cached = 0; Said = $true; Credits = 300 }
     @{ Name = 'does not for a sum within it'; Model = 'claude-haiku-5-5'; In = 90000; Cached = 10000; Said = $false }
     @{ Name = 'does not for a model with one price'; Model = 'claude-opus-5-5'; In = 120000; Cached = 0; Said = $false }
+    @{ Name = 'does not where a short prompt costs no less, in a table of your own'; Model = 'claude-sonnet-5-5'; In = 120000; Cached = 0; Said = $false }
   ) {
     $script:Pricing = @(   # the built-in table's rows
       @{ Match = 'haiku-5-5'; MaxPrompt = 100000; In = 0.1; W5 = 0.125; W1h = 0.2; Read = 0.01; Out = 0.5 }
       @{ Match = 'haiku-5-5'; In = 0.5; W5 = 0.625; W1h = 1; Read = 0.05; Out = 2.5 }
       @{ Match = 'opus-5-5'; In = 4; W5 = 5; W1h = 8; Read = 0.2; Out = 20 }
+      @{ Match = 'sonnet-5-5'; MaxPrompt = 100000; In = 3; W5 = 3.75; W1h = 6; Read = 0.3; Out = 15 }
+      @{ Match = 'sonnet-5-5'; In = 3; W5 = 3.75; W1h = 6; Read = 0.3; Out = 15 }
     )
     $p = Join-Path $TestDrive "tier-$([guid]::NewGuid()).jsonl"; $more = @{ modelId = "anthropic/$Model"; modelTotals = @(@{ model = $Model; inputTokens = $In; cachedTokens = $Cached; outputTokens = 0 }) }
     if ($Credits) { $more.sessionCopilotCredits = $Credits }

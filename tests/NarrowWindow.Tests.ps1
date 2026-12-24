@@ -54,10 +54,12 @@ BeforeAll {
     Set-Variable -Scope Script -Name WrapLines -Value 2; Set-Variable -Scope Script -Name MaxWidth -Value 0; Set-Variable -Scope Script -Name RosterInterval -Value 10
   }
   # a page opened in a window of $script:W by $script:H, and what each input shows: @{ Lines; Foot; From; To; Of; W; H }. An input can be a block, which changes the window or the theme.
-  function Open-Page([scriptblock]$open, [object[]]$inputs) {
+  function Open-Page([scriptblock]$open, [object[]]$inputs, [switch]$toEnd) {   # -toEnd: PgDn until it shows nothing new, then q
+    $script:ToEnd = [bool]$toEnd; $script:Drawn = 0
     $script:Shown = [Collections.Generic.List[object]]::new(); $script:Typed = [Collections.Generic.Queue[object]]::new(); foreach ($i in $inputs) { $script:Typed.Enqueue($i) }
     Mock Get-WindowWidth { $script:W }; Mock Get-WindowHeight { $script:H }; Mock Clear-PendingInput { }; Mock Clear-Screen { }; Mock Start-Sleep { }
-    Mock Next-Input { if (-not $script:Typed.Count) { throw 'the page read past its input: it is still open' }; $x = $script:Typed.Dequeue(); if ($x -is [scriptblock]) { . $x; $null } else { $x } }
+    Mock Next-Input { if ($script:ToEnd) { if ($script:Drawn -eq $script:Shown.Count) { return (Key Q 'q') }; $script:Drawn = $script:Shown.Count; return (Key PageDown) }
+      if (-not $script:Typed.Count) { throw 'the page read past its input: it is still open' }; $x = $script:Typed.Dequeue(); if ($x -is [scriptblock]) { . $x; $null } else { $x } }
     Mock Write-Frame {
       $foot = (Strip-Ansi (Limit-Cells $Footer ($script:W - 1))).TrimEnd(); $m = [regex]::Match($Footer, 'lines (\d+)-(\d+) of (\d+)')
       $script:Shown.Add(@{ Raw = @($lines); Lines = @(Show-In $lines $script:W $script:H); Foot = $foot; From = [int]$m.Groups[1].Value; To = [int]$m.Groups[2].Value; Of = [int]$m.Groups[3].Value; W = $script:W; H = $script:H })
@@ -67,7 +69,7 @@ BeforeAll {
   # a page read from its first line to its last with PgDn: every line shown, once
   function Read-Page([scriptblock]$open, [int]$w, [int]$h) {
     $script:W = $w; $script:H = $h
-    Open-Page $open (@(1..900 | ForEach-Object { Key PageDown }) + (Key Q 'q'))
+    Open-Page $open @() -toEnd
     $next = 1; foreach ($p in $script:Shown) { $p.Lines | Select-Object -Skip ([math]::Max(0, $next - $p.From)); $next = $p.From + $p.Lines.Count }
   }
   function Set-Clock { Mock Get-Date { $script:Clock } }
@@ -106,10 +108,30 @@ Describe 'a peek in a narrow window' {
     $narrow | Should -BeExactly (& $cells 3000)
     $narrow | Should -Match '\|t33\|o33\|k33\|e33\|n33\|s33\|\)33\|' -Because 'the CACHE line is yellow to its end'
   }
-  It 'shows a job''s command as it is written, every space of it' {
-    $lines = Show-In (Draw @((New-Session ''), ($j = New-Job)) (Peek-View $j) 80 900).Lines 80 900
-    $from = [array]::FindIndex([string[]]$lines, [Predicate[string]] { param($l) $l -match '^  COMMAND' })
-    ($lines[$from..($lines.Count - 1)] | ForEach-Object { $_.Substring(15).PadRight(63) }) -join '' | Should -Match ([regex]::Escape($j._JobRec.Full))
+  It 'shows a job''s command as it is written, every space of it (<W> columns)' -ForEach @(17, 19, 22, 25, 26, 40, 80 | ForEach-Object { @{ W = $_ } }) {   # 25: Sol's round 1 on PR #19
+    $lines = Show-In (Draw @((New-Session ''), ($j = New-Job)) (Peek-View $j) $W 900).Lines $W 900
+    $from = [array]::FindIndex([string[]]$lines, [Predicate[string]] { param($l) $l -match '^  COMMAND' }); $value = [math]::Max(1, $W - 17)
+    ($lines[$from..($lines.Count - 1)] | ForEach-Object { $_.PadRight(15).Substring(15).PadRight($value) }) -join '' | Should -Match ([regex]::Escape($j._JobRec.Full))
+  }
+  # Sol's round 1 on PR #19: it kept the number of the line, which was other text once the lines above it were wrapped anew
+  It 'stays at the text it was at when the window goes from <From> to <To> (<Case>)' -ForEach @(foreach ($c in 'a session''s', 'a long job''s') {
+    foreach ($s in @(80, 24, 60, 24), @(60, 24, 80, 24), @(120, 16, 45, 16), @(60, 24, 60, 14), @(60, 14, 60, 24)) { @{ Case = $c; From = $s[0..1]; To = $s[2..3] } }
+  }) {
+    $r = New-Session ''; $rows = @($r)
+    if ($Case -match 'job') { $r = New-Job; $r._JobRec.Full = (1..300 | ForEach-Object { 'w{0:d3}' -f $_ }) -join ' '; $rows = @($rows[0], $r) }
+    $max = (Draw $rows (Peek-View $r) $From[0] $From[1]).PeekMax; $max | Should -BeGreaterThan 5; $tried = 0
+    $whole = (Show-In (Draw $rows (Peek-View $r) $To[0] 900).Lines $To[0] 900) -join "`n"
+    foreach ($top in @(1..$max) | Sort-Object { ($_ * 7) % $max }) {   # in no order, till four of them have a word to tell the place by
+      if ($tried -eq 4) { break }
+      $v = Peek-View $r $top; $p = Draw $rows $v $From[0] $From[1]; Sync-View $v $p
+      $first = Show-In $p.Lines[1] $From[0] 900; $word = [regex]::Match($first, '[A-Za-z0-9][\w.:-]{3,}').Value
+      if (-not $word -or [regex]::Matches($whole, "(?<![\w.:-])$([regex]::Escape($word))(?![\w.:-])").Count -ne 1) { continue }   # one word tells the place
+      $tried++; $p = Draw $rows $v $To[0] $To[1]; $lines = Show-In $p.Lines $To[0] $To[1]
+      $at = [array]::FindIndex([string[]]$lines, [Predicate[string]] { param($l) $l.Contains($word) })
+      $at | Should -BeGreaterThan 0 -Because "'$first' was first in view, and now '$($lines[1])' is"
+      if ($p.PeekTop -lt $p.PeekMax) { $at | Should -BeLessOrEqual 2 -Because "'$first' was first in view, and now '$($lines[1])' is" }   # its first character's line, or the word is cut there
+    }
+    $tried | Should -Be 4
   }
   It 'counts the lines it draws: PgDn and the wheel reach the last, and the packet gives its length' {
     $r = New-Session ''; $r._Act.Effort = $null   # (no THINKING line: it goes onto the line above where the window is short)
@@ -176,17 +198,17 @@ Describe 'help and the closed log in a narrow or a short window' {
     $script:W = 200; $script:H = $H; $first = @(for ($i = 0; $i -lt $Before; $i++) { Key PageDown })
     Open-Page { Show-Closed } ($first + $scroll + (Key PageDown) + (Key Q 'q'))   # throws if one of them closed it, or q did not
     $script:Typed.Count | Should -Be 0
-    $said = [regex]::Match($script:Shown[-1].Foot, '(\S+(?: or \S+)*)(?::| to) close').Groups[1].Value -split ' or '
-    $said.Count | Should -BeGreaterThan 0
+    $said = @([regex]::Matches($script:Shown[-1].Foot, '(\S+): close') | ForEach-Object { $_.Groups[1].Value })
+    $said | Should -Be 'space', 'q'
     foreach ($k in $said) {
       $keys.ContainsKey($k) | Should -BeTrue -Because "the bottom line says '$k' closes it: $($script:Shown[-1].Foot)"
       Open-Page { Show-Closed } ($first + (& $keys[$k])); $script:Typed.Count | Should -Be 0
     }
   }
-  It 'cuts no hint in the bottom line, and always gives a way out (<W> columns)' -ForEach @(20, 40, 60, 70, 80, 90 | ForEach-Object { @{ W = $_ } }) {
+  It 'cuts no hint in the bottom line, and always gives a way out (<W> columns)' -ForEach @(12, 18, 20, 40, 60, 70, 80, 90 | ForEach-Object { @{ W = $_ } }) {   # 18: Sol's round 1 on PR #19
     $hints = { foreach ($p in $script:Shown) { $p.Foot.Trim() -split ' {3}' -replace '^lines \d+-\d+ of \d+$', 'lines' } }
     $null = Read-Page { Show-Help } 400 24; $all = @(& $hints | Select-Object -Unique); $all | Should -Contain 'q: close'
-    $null = Read-Page { Show-Help } $W 24
+    $null = Read-Page { Show-Help } $W $(if ($W -lt 20) { 200 } else { 24 })
     @(& $hints | Where-Object { $all -cnotcontains $_ } | Select-Object -Unique) | Should -BeNullOrEmpty
     foreach ($p in $script:Shown) { $p.Foot | Should -Match 'close$' }
   }
@@ -247,10 +269,10 @@ Describe 'the bottom line in a narrow window' {
     $r = if ($Agent) { New-Job } else { New-Session '' }; $rows = if ($Agent) { @((New-Session ''), $r) } else { @($r) }
     $of = { param([int]$w) (Limit-Cells (Draw $rows (Peek-View $r $Top) $w $H).Footer ($w - 1)).Trim() -split ' {3}' -replace '^lines \d+–\d+ of \d+$', 'lines' }
     $all = @(& $of 400); $all.Count | Should -BeGreaterOrEqual 6
-    foreach ($w in 18, 30, 40, 50, 60, 70, 80, 90, 100, 110, 130) {
-      $got = @(& $of $w)
-      @($got | Where-Object { $all -cnotcontains $_ }) | Should -BeNullOrEmpty -Because "at $w columns: $($got -join ' | ')"
-      $got | Should -Contain $Way -Because "at $w columns"
+    foreach ($w in 12, 14, 17, 18, 30, 40, 50, 60, 70, 80, 90, 100, 110, 130) {
+      $got = @(& $of $w); $out = if ($w -lt 18) { 'esc close' } else { $Way }   # the longer one takes 17 cells
+      @($got | Where-Object { $_ -cne 'esc close' -and $all -cnotcontains $_ }) | Should -BeNullOrEmpty -Because "at $w columns: $($got -join ' | ')"
+      $got | Should -Contain $out -Because "at $w columns"
       if (@($got -match '^(p peer|t path|y |n |d |t/y/n)').Count) { ($got -join ' ') | Should -Match '↑↓/wheel other row' -Because "at $w columns the arrows come before the copying keys" }
     }
   }
@@ -265,12 +287,14 @@ Describe 'the bottom line in a narrow window' {
 
 Describe 'the selected row in a short window' {
   BeforeEach { Initialize-Frame; $script:Color = $false; Set-Variable -Scope Script -Name WrapLines -Value 6 }
-  It 'shows, whichever it is, in a window of 100 by <H>' -ForEach @(7..14 | ForEach-Object { @{ H = $_ } }) {
+  It 'shows, whichever it is, in a window of 100 by <H>' -ForEach @(4..14 | ForEach-Object { @{ H = $_ } }) {
     $rows = @(foreach ($n in 'first', 'middle', 'last-one') { $r = New-Session ''; $r.NAME = $n; $r._SessionId = $n; $r._Src = $null; $r.TITLE = ('a title of many words ' * 7).Trim(); $r })
     foreach ($r in $rows + $rows[1] + $rows[0]) {
       $v = New-View; $v.SelectedId = $r._SessionId
-      $lines = Show-In (Draw $rows $v 100 $H).Lines 100 $H
-      @($lines | Select-Object -Skip 5 | Where-Object { $_.StartsWith($r.NAME) }).Count | Should -Be 1 -Because "$($r.NAME) is selected: $($lines -join ' / ')"
+      $p = Draw $rows $v 100 $H; $lines = Show-In $p.Lines 100 $H
+      @($lines | Where-Object { $_.StartsWith($r.NAME) }).Count | Should -Be 1 -Because "$($r.NAME) is selected: $($lines -join ' / ')"
+      $at = [array]::FindIndex([string[]]$lines, [Predicate[string]] { param($l) $l.StartsWith($r.NAME) })
+      $p.Ids[$p.BodyMap[$at - $p.BodyY0]] | Should -Be $r._SessionId -Because 'a click there means this row'
     }
   }
 }

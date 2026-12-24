@@ -7,11 +7,13 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
 **Narrow and short windows**
 - In help, the closed log and peek, a line longer than the window goes on in the next one, under its own text. It lost its end, with
   no mark: at 80 columns over half of help's lines did, and COST in every peek. In a window as wide as the text nothing changes.
-- Help and the closed log follow the window's width, and a light background, while they are open, and stay at the text you were reading.
-- Their bottom line names the keys that close them: `space or q: close`. It said `any key`, which the keys that scroll do not do. In a
-  window of a few lines it names the lines that show, and `PgDn` skips none.
-- The bottom line leaves out whole hints where they do not fit, in peek too, and always keeps the way out.
-- The selected row shows in a very short window, however long its title.
+- Help and the closed log follow the window's width, and a light background, while they are open. They, and a peek you have scrolled,
+  stay at the text you were reading when the window changes its size.
+- The bottom line of help and the closed log names the keys that close them: `space: close`, `q: close`. It said `any key`, which the
+  keys that scroll do not do. In a window of a few lines it names the lines that show, and `PgDn` skips none.
+- The bottom line leaves out whole hints where they do not fit, in peek too, and keeps the way out, down to a window of 12 columns.
+- The selected row shows in a very short window, down to 4 lines, however long its title.
+- A background job's peek shows every space of its command in a very narrow window too.
 - A session launched by another keeps its tree line beside its peer ID in the narrowest NAME column.
 
 **Names**

@@ -507,6 +507,22 @@ function Get-LineBreak([string]$rest, [int]$room, [int]$below) {
   if ($rest.Substring(0, $at).Trim($blank) -and (Limit-Cells $word $below).Length -eq $word.Length) { return $at }
   $n
 }
+# A page's text as a window draws it, $cells wide: its lines, and for each the part of the page ($parts, one for each of $text) it is of.
+function Wrap-Page([object[]]$text, [object[]]$parts, [int]$cells) {
+  $lines = [System.Collections.Generic.List[object]]::new(); $of = [System.Collections.Generic.List[object]]::new()
+  for ($k = 0; $k -lt $text.Count; $k++) { foreach ($l in (Wrap-Line $text[$k] $cells)) { $lines.Add($l); $of.Add($parts[$k]) } }
+  @{ Lines = $lines; Of = $of }
+}
+# The same page at another size (both from Wrap-Page): which line of $now has the character that line $at of $was starts with, so
+# that a reader stays where they were. Blanks and rails do not count: how many there are differs by width.
+function Find-SameText($was, [int]$at, $now) {
+  $length = { param($l) ((Strip-Ansi $(if ($l -is [string]) { $l } else { $l.Text })) -replace '[\s│├└]').Length }
+  $part = $was.Of[$at]; $to = $now.Of.IndexOf($part); $end = $now.Of.LastIndexOf($part)
+  if ($to -lt 0) { return $at }   # it is gone
+  $before = 0; for ($i = $was.Of.IndexOf($part); $i -lt $at; $i++) { $before += & $length $was.Lines[$i] }
+  while ($to -lt $end -and ($before -= & $length $now.Lines[$to]) -ge 0) { $to++ }
+  $to
+}
 # Move the cursor, never past the console buffer's last row. The window can shrink between reading its
 # size and moving the cursor (a resize while a frame is drawn): SetCursorPosition would then throw ("must
 # be less than the console's buffer size", seen on Windows) and stop ctop. The next frame sees the new size and
@@ -2125,22 +2141,29 @@ function Get-PeekTimeLines($r, [string]$more = '') {
   "  TURN         $(if ($turn) { "$(Paint $turn (Cell-Color 'TURN' $r)) so far" } else { '-' })"
   if (-not $r._Parent) { "  TURNS        $((Get-PlainSessionText $r.TURNS).PadRight(7)) prompts and slash commands you sent$more" }
 }
-# Peek's lines as a window $width cells wide draws them, with $rows lines for them (the footer's below). Where they are too many,
-# the THINKING line goes onto the CTX / MODEL line above it, after the model, if the two take fewer lines so; else it stays, and
-# peek scrolls.
+# Peek's page (Wrap-Page) in a window $width cells wide, with $rows lines for it (the footer's below). Its parts are its labels: a line
+# without one goes on from the one above. Where the lines are too many, the THINKING line goes onto the CTX / MODEL line above it,
+# after the model, if the two take fewer lines so; else it stays, and peek scrolls.
 function Fit-Peek([object[]]$lines, [int]$rows, [int]$width) {
-  $cells = $width - 1   # what Write-Frame draws of a line
-  $drawn = @(foreach ($l in $lines) { Wrap-Line $l $cells })
-  if ($drawn.Count -le $rows) { return ,$drawn }
+  $cells = $width - 1; $label = ''   # what Write-Frame draws of a line
+  $parts = @(foreach ($l in $lines) {
+    $plain = Strip-Ansi $(if ($l -is [string]) { $l } else { $l.Text })
+    if ($plain -match '^ {0,2}\S') { $label = $plain.Substring(0, [math]::Min(15, $plain.Length)) }
+    $label
+  })
+  $drawn = Wrap-Page $lines $parts $cells
+  if ($drawn.Lines.Count -le $rows) { return $drawn }
   $t = -1
   for ($k = 0; $k -lt $lines.Count; $k++) { if ($lines[$k] -is [string] -and $lines[$k].StartsWith('  THINKING     ')) { $t = $k; break } }
-  if ($t -lt 1 -or $lines[$t - 1] -isnot [string]) { return ,$drawn }
+  if ($t -lt 1 -or $lines[$t - 1] -isnot [string]) { return $drawn }
   # (as Copilot CLI's peek shows it: "(high effort)" after the model, before BRANCH)
   $add = ' (' + ($lines[$t].Trim() -replace '^THINKING\s+', '') + ' effort)'
   $m = $lines[$t - 1]; $at = $m.IndexOf('      BRANCH ')
   $folded = if ($at -ge 0) { $m.Substring(0, $at) + $add + $m.Substring($at) } else { $m + $add }
-  if (@(Wrap-Line $folded $cells).Count -ge @(Wrap-Line $m $cells).Count + @(Wrap-Line $lines[$t] $cells).Count) { return ,$drawn }
-  return ,@(for ($k = 0; $k -lt $lines.Count; $k++) { if ($k -ne $t) { Wrap-Line $(if ($k -eq $t - 1) { $folded } else { $lines[$k] }) $cells } })
+  $one = Wrap-Page @($folded) @($parts[$t - 1]) $cells
+  $at = $drawn.Of.IndexOf($parts[$t - 1]); $n = $drawn.Of.LastIndexOf($parts[$t]) - $at + 1   # the two lines, as drawn
+  if ($one.Lines.Count -lt $n) { foreach ($k in 'Lines', 'Of') { $drawn[$k].RemoveRange($at, $n); $drawn[$k].InsertRange($at, $one[$k]) } }
+  $drawn
 }
 # Peek's ACTIVITY line, with what each of $signs means. No-break spaces keep the samples together (a blank is one too), and each
 # sign beside its words, where the line is wrapped.
@@ -2670,8 +2693,8 @@ function Get-RegistryFile([string]$pidNo) {
 # differ by nothing else.
 function Format-HomePath([string]$path) {
   $h = ([string]$HOME).TrimEnd('/', '\')
-  $case = if ($IsWindows -or $env:OS -eq 'Windows_NT') { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
-  if ($h -and $path.StartsWith($h, $case) -and ($path.Length -eq $h.Length -or $path[$h.Length] -in '/', '\')) { '~' + $path.Substring($h.Length) } else { $path }
+  $case, $ends = if ($IsWindows -or $env:OS -eq 'Windows_NT') { [StringComparison]::OrdinalIgnoreCase, '/\' } else { [StringComparison]::Ordinal, '/' }
+  if ($h -and $path.StartsWith($h, $case) -and ($path.Length -eq $h.Length -or $ends.Contains($path[$h.Length]))) { '~' + $path.Substring($h.Length) } else { $path }
 }
 # d: the id to copy: a session's full id, or a subagent's agent id
 function Get-CopyId($r) {
@@ -3500,7 +3523,8 @@ function Get-ChatSummary($session) {
         $turnUsage = $true
         $id = Get-CopilotPricingModel $mt.model; $pr = Get-Price $id ([long]($in + $ca))
         # a sum past the size its price goes up at, of calls that can each have been below it
-        if ($pr -and -not [object]::ReferenceEquals($pr, (Get-Price $id))) { $out.TierUnsure = $true }
+        $short = Get-Price $id
+        if ($pr -and $short -and ($short.In -lt $pr.In -or $short.Read -lt $pr.Read -or $short.Out -lt $pr.Out)) { $out.TierUnsure = $true }
         if ($pr) { $turnPriced = $true; $tokCost += ($in * $pr.In + $ca * $pr.Read + $ou * $pr.Out) / 1e6 } else { $turnUnpriced = $true }
       }
     } elseif ($r.promptTokens -or $r.completionTokens) {
@@ -5971,11 +5995,15 @@ function Get-NameTail($r) { $id = Get-RowPeerId $r; if ($id) { "  [$id]" } else 
 # repeat it or leave a blank that reads as missing.
 function Test-SameTitle($r) {
   $t = Clean ([string]$r.TITLE)
-  $t -and -not $r._Parent -and [string]::Equals($t, (Get-OwnName $r), [StringComparison]::Ordinal)
+  $t -and -not $r._Parent -and [string]::Equals($t, (Clean (Get-OwnName $r)), [StringComparison]::Ordinal)
 }
-# A row's name without the indent and tree glyph that NAME starts with on a row drawn under another. On any other row a
-# glyph there is the name's own.
-function Get-OwnName($r) { $n = Clean ([string]$r.NAME); if ($r._Parent -or $r._Depth) { $n -replace '^\s*[└├] ', '' } else { $n } }
+# NAME on a row drawn under another starts with an indent and a tree glyph: that indent ($null on any other row, where a glyph
+# is the name's own), and the name itself.
+function Get-NameParts($r) {
+  $n = Get-PlainSessionText ([string]$r.NAME)
+  if (($r._Parent -or $r._Depth) -and $n -match '^(\s*)[└├] (.*)$') { @{ Indent = $Matches[1]; Own = $Matches[2] } } else { @{ Indent = $null; Own = $n } }
+}
+function Get-OwnName($r) { (Get-NameParts $r).Own }
 # NAME and TITLE merge into one cell, as a spreadsheet merges cells, while TITLE only repeats NAME; they split
 # again when the two differ. Only when TITLE is drawn right after NAME, and the name needs the room. Where NAME is in
 # $cols (the columns drawn) when they merge on this row, else -1.
@@ -6031,14 +6059,14 @@ function Format-Row([object[]]$cols, $r, [string]$sep, [int]$maxLines) {
     $cw = if ($merge -and $c.Name -eq 'NAME') { $nameW } else { $c.Width }
     $v = Get-ShownText $c.Name $r
     $cont = ''
-    if ($c.Name -eq 'NAME' -and ($r._Parent -or $r._Depth) -and (Get-PlainSessionText $v) -match '^(\s*)[└├] (.*)$') {
+    if ($c.Name -eq 'NAME' -and $null -ne ($name = Get-NameParts $r).Indent) {
       # a child: wrap the name inside its indent, and carry the tree rail down continuation lines
       # deeper than the column has room for: indented less, so 4 cells of the name are left
-      $lead = $Matches[1].Substring(0, [math]::Min($Matches[1].Length, [math]::Max(0, $cw - 6))); $rest = $Matches[2]
+      $lead = $name.Indent.Substring(0, [math]::Min($name.Indent.Length, [math]::Max(0, $cw - 6)))
       $glyph = if ($r._TreeLast) { '└ ' } else { '├ ' }
       $cont  = if ($r._TreeLast) { '  ' } else { '│ ' }
       $inner = [math]::Max(4, $cw - $lead.Length - 2)
-      $wrapped = Wrap-Cell $rest $inner $maxLines $false   # already an array (Wrap-Cell returns ,$parts)
+      $wrapped = Wrap-Cell $name.Own $inner $maxLines $false   # already an array (Wrap-Cell returns ,$parts)
       $pieces = @(for ($k = 0; $k -lt $wrapped.Count; $k++) { $lead + $(if ($k -eq 0) { $glyph } else { $cont }) + $wrapped[$k] })
       $cont = $lead + $cont
     }
@@ -6256,7 +6284,7 @@ function Build-JobPeek([object]$r, [object]$owner) {
   else { $cmd = [string]$jb.Label; $note = $(if ($jb.Via -eq 'PowerShell tool') { "               (the PowerShell tool's script can't be read from outside: this is the program it runs)" }) }
   $head = @(@{ Text = "  ctop — job: $kind   (live)"; Inverse = $true }, '')
   # as written: its own lines, and every space (Wrap-Cell would join lines and squeeze runs of spaces)
-  $w = [math]::Max(10, $pw - 15)
+  $w = [math]::Max(1, $pw - 15)
   $all = @(foreach ($ln in ($cmd -split '\r?\n')) {
     $ln = Get-PlainSessionText $ln   # a tab shows as one space: a terminal page has no tab
     while ((Get-CellWidth $ln) -gt $w) {
@@ -6427,19 +6455,27 @@ function Build-Footer {
   $script:ShownKeys = $fit.Items   # for the hover box
   return $fit.Line
 }
+# The line a peek is scrolled to, under its title. The view counts it in the peek as it was drawn last ($was): where the window has
+# changed its size since, it is found again in the one drawn $now by its text.
+function Find-PeekTop($view, $was, $now) {
+  $top = [int]$view.PeekTop
+  if ($now.Id -cne [string]$view.PeekId) { return 0 }   # a job's peek can have become its owner's
+  if (-not $top -or -not $was -or $was.Id -cne $now.Id -or $was.Size -eq $now.Size) { return $top }
+  [math]::Max(0, (Find-SameText $was.Page ([math]::Min($top + 1, $was.Page.Lines.Count - 1)) $now.Page) - 1)
+}
 # Peek's bottom line. $range: which of its lines show, when it is longer than the window. The way out stays, then the range, what
 # scrolls and what the arrows do; the copying keys go first.
 function Build-PeekFooter([string]$range, [bool]$job, [bool]$mouse) {
-  $wheel = if ($mouse) { '/wheel' }
+  $wheel = if ($mouse) { '/wheel' }; $cells = (Get-WindowWidth) - 1
   (Fit-Hints @(
     if ($range) { @{ Text = " $range "; Drop = 1 }; @{ Text = " PgUp/PgDn$wheel scroll "; Drop = 2 } }
     else { @{ Text = if ($job) { ' job peek ' } else { ' live peek ' }; Drop = 10 } }
     @{ Text = " ↑↓$wheel other row "; Drop = 3 }
-    @{ Text = if ($job -or $range) { ' esc close ' } else { ' esc/enter close ' }; Drop = 0 }
+    @{ Text = if ($job -or $range -or $cells -lt 17) { ' esc close ' } else { ' esc/enter close ' }; Drop = 0 }   # (17: what the longer one takes)
     if ($job) { @{ Text = " t/y/n its owner's "; Drop = 6 }; @{ Text = ' d PID '; Drop = 5 } }
     else { @{ Text = ' p peer ID '; Drop = 5 }; @{ Text = ' t path '; Drop = 6 }; @{ Text = ' y resume '; Drop = 7 }; @{ Text = ' n contact '; Drop = 8 }; @{ Text = ' d ID '; Drop = 9 } }
     @{ Text = ' h help '; Drop = 4 }
-  ) ((Get-WindowWidth) - 1)).Line
+  ) $cells).Line
 }
 
 # ---- help overlay -------------------------------------------------------------
@@ -6847,6 +6883,7 @@ $selectedId = $null       # session id of the highlighted row
 $script:ScrollTop = 0     # first visible body line when the list is taller than the window
 $script:PageRows = 10     # rows per screenful, for PgUp / PgDn
 $script:PeekId = $null    # when set, the peek screen for this session is drawn live instead of the table
+$script:PeekDrawn = $null # the peek as the last frame drew it: @{ Id; Size; Page } (Find-PeekTop)
 $script:ShowSubagents = -not $NoSubagents
 $script:ShowJobs = $Jobs -and -not $NoJobs   # job rows start hidden (the owner's choice, 17 Dec 2026)
 $script:Compact = [bool]$Compact
@@ -7347,21 +7384,16 @@ function Clear-PendingInput { try { while ($null -ne (Next-Input)) { } } catch {
 # closed. A new theme makes them anew, a new width wraps them anew, and what was at the top of the window stays there.
 function Show-Pager([scriptblock]$page) {
   Clear-PendingInput
-  $top = 0; $drawn = $null; $size = $null; $made = $null; $cells = $null; $of = $null
+  $top = 0; $drawn = $null; $size = $null; $made = $null; $cells = $null; $shown = $null
   while ($true) {
     $w = try { Get-WindowWidth } catch { 0 }; $h = Get-WindowHeight
     if ($size -and "${w}x$h" -ne $size) { Clear-Screen; $drawn = $null }   # the terminal reflowed the old lines
     $size = "${w}x$h"
     if ($made -cne "$script:ThemeNow" -or $cells -ne $w - 1) {
       if ($made -cne "$script:ThemeNow") { $made = "$script:ThemeNow"; $text = @(& $page) }
-      $cells = $w - 1; $was = $of; $old = $lines; $drawn = $null
-      $lines = [System.Collections.Generic.List[object]]::new(); $of = [System.Collections.Generic.List[int]]::new()   # as drawn, and which line of $text each is of
-      for ($k = 0; $k -lt $text.Count; $k++) { foreach ($l in (Wrap-Line $text[$k] $cells)) { $lines.Add($l); $of.Add($k) } }
-      if ($top) {   # to the line with the character that was the first in view
-        $length = { param($l) ((Strip-Ansi $(if ($l -is [string]) { $l } else { $l.Text })) -replace ' ').Length }
-        $k = $was[$top]; $before = 0; for ($i = $was.IndexOf($k); $i -lt $top; $i++) { $before += & $length $old[$i] }
-        $top = $of.IndexOf($k); while ($top -lt $of.LastIndexOf($k) -and ($before -= & $length $lines[$top]) -ge 0) { $top++ }
-      }
+      $cells = $w - 1; $was = $shown; $drawn = $null
+      $shown = Wrap-Page $text (0..$text.Count) $cells; $lines = $shown.Lines
+      if ($top) { $top = Find-SameText $was $top $shown }
     }
     $per = [math]::Max(1, [math]::Min($h - 1, [math]::Max(4, $h - 3)))   # never more than Write-Frame draws
     $top = [math]::Min($top, [math]::Max(0, $lines.Count - $per))   # the window grew
@@ -7370,8 +7402,8 @@ function Show-Pager([scriptblock]$page) {
       $foot = Fit-Hints @(
         @{ Text = " lines $($top + 1)-$end of $($lines.Count) "; Drop = 1 }
         if ($lines.Count -gt $per) { @{ Text = ' wheel ↑/↓ PgUp/PgDn: scroll '; Drop = 3 } }
-        if ($end -lt $lines.Count) { @{ Text = ' space: next page '; Drop = 2 }; @{ Text = ' q: close '; Drop = 0 } }
-        else { @{ Text = ' space or q: close '; Drop = 0 } }   # not any key: those that scroll never close
+        @{ Text = if ($end -lt $lines.Count) { ' space: next page ' } else { ' space: close ' }; Drop = 2 }
+        @{ Text = ' q: close '; Drop = 0 }   # not any key: those that scroll never close
       ) $cells
       Write-Frame $lines.GetRange($top, $end - $top).ToArray() $foot.Line
       $drawn = "$top/$per"
@@ -7626,7 +7658,7 @@ function Get-HoverParts($r, [string]$name) {
     default       { [string]$r.$name }
   }
   $v = ((Clean ([string]$v)) -replace '\s+', ' ').Trim(); if (-not $v) { $v = '-' }
-  $who = (Get-OwnName $r).Trim()
+  $who = (Clean (Get-OwnName $r)).Trim()
   $mean = ((Clean ([string](Get-ColumnMeaning $name))) -replace '\s+', ' ').Trim()
   return @{ Title = "$name · $who"; Value = $v; Meaning = $mean }
 }
@@ -7823,8 +7855,10 @@ function Invoke-Frame($view) {
     # Render, then see which rows are on screen. A gone row that scrolled into view since the last frame
     # was not refreshed by Build-Rows (only last frame's visible rows are): refresh it and render once
     # more (only changed rows are re-formatted), so a visible age is never stale, even for one frame.
-    # rows left for the body: the footer takes the last line, the title/strip/blank and the column header's two take the rest
-    $room = [math]::Max(1, (Get-WindowHeight) - 1 - $frame.Count - 2)
+    # rows left for the body: the footer takes the last line, the title/strip/blank and the column header's two take the rest.
+    # Where that leaves none, the blank goes, then the strip, then the title: the selected row matters more
+    $room = (Get-WindowHeight) - 1 - $frame.Count - 2
+    if ($room -lt 1) { $frame = @($frame | Select-Object -First ([math]::Max(0, $frame.Count + $room - 1))); $room = 1 }
     for ($pass = 0; $pass -lt 2; $pass++) {
       $tbl  = @(Render-Table $sorted $selectedId $room)
       # @(if …): an if's output unrolls, and a one-line body would come back as a bare string that the
@@ -7869,7 +7903,7 @@ function Invoke-Frame($view) {
     $script:RefreshIds.Clear()
     foreach ($i in $vis) { [void]$script:RefreshIds.Add([string]$sorted[$i]._SessionId) }
     if ($script:PeekId) { [void]$script:RefreshIds.Add([string]$script:PeekId) }
-    if ($where) { $frame[1].Text = $frame[1].Text.TrimEnd() + $where }
+    if ($where -and $frame.Count -gt 1) { $frame[1].Text = $frame[1].Text.TrimEnd() + $where }
     $frame += $head + $body
   }
   $foot = Build-Footer
@@ -7881,10 +7915,10 @@ function Invoke-Frame($view) {
     if ($pr) {
       $owner = if ($pr._Job) { $sorted | Where-Object _SessionId -eq (Get-JobOwnerId $pr._SessionId) | Select-Object -First 1 }
       $room = [math]::Max(2, (Get-WindowHeight) - 1); $range = ''
-      $lines = Fit-Peek (Build-Peek $pr $owner) $room (Get-WindowWidth)
-      $peekMax = [math]::Max(0, $lines.Count - $room)
+      $was = $script:PeekDrawn; $script:PeekDrawn = @{ Id = [string]$script:PeekId; Size = "$(Get-WindowWidth)x$room"; Page = Fit-Peek (Build-Peek $pr $owner) $room (Get-WindowWidth) }
+      $lines = $script:PeekDrawn.Page.Lines; $peekMax = [math]::Max(0, $lines.Count - $room)
       if ($peekMax) {   # longer than the window: it shows from the line it is scrolled to, under its title
-        $peekTop = if ([string]$script:PeekId -ceq [string]$view.PeekId) { [math]::Min([int]$view.PeekTop, $peekMax) } else { 0 }   # a job's peek can have become its owner's
+        $peekTop = [math]::Min((Find-PeekTop $view $was $script:PeekDrawn), $peekMax)
         $range = "lines $(if ($peekTop) { $peekTop + 2 } else { 1 })–$($peekTop + $room) of $($lines.Count)"
         $lines = @($lines[0]) + @($lines[($peekTop + 1)..($peekTop + $room - 1)])
       }

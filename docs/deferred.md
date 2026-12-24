@@ -13,7 +13,7 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 3. **Code that only a maintainer meets:** D24, D34, D36, D37, D48
 4. **Larger, each with a design first:** D7, D12, D29, D31, D32, D38, D74, D88
 5. **Not in the queue:** no fix is known, it waits on evidence ctop does not have, or the fix costs more than the fault.
-   Each entry keeps what would change that: D4, D5, D6, D8, D11, D14, D15, D17, D18, D22, D23, D26, D30, D39, D43,
+   Each entry keeps what would change that: D4, D5, D6, D8, D11, D13, D14, D15, D17, D18, D22, D23, D26, D30, D39, D43,
    D50, D51, D52, D55, D57, D58, D59, D65, D66, D67, D75, D76, D77, D78, D79, D83, D84, D87, D89, D91, D95, D96
 
 ## Behaviour
@@ -73,6 +73,14 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 - **What happens:** the per-call budget is checked between files, so a single large chat in the window or the 7-day horizon delays that frame for as long as its read takes: a 28.8 MB chat takes 2.1 s in one roster call on either runtime. The strip's `copilot` cell can't move during it; the frontend shows the screen's age once a frame is 5 s late. Keys still work in the default two-process mode.
 - **Why kept:** the 7-day horizon and the strip's progress cell stand in for a background reader.
 - **Possible fix:** read Copilot chats on a background thread (a runspace, since `Start-ThreadJob` may be missing on 5.1), and remember finished chats between runs.
+
+### D13. The `copilot` cell goes while a chat that is locked still waits to be read
+
+- **Where:** the end of `Update-CopilotRoster`.
+- **What happens:** when the only chats left to read are ones that another program holds open, the strip's `copilot` cell goes,
+  and they are read 5 s later without it. (Sol's round 1 on PR #19: under 1% of catch-ups, his estimate.)
+- **Why kept:** meant so: a file that can never be opened would keep the cell up for good.
+- **What would change that:** a chat seen to stay locked for long, and missed.
 
 ### D14. The CACHE countdown can differ from the extension's by about a second
 
@@ -372,12 +380,14 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 - **Possible fix:** read the window title's shape from VS Code's `window.title` setting; ask the Claude Code
   extension which session its active tab holds, if it ever says.
 
-### D43. A window narrower than NAME's minimum clips a peer ID
+### D43. In a window of a few columns or lines, things are cut
 
-- **Where:** `Layout-Columns` and the frame's final cut (2026.12.15.2).
-- **What happens:** below about 12 columns, the whole frame is cut at the window's edge and a row's `[peer ID]` with
-  it. Seen in a snapshot at 11 columns (Sol's round 1 of PR #2), a width at which no other column shows.
-- **Possible fix:** none planned; a window that narrow shows nothing usable.
+- **Where:** `Layout-Columns`, `Fit-Hints`, `Wrap-Line` and the frame's final cut.
+- **What happens:** below about 12 columns a row's `[peer ID]` is cut at the window's edge, a width at which no other column shows
+  (Sol's round 1 on PR #2), and so is the key that closes: under 12 columns in a peek, 11 in help and 9 in the table. Below 23
+  columns peek's sparkline goes on in a second line. A character two cells wide does not show in a line of one. In a window under
+  4 lines the table shows no row. (The bottom line and the rest: Sol's round 1 on PR #19.)
+- **Possible fix:** none planned; a window that small shows nothing usable.
 
 ### D48. An ACTIVITY value ending in a line feed takes the sparkline path
 

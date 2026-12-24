@@ -173,6 +173,11 @@ Describe 'Get-RegistryFile: where the contact says the current name is' {
     $os = $env:OS; $env:OS = $null
     try { Get-RegistryFile '1' | Should -BeExactly ((($script:ConfigDir -replace '\\', '/') + '/sessions/1.json')) } finally { $env:OS = $os }
   }
+  It 'does not take a folder with a backslash in its name for one in home, off Windows' -Skip:([bool]$IsWindows) {   # Sol's round 1 on PR #19
+    $script:ConfigDir = ([string]$HOME).TrimEnd('/', '\') + '\x'
+    $os = $env:OS; $env:OS = $null
+    try { Get-RegistryFile '1' | Should -Not -Match '^~' } finally { $env:OS = $os }
+  }
   It 'takes it for home on Windows, where it is' -Skip:(-not ($IsWindows -or $env:OS -eq 'Windows_NT')) {
     $script:ConfigDir = ([string]$HOME).ToUpperInvariant() + '\x'
     Get-RegistryFile '1' | Should -BeExactly '~/x/sessions/1.json'
