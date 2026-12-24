@@ -845,7 +845,7 @@ Describe 'the worker process' -Tag Integration -Skip:$script:noTmux {
     try {
       Start-Sleep -Seconds 3                                         # well into the stuck read
       if ($Mode -eq 'worker') {
-        Wait-Screen $s 'ctop .*starting' 5 | Should -Not -BeNullOrEmpty -Because 'the display process is up, the worker is stuck'
+        Wait-Screen $s '(?m)^live-one ' 5 | Should -Not -BeNullOrEmpty -Because 'the session is listed before its transcript is read, where the worker is stuck'
         (Get-Screen $s) | Should -Not -Match 'updating' -Because 'no key yet: nothing to acknowledge (the negative control)'
         & tmux send-keys -t $s '+'
         Wait-Screen $s 'updating…' 3 | Should -Not -BeNullOrEmpty -Because 'a key, taken while the worker is stuck'
