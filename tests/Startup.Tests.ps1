@@ -200,6 +200,28 @@ Describe 'a start, layer by layer' {
     $script:ProcTable = @(); if (-not $Saves) { $script:Unsaved = @{ $other = @{ Id = 'p1'; Model = 'm'; Effort = ''; Title = 'x'; Stream = $null } } }
     $view.SelectedId = 'p1'; (Invoke-Frame $view).Copy.Resume | Should -Be $(if ($Saves) { 'claude --resume p1' } else { '' })
   }
+  # while ctop starts, a row that is not in a frame is still to come: here an ended session's, as the worker stopped
+  It 'keeps the cursor and an open peek for a row still to come, and lets go of one that never does' {
+    Mock Build-Peek { 'peek of ' + $r._SessionId }
+    Reset-Start; $view = New-View; $view.PeekId = $view.SelectedId = 'g1'; $view.Rev = 1
+    foreach ($n in 1, 2) { $p = Invoke-Frame $view; $p.Ids | Should -Not -Contain 'g1'; $p.PeekId, $p.SelectedId | Should -Be @('g1', 'g1'); Title $p | Should -Match 'so far'; Sync-View $view $p }
+    $p = Invoke-Frame $view; $p.PeekId, $p.SelectedId | Should -Be @('g1', 'g1'); [string]$p.Lines[0] | Should -Be 'peek of g1'
+    Reset-Start; $view = New-View; $view.PeekId = $view.SelectedId = 'none'; $view.Rev = 1
+    foreach ($n in 1, 2) { (Invoke-Frame $view).PeekId | Should -Be 'none' }
+    $p = Invoke-Frame $view; $p.PeekId | Should -BeNullOrEmpty; $p.SelectedId | Should -Be $p.Ids[0]; Title $p | Should -Not -Match 'so far'
+  }
+  It 'keeps the peek at a job, not its launcher''s in its place, while ctop starts' {
+    Mock Build-Peek { 'peek of ' + $r._SessionId }; Reset-Start; $view = New-View; $view.PeekId = $view.SelectedId = 'job|7|l1'; $view.Rev = 1
+    (Invoke-Frame $view).PeekId | Should -Be 'job|7|l1'; (Invoke-Frame $view).PeekId | Should -Be 'l1' -Because 'the start is over, and the job is not there'
+  }
+  It 'keeps a copy waiting for a row still to come, and gives up one that never does' {
+    Mock Copy-Text { $script:Copied = $text }; $script:Copied = ''; $script:Flash = ''
+    Reset-Start; $view = New-View; $view.PendingCopies = @(@{ What = 'y'; Id = 'g1' }); $view.CopyFor = $view.SelectedId = 'g1'; $view.Rev = 1
+    foreach ($n in 1, 2) { Complete-PendingCopies (Invoke-Frame $view) $view; @($view.PendingCopies).Count | Should -Be 1; $script:Flash | Should -Be '' }
+    Complete-PendingCopies (Invoke-Frame $view) $view; @($view.PendingCopies).Count | Should -Be 0; $script:Copied | Should -Be 'claude --resume g1'
+    Reset-Start; $view = New-View; $view.PendingCopies = @(@{ What = 'y'; Id = 'none' }); $view.CopyFor = 'none'; $view.Rev = 1
+    foreach ($left in 1, 1, 0) { Complete-PendingCopies (Invoke-Frame $view) $view; @($view.PendingCopies).Count | Should -Be $left }; $script:Flash | Should -Match 'not copied'
+  }
   It 'saves no scans before it has loaded them, however long ctop has run (its worker stopped)' {
     Reset-Start; $script:LastSave = (Get-Date).AddMinutes(-5); $null = Invoke-Frame (New-View); Should -Invoke Save-ScanCache -Times 0 -Exactly
   }

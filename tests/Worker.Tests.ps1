@@ -134,6 +134,9 @@ Describe 'copy keys (t / y / n / d) keep the session selected when the key was p
     Complete-PendingCopies @{ Ids = @('a', 'b', 'c'); Copy = (Copy-For 'c') } $v
     $script:copied | Should -Be @('resume command=claude --resume b', 'transcript path=/c.jsonl')
   }
+  It 'copies nothing, and waits for nothing, where no row is selected yet' {
+    $v = View $null; $script:Flash = ''; Invoke-CopyKey 'y' @{ Ids = @() } $v; @($v.PendingCopies).Count | Should -Be 0; $v.CopyFor | Should -BeNullOrEmpty; $script:Flash | Should -Be ''
+  }
   It 'drops a copy whose session is no longer listed, and says so, rather than copy another' {
     $v = View 'b'
     Invoke-CopyKey 'n' @{ Ids = @('a', 'b'); Copy = (Copy-For 'a') } $v

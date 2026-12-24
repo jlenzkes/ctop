@@ -7870,7 +7870,8 @@ function Invoke-Frame($view) {
 }
 # Draws a frame of these rows, as they are: nothing is polled or read for it but the ended ones that came into sight.
 # Returns the frame's lines and footer, the row ids in screen order (for the keys), the mouse map, and what the copy
-# keys need for the selected row.
+# keys need for the selected row. While ctop starts, a row that is not among these is still to come: the cursor, an open
+# peek and a copy wait for it, and let go once the start is over.
 function Format-Frame($view, [object[]]$rows, $selectedId) {
   $sorted = @(Sort-Rows $rows)   # before the counts: it drops the older copy of a chat two VS Codes have open
   # one pass (five Where-Object pipelines over a long history cost more than the rest of the header)
@@ -7917,20 +7918,20 @@ function Format-Frame($view, [object[]]$rows, $selectedId) {
   $frame += ''
   if ($rows.Count -eq 0) {
     # nothing to draw, live or gone: no row can be selected, peeked or copied
-    $script:BodyMap = $null; $sorted = @(); $selectedId = $null; $script:PeekId = $null
+    $script:BodyMap = $null; $sorted = @(); if (-not $script:Start) { $selectedId = $null; $script:PeekId = $null }
     $hiddenGone = if (-not $script:ShowGone -and $script:KeptGone.Count) { "; g shows $($script:KeptGone.Count) gone" } else { '' }
     $frame += if ($script:RosterAt -and -not $script:ClaudeCmd) { "(no Claude Code sessions running: none in $(Join-Path $ConfigDir 'sessions'), and no claude command$hiddenGone)" }
               elseif ($script:RosterAt) { "(no interactive sessions reported by 'claude agents --json'$hiddenGone)" }
               elseif ($script:PollFail) { "('claude agents --json' failed: $($script:PollFail); retrying every $RosterInterval s)" }
               else { '(polling…)' }
   } else {
-    if (-not $selectedId -or -not ($sorted._SessionId -contains $selectedId)) {
+    if (-not $selectedId -or (-not $script:Start -and -not ($sorted._SessionId -contains $selectedId))) {
       # a job row that went (its job ended, or its owner took a turn) hands the cursor to its owner
       $owner = Get-JobOwnerId $selectedId
       $selectedId = if ($owner -and $owner -ne $selectedId -and ($sorted._SessionId -contains $owner)) { $owner } else { $sorted[0]._SessionId }
     }
     # a peeked job row that went hands the peek to its owner if listed, else the peek closes
-    if ($script:PeekId -and -not ($sorted._SessionId -contains $script:PeekId)) {
+    if ($script:PeekId -and -not $script:Start -and -not ($sorted._SessionId -contains $script:PeekId)) {
       $owner = Get-JobOwnerId $script:PeekId
       $script:PeekId = if ($owner -ne $script:PeekId -and ($sorted._SessionId -contains $owner)) { $owner } else { $null }
     }
@@ -8006,7 +8007,7 @@ function Format-Frame($view, [object[]]$rows, $selectedId) {
       }
       $footer = Build-PeekFooter $range ([bool]$pr._Job) ([bool]$view.Mouse)
     }
-    else { $script:PeekId = $null }
+    elseif (-not $script:Start) { $script:PeekId = $null }
   }
   # what p / t / y / n / d copy: for the session a waiting copy asked for (CopyFor), else the selected row
   # (the display process has no rows of its own)
@@ -8023,7 +8024,7 @@ function Format-Frame($view, [object[]]$rows, $selectedId) {
   }
   return @{ Lines = @($lines); Footer = $footer; Ids = @(foreach ($r in $sorted) { [string]$r._SessionId }); SelectedId = $selectedId
             PeekId = $script:PeekId; PeekTop = $peekTop; PeekMax = $peekMax; PageRows = [int]$script:PageRows; BodyMap = @($script:BodyMap); BodyY0 = [int]$script:BodyY0; Copy = $copy
-            More = (Test-LiveOnly) -or [bool]$script:LivePending; Unread = -not (Test-AllRead); PollBusy = [bool]$script:Poll; Rev = $view.Rev; Front = [string]$script:CodeFront; FrontWhy = [string]$script:CodeWhy; Follow = $script:Follow }
+            More = (Test-LiveOnly) -or [bool]$script:LivePending; Unread = -not (Test-AllRead); Starting = [bool]$script:Start; PollBusy = [bool]$script:Poll; Rev = $view.Rev; Front = [string]$script:CodeFront; FrontWhy = [string]$script:CodeWhy; Follow = $script:Follow }
 }
 
 # ---- views, keys and drawing (shared by both modes) -------------------------------------
@@ -8124,7 +8125,7 @@ function Apply-Key($view, $k, $packet) {
 # session, and the next frame is asked for that session's data (CopyFor). The selection moving on in the
 # meantime does not change what is copied; a session that is no longer listed is not copied at all.
 function Invoke-CopyKey([string]$what, $packet, $view) {
-  $id = [string]$view.SelectedId
+  $id = [string]$view.SelectedId; if (-not $id) { return }   # no row yet
   if (-not @($view.PendingCopies).Count -and $packet.Copy -and [string]$packet.Copy.Id -eq $id) { Copy-From $what $packet.Copy; return }
   $view.PendingCopies = @(@($view.PendingCopies) + @{ What = $what; Id = $id })
   $view.CopyFor = [string]@($view.PendingCopies)[0].Id
@@ -8133,7 +8134,7 @@ function Complete-PendingCopies($packet, $view) {
   while (@($view.PendingCopies).Count) {
     $head = @($view.PendingCopies)[0]
     if ($packet.Copy -and [string]$packet.Copy.Id -eq [string]$head.Id) { Copy-From $head.What $packet.Copy }
-    elseif (@($packet.Ids) -notcontains [string]$head.Id) {
+    elseif (-not $packet.Starting -and @($packet.Ids) -notcontains [string]$head.Id) {
       Set-Flash 'not copied: that session is no longer listed'
     }
     else { break }   # its data has not come yet
