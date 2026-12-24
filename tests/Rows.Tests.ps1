@@ -416,7 +416,7 @@ Describe 'Build-Rows: a gone row is built on every frame, however long the frame
       $script:ProjectsDir = Join-Path $TestDrive 'none'
       $script:KeptGone = @(for ($i = 1; $i -le $n; $i++) { @{ Session = [pscustomobject]@{ sessionId = "g$i"; pid = $i; cwd = '/w'; kind = 'interactive'; name = "gone $i"; startedAt = 1793400000000 }; GoneAt = (Get-Date).AddMinutes(-$i); Cleared = $false; Successor = '' } })
       $script:Departed = @{}; foreach ($k in $script:KeptGone) { $script:Departed[$k.Session.sessionId] = $k }
-      $script:Roster = @(); $script:ShowGone = $true; $script:ShowSubagents = $false; $script:LiveShown = $true
+      $script:Roster = @(); $script:ShowGone = $true; $script:ShowSubagents = $false
       $script:GoneRows = @{}; $script:AgentRows = @{}; $script:History = @{}; $script:HistoryAt = $script:GoneCheckedAt = $script:RosterAt = Get-Date
       $script:FreshIds = [Collections.Generic.HashSet[string]]::new(); $script:RefreshIds = [Collections.Generic.HashSet[string]]::new()
       $script:TranscriptIndex = @{}; $script:AllAgents = @{}; $script:SidecarCache = @{}; $script:LaunchedBy = @{}; $script:JobMap = @{}; $script:SpawnerCache = @{}
@@ -433,10 +433,10 @@ Describe 'Build-Rows: a gone row is built on every frame, however long the frame
     @(foreach ($r in @(Build-Rows)) { $r._SessionId }) | Should -Be @('g1', 'g2', 'g3')
     $script:GonePending | Should -Be 0
   }
-  It 'still shows live sessions alone on the first frame that has them' {
+  It 'still shows live sessions alone on the frame that first has them in full' {
     Reset-Gone 2
-    $script:Roster = @([pscustomobject]@{ sessionId = 'l1'; cwd = '/w'; kind = 'interactive'; name = 'live'; startedAt = 1793400000000 }); $script:LiveShown = $false
-    @(foreach ($r in @(Build-Rows)) { $r._SessionId }) | Should -Be @('l1')
+    $script:Roster = @([pscustomobject]@{ sessionId = 'l1'; cwd = '/w'; kind = 'interactive'; name = 'live'; startedAt = 1793400000000 }); $script:Start = 'live'; $script:LiveRead = @{}; $script:LiveBuildMs = 2000
+    try { @(foreach ($r in @(Build-Rows)) { $r._SessionId }) | Should -Be @('l1') } finally { $script:Start = $null }
   }
   It 'builds one row a frame of the other agents'' too, though a Claude Code one was built' {
     Reset-Gone 1

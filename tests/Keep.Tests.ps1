@@ -462,15 +462,11 @@ Describe 'Import-ClosedHistory (the closed-sessions log, as far back as the keep
 }
 
 Describe 'Initialize-Feed' {
-  It 'starts the roster poll before it reads the history, so the two overlap' {
-    $order = [Collections.Generic.List[string]]::new()
-    Mock Start-RosterPoll { $order.Add('poll') }; Mock Import-ClosedHistory { $order.Add("history $KeepMin") }
-    Mock Update-TranscriptIndex { $order.Add('index') }; Mock Load-ScanCache { $order.Add('cache') }
-    $script:KeepMin = 15
-    Initialize-Feed
-    $order[0] | Should -Be 'poll'
-    $order | Should -Contain 'history 15'
-    $order.Count | Should -Be 4
+  It 'starts the roster poll and leaves the history and the saved scans for the frames, which show the sessions first' {
+    Mock Get-RegistryRoster { }; Mock Update-TranscriptIndex { }
+    Mock Start-RosterPoll { }; Mock Import-ClosedHistory { }; Mock Load-ScanCache { }
+    Initialize-Feed; $script:Start = $null
+    Should -Invoke Start-RosterPoll -Times 1 -Exactly; Should -Invoke Import-ClosedHistory -Times 0 -Exactly; Should -Invoke Load-ScanCache -Times 0 -Exactly
   }
 }
 

@@ -11,10 +11,11 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 1. **Wrong figures, wrong states and crashes:** none
 2. **Display and help:** D98
 3. **Code that only a maintainer meets:** D24, D34, D36, D37, D48
-4. **Larger, each with a design first:** D7, D12, D29, D31, D32, D38, D74, D88
+4. **Larger, each with a design first:** D7, D12, D29, D31, D32, D38, D74
 5. **Not in the queue:** no fix is known, it waits on evidence ctop does not have, or the fix costs more than the fault.
    Each entry keeps what would change that: D4, D5, D6, D8, D11, D13, D14, D15, D17, D18, D22, D23, D26, D30, D39, D43,
-   D50, D51, D52, D55, D57, D58, D59, D65, D66, D67, D75, D76, D77, D78, D79, D83, D84, D87, D89, D91, D95, D96
+   D50, D51, D52, D55, D57, D58, D59, D65, D66, D67, D75, D76, D77, D78, D79, D83, D84, D87, D89, D91, D95, D96,
+   D99, D100, D101, D102
 
 ## Behaviour
 
@@ -33,6 +34,9 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 
 - **Where:** `Test-ClineFresh`. This also applies to the transcript caches that key on length and write time, and to Copilot chats: their SHA-256 prefix check runs only once the file's length or write time has changed.
 - **What happens:** a file version is identified by its length and last write time. A writer that changes the content but keeps both is not noticed, and the old state still shows.
+- **Transcripts too:** since 2026.12.23.7 a saved scan of the same length and write time is taken without a look at the file's
+  start, so a transcript replaced by another with both the same keeps the old one's figures (under 1 in 1,000 starts, Sol's
+  estimate on PR #20). One that is longer and begins the same is read on from the old length, whatever was rewritten before it.
 - **Why kept:** ordinary writes change one or the other. A same-length write racing a read on Windows (Node's `fs.writeFileSync`) recovers on the next read.
 - **Possible fix:** none planned.
 
@@ -631,16 +635,6 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 - **Possible fix:** a subagent's figures from the run's `stream-json` records; `x` could say of a killed run's cost that it is at
   least that. For the live figures of a `json` or plain-text run, none known.
 
-### D88. The first start after an update that reads transcripts differently shows no session until it has read the live ones
-
-- **Where:** `Update-Scan` and `Load-ScanCache`: saved figures from an older `$script:ScanVer` are dropped, and the first
-  poll reads every live session's transcript, and its subagents', from the beginning. Ended ones can wait for later frames.
-- **What happens:** with 371 transcripts, 795 MB in all, the table stayed empty for 18 to 43 s (23 Dec 2026, three starts
-  on a busy machine); a start with its saved figures took 7.7 s. The screen says `(polling…)`, then that the worker is
-  busy, not what it reads or how far it is.
-- **Possible fix:** list the rows first and fill in the figures as each transcript is read; or, smaller, say on the screen
-  what is being read, and how much is left.
-
 ### D89. A resumed session whose transcript has a cost and no prompt has no RATE
 
 - **Where:** `Get-CostAt`, which tells the runs in a transcript apart by their first prompts.
@@ -686,6 +680,42 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 - **Possible fix:** the view keeps the place as a point in the peek's own text, from the last time it was scrolled, as help and the
   closed log do (`Show-Pager`). For that `Build-Peek` has to give its lines whole, each with what it is: `Peek-Block` wraps and caps
   some itself. A design first; the same state could close D67.
+
+### D99. Until claude answers, the first list is the registry's word alone
+
+- **Where:** `Initialize-Feed` and `Read-Roster` (Sol, round 1 on PR #20).
+- **What happens:** a session that ends, or is cleared, between the first list and claude's first answer is not in the
+  closed-sessions log. While claude keeps failing, one that has ended stays listed, under `poll FAILED`.
+- **Why kept:** under 1% of starts each, his estimate. Before 2026.12.23.7 ctop did not know of a session that ended before
+  claude's first answer either, and a failing claude has always left the last list standing.
+
+### D100. A killed subagent that Claude Code did not mark finished looks at work
+
+- **Where:** `Test-Finished` and the state read from the end of its transcript; the same in every version so far.
+- **What happens:** if its transcript ends in a call that never got a result, that reads as a call that is running: the row says
+  `working` while its session runs, however old it is. A stop that Claude Code records in the transcript reads as stopped.
+- **What would change that:** another sign that a subagent has ended. 529 of 536 had the mark on the owner's machine
+  (23 Dec 2026), and none of the other 7 was listed as working.
+
+### D101. A worker that stops can drop a peek or a copy whose row is still to come
+
+- **Where:** `Invoke-Fallback` and `Build-Rows`' `$asked`, which looks for a session's id in the text of the peeked row's id (Sol,
+  round 2 on PR #20).
+- **What happens:** ctop goes on in one process and starts over in layers. A peek closes, and a copy is given up, where its row
+  is not in the first of them: an ended session, one that the registry does not have, or on Windows a subagent whose folder has
+  its session's id in other letter case. The row comes back a moment later, and the key works then.
+- **Why kept:** it needs a worker that stops with a peek open or a copy waiting: under 0.1% of starts, his estimate.
+- **Possible fix:** give up only once the start is over, and find the owner once, by its row, not in the id's text.
+
+### D102. Claude's first answer can leave a launched session wrong in its launcher's total
+
+- **Where:** `Read-Roster`, where the first answer starts the launches (`$script:Launched`) anew (Sol, round 2 on PR #20).
+- **What happens:** a launch seen before that answer is recorded again only if the processes still show who launched whom; if the
+  process between them has ended by then, its cost is left out. And where claude cannot be started, the registry's list stands
+  for its answer: a session that a later, real answer does not have stays in the total, as before 2026.12.23.7.
+- **Why kept:** well under 1% of starts each, his estimate. Before, ctop knew of no launch that early.
+- **Possible fix:** keep who launched a session with the session, by both processes' ids and start times, and the list's source
+  with the list.
 
 ## Not yet checked (not bugs)
 

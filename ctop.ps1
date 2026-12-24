@@ -113,7 +113,7 @@
   sees. Width: -MaxWidth, else the window's, else 200 columns.
 
 .NOTES
-  VERSION 2026.12.23.6 — calendar versioning: YYYY.MM.DD of the build, then that day's build
+  VERSION 2026.12.23.7 — calendar versioning: YYYY.MM.DD of the build, then that day's build
   number. Shown as "build …" at the end of the instrument strip (line 2), on the help screen and
   on any crash message; -Version prints it.
   Release notes: CHANGELOG.md, beside this script.
@@ -153,7 +153,7 @@ param(
   [switch]$Version,
   [Parameter(DontShow)][switch]$Worker
 )
-$script:CtopVersion = '2026.12.23.6'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
+$script:CtopVersion = '2026.12.23.7'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
 if ($Version) { "ctop $script:CtopVersion"; return }
 # CTOP_TRACE=<file>: each process appends when it reaches a startup phase (Unix ms, ms since its own start,
 # role, phase), to see where startup time goes. Off unless set; failures to write are ignored.
@@ -629,11 +629,10 @@ function Normalize-Path([string]$p) {
 # most recently written match.
 function Update-TranscriptIndex {
   $idx = @{}
-  Get-ChildItem -LiteralPath $ProjectsDir -Directory | ForEach-Object {
-    Get-ChildItem -LiteralPath $_.FullName -Filter '*.jsonl' -File | ForEach-Object {
-      $id = $_.BaseName
-      $cur = $idx[$id]
-      if (-not $cur -or $_.LastWriteTimeUtc -gt $cur.LastWriteTimeUtc) { $idx[$id] = $_ }
+  foreach ($d in $(try { [IO.DirectoryInfo]::new($ProjectsDir).GetDirectories() } catch {})) {
+    foreach ($f in $(try { $d.GetFiles('*.jsonl') } catch {})) {
+      $cur = $idx[$f.BaseName]
+      if (-not $cur -or $f.LastWriteTimeUtc -gt $cur.LastWriteTimeUtc) { $idx[$f.BaseName] = $f }
     }
   }
   $script:TranscriptIndex = $idx
@@ -692,7 +691,7 @@ function Get-SessionTitle([string]$sessionId, [System.IO.FileInfo]$file) {
 # launched it; that id occurs in the spawner's transcript. Search the sibling agent files
 # (depth >= 2 only); no hit means the session itself is the spawner. Cached per agent file.
 $script:SpawnerCache = @{}
-$script:SidecarCache = @{}   # sessionId -> @{ At; Dirs }
+$script:SidecarCache = @{}   # @{ At; Dirs }: session id -> its folders in the project dirs, as of a roster (Get-AgentDirs)
 function Get-Spawner([System.IO.FileInfo]$sf, $meta, [object[]]$siblings) {
   $k = $sf.FullName
   if ($script:SpawnerCache.ContainsKey($k)) { return $script:SpawnerCache[$k] }
@@ -716,24 +715,25 @@ function Get-Spawner([System.IO.FileInfo]$sf, $meta, [object[]]$siblings) {
 #   <project>/<sessionId>/subagents/agent-<hex>.jsonl
 # (third-party parser consensus, not official docs). Returns the files to list (Test-SubagentListed).
 $script:AllAgents = @{}   # sessionId -> every agent-*.jsonl of that session (Find-Subagents)
+# The folders that hold a session's subagents. They can sit under a different project dir than its transcript when the
+# session changed working directory (Claude Code files by cwd), so every project dir is looked at: once for all
+# sessions, and again only when a roster has landed (every -RosterInterval s).
+function Get-AgentDirs([string]$sessionId) {
+  if (-not $script:SidecarCache.Dirs -or $script:SidecarCache.At -ne $script:RosterAt) {
+    $of = [hashtable]::new($(if ($IsWindows -or $env:OS -eq 'Windows_NT') { [StringComparer]::OrdinalIgnoreCase } else { [StringComparer]::Ordinal }))   # session id -> its folders
+    foreach ($p in $(try { [IO.Directory]::GetDirectories($ProjectsDir) } catch {})) {
+      foreach ($d in $(try { [IO.Directory]::GetDirectories($p) } catch {})) { $id = [IO.Path]::GetFileName($d); $of[$id] = @($of[$id]) + $d }
+    }
+    $script:SidecarCache = @{ At = $script:RosterAt; Dirs = $of }
+  }
+  foreach ($d in $script:SidecarCache.Dirs[$sessionId]) { if ($d) { $a = [IO.Path]::Combine($d, 'subagents'); if ([IO.Directory]::Exists($a)) { $a } } }
+}
 # Every agent transcript of a session, listed or not (recorded in AllAgents, for the tree's Σ cost).
 function Get-AgentFiles([System.IO.FileInfo]$parent, [string]$sessionId) {
   if (-not $sessionId -and $parent) { $sessionId = $parent.BaseName }
   if (-not $sessionId) { return ,@() }
   $found = @()
-  # The sidecar can sit under a different project dir than the main transcript when the session
-  # changed working directory (Claude Code files by cwd): search every project dir.
-  # Which project dirs hold a sidecar for this session is rediscovered only on roster polls
-  # (every -RosterInterval s), not every tick: probing 100+ dirs per session per tick is slow.
-  $cache = $script:SidecarCache[$sessionId]
-  if (-not $cache -or $cache.At -ne $script:RosterAt) {
-    $dirs = @()
-    if ($parent) { $dirs += Join-Path $parent.DirectoryName (Join-Path $sessionId 'subagents') }
-    $dirs += @(Get-ChildItem -LiteralPath $ProjectsDir -Directory -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.FullName (Join-Path $sessionId 'subagents') })
-    $cache = @{ At = $script:RosterAt; Dirs = @($dirs | Select-Object -Unique | Where-Object { Test-Path -LiteralPath $_ }) }
-    $script:SidecarCache[$sessionId] = $cache
-  }
-  foreach ($dir in $cache.Dirs) {
+  foreach ($dir in Get-AgentDirs $sessionId) {
     $found += @(Get-ChildItem -LiteralPath $dir -Filter 'agent-*.jsonl' -File -Recurse -ErrorAction SilentlyContinue)
   }
   $script:AllAgents[$sessionId] = $found   # every agent file, listed or not: for the tree's Σ cost
@@ -769,13 +769,13 @@ function Find-Subagents([System.IO.FileInfo]$parent, [string]$sessionId) {
   if (-not $sessionId) { return @() }
   $now = Get-Date
   $found = Get-AgentFiles $parent $sessionId
-  # Which agents are listed: Test-SubagentListed. Inside the keep window needs no transcript read;
-  # outside it only a live (working / thinking) agent can still be listed, so read the state then.
+  # Which agents are listed: Test-SubagentListed. Inside the keep window needs no transcript read; outside it only a
+  # live (working / thinking) agent can still be listed, and one Claude Code marked finished is not live: its state is
+  # read only without that mark. (A session can have run hundreds: reading the end of each was over half of a start.)
   $found = @($found | Where-Object {
     if (Test-KeepWindow $_.LastWriteTime $now $script:KeepMin) { return $true }
-    $st = (Get-LastAction $_ ('sub:' + $_.FullName)).State
-    if ($st -notin 'working', 'thinking') { return $false }
-    Test-SubagentListed -LastWrite $_.LastWriteTime -Now $now -KeepMinutes $script:KeepMin -State $st -Finished (Test-Finished $_ (Get-SubagentMeta $_))
+    if (Test-Finished $_ (Get-SubagentMeta $_)) { return $false }
+    Test-SubagentListed -LastWrite $_.LastWriteTime -Now $now -KeepMinutes $script:KeepMin -State (Get-LastAction $_ ('sub:' + $_.FullName)).State -Finished $false
   })
   return ,$found
 }
@@ -784,7 +784,7 @@ function Find-Subagents([System.IO.FileInfo]$parent, [string]$sessionId) {
 # .meta.json. Each is the FileInfo of the transcript it does not have. A stopped one is listed as others are. The
 # folders are those Get-AgentFiles found.
 function Get-RunAgents([string]$sessionId) {
-  foreach ($dir in $script:SidecarCache[$sessionId].Dirs) {
+  foreach ($dir in Get-AgentDirs $sessionId) {
     foreach ($m in @(Get-ChildItem -Path $dir -Filter 'agent-*.meta.json' -File -Recurse -ErrorAction SilentlyContinue)) {
       $f = [IO.FileInfo]::new(($m.FullName -replace '\.meta\.json$', '.jsonl'))
       if (-not $f.Exists -and (-not (Get-SubagentMeta $f).finished -or (Test-KeepWindow $m.LastWriteTime (Get-Date) $script:KeepMin))) { $f }
@@ -950,6 +950,13 @@ namespace CtopJson {
     public static Entry Read(string line) {
       if (line == null) return null;
       try { return new Scanner(line).Line(); } catch (IndexOutOfRangeException) { return null; }
+    }
+    // Many lines in one call: on Windows, PowerShell 7 hands the text of a call's arguments to the virus scanner (AMSI),
+    // so a call for each line took ten times as long as reading it.
+    public static Entry[] ReadAll(string[] lines) {
+      Entry[] all = new Entry[lines.Length];
+      for (int k = 0; k < all.Length; k++) all[k] = Read(lines[k]);
+      return all;
     }
   }
   sealed class Scanner {
@@ -1710,9 +1717,11 @@ function Test-AgentLine([string]$line, [bool]$ofRun) {
 function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
   $isSub = $file.DirectoryName -match '[\\/]subagents([\\/]workflows[\\/][^\\/]+)?$'   # a subagent's own transcript: all of it is sidechain
   $st = $script:ScanCache[$key]
-  # first use this run of state restored from disk: is it still the same file? (one 256-byte read)
+  # first use this run of state restored from disk: is it still the same file? (one 256-byte read, or none where its
+  # length and write time are those it was saved with)
   if ($st -and -not $script:ScanVerified.ContainsKey($key)) {
-    if ($st.Path -cne $file.FullName -or -not (Test-SameHead $file.FullName $st.Head)) { $st = $null }
+    $as = $file.Length -eq $st.Offset -and [long]$st.Write -eq $file.LastWriteTimeUtc.Ticks
+    if ($st.Path -cne $file.FullName -or -not ($as -or (Test-SameHead $file.FullName $st.Head))) { $st = $null }
   }
   # Is the state still this file's? Each check costs nothing, or one 256-byte read when there is new data
   # to read anyway:
@@ -1756,9 +1765,10 @@ function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
     $cs = (Get-EntryReader) -eq 'cs'; $run = $file.Run
     $lines = $text.Split("`n"); $cwdAt = -1; $branchAt = -1
     if ($run) { $lines = @(Select-RunLines $lines $run) }
+    $read = if ($cs) { , [CtopJson.Reader]::ReadAll($lines) }
     for ($li = 0; $li -lt $lines.Length; $li++) {
       $line = $lines[$li]
-      $e = if ($cs) { [CtopJson.Reader]::Read($line) } else { Read-EntryRx $line }
+      $e = if ($cs) { $read[$li] } else { Read-EntryRx $line }
       if ($null -eq $e) { continue }   # not exactly one JSON object (cut short, say): nothing is read from it
       # the newest entry's cwd and branch win, whatever its kind (a session that moved into a worktree, by /cd
       # or EnterWorktree, reports its new location)
@@ -4500,7 +4510,7 @@ function Start-RosterPoll {
 # A session that launched shell work in the background and went idle still has that work running
 # as OS processes under its claude process. The process table is read on a background thread at
 # the roster cadence (Windows: CIM; elsewhere: ps), so the display never waits on it.
-$script:ProcJob = $null; $script:ProcTable = @(); $script:JobMap = @{}
+$script:ProcJob = $null; $script:ProcTable = $null; $script:JobMap = @{}   # ProcTable: $null until the processes are read once
 # pid -> @{ SessPid; JobPid; Label } for every process inside some session's job: a roster session
 # whose own process is in there was launched by that session (e.g. a script that runs claude -p)
 $script:LaunchedBy = @{}
@@ -4573,11 +4583,11 @@ $script:ProcScript = {
     }
   }
 }
-function Start-ProcPoll {
+function Start-ProcPoll([bool]$soon = $false) {   # $soon: a list waits to be drawn, so not on the spot
   if ($script:ProcJob) { return }
   $script:ProcBox = [hashtable]::Synchronized(@{})
   if (Get-Command Start-ThreadJob -ErrorAction SilentlyContinue) { $script:ProcJob = Start-ThreadJob -ScriptBlock $script:ProcScript -ArgumentList $script:ProcBox }
-  else { $script:ProcTable = @(& $script:ProcScript $null); $script:ProcAt = Get-Date; Update-JobMap }   # no ThreadJob module: run inline
+  elseif (-not $soon) { $script:ProcTable = @(& $script:ProcScript $null); $script:ProcAt = Get-Date; Update-JobMap }   # no ThreadJob module: run inline
 }
 # End a process-table read still running (ctop is exiting): end the ps it started, give the job a moment
 # to finish, and remove it. Never ends the PowerShell process: ctop may be running inside yours.
@@ -5000,7 +5010,10 @@ function Read-Roster {
   $i = 0; foreach ($x in $live) { $x | Add-Member -NotePropertyName _order -NotePropertyValue $i -Force; $i++ }
   # departed: anything we knew last poll that isn't in this one; listed while inside the keep window
   $read = @{}
-  foreach ($d in @(Update-Departed -Departed $script:Departed -OldRoster @($script:Roster) -Live $live -Now (Get-Date))) {
+  # Initialize-Feed's list was the registry's word alone: of a session that claude does not list, no end is logged and
+  # no launch stays counted
+  $was = @(if (-not $script:RosterUnasked) { $script:Roster } else { $script:Launched = $null }); $script:RosterUnasked = [bool]$p.First
+  foreach ($d in @(Update-Departed -Departed $script:Departed -OldRoster $was -Live $live -Now (Get-Date))) {
     $id = [string]$d.Session.sessionId; $f = Find-Transcript $id; $cost = $null
     if (Test-NothingLeft $d.Session) { $cost = Get-OutputCost $id ([string]$d.Session.cwd) $read (Get-LauncherId $id); $script:Departed.Remove($id) }
     Write-ClosedLog $d.Session (Get-Date) $d.Why $d.Successor $cost
@@ -5013,7 +5026,7 @@ function Read-Roster {
     }
   }
   $script:Roster = $live
-  Start-ProcPoll   # after the roster: with no Start-ThreadJob (Windows PowerShell 5.1) it reads and maps the jobs here
+  Start-ProcPoll ($script:Start -eq 'roster')   # after the roster: with no Start-ThreadJob (Windows PowerShell 5.1) it reads and maps the jobs here
   return $true
 }
 
@@ -5178,6 +5191,56 @@ function New-JobRow($jb, [string]$sessionId, [string]$ownerId, $spawner, [int]$d
     _Lines = $null; _LinesSig = $null; _Dirty = $true; _Widths = $null
   }
 }
+# A live session's row before anything of it is read: what Claude Code's own record of it says, and what its process and
+# its transcript's write time do. … stands for what is not read yet: a - would say that there is none.
+# STATE is Claude Code's word: busy is working or thinking, which only the transcript tells apart.
+function New-ListedRow($s) {
+  $act = Get-LastAction $null ''; $file = Find-Transcript $s.sessionId; $proc = if ($s.pid) { Get-Process -Id $s.pid } else { $null }
+  $state = Resolve-State $s $act $null; $state = switch ($state) { 'thinking' { 'busy' } '-' { '…' } default { $state } }
+  [pscustomobject]@{
+    NAME     = if ($s.name) { $s.name } elseif ($s.id) { $s.id } else { '-' }
+    TITLE    = '…'
+    KIND     = $s.kind
+    VIA      = Get-EntrypointLabel ([string]$s.entrypoint)
+    STATE    = $state
+    PID      = if ($s.pid) { $s.pid } else { '-' }
+    'CPU(s)' = if ($proc) { [math]::Round($proc.CPU, 1) } else { '-' }
+    'MEM(MB)'= if ($proc) { [math]::Round($proc.WorkingSet64 / 1MB) } else { '-' }
+    AGE      = if ($s.startedAt) { Get-Age $s.startedAt } else { '-' }
+    IDLE     = if ($file) { Get-Since $file.LastWriteTime } else { '-' }
+    CACHE    = '…'
+    RECACHE  = '…'
+    TURN     = if ($state -eq 'idle') { '' } else { '…' }
+    TURNS    = '…'
+    TOOLS    = '…'
+    CTX      = '…'
+    CMP      = '…'
+    MODEL    = '…'
+    BRANCH   = '…'
+    COST     = '…'
+    RATE     = '…'
+    ACTIVITY = ''
+    'LAST ACTION' = '…'
+    CWD      = '…'
+    _Cache      = $null
+    _Jobs       = @()
+    _SessionId  = $s.sessionId
+    _Parent     = $null
+    _Order      = $s._order
+    _Gone       = $null
+    _Unread     = $true
+    _LaunchedBy = $(if ($s.pid) { $script:LaunchedBy[[int]$s.pid] })
+    _AgentCost  = 0.0
+    _AgentN     = 0
+    _Act        = $act
+    _Transcript = if ($file) { $file.FullName } else { '-' }
+    _StartedAt  = ConvertFrom-UnixMs $s.startedAt
+    _Src        = $s
+    _Group = $null; _TreeCost = $null; _LaunchCost = $null; _LaunchN = $null; _LaunchUnk = $null; _LaunchMore = $null; _Launcher = $null; _LaunchedNames = $null; _TreeLast = $null
+    _Lines = $null; _LinesSig = $null; _Dirty = $true; _Widths = $null
+    _Focus = ''
+  }
+}
 # The owner of a job row's id ('job|<pid>|<owner id>'), else the id itself.
 function Get-JobOwnerId([string]$id) {
   if ($id -and $id.StartsWith('job|')) { $p = $id.Split([char]'|', 3); if ($p.Count -eq 3) { return $p[2] } }
@@ -5185,7 +5248,8 @@ function Get-JobOwnerId([string]$id) {
 }
 # Whether $seconds have passed since $since. Either way: a clock set back by hand must not make a wait longer.
 function Test-Waited($since, [double]$seconds) { [math]::Abs((Get-Elapsed $since).TotalSeconds) -ge $seconds }
-function Build-Rows {
+# $asked: the ids a key asked something of (a peek, a copy). While starting, their sessions are read before any other.
+function Build-Rows([string]$asked = '') {
   if ($script:GoneRows.Count -gt $script:Departed.Count) {
     foreach ($id in @($script:GoneRows.Keys)) { if (-not $script:Departed.ContainsKey($id)) { $script:GoneRows.Remove($id) } }
   }
@@ -5196,7 +5260,7 @@ function Build-Rows {
   # of holding the screen; live sessions are always built. GonePending: rows still to build. One gone row is
   # built on every frame, whatever the frame has taken, or a frame that is always slow would show none.
   $budget = [Diagnostics.Stopwatch]::StartNew()
-  $script:GonePending = 0; $goneBuilt = $agentBuilt = $false
+  $script:GonePending = $script:LivePending = $script:AgentPending = 0; $goneBuilt = $agentBuilt = $liveBuilt = $false
   $script:FreshIds.Clear()
   # an off-screen gone row is passed through as built; whether its transcript changed (resumed elsewhere,
   # or deleted by Claude Code's cleanup) is checked every frame for the rows on screen and every 30 s for
@@ -5205,7 +5269,9 @@ function Build-Rows {
   if ($validate) { $script:GoneCheckedAt = Get-Date }
   $all = [System.Collections.Generic.List[object]]::new()
   foreach ($x in $script:Roster) { $all.Add(@{ S = $x; Gone = $null; Cleared = $false; Successor = '' }) }
-  if ($script:ShowGone) { foreach ($d in $script:KeptGone) { $all.Add($d) } }   # Departed records: Session, GoneAt, Cleared, Successor
+  $isAsked = { param($id) $asked -and $asked.Contains($id) -and -not $script:LiveRead[$id] }   # (a subagent's or a job's id has its session's in it)
+  $only = $script:Start -and @($script:Roster | Where-Object { & $isAsked ([string]$_.sessionId) }).Count
+  if ($script:ShowGone -and -not (Test-LiveOnly)) { foreach ($d in $script:KeptGone) { $all.Add($d) } }   # Departed records: Session, GoneAt, Cleared, Successor
   foreach ($e in $all) {
     if ($e.GoneAt) {
       $id = [string]$e.Session.sessionId
@@ -5215,7 +5281,17 @@ function Build-Rows {
         $gc.Row; continue
       }
       $s = $e.Session; $gone = $e.GoneAt; $cleared = $e.Cleared
-    } else { $s = $e.S; $gone = $null; $cleared = $false }
+    } else {
+      $s = $e.S; $gone = $null; $cleared = $false
+      # while starting, a session is listed in one frame and read in a later one: with much to read (no saved scans),
+      # each frame reads as many as it has time for, one at least
+      $id = [string]$s.sessionId
+      if ($script:Start -and -not $script:LiveRead[$id]) {
+        $first = -not $script:LiveRead.ContainsKey($id); $script:LiveRead[$id] = $false
+        if ($(if ($only) { -not (& $isAsked $id) } else { $first -or ($liveBuilt -and $budget.ElapsedMilliseconds -ge $script:LiveBuildMs) })) { $script:LivePending++; New-ListedRow $s; continue }
+        $liveBuilt = $script:LiveRead[$id] = $true
+      }
+    }
     if ($gone) {
       $gf = Find-Transcript $s.sessionId
       $gk = Get-GoneKey $gf $e $s.sessionId
@@ -5226,8 +5302,7 @@ function Build-Rows {
         if ($script:RefreshIds.Contains([string]$s.sessionId)) { Update-GoneRow $gc.Row; [void]$script:FreshIds.Add([string]$s.sessionId) }
         $gc.Row; continue
       }
-      # the first frame with live sessions shows them at once: history rows start on the next frame
-      if (($goneBuilt -and $budget.ElapsedMilliseconds -ge $script:GoneBuildMs) -or ($script:Roster.Count -and -not $script:LiveShown)) { $script:GonePending++; continue }
+      if ($goneBuilt -and $budget.ElapsedMilliseconds -ge $script:GoneBuildMs) { $script:GonePending++; continue }
       $goneBuilt = $true
       # (re)building: find its agent files first, then key the row on what is there BEFORE anything is
       # read. A write that lands while it is built changes the files, so the next check rebuilds; a key
@@ -5431,6 +5506,7 @@ function Build-Rows {
       _Hooks      = @(if ($jm) { $jm.Hooks })
       _LaunchCwd  = Normalize-Path ([string]$s.cwd)
       _NoSave     = [bool]$run
+      _Unread     = -not $file -and -not $run -and -not $gone -and [string]$s.entrypoint -eq 'sdk-cli' -and $null -eq $script:ProcTable   # whether it saves a transcript is in its command line
       _Order      = $s._order
       _Gone       = $gone
       _Cleared    = $cleared
@@ -5468,6 +5544,7 @@ function Build-Rows {
   # once and reused while its files are unchanged, like a Claude gone row: 600 Copilot chats rebuilt every
   # frame took ~750 ms. New ones are built within the same per-frame budget (at least one), the rest on later frames; a
   # reused row's clock cells are refreshed when it is on screen (Update-GoneRow).
+  if (Test-LiveOnly) { return }
   $seenAgent = @{}
   $cliKey = { param($ce, $g) "$($ce.LastWrite.Ticks)|$($ce.GoneAt.Ticks)|$($ce.Cwd)|$($ce.YSig)|$($g.Branch)|$($g.Worktree)|$($g.Main)" }
   foreach ($feed in (Get-Feeds)) {
@@ -5505,7 +5582,7 @@ function Build-Rows {
         $hit.Row; continue
       }
       # no time to build it this frame: the old row, if there is one, until a later frame does
-      if ($agentBuilt -and $budget.ElapsedMilliseconds -ge $script:GoneBuildMs) { if ($hit) { $hit.Row }; continue }   # (not counted in GonePending: the strip's gone x/y is Claude's history)
+      if ($agentBuilt -and $budget.ElapsedMilliseconds -ge $script:GoneBuildMs) { $script:AgentPending++; if ($hit) { $hit.Row }; continue }   # (not in GonePending: the strip's gone x/y is Claude's history)
       $agentBuilt = $true
       $row = & $feed.Row $ce $sample
       if ($agent -eq 'copilot-cli') { $key = & $cliKey $ce $row._Git }   # keyed on the git answer the row shows
@@ -5540,7 +5617,7 @@ function Sort-Rows([object[]]$rows) {
   # the mode's key of each row given, in order (one call for many rows: a call per row would be most of a
   # long history's sort)
   $key = switch ($mode) {
-    'activity' { { param($rs) foreach ($r in $rs) { if ($r._Gone) { 3 } elseif ($r.STATE -like 'waiting*') { 0 } elseif ($r.STATE -in 'working','thinking' -or $r.STATE -like 'awaiting*' -or $r.STATE -eq 'polling') { 1 } elseif ($r.STATE -eq 'idle') { 2 } else { 2 } } } }
+    'activity' { { param($rs) foreach ($r in $rs) { if ($r._Gone) { 3 } elseif ($r.STATE -like 'waiting*') { 0 } elseif ($r.STATE -in 'working','thinking','busy' -or $r.STATE -like 'awaiting*' -or $r.STATE -eq 'polling') { 1 } elseif ($r.STATE -eq 'idle') { 2 } else { 2 } } } }
     'roster'   { { param($rs) foreach ($r in $rs) { [int]$r._Order } } }   # exactly as claude agents --json lists them
     'start'    { { param($rs) foreach ($r in $rs) { 0 } } }
     'cost'     { { param($rs) foreach ($r in $rs) { -[double]$r._Act.Cost } } }
@@ -5629,7 +5706,7 @@ function Sort-Rows([object[]]$rows) {
   $launchedBy = @{}   # launcher's session id -> the ids it launched
   if ($script:Launched.Count) {
     foreach ($r in $rows) {
-      if ($r._Parent) { continue }
+      if ($r._Parent -or $r._Unread) { continue }
       $x = $script:Launched[[string]$r._SessionId]
       if ($x -and $x.Pid -ceq [string]$r.PID -and $r._Transcript -ne '-') {
         $x.Cost = [math]::Max([double]$x.Cost, [double]$r._Act.Cost + [double]$r._AgentCost)   # one emptied since keeps what it had cost
@@ -5639,7 +5716,7 @@ function Sort-Rows([object[]]$rows) {
     foreach ($id in $script:Launched.Keys) { $by = $script:Launched[$id].By; $launchedBy[$by] = @($launchedBy[$by]) + $id }
   }
   foreach ($r in $rows) {
-    if ($r._Parent) { continue }
+    if ($r._Parent -or $r._Unread) { continue }
     $own = [double]$r._Act.Cost + [double]$r._AgentCost; $r._LaunchCost = 0.0; $r._LaunchN = $r._LaunchUnk = 0; $r._LaunchMore = ''
     if ($launchedBy.ContainsKey([string]$r._SessionId)) {   # (no call for the rest: a long history is most of the rows)
       # every one it launched, and what those launched in their turn; $seen: two can have launched each other (one resumed the other)
@@ -5756,7 +5833,7 @@ function Cell-Color([string]$col, $r) {
     'IDLE'     { if ($r.STATE -eq 'idle' -and (Minutes $r.IDLE) -ge 30) { 'dim' } else { '' } }
     'MODEL'    { if ($r.MODEL -match $HighlightModel) { 'magenta' } else { '' } }
     'ACTIVITY' { 'spark' }
-    'CMP'      { if (-not $r.CMP) { '' } elseif (Test-CompactedLately $r._Act) { 'magenta' } else { 'yellow' } }
+    'CMP'      { if (-not $r.CMP -or $r._Unread) { '' } elseif (Test-CompactedLately $r._Act) { 'magenta' } else { 'yellow' } }
     'TITLE'    { if ($r.TITLE -eq '(untitled)' -or (Test-SameTitle $r)) { 'dim' } else { '' } }
     'BRANCH'   { if ($r.BRANCH -like 'wt:*') { 'cyan' } else { '' } }
     'KIND'     { if ($r.KIND -like 'subagent*') { 'cyan' } else { '' } }
@@ -6371,7 +6448,7 @@ function Build-Peek([object]$r, [object]$owner = $null) {
     $(if (-not $r._NoSave) { "  TRANSCRIPT   $(Get-PlainSessionText $r._Transcript)" }
       else { Peek-Block 'TRANSCRIPT' ('none: the run was started with --no-session-persistence, so nothing is saved' + $(if ($r._Transcript -ne '-') { ". Read from its output, $($r._Transcript): a + is for output tokens it counts only as it ends" })) $pw }),
     '',
-    $(if ($r._NoSave) { $null }
+    $(if ($r._NoSave -or $r._Unread) { $null }
       elseif ($r._Parent) { "  (subagents run inside the parent session; resume the parent:  $(Get-PlainSessionText (Get-ResumeCommand $r)))" }
       elseif ($r._Gone -and -not ($r._Transcript -and $r._Transcript -ne '-')) { $null }
       else { "  resume in a terminal:   $(Get-PlainSessionText (Get-ResumeCommand $r))" })
@@ -6625,6 +6702,8 @@ function Show-Help {
     '             does',
     '  thinking   the model is generating: your prompt or a tool result landed and nothing has come back,',
     '             or the supervisor says busy while the transcript ends in text (mid-answer). Yellow',
+    '  busy       while ctop starts: working or thinking, by Claude Code''s own record of the session; its',
+    '             transcript, which tells the two apart, is not read yet. … in any cell: not read yet',
     '  idle       the turn ended in text and the supervisor agrees: waiting on you. Dim',
     '  awaiting agent  its open tool call (Agent, Task, or a Skill that runs as a subagent) is waiting',
     '             for an agent it started, and that agent is still live. Cyan; counted as awaiting',
@@ -7029,7 +7108,8 @@ function Import-HelperDll([string]$src, [string]$dll, [string]$prefix, [string]$
         # -OutputAssembly as a wildcard path, so a folder with [ or ] (and a temp folder with them too) would
         # never get a DLL
         Push-Location -LiteralPath $dir -ErrorAction Stop; $pushed = $true
-        Add-Type -TypeDefinition $src -OutputAssembly $name -OutputType Library -ReferencedAssemblies $refs -ErrorAction Stop
+        $opt = if ($PSVersionTable.PSEdition -eq 'Core') { @{ CompilerOptions = '/optimize+' } } else { @{} }   # (5.1 has no such option, and needs none)
+        Add-Type -TypeDefinition $src -OutputAssembly $name -OutputType Library -ReferencedAssemblies $refs @opt -ErrorAction Stop
         Pop-Location; $pushed = $false
         try { [IO.File]::Move($tmp, $dll); Remove-OldConDlls $dll $prefix } catch { }   # lost the race: the winner's DLL is there
       } catch { }
@@ -7626,7 +7706,7 @@ function Get-RowCeiling($r) {
 # What the hover box says about one cell: its column and row, the whole value, and what the column means.
 function Get-HoverParts($r, [string]$name) {
   $inv = [Globalization.CultureInfo]::InvariantCulture
-  $v = switch ($name) {
+  $v = if ($r._Unread -and [string]$r.$name -eq '…') { 'not read yet' } else { switch ($name) {
     'CACHE'       { Format-CachePeek $r._Cache (Get-PriceModel $r._Act) }
     'RECACHE'     { $d = Get-CacheColdDollars $r._Cache (Get-PriceModel $r._Act)
                     if ($null -ne $d) { '$' + $d.ToString('0.00', $inv) + " to write $([math]::Round([double]$r._Cache.RecacheTokens / 1000))K tokens back into the cache ($($r._Cache.Ttl))" } else { [string]$r.RECACHE } }
@@ -7642,7 +7722,7 @@ function Get-HoverParts($r, [string]$name) {
                     $t }
     'STATE'       { if ($r._Focus) { "$([string]$r.STATE) · $($r._Focus) open in VS Code: $(Get-FocusWords $r._Focus)" } else { [string]$r.STATE } }
     default       { [string]$r.$name }
-  }
+  } }
   $v = ((Clean ([string]$v)) -replace '\s+', ' ').Trim(); if (-not $v) { $v = '-' }
   $who = (Clean (Get-OwnName $r)).Trim()
   $mean = ((Clean ([string](Get-ColumnMeaning $name))) -replace '\s+', ' ').Trim()
@@ -7759,12 +7839,14 @@ function Invoke-Frame($view) {
   Set-Theme $view.Theme   # the display process asked the terminal; a worker has none to ask
   if (@($view.Actions) -contains 'poll' -and -not $script:Poll) { Start-RosterPoll }   # r
   $sorted = @()
-  if (-not $script:ReadOnly -and (Test-Waited $script:LastSave 60)) { Save-ScanCache; $script:LastSave = Get-Date }
+  if ($script:FeedOwner -and (Test-Waited $script:LastSave 60)) { Save-ScanCache; $script:LastSave = Get-Date }
 
   # feed: harvest a finished poll, and (re)start one if it's time
   $fresh = Read-Roster
   Read-ProcPoll
-  foreach ($feed in (Get-Feeds)) {
+  if ($script:Start -and -not $view.Rev) { $selectedId = $null }   # no key pressed yet: the first row, whichever that comes to be
+  Step-Start ([bool]($view.PeekId -or $view.CopyFor))
+  foreach ($feed in $(if (-not (Test-LiveOnly)) { Get-Feeds })) {
     if ((Get-Variable -Scope Script -ValueOnly -Name $feed.Pending -ErrorAction Ignore) -or
         (Test-Waited (Get-Variable -Scope Script -ValueOnly -Name $feed.At -ErrorAction Ignore) $RosterInterval) -or
         @($view.Actions) -contains 'poll') { & $feed.Poll }
@@ -7772,10 +7854,11 @@ function Invoke-Frame($view) {
   if (-not $script:Poll -and $script:PollAt -and (Test-Waited $script:PollAt $RosterInterval)) { Start-RosterPoll }
 
   # display
-  Import-ClosedHistory $script:KeepMin   # (reads only when the window starts earlier than what was read)
+  if (-not (Test-LiveOnly)) { Import-ClosedHistory $script:KeepMin }   # (reads only when the window starts earlier than what was read)
   $script:KeptGone = @(Get-KeptDeparted $script:Departed (Get-Date) $script:KeepMin)   # once per frame: rows and the strip's count
-  $rows = @(Build-Rows)
-  Update-CodeFocus $rows   # ◆ / ◇ on the sessions VS Code's windows show; what f goes to
+  $rows = @(Build-Rows "$($view.PeekId) $($view.CopyFor)")
+  Complete-Start
+  if (Test-AllRead) { Update-CodeFocus $rows }   # ◆ / ◇ on the sessions VS Code's windows show; what f goes to
   $sorted = @(Sort-Rows $rows)   # before the counts: it drops the older copy of a chat two VS Codes have open
   # one pass (five Where-Object pipelines over a long history cost more than the rest of the header)
   $topL = [System.Collections.Generic.List[object]]::new(); $goneN = 0; $subs = 0; $subsDone = 0; $subsOrph = 0
@@ -7786,7 +7869,7 @@ function Invoke-Frame($view) {
     else { $topL.Add($r) }
   }
   $top = $topL.ToArray()
-  $working = @($top | Where-Object { $_.STATE -in 'working','thinking' -or $_.STATE -like 'waiting*' }).Count
+  $working = @($top | Where-Object { $_.STATE -in 'working','thinking','busy' -or $_.STATE -like 'waiting*' }).Count
   $idle    = @($top | Where-Object { $_.STATE -eq 'idle' }).Count
   $await   = @($top | Where-Object { $_.STATE -like 'awaiting*' -or $_.STATE -eq 'polling' }).Count
   $rosterAge = if ($script:RosterAt) { Get-Since $script:RosterAt } else { '…' }
@@ -7795,7 +7878,7 @@ function Invoke-Frame($view) {
   $w = if ($MaxWidth -gt 0) { [math]::Min((Get-WindowWidth), $MaxWidth + 1) } else { (Get-WindowWidth) }
   # title bar: name + clock on the left, counts right-aligned (within MaxWidth)
   $left  = "  ctop  $(Get-Date -Format 'HH:mm:ss')"
-  $parts = @("$($top.Count) sessions", "$working working", "$idle idle")
+  $parts = @("$($top.Count) session$(if ($script:Start) { $(if ($top.Count -ne 1) { 's' }) + ' so far' } else { 's' })", "$working working", "$idle idle")
   if ($await) { $parts += "$await awaiting" }
   if ($subs -or $subsDone) { $parts += "$subs subagents" + $(if ($subsDone) { " ($subsDone stopped" + $(if ($subsOrph) { ", $subsOrph orphaned" }) + ")" }) }
   if ($goneN) { $parts += "$goneN gone" }
@@ -7920,17 +8003,16 @@ function Invoke-Frame($view) {
   $job = if ($copyId -and $copyId.StartsWith('job|')) { $sorted | Where-Object _SessionId -eq $copyId | Select-Object -First 1 }
   $sel = if ($copyId) { $sorted | Where-Object _SessionId -eq (Get-JobOwnerId $copyId) | Select-Object -First 1 }
   $copy = $null
-  if ($sel) {
+  if ($sel -and -not $sel._Unread) {   # (one not read yet: the copy waits for it, as for any frame that has not come)
     $cid = if ($job) { @{ Text = [string]$job._JobRec.Pid; What = 'job PID' } } elseif ($copyId -ne (Get-JobOwnerId $copyId)) { @{ Text = ''; What = 'job PID' } } else { Get-CopyId $sel }
     $copy = @{ Id = [string]$copyId; Transcript = $(if ($sel._Transcript -and $sel._Transcript -ne '-') { [string]$sel._Transcript } else { '' })
                Resume = (Get-ResumeCommand $sel); Contact = (Format-Contact $sel); PeerId = (Get-RowPeerId $sel); IdText = $cid.Text; IdWhat = $cid.What }
   }
-  if ($script:Roster.Count -and @($sorted).Count) { $script:LiveShown = $true }
   $script:LastFrameMs = [int]$frameSw.ElapsedMilliseconds
   Write-SwallowedErrors
   return @{ Lines = @($lines); Footer = $footer; Ids = @(foreach ($r in $sorted) { [string]$r._SessionId }); SelectedId = $selectedId
             PeekId = $script:PeekId; PeekTop = $peekTop; PeekMax = $peekMax; PageRows = [int]$script:PageRows; BodyMap = @($script:BodyMap); BodyY0 = [int]$script:BodyY0; Copy = $copy
-            PollBusy = [bool]$script:Poll; Rev = $view.Rev; Front = [string]$script:CodeFront; FrontWhy = [string]$script:CodeWhy; Follow = $script:Follow }
+            More = (Test-LiveOnly) -or [bool]$script:LivePending; Unread = -not (Test-AllRead); PollBusy = [bool]$script:Poll; Rev = $view.Rev; Front = [string]$script:CodeFront; FrontWhy = [string]$script:CodeWhy; Follow = $script:Follow }
 }
 
 # ---- views, keys and drawing (shared by both modes) -------------------------------------
@@ -8052,6 +8134,9 @@ function Complete-PendingCopies($packet, $view) {
 # for the view the key made (FrontFor), so a tab switched to just before f counts; or a flash saying why not.
 function Complete-Front($packet, $view) {
   if ($null -eq $view.FrontFor -or [int]$packet.Rev -lt [int]$view.FrontFor) { return }
+  $waits = 'f waits: not every session is read yet'
+  if ($packet.Unread) { Set-Flash $waits; return }   # one of those can be the one that fits
+  if ($script:Flash -ceq $waits) { Set-Flash '' 0 }
   $view.FrontFor = $null
   $front = [string]$packet.Front
   if (-not $front -or @($packet.Ids) -notcontains $front) {
@@ -8145,19 +8230,46 @@ function Read-Keys($view, $packet) {
 # ---- data feed --------------------------------------------------------------------------
 # Whoever builds frames owns the feed: the closed-sessions history, the transcript index, the roster
 # poll and the scan cache. In worker mode that is the worker; the display process reads none of it.
+# Only the sessions are looked up here, in Claude Code's registry: a few small files, where claude takes up to a
+# second to list the same ones. What it lists then stands. With none in the registry, ctop waits for claude.
 function Initialize-Feed {
   Write-Trace 'feed: start'
-  Start-RosterPoll   # first: it is another process, and takes the longest
   # sessionId -> @{ Session; GoneAt; Cleared; Successor }: every session that left, this run or an earlier
-  # one (closed log); the keep window picks which are drawn. Sessions that are live again drop out on the
-  # first poll.
+  # one (closed log); the keep window picks which are drawn
   $script:Departed = @{}; $script:HistoryFrom = [datetime]::MaxValue
-  Update-TranscriptIndex   # (before the history, which asks it what is left of a session)
-  Import-ClosedHistory $script:KeepMin
-  Load-ScanCache
-  $script:LastSave = Get-Date
-  $script:FeedOwner = $true
-  Write-Trace 'feed: ready (roster poll started, history read, scan cache loaded)'
+  $script:Start = 'roster'
+  $listed = @(if ($script:ClaudeCmd) { Get-RegistryRoster })
+  if ($listed.Count) { $script:Poll = @{ Registry = $listed; First = $true; Started = [Diagnostics.Stopwatch]::StartNew() }; $null = Read-Roster }
+  else { Update-TranscriptIndex }   # (the history asks it what is left of a session)
+  Start-RosterPoll
+  Write-Trace "feed: ready ($($listed.Count) sessions in the registry, roster poll started)"
+}
+# A start is drawn in layers, so that what is known shows before what takes longer to read:
+#   list   the live sessions, as Claude Code records them; no transcript is opened
+#   live   those sessions in full, with their subagents; the first start, or one after an update that reads transcripts
+#          differently, has a lot to read: then more of them each frame (LiveBuildMs)
+#   rest   everything: the ended sessions, Cline, Copilot. The title says "so far" until all of it is in, and claude has
+#          answered: it can name sessions that the registry did not. Those too are listed first and read a frame later
+#   $null  from then on
+# Before the first frame it is 'roster'. No figure is shown from the last run, nor half counted: a cell not read is …
+# With no live session to show first, the rest comes at once, and in a snapshot, which has no later frame, all of it does.
+# With a peek open or a copy waiting (the worker stopped, and this process starts over) its session is read in the first frame.
+$script:Start = $null; $script:LiveBuildMs = 2000
+$script:LiveRead = @{}   # while starting: session id -> whether it is read ($false: listed only)
+$script:LivePending = $script:AgentPending = 0   # this frame's sessions not read yet; Cline's and Copilot's ended ones left for a later frame
+function Test-LiveOnly { $script:Start -in 'roster', 'list', 'live' }   # nothing but the live sessions yet
+function Step-Start([bool]$asked = $false) {   # before a frame's rows: the layer it draws. $asked: as Build-Rows'
+  if (-not (Test-LiveOnly)) { return }
+  $unread = @($script:Roster | Where-Object { -not $script:LiveRead[[string]$_.sessionId] }).Count
+  $script:Start = if ($script:ReadOnly) { $null } elseif (-not $unread) { 'rest' } elseif ($script:Start -eq 'roster' -and -not $asked) { 'list' } else { 'live' }
+  if ($script:Start -ne 'list' -and -not $script:FeedOwner) { Load-ScanCache; $script:LastSave = Get-Date; $script:FeedOwner = -not $script:ReadOnly }   # (its owner saves it: not before it is loaded)
+}
+# Whether every live session is in this frame's rows, and read: claude has answered, or failed to. Until then another can fit f better.
+function Test-AllRead { -not $script:LivePending -and [bool]($script:PollFail -or ($script:RosterAt -and -not $script:RosterUnasked)) }
+function Complete-Start {   # after a frame's rows: whether they were the last to come
+  if ($script:Start -ne 'rest' -or -not (Test-AllRead) -or $script:GonePending -or $script:AgentPending) { return }
+  foreach ($feed in (Get-Feeds)) { if (Get-Variable -Scope Script -ValueOnly -Name $feed.Pending -ErrorAction Ignore) { return } }
+  $script:Start = $null
 }
 
 # ---- one process -------------------------------------------------------------------------
@@ -8184,7 +8296,7 @@ function Invoke-InProcessLoop($view) {
         if (@($view.PendingCopies).Count) { Complete-PendingCopies (Invoke-Frame $view) $view }
         return
       }
-      if ($r -or $loopStart.ElapsedMilliseconds -ge [int]$view.Tick) { break }
+      if ($r -or $packet.More -or $loopStart.ElapsedMilliseconds -ge [int]$view.Tick) { break }
       # a poll that just finished mid-sleep: draw it now rather than waiting out the tick
       if ($script:Poll -and $script:Poll.Proc.HasExited -and $script:Poll.Out.IsCompleted) { break }
       Start-Sleep -Milliseconds ([math]::Min(20, [math]::Max(1, [int]$view.Tick - $loopStart.ElapsedMilliseconds)))
@@ -8282,7 +8394,7 @@ function Invoke-FrontendLoop {
       }
       if (-not $w.Reply) {
         if ($w.Proc.HasExited) { return (Invoke-Fallback $view "worker stopped ($(Get-WorkerFault $w))" $w) }
-        if ($view.Rev -ne $sent -or $tickSw.ElapsedMilliseconds -ge [int]$view.Tick) {
+        if ($view.Rev -ne $sent -or $packet.More -or $tickSw.ElapsedMilliseconds -ge [int]$view.Tick) {
           $req = @{ W = $winW; H = $winH; View = $view }
           try { $w.Proc.StandardInput.WriteLine((ConvertTo-AsciiJson $req)); $w.Proc.StandardInput.Flush() }
           catch { return (Invoke-Fallback $view "worker stopped ($(Get-WorkerFault $w))" $w) }
@@ -8380,7 +8492,7 @@ catch {
 finally {
   Stop-RosterPoll $script:Poll
   Stop-ProcPoll   # a process-table read still running: end its ps, so nothing holds the process open
-  if ($script:FeedOwner -and -not $script:ReadOnly) { Save-ScanCache }
+  if ($script:FeedOwner) { Save-ScanCache }
   if ($script:Mode -ne 'Worker') {
     try { [Console]::OutputEncoding = $origOutEnc } catch {}
     if (-not $Snapshot) {   # a snapshot changed none of this

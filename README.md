@@ -75,8 +75,10 @@ pwsh ./ctop/ctop.ps1
 
 **macOS** is untested: the process-table code is written for Linux.
 
-The first start reads the whole transcript of each session it lists; later starts pick up where it
-left off, from what it saved. With nothing running, it says so. To update: `git pull` in the
+ctop lists your running sessions first, then fills in their details, then adds the ended ones, Cline and
+Copilot. `…` in a cell means not read yet. The first start reads the whole transcript of each session it
+lists, which can take a minute where there is a lot; later starts pick up where it left off, from what it
+saved. With nothing running, it says so. To update: `git pull` in the
 `ctop` folder.
 
 Then: **`↑` `↓`** pick a session, **`Enter`** opens peek (everything about it, live), **`h`** is the
@@ -97,7 +99,7 @@ The columns that matter most:
 
 | Column | What it tells you |
 |---|---|
-| **STATE** | `working` (a tool call is running), `thinking` (the model is generating), `idle` (its turn is over: your move), `waiting` (blocked mid-turn on you: a question or a permission prompt; red), `awaiting` (waiting on its own subagent or background job, not on you), `polling` (a wait loop), `error`, `gone` (closed). `working` also turns red after 2 minutes when nothing is running behind the call: usually a permission prompt. |
+| **STATE** | `working` (a tool call is running), `thinking` (the model is generating), `idle` (its turn is over: your move), `waiting` (blocked mid-turn on you: a question or a permission prompt; red), `awaiting` (waiting on its own subagent or background job, not on you), `polling` (a wait loop), `error`, `gone` (closed). While ctop starts, `busy`: working or thinking, not read yet which. `working` also turns red after 2 minutes when nothing is running behind the call: usually a permission prompt. |
 | **CACHE** | Estimated minutes until the prompt cache expires; `cold` once it has, or after a compaction; `-` when unknown. Yellow near the end. Claude Code sessions. |
 | **RECACHE** | Estimated cost of writing the whole context back into the cache once it is cold, at the cache-write price. The next turn's new input and output come on top. |
 | **TURN** | How long the current turn has run. Your prompt starts one, and so can a task notification, another session's message or a subagent's report. Yellow at 10 minutes, red at 30. |

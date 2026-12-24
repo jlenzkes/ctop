@@ -9,6 +9,8 @@ if ($parseErrors) { throw "ctop.ps1 does not parse: $($parseErrors[0].Message) (
 foreach ($def in $ctopAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false)) {
   . ([scriptblock]::Create($def.Extent.Text))
 }
+# What Add-Sample adds to: a sample falls due 2 s after the last, so on a slow machine in the middle of any test that builds rows
+$script:History = @{}; $script:CompactSeen = @{}; $script:SparkLen = 20
 # For the tests of what is painted:
 # a painted line as cells: each character with the codes in force there since the last reset
 function Read-Cells([string]$line) {

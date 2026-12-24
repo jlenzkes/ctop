@@ -475,6 +475,7 @@ Describe 'compiling the transcript reader' {
     InChild $cfg "Push-Location -LiteralPath '$cfg'; Add-Type -TypeDefinition 'namespace Wrong { public class T { } }' -OutputAssembly '$(Split-Path -Leaf $dll)' -OutputType Library; Pop-Location" | Should -BeNullOrEmpty
     { [Reflection.AssemblyName]::GetAssemblyName($dll) } | Should -Not -Throw -Because 'it is an assembly, just not the reader'
     InChild $cfg "Import-JsonType; $from; [CtopJson.Reader]::Read('{`"type`":`"user`"}').Type" | Should -Be @('True', 'True', 'user')
+    InChild $cfg '$null = Import-JsonType; @([CtopJson.Reader].Assembly.GetCustomAttributes([Diagnostics.DebuggableAttribute], $false) | Where-Object { $_.IsJITOptimizerDisabled }).Count' | Should -Be '0' -Because 'PowerShell 7 compiles unoptimized unless told: 3 times as slow'
   }
   It 'reads its DLL once and holds nothing open after loading it' -Skip:(-not ($IsWindows -or $env:OS -eq 'Windows_NT')) {
     $cfg = New-Cfg

@@ -189,7 +189,7 @@ Describe 'ctop under a long history' -Tag Integration -Skip:$script:noTmux {
     @{ Mode = 'worker'; CtopArgs = ''; Starts = 5 }
   ) {
     # The property, independent of machine speed: the first screen with the live session on it still
-    # reads "gone N/300", so live rows did not wait for the history. (Building all 300 history rows
+    # says "so far", or "gone N/300", so live rows did not wait for the history. (Building all 300 history rows
     # before the first frame would take ~8 s here.) A loose cap guards against startup getting slow overall,
     # counted in "starts": one `ctop -Version` (a PowerShell start and a parse of ctop.ps1). One process:
     # 4 starts + 4 s. The worker is a second PowerShell that parses ctop.ps1 before it can
@@ -203,7 +203,7 @@ Describe 'ctop under a long history' -Tag Integration -Skip:$script:noTmux {
       Wait-Screen $s 'live-one' 60 | Should -Not -BeNullOrEmpty
       $took = $sw.Elapsed.TotalSeconds
       $screen = Get-Screen $s
-      $loading = if ($screen -match 'gone (\d+)/300') { [int]$Matches[1] } else { $null }
+      $loading = if ($screen -match 'so far') { 0 } elseif ($screen -match 'gone (\d+)/300') { [int]$Matches[1] } else { $null }
       Write-Host ("    {0}: pwsh start {1:N1} s, live session shown after {2:N1} s (cap {3:N1} s), history then at {4}/300" -f $Mode, $base, $took, ($base * $Starts + 4), $(if ($null -ne $loading) { $loading } else { 'done' }))
       $loading | Should -Not -BeNullOrEmpty -Because 'the live session must show before the history has loaded'
       $took | Should -BeLessThan ($base * $Starts + 4)
@@ -843,9 +843,9 @@ Describe 'the worker process' -Tag Integration -Skip:$script:noTmux {
     Remove-Item -LiteralPath $t; & mkfifo $t
     $s = Start-Ctop $fx $CtopArgs
     try {
-      Start-Sleep -Seconds 3                                         # well into the stuck read
+      Wait-Screen $s '(?m)^live-one ' 30 | Should -Not -BeNullOrEmpty -Because 'the session is listed before its transcript is read'
+      Start-Sleep -Seconds 2                                         # well into the stuck read, which the next frame begins
       if ($Mode -eq 'worker') {
-        Wait-Screen $s 'ctop .*starting' 5 | Should -Not -BeNullOrEmpty -Because 'the display process is up, the worker is stuck'
         (Get-Screen $s) | Should -Not -Match 'updating' -Because 'no key yet: nothing to acknowledge (the negative control)'
         & tmux send-keys -t $s '+'
         Wait-Screen $s 'updating…' 3 | Should -Not -BeNullOrEmpty -Because 'a key, taken while the worker is stuck'
