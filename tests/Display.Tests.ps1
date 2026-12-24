@@ -174,7 +174,7 @@ Describe 'Sort-Rows: a session''s tree cost keeps what the sessions it launched 
     Mock Get-WindowWidth { 200 }
     $r = Live 'P' 1 1.0; $r._Act = [pscustomobject]@{ Cost = 1.0 }
     foreach ($p in @{ _TreeCost = 1.0 + $Cost; _LaunchCost = $Cost; _LaunchN = $N; _LaunchUnk = $Unknown; _AgentN = 0 }.GetEnumerator()) { $r | Add-Member -NotePropertyName $p.Key -NotePropertyValue $p.Value }
-    $line = @(foreach ($l in (Build-Peek $r)) { if ($l -is [string] -and $l -match 'TREE COST') { $l } })
+    $line = @(Get-PeekText $r | Where-Object { $_ -match 'TREE COST' })
     $line.Count | Should -Be 1
     $line[0].EndsWith(" · $Want") | Should -BeTrue -Because $line[0]
   }
@@ -183,7 +183,7 @@ Describe 'Sort-Rows: a session''s tree cost keeps what the sessions it launched 
     Mock Get-WindowWidth { 200 }
     function Shown($p) {
       $lines = Format-Row @([pscustomobject]@{ Name = 'COST'; Fixed = 7; Width = 7; Align = 'R' }) $p '  ' 2; $cell = Strip-Ansi $lines[1]
-      $peek = @(foreach ($l in (Build-Peek $p)) { if ($l -is [string] -and $l -match 'TREE COST') { (Strip-Ansi $l) -replace '\s+', ' ' } })[0]
+      $peek = @(Get-PeekText $p | Where-Object { $_ -match 'TREE COST' })[0] -replace '\s+', ' '
       "$($cell.Trim()) | $($peek -replace '^ TREE COST (\S+) .* 1 launched session (\S+) .*$', '$1 $2') | $((Get-HoverParts $p 'COST').Value -replace '^.*Σ', '')"
     }
     function Tree-Row([double]$own, [double]$run, $least) {
@@ -210,7 +210,7 @@ Describe 'Sort-Rows: a session''s tree cost keeps what the sessions it launched 
     $null = Sort-Rows @($p, $c); Row-Key $col $p '' | Should -Not -Be $alone -Because 'else the row keeps the lines it had'
     (Strip-Ansi (Format-Row $col $p '  ' 2)[1]).Trim() | Should -BeExactly "Σ$Want"
     (Get-HoverParts $p 'COST').Value | Should -BeExactly "`$1.00 · whole tree Σ$Want"
-    (Strip-Ansi $(foreach ($l in (Build-Peek $p)) { if ($l -is [string] -and $l -match 'TREE COST') { $l } })) | Should -Match "TREE COST\s+$([regex]::Escape($Want)) at list price"
+    @(Get-PeekText $p | Where-Object { $_ -match 'TREE COST' }) | Should -Match "TREE COST\s+$([regex]::Escape($Want)) at list price"
   }
   It 'draws a total that grew past the next whole dollar anew, though both round to one cent' {   # Sol's round 3 on PR #18
     $col = @([pscustomobject]@{ Name = 'COST'; Fixed = 7; Width = 7; Align = 'R' }); $script:RowCache = New-RowCache
@@ -221,10 +221,10 @@ Describe 'Sort-Rows: a session''s tree cost keeps what the sessions it launched 
     }
   }
   It 'has room for all of TREE COST in an 80-column window' {
-    Mock Get-WindowWidth { 80 }; $script:Launched = $null; $p = Live 'P' 1 1.0; $p._Act = [pscustomobject]@{ Cost = 1.0 }; $p | Add-Member -NotePropertyName _AgentN -NotePropertyValue 0
+    $script:Launched = $null; $p = Live 'P' 1 1.0; $p._Act = [pscustomobject]@{ Cost = 1.0 }; $p | Add-Member -NotePropertyName _AgentN -NotePropertyValue 0
     $c = Live 'C' 2 0 1; $d = Live 'D' 3 0 1; $c | Add-Member -NotePropertyName _Transcript -NotePropertyValue '-'; $d | Add-Member -NotePropertyName _Transcript -NotePropertyValue 'd.jsonl'
     $null = Sort-Rows @($p, $c, $d); $in = $false
-    $tree = @(foreach ($l in (Build-Peek $p)) { if ($l -is [string]) { if ($l -match '^  \S') { $in = $l -match '^  TREE COST' }; if ($in) { $l } } })
+    $tree = @(foreach ($l in (Get-PeekText $p -width 80)) { if ($l -match '^  \S') { $in = $l -match '^  TREE COST' }; if ($in) { $l } })
     foreach ($l in $tree) { Get-CellWidth $l | Should -BeLessThan 80 }
     ($tree -join ' ') -replace '\s+', ' ' | Should -Match '2 launched sessions \$0\.00\+ \(with their agents; ended ones count too; the cost of 1 is not known\)'
   }
@@ -597,8 +597,7 @@ Describe 'Get-QuestionLines (peek: a question waiting on you)' {
   It 'gives one plain line per question, choice and note' {
     $qs = @(@{ Text = 'Which DB?'; Header = 'DB'; Multi = $false; Options = @('SQLite: fast', 'Postgres: real') },
             @{ Text = 'Which suites?'; Header = ''; Multi = $true; Options = @('unit') })
-    $lines = Get-QuestionLines $qs 100
-    foreach ($l in $lines) { $l | Should -BeOfType [string] }   # a nested array draws as a blank line
+    $lines = @(foreach ($l in (Get-QuestionLines $qs)) { $l | Should -BeOfType [hashtable]; $l.Text })   # a nested array draws as a blank line
     ($lines -join "`n") | Should -Match 'QUESTION +\[DB\] Which DB\?'
     ($lines -join "`n") | Should -Match '1\. SQLite: fast'
     ($lines -join "`n") | Should -Match '2\. Postgres: real'
@@ -607,7 +606,7 @@ Describe 'Get-QuestionLines (peek: a question waiting on you)' {
     $lines.Count | Should -Be 7
   }
   It 'gives nothing when no question is waiting' {
-    @(Get-QuestionLines @() 100).Count | Should -Be 0
+    @(Get-QuestionLines @()).Count | Should -Be 0
   }
 }
 

@@ -266,7 +266,7 @@ Describe 'Build-Rows: a gone row''s cache' {
     $r = Row
     "$($r.TITLE) | $($r.STATE) | $($r.'LAST ACTION') | $($r._Act.LastFull) | $($r.TURNS) | $($r.TURN) | $($r.CTX)" | Should -Be "Say which is best | $State | $Last | $Full | 1 | 5m | -"
     Get-ThinkingLevel $r._Act | Should -Be 'high'
-    $peek = @(foreach ($l in (Build-Peek $r)) { if ($l -is [string]) { Strip-Ansi $l } }) -join "`n"
+    $peek = @(Get-PeekText $r) -join "`n"
     $peek | Should -Match '(?m)^  TRANSCRIPT   none: the run was started with --no-session-persistence'
     $peek | Should -Not -Match 'resume' -Because 'nothing is saved to resume'
     ($peek -replace '\s+', ' ') | Should -Match ' COST not known while it runs' -Because 'it said "- at list price", and 0 tokens'
@@ -294,7 +294,7 @@ Describe 'Build-Rows: a gone row''s cache' {
     Agent 'bbbbbbbbbb1' '' 5; $null = Build-Rows; Agent 'bbbbbbbbbb1' ',"finished":true' 2
     $was = @(Build-Rows | Where-Object { $_.NAME -like '*bbbbbbbb*' })[0]
     if (-not $IsLinux) { "$($was.STATE) $($was.AGE)" | Should -Be 'stopped 4m' }
-    $peek = @(foreach ($l in (Build-Peek $kids[0])) { if ($l -is [string]) { Strip-Ansi $l } }) -join "`n"
+    $peek = @(Get-PeekText $kids[0]) -join "`n"
     $peek | Should -Match '(?m)^  TRANSCRIPT   none: '
     $peek | Should -Match '(?m)^  COST         not known: it is in its run''s'
     $peek | Should -Match '(?m)^  LAST WRITE   -'
@@ -325,7 +325,7 @@ Describe 'Build-Rows: a gone row''s cache' {
     [IO.File]::AppendAllText($out, $result + "`n" + (Say 'msg_2' (Tool 't2' 'test') 50000 100) + "`n" + (Say 'msg_3' (Tool 't3' 'find') 90000 90 '"t2"') + "`n")
     $r = Row
     "$($r.STATE) | $($r.'LAST ACTION') | $($r.CTX) | $($r.TOOLS) | $($r._Act.CacheR) | $($r.COST)" | Should -Be 'working | Bash test | 52K | 2 | 170000 | $0.15+'
-    $peek = @(foreach ($l in (Build-Peek $r)) { if ($l -is [string]) { Strip-Ansi $l } }) -join "`n"
+    $peek = @(Get-PeekText $r) -join "`n"
     $peek | Should -Match 'LAST WRITE +\S+ ago, to its output'
     $peek | Should -Match ([regex]::Escape('out.jsonl'))
     $peek | Should -Match '  out 3\+  ' -Because 'they are as each reply began'
@@ -344,12 +344,12 @@ Describe 'Build-Rows: a gone row''s cache' {
     $out = Join-Path $TestDrive 'early/out.jsonl'; [IO.File]::WriteAllText($out, '{"type":"system","subtype":"init","cwd":"/w","session_id":"' + $sid + '"}' + "`n")
     $script:Roster = @([pscustomobject]@{ sessionId = $sid; pid = 2147483646; cwd = '/w'; kind = 'interactive'; name = 'run-1'; entrypoint = 'sdk-cli'; status = 'busy' })
     $script:Unsaved = @{ 2147483646 = @{ Model = 'opus'; Title = 'Say which is best'; Stream = (Find-OutputStream $sid (Split-Path $out) (Get-Date).AddMinutes(-9)) } }
-    $peek = @(foreach ($l in (Build-Peek (Row))) { if ($l -is [string]) { Strip-Ansi $l } }) -join "`n"
+    $peek = @(Get-PeekText (Row)) -join "`n"
     $peek | Should -Match '(?m)^  COST         not known yet'
     $peek | Should -Not -Match 'tokens: in'
     # a reply by a model whose prices are not known: its tokens are
     [IO.File]::AppendAllText($out, '{"type":"assistant","message":{"id":"m1","role":"assistant","model":"another","content":[{"type":"text","text":"hi"}],"usage":{"input_tokens":1000,"output_tokens":7}},"parent_tool_use_id":null,"session_id":"' + $sid + '","timestamp":"2026-12-23T10:00:00Z"}' + "`n")
-    (@(foreach ($l in (Build-Peek (Row))) { if ($l -is [string]) { Strip-Ansi $l } }) -join "`n") | Should -Match 'tokens: in 1000  out 7\+'
+    (@(Get-PeekText (Row)) -join "`n") | Should -Match 'tokens: in 1000  out 7\+'
   }
   It 'reads a transcript''s own records, whatever a tool''s input or result in it names' {
     Reset-State (Join-Path $TestDrive 'names'); $script:Departed = @{}; $script:KeptGone = @(); Mock Get-Process { }
@@ -802,7 +802,7 @@ Describe 'peek''s lines on time' {
     function Peek([hashtable]$with) {
       $row = @{ NAME = 'a'; STATE = 'thinking'; IDLE = '4s'; TURN = '37m'; TURNS = 6; _Act = @{ Calls = 12 }; _Src = @{}; _Cline = @{ M = @{} }; _Copilot = @{}; _CopilotCli = @{ Y = @{} } }
       foreach ($k in $with.Keys) { $row[$k] = $with[$k] }
-      foreach ($l in (Build-Peek ([pscustomobject]$row))) { if ($l -is [string]) { Strip-Ansi $l } }
+      Get-PeekText ([pscustomobject]$row)
     }
   }
   It 'has one for each figure, in a <Name> session''s peek' -ForEach @(
@@ -840,10 +840,10 @@ Describe 'peek''s lines on time' {
 
 Describe 'the jobs and hooks of a session, in its peek' {
   It 'shows every one of <N> (a line that is a list of lines draws blank)' -ForEach @(@{ N = 1 }, @{ N = 2 }, @{ N = 3 }) {
-    Mock Get-WindowWidth { 60 }
     function Some([string]$what) { @(for ($i = 1; $i -le $N; $i++) { @{ Pid = $i; Since = (Get-Date).AddMinutes(-$i); Label = "$what number $i, with a command long enough to wrap" } }) }
-    $lines = Build-Peek ([pscustomobject]@{ NAME = 'a'; STATE = 'awaiting job'; _Jobs = (Some 'job'); _Hooks = (Some 'hook'); _Act = @{} })
-    @($lines | Where-Object { $_ -is [array] }).Count | Should -Be 0
+    $r = [pscustomobject]@{ NAME = 'a'; STATE = 'awaiting job'; _Jobs = (Some 'job'); _Hooks = (Some 'hook'); _Act = @{} }
+    @((Build-Peek $r) | Where-Object { $_ -is [array] }).Count | Should -Be 0
+    $lines = Get-PeekText $r -width 60
     foreach ($what in 'job', 'hook') { for ($i = 1; $i -le $N; $i++) { ($lines -join ' ') -replace '[│\s]+', ' ' | Should -Match "$what number $i, with a command long enough to wrap" } }
   }
 }
@@ -921,9 +921,9 @@ Describe 'a job row in the title bar and under the keys' {
     @{ Case = 'a page down';      Top = 5;   Want = 5;  First = 'line 6';  Last = 'line 33'; Foot = 'lines 7–34 of 41' }
     @{ Case = 'past the end';     Top = 500; Want = 12; First = 'line 13'; Last = 'line 40'; Foot = 'lines 14–41 of 41' }
   ) {
-    $view = New-View; $view.SelectedId = 's1'; $view.PeekId = 's1'; $view.PeekTop = $Top
+    $view = New-View; $view.SelectedId = 's1'; $view.PeekId = 's1'; $view.PeekSteps = @($Top)
     $p = Frame-With @((SessionRow 's1')) $view -PeekLines @(@('title') + @(1..40 | ForEach-Object { "line $_" }))
-    $p.PeekTop | Should -Be $Want
+    $p.PeekPlace.Top | Should -Be $Want
     @($p.Lines).Count | Should -Be 29
     @($p.Lines)[0, 1, 28] | Should -Be @('title', $First, $Last)
     $p.Footer | Should -Match ([regex]::Escape($Foot))
@@ -938,18 +938,18 @@ Describe 'a job row in the title bar and under the keys' {
     @{ Case = 'longer, no mouse'; Lines = 140; Scrolled = 0; Mouse = $false; Want = 'PgUp/PgDn scroll   ↑↓ other row' }
     @{ Case = 'it fits by now, and was scrolled'; Lines = 20; Scrolled = 5; Mouse = $true; Want = 'peek   ↑↓/wheel other row' }
   ) {
-    $view = New-View; $view.SelectedId = 's1'; $view.PeekId = 's1'; $view.PeekTop = $Scrolled; $view.Mouse = $Mouse
+    $view = New-View; $view.SelectedId = 's1'; $view.PeekId = 's1'; $view.PeekPlace = @{ Top = $Scrolled; W = 160; H = 30 }; $view.Mouse = $Mouse
     $p = Frame-With @((SessionRow 's1')) $view -PeekLines @(@('title') + @(1..$Lines | ForEach-Object { "line $_" }))
     $p.Footer | Should -Match ([regex]::Escape($Want))
     $p.PeekMax | Should -Be ([math]::Max(0, $Lines + 1 - 29))
     (Limit-Cells $p.Footer 79) | Should -Match 'close' -Because 'the way out must show in an 80-column window'
   }
   It 'leaves a peek that fits as it is, with no word of scrolling' {
-    $view = New-View; $view.SelectedId = 's1'; $view.PeekId = 's1'; $view.PeekTop = 5
+    $view = New-View; $view.SelectedId = 's1'; $view.PeekId = 's1'; $view.PeekPlace = @{ Top = 5; W = 160; H = 30 }
     $lines = @(@('title') + @(1..28 | ForEach-Object { "line $_" }))
     $p = Frame-With @((SessionRow 's1')) $view -PeekLines $lines
     @($p.Lines) | Should -Be $lines
-    $p.PeekTop | Should -Be 0
+    $p.PeekPlace.Top | Should -Be 0
     $p.Footer | Should -Not -Match 'PgDn'
   }
 

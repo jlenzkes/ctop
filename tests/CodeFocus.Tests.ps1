@@ -191,7 +191,7 @@ Describe 'Update-CodeFocus' {
 
 Describe 'f and the follow, in the display' {
   BeforeAll {
-    function View { $v = New-View; $v.SelectedId = 'a'; $v.PeekTop = 7; $v }
+    function View { $v = New-View; $v.SelectedId = 'a'; $v.PeekPlace = @{ Top = 7; W = 80; H = 24 }; $v }
     function F { [ConsoleKeyInfo]::new('f', [ConsoleKey]::F, $false, $false, $false) }
   }
   BeforeEach { $script:Flash = $null; $script:FlashUntil = [datetime]::MinValue }
@@ -211,7 +211,7 @@ Describe 'f and the follow, in the display' {
     $v = View; $v.PeekId = 'a'
     Apply-Key $v (F) @{ Ids = @('a', 'b') } | Out-Null
     Complete-Front @{ Ids = @('a', 'b'); Front = 'b'; Rev = 1 } $v
-    $v.PeekId, $v.PeekTop | Should -Be @('b', 0)
+    $v.PeekId | Should -Be 'b'; $v.PeekPlace | Should -BeNullOrEmpty -Because 'it starts at its top'
   }
   It 'f says why and stays when nothing matches' {
     $v = View
@@ -249,8 +249,7 @@ Describe 'f and the follow, in the display' {
 
 Describe 'the mark in peek' {
   BeforeAll {
-    Mock Get-WindowWidth { 100 }
-    function Peek($r) { foreach ($l in (Build-Peek $r)) { Strip-Ansi $(if ($l -is [hashtable]) { $l.Text } else { $l }) } }
+    function Peek($r) { Get-PeekText $r }
   }
   It 'shows it on a line of its own under STATE, with what it means in words (<Focus>)' -ForEach @(
     @{ Focus = '◆'; Words = 'the window you used last' }

@@ -2,6 +2,16 @@
 
 Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build number. Newest first.
 
+## 2026.12.24.4 — a scrolled peek keeps its place when the window changes its size
+
+- A peek you have scrolled stays at the text you were reading when the window gets wider, narrower, taller or shorter, in one step or in a
+  long drag, and is back at the same line at the size it had. It kept the number of the line, and the lines above take more or fewer at
+  another width, so other text came up. Near the end of a peek, where too little text follows to fill the window, yours is further down in it.
+- Page keys and the wheel count from there, also in the moment before the window is drawn at its new size. Those pressed before another
+  row's peek is drawn keep to its length.
+- A peek whose session is still to come, while ctop starts, keeps its place until the session is there.
+- While the window keeps its size, a line that comes or goes above still moves the text by one, as before.
+
 ## 2026.12.24.3 — no compaction point where automatic compaction is off
 
 - With automatic compaction turned off in Claude Code, CTX no longer shows `/967K` under a session's context size, and the box over it

@@ -9,13 +9,13 @@ Flaky tests are listed in `CLAUDE.md`.
 The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 
 1. **Wrong figures, wrong states and crashes:** none
-2. **Display and help:** D98
+2. **Display and help:** none
 3. **Code that only a maintainer meets:** none
 4. **Larger, each with a design first:** D7, D12, D29, D31, D32, D38, D74
 5. **Not in the queue:** no fix is known, it waits on evidence ctop does not have, or the fix costs more than the fault.
    Each entry keeps what would change that: D4, D5, D6, D8, D11, D13, D14, D15, D17, D18, D22, D23, D26, D30, D39, D43,
-   D50, D51, D52, D55, D57, D58, D59, D65, D66, D67, D75, D76, D77, D78, D79, D83, D84, D87, D89, D91, D95, D96,
-   D99, D100, D102, D103, D104, D106, D107
+   D50, D51, D52, D55, D57, D58, D59, D65, D66, D75, D76, D77, D78, D79, D83, D84, D87, D89, D91, D95, D96,
+   D99, D100, D102, D103, D104, D106, D107, D108
 
 ## Behaviour
 
@@ -337,9 +337,9 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 - **Where:** `Layout-Columns`, `Fit-Hints`, `Wrap-Line` and the frame's final cut.
 - **What happens:** below about 12 columns a row's `[peer ID]` is cut at the window's edge, a width at which no other column shows
   (Sol's round 1 on PR #2), and so is the key that closes: under 12 columns in a peek, 11 in help and 9 in the table. Below 21
-  columns peek's sparkline goes on in a second line. A character two cells wide does not show in a line of one; at 17 columns one
-  in a job's command goes to the next line's edge, after an empty line. In a window under 4 lines the table shows no row; in one of
-  4, the box over a key of the bottom line can cover the selected row. (The bottom line and the rest: Sol's rounds on PR #19.)
+  columns peek's sparkline goes on in a second line. A character two cells wide does not show in a line of one; at 17 columns
+  each of them in a job's command has a line of its own. In a window under 4 lines the table shows no row, and in one of 2 a peek shows
+  its title only; in one of 4, the box over a key of the bottom line can cover the selected row. (The bottom line and the rest: Sol's rounds on PR #19.)
 - **Possible fix:** none planned; a window that small shows nothing usable.
 
 ### D50. Help's first page leaves out the rarer states and glyphs
@@ -423,15 +423,6 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   by its exact JSON text, which another spacing would hide and another attachment that quotes it would add (none of 234 on
   that machine).
 - **Possible fix:** read the entry's own mark of where it came from (`origin`, `promptSource`), once it is documented.
-
-### D67. Page keys pressed before another row's peek is drawn can scroll past its end
-
-- **Where:** `Step-Peek`, which has a peek's length only from the last frame that drew it.
-- **What happens:** `↓`, `PgDn`, `PgDn` and `PgUp`, all before the next frame, leave a peek that has 30 lines to scroll at line
-  22 rather than 8 (Sol, round 2 on PR #18). The next key puts it right. Once a peek is drawn, its keys and the wheel keep to its length.
-- **Also:** in a window of two lines a peek has room for its title and the bottom line only.
-- **Possible fix:** keep the moves made since the peek was opened, and let the frame that builds it replay them within its length.
-  That is one more thing for the view and each frame to carry, reset wherever a peek opens or closes: more than the fault costs.
 
 ### D74. The running command: what telling it apart from the background jobs leaves out
 
@@ -588,13 +579,12 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 - **What happens:** `$1,000k+` ends in an ellipsis. The highest COST seen is $552 (23 Dec 2026).
 - **Why kept:** no session comes near it.
 
-### D95. A turn of the wheel in peek goes by the last frame drawn, and its stop by the clock
+### D95. A fast turn of the wheel in peek can pass a long one, and its stop goes by the clock
 
-- **Where:** `Read-Keys` and `Step-Wheel`, which take a peek's length from that frame (Sol, round 1 on PR #18).
-- **What happens:** a notch in the moment after the window or the peek changed size, and before the next frame, goes by the size
-  before: it can go to the next row's where there was more to read. A fast turn over peeks that fit passes a long one that was
-  not drawn yet. A terminal that reports several notches at once moves one row for them. A peek closed and opened again within a
-  frame scrolls by its old length, and then stops for a moment where it could go on (under 1% of peeks, his estimate, round 3).
+- **Where:** `Read-Keys` and `Step-Wheel` (Sol, round 1 on PR #18).
+- **What happens:** a fast turn over peeks that fit passes a long one that was not drawn yet. A terminal that reports several notches at
+  once moves one row for them. A notch in the moment between another key, or a change of the window's size, and the next frame, over a
+  peek that fits, is used up instead of going to the next row's.
 - **Also:** the 0.4 s stop at a peek's end is told by the computer's clock: set back in those moments, it ends early or lasts
   up to 0.4 s more (Sol, round 2 on PR #18; under 0.1% of stops, his estimate).
 - **Why kept:** turning back undoes it, or one more notch does, and the length is known only once a peek is built.
@@ -605,22 +595,6 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 - **What happens:** when a process between a session and a run it started ends first, the run is no longer in that session's job.
   From then on it is not drawn under it, unless ctop saw the launch before; then its cost stays in the launcher's `Σ`.
 - **Why kept:** the process table has no trace of who started the one that ended.
-
-### D98. A peek you have scrolled shows other text when the window changes its width
-
-- **Where:** `Invoke-Frame` and the view's `PeekTop`, which is the number of a line as the last frame drew it.
-- **What happens:** at another width the lines above are laid out anew, so that number is another text's. In made-up sessions of
-  every kind, what was on top at 80 columns was still in a window of 14 or 24 lines at 60, mostly further down (not always in a
-  shorter one, nor from 120 to 60); at 120 it had often left it, above. Scrolling finds it again. The old width does too, unless
-  the peek was near its end and had fewer lines in between. Before 2026.12.23.6 only long values, jobs and a job's command were
-  laid out by width, so it happened less: with jobs, 20 of 28 places left the window at 120 columns, and 33 of 38 do now (14
-  lines). Sol's estimate: 1 to 5% of the times a peek is read (PR #19).
-- **Tried in that PR, and taken out:** each frame sought the text of the line that was on top at the last width. In a drag that is
-  the start of a line each time, so the peek crept up by pages. It also lost its place where THINKING goes onto the MODEL
-  line, at 34 columns, where a job above ended, and where a key came before the frame for the new size (Sol, round 2).
-- **Possible fix:** the view keeps the place as a point in the peek's own text, from the last time it was scrolled, as help and the
-  closed log do (`Show-Pager`). For that `Build-Peek` has to give its lines whole, each with what it is: `Peek-Block` wraps and caps
-  some itself. A design first; the same state could close D67.
 
 ### D99. Until claude answers, the first list is the registry's word alone
 
@@ -657,11 +631,10 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 - **Where:** `Sync-View` and `Invoke-FrontendLoop`: a key counts at once, the screen is the last frame that came (Sol, round 1 on
   PR #21; the same in every version with a worker).
 - **What happens:** with two keys within one frame's time, a frame asked for before the first can come between them and show another
-  row as selected; the second key, `y` say, still goes to the first one's row. The message names what was copied. Also: a peek whose
-  row is still to come starts at its top when the row comes, wherever it was scrolled to; and the clock in the title is the last
+  row as selected; the second key, `y` say, still goes to the first one's row. The message names what was copied. Also: the clock in the title is the last
   frame's, so it stands still while ctop starts, between the list and the details.
 - **Why kept:** under 1 in 100 starts, his estimate, and a second try works.
-- **Possible fix:** one identity for the row that shows and the row that keys go to; a peek that keeps its place till its row is there.
+- **Possible fix:** one identity for the row that shows and the row that keys go to.
 
 ### D104. What can still move a session, or its name, as the details come
 
@@ -697,6 +670,17 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   (Sol, round 1 on PR #23; uncommon, his estimate). The box names the file or the variable it goes by.
 - **Possible fix:** for `--setting-sources`, the command line of the session's process, as `claude -p` runs are read now. Not for the variables:
   a process's environment holds its keys too, and ctop has no business there.
+
+### D108. What moves the text of a scrolled peek still
+
+- **Where:** `Step-Place`. While the window keeps its size, the place is the number of a line. When the size changes, it is the text that is
+  now at the line you scrolled to last, at the size it had then.
+- **What happens:** a line that comes or goes above moves the text by one, at one size as ever. Where one did after a change of size, and
+  you have not scrolled since, the next change of size can also move it by the difference: that line took two rows at one width and
+  one at the other, say. Back at the first size it is where it would be had the window stayed. And a page asked for just before a change
+  of size shows for a moment at the new one, cut at the right, as the table does (both: Sol's reviews of the design).
+- **Why kept:** a peek's lines have no names of their own to look for in a later frame, two of a job's can be the same, and scrolling
+  puts it right. Leaving out that late page would leave the window empty during a drag.
 
 ## Not yet checked (not bugs)
 

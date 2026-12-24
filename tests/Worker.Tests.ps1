@@ -7,9 +7,10 @@ Describe 'Apply-Key' {
     $script:SortModes = @('activity', 'roster', 'start', 'cost', 'ctx'); $script:Layouts = @('wrap', 'truncate')
     function Key([string]$name, [char]$ch = [char]0) { [ConsoleKeyInfo]::new($ch, [ConsoleKey]$name, $false, $false, $false) }
     function Char([char]$ch) { [ConsoleKeyInfo]::new($ch, [ConsoleKey]::A, $false, $false, $false) }
-    function View { [pscustomobject]@{ Rev = 0; SelectedId = 'b'; PeekId = $null; PeekTop = 0; WheelAt = $null; Tick = 250; KeepMin = 15; ShowSubagents = $true; ShowJobs = $true; Compact = $false
+    function View { [pscustomobject]@{ Rev = 0; SelectedId = 'b'; PeekId = $null; PeekPlace = $null; PeekSteps = @(); WheelAt = $null; Tick = 250; KeepMin = 15; ShowSubagents = $true; ShowJobs = $true; Compact = $false
                                         SortMode = 0; LayoutMode = 0; ShowGone = $true; Actions = @(); PendingCopy = $null } }
     $packet = @{ Ids = @('a', 'b', 'c', 'd', 'e'); PageRows = 2 }
+    function Drawn([int]$max) { Get-PeekFrame $v $packet.Ids $max }
   }
   It 'moves the selection with <Key> to <Want>' -ForEach @(
     @{ Key = 'UpArrow'; Want = 'a' }, @{ Key = 'DownArrow'; Want = 'c' }, @{ Key = 'Home'; Want = 'a' }
@@ -31,45 +32,43 @@ Describe 'Apply-Key' {
     Apply-Key $v (Char 'q') $packet | Should -Be 'quit'
   }
   It 'scrolls an open peek with PgDn and PgUp instead of moving to another session' {
-    Mock Get-WindowHeight { 24 }   # 22 lines a page: the footer and the title stay
+    Mock Get-WindowWidth { 80 }; Mock Get-WindowHeight { 24 }   # 22 lines a page: the footer and the title stay
     $v = View; $v.PeekId = 'b'
-    Apply-Key $v (Key 'PageDown') $packet | Should -BeNullOrEmpty
-    $v.PeekId, $v.SelectedId, $v.PeekTop, $v.Rev | Should -Be @('b', 'b', 22, 1)
-    Apply-Key $v (Key 'PageDown') $packet | Out-Null
-    $v.PeekTop | Should -Be 44
-    Apply-Key $v (Key 'PageUp') $packet | Out-Null
-    Apply-Key $v (Key 'PageUp') $packet | Out-Null
-    Apply-Key $v (Key 'PageUp') $packet | Out-Null
-    $v.PeekTop | Should -Be 0
+    Apply-Key $v (Key 'PageDown') (Drawn 100) | Should -BeNullOrEmpty
+    $v.PeekId, $v.SelectedId, $v.Rev, (Drawn 100).PeekPlace.Top | Should -Be @('b', 'b', 1, 22)
+    Apply-Key $v (Key 'PageDown') (Drawn 100) | Out-Null
+    (Drawn 100).PeekPlace.Top | Should -Be 44
+    foreach ($n in 1..3) { Apply-Key $v (Key 'PageUp') (Drawn 100) | Out-Null }
+    (Drawn 100).PeekPlace.Top | Should -Be 0
   }
   It 'starts another session''s peek, and a peek opened again, at the top' {
-    Mock Get-WindowHeight { 24 }
+    Mock Get-WindowWidth { 80 }; Mock Get-WindowHeight { 24 }
     $v = View; $v.PeekId = 'b'
-    Apply-Key $v (Key 'PageDown') $packet | Out-Null
-    Apply-Key $v (Key 'DownArrow') $packet | Out-Null
-    $v.PeekId, $v.PeekTop | Should -Be @('c', 0)
-    Apply-Key $v (Key 'UpArrow') $packet | Out-Null
-    $v.PeekId, $v.PeekTop | Should -Be @('b', 0) -Because 'the one it came back to starts at the top too'
-    Apply-Key $v (Key 'DownArrow') $packet | Out-Null
-    Apply-Key $v (Key 'PageDown') $packet | Out-Null
-    $v.PeekTop | Should -Be 22
-    Apply-Key $v (Key 'Escape') $packet | Out-Null
-    Apply-Key $v (Key 'Enter' "`r") $packet | Out-Null
-    $v.PeekId, $v.PeekTop | Should -Be @('c', 0)
+    Apply-Key $v (Key 'PageDown') (Drawn 100) | Out-Null
+    Apply-Key $v (Key 'DownArrow') (Drawn 100) | Out-Null
+    $v.PeekId, (Drawn 100).PeekPlace.Top | Should -Be @('c', 0)
+    Apply-Key $v (Key 'UpArrow') (Drawn 100) | Out-Null
+    $v.PeekId, (Drawn 100).PeekPlace.Top | Should -Be @('b', 0) -Because 'the one it came back to starts at the top too'
+    Apply-Key $v (Key 'DownArrow') (Drawn 100) | Out-Null
+    Apply-Key $v (Key 'PageDown') (Drawn 100) | Out-Null
+    (Drawn 100).PeekPlace.Top | Should -Be 22
+    Apply-Key $v (Key 'Escape') (Drawn 100) | Out-Null
+    Apply-Key $v (Key 'Enter' "`r") (Drawn 100) | Out-Null
+    $v.PeekId, (Drawn 100).PeekPlace.Top | Should -Be @('c', 0)
   }
   It 'does nothing at PgDn or PgUp in a peek that fits its window, or is at its end' {
-    Mock Get-WindowHeight { 24 }
+    Mock Get-WindowWidth { 80 }; Mock Get-WindowHeight { 24 }
     $v = View; $v.PeekId = 'b'
-    foreach ($k in 'PageDown', 'PageUp') { Apply-Key $v (Key $k) @{ Ids = @('a', 'b'); PageRows = 2; PeekId = 'b'; PeekMax = 0 } | Out-Null }
-    $v.PeekTop, $v.Rev | Should -Be @(0, 0)
-    foreach ($n in 1..3) { Apply-Key $v (Key 'PageDown') @{ Ids = @('a', 'b'); PageRows = 2; PeekId = 'b'; PeekMax = 30 } | Out-Null }
-    $v.PeekTop, $v.Rev | Should -Be @(30, 2)
+    foreach ($k in 'PageDown', 'PageUp') { Apply-Key $v (Key $k) (Drawn 0) | Out-Null }
+    $v.Rev, (Drawn 0).PeekPlace.Top | Should -Be @(0, 0)
+    foreach ($n in 1..3) { Apply-Key $v (Key 'PageDown') (Drawn 30) | Out-Null }
+    $v.Rev, (Drawn 30).PeekPlace.Top | Should -Be @(2, 30)
   }
   It 'pages from what a peek shows that got shorter, not from where it was scrolled to' {
-    Mock Get-WindowHeight { 24 }
-    $v = View; $v.PeekId = 'b'; $v.PeekTop = 60
-    Apply-Key $v (Key 'PageUp') @{ Ids = @('a', 'b'); PageRows = 2; PeekId = 'b'; PeekMax = 30 } | Out-Null
-    $v.PeekTop | Should -Be 8
+    Mock Get-WindowWidth { 80 }; Mock Get-WindowHeight { 24 }
+    $v = View; $v.PeekId = 'b'; $v.PeekPlace = @{ Top = 60; W = 80; H = 24 }
+    Apply-Key $v (Key 'PageUp') (Drawn 30) | Out-Null
+    (Drawn 30).PeekPlace.Top | Should -Be 8
   }
   It 'changes the view for <Ch>' -ForEach @(
     @{ Ch = '+'; Prop = 'KeepMin'; Want = 30 }, @{ Ch = '-'; Prop = 'KeepMin'; Want = 0 }, @{ Ch = 's'; Prop = 'ShowSubagents'; Want = $false }, @{ Ch = 'j'; Prop = 'ShowJobs'; Want = $false }
@@ -171,7 +170,7 @@ Describe 'Invoke-InProcessLoop (one process)' {
     Mock Read-Keys { if ($script:starts.Count -ge 8) { 'quit' } else { $null } }
     Mock Get-WindowWidth { 120 }; Mock Get-WindowHeight { 40 }
     $script:Poll = $null
-    Invoke-InProcessLoop ([pscustomobject]@{ Tick = 250; Actions = @(); SelectedId = $null; PeekId = $null; PeekTop = 0; PendingCopies = @(); CopyFor = $null })
+    Invoke-InProcessLoop ([pscustomobject]@{ Tick = 250; Actions = @(); SelectedId = $null; PeekId = $null; PeekPlace = $null; PeekSteps = @(); PendingCopies = @(); CopyFor = $null })
     $gaps = @(for ($i = 1; $i -lt $script:starts.Count; $i++) { $script:starts[$i] - $script:starts[$i - 1] })
     Write-Host ("    frame starts every: {0} ms" -f (($gaps | ForEach-Object { [int]$_ }) -join ' '))
     # The median of 7 gaps: one slow scheduling slot on a shared CI runner (a 354 ms gap has been seen on
