@@ -2,6 +2,22 @@
 
 Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build number. Newest first.
 
+## 2026.12.24.6 — each background job under the agent that started it
+
+- A background job is listed under the session or subagent that called its command, for as long as it runs. It went to whoever made a shell
+  call nearest to its start, so an agent that was done could read `awaiting job` while the one that waits read `stopped`: by an estimate
+  from 14 days on one machine, for about 1 in 20 background jobs. It also moved to another row once its agent had made 40 more
+  calls, or had left the list.
+- A subagent whose background job runs stays listed until the job ends, whatever the keep window. An `orphaned` one with such a job reads
+  `awaiting job`, and lists it.
+- `working` turns red after 2 minutes also when only a background job runs beside a call that waits for your approval; the job kept it
+  green, or `polling`. (Not beside a PowerShell job that started since the call: ctop can't read the PowerShell tool's commands.)
+- A job's row says what its cells are of a job, in the box under the pointer: its NAME, TITLE, PID and LAST ACTION had a session's words.
+- When a look at the processes fails, the jobs stay as they were. They were gone for that look.
+- The first start of this build reads each transcript again, once: the sessions show at once, and their details as they are read.
+- ctop grows less while it runs (it grew by about 3.5 MB a day): it forgets transcripts and settings files that no session has used for
+  a while.
+
 ## 2026.12.24.5 — the arrows and the page keys of the bottom line can be clicked
 
 - A click on `↑` or `↓` in the bottom line moves the cursor a row, and one on `PgUp` or `PgDn` a screenful (Windows, with the mouse on).

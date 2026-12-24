@@ -131,6 +131,12 @@ Describe 'Update-JobMap: a job''s CPU between two polls' {
     Poll 6 66 0 | Should -BeNullOrEmpty
     Poll 8 68 0 | Should -Be 100
   }
+  It 'keeps the call a job was found to be of, from poll to poll and through one that fails, till the process ends' {
+    $null = Poll 0 60 0; $script:JobMap[10].Jobs[0].Call = @{ Row = 'sub:x'; Id = 't1' }
+    $null = Poll 2 62 1; $script:JobMap[10].Jobs[0].Call.Id | Should -Be 't1'
+    Set-ProcTable @(); $script:JobMap[10].Jobs[0].Call.Id | Should -Be 't1' -Because 'no process at all is no answer'
+    $null = Poll 4 1 0 '950' '940'; $script:JobMap[10].Jobs[0].Call | Should -BeNullOrEmpty -Because 'another process has that pid'
+  }
   It 'gives a rate where no process has a start tick (macOS)' {
     $null = Poll 0 60 0 '' ''; Poll 2 62 1 '' '' | Should -Be 100
   }

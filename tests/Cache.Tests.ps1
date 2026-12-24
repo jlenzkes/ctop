@@ -522,6 +522,8 @@ Describe 'Update-Scan: an entry is read from its own fields, never from a tool i
     $st.ToolCounts.SendMessage | Should -Be 1
     @($st.ToolLog).Count | Should -Be 1
     $st.ToolLog[0].At | Should -Be '2026-11-13T12:00:00.000Z'
+    $st.ToolLog[0].Id | Should -BeExactly 't1'
+    $st.ToolLog[0].Key | Should -BeExactly (Get-CommandKey 'ls')
     $st.MsgSummary | Should -BeExactly 'the "plan"'
   }
   It 'takes the cwd and branch of the entry, not of a tool input' {

@@ -19,7 +19,7 @@ BeforeAll {
              'CacheAnchor', 'CacheAnchorId', 'CacheTtl', 'RecacheTok', 'CacheCompactAt', 'CacheReqAt'
     $o = foreach ($n in $names) { '{0}={1}' -f $n, $st[$n] }
     $o += 'ToolCounts=' + (($st.ToolCounts.GetEnumerator() | Sort-Object Name | ForEach-Object { "$($_.Name):$($_.Value)" }) -join ',')
-    $o += 'ToolLog=' + @($st.ToolLog).Count
+    $o += 'ToolLog=' + ((@($st.ToolLog) | ForEach-Object { "$($_.Tool):$($_.Id):$($_.Key)" }) -join ',')
     $o += 'RecentCalls=' + ((@($st.RecentCalls) | ForEach-Object { "$($_.Id):$($_.Cost):$($_.Out)" }) -join ',')
     $o -join "`n"
   }

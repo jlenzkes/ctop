@@ -11,10 +11,10 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 1. **Wrong figures, wrong states and crashes:** none
 2. **Display and help:** none
 3. **Code that only a maintainer meets:** none
-4. **Larger, each with a design first:** D7, D12, D29, D32, D38, D74
+4. **Larger, each with a design first:** D7, D12, D32
 5. **Not in the queue:** no fix is known, it waits on evidence ctop does not have, or the fix costs more than the fault.
-   Each entry keeps what would change that: D4, D5, D6, D8, D11, D13, D14, D15, D17, D18, D22, D23, D26, D30, D31, D39, D43,
-   D50, D51, D52, D55, D57, D58, D59, D65, D66, D75, D76, D77, D78, D79, D83, D84, D87, D89, D91, D95, D96,
+   Each entry keeps what would change that: D4, D5, D6, D8, D11, D13, D14, D15, D17, D18, D22, D23, D26, D30, D31, D38, D39, D43,
+   D50, D51, D52, D55, D57, D58, D59, D65, D66, D74, D75, D76, D77, D78, D79, D83, D84, D87, D89, D91, D95, D96,
    D99, D100, D102, D103, D104, D106, D107, D108
 
 ## Behaviour
@@ -172,13 +172,6 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 - **Why kept:** hiding the first could hide a real wait: in 5 of 8 real sessions resumed after `-p`, the log does not say
   how they were resumed.
 
-### D29. Long runs: caches grow, and settings files are re-checked for every folder ever seen
-
-- **Where:** script caches keyed by session or file (`TailCache`, `MetaCache`, `SpawnerCache`, `SidecarCache`, `AgentFiles`, `History`, `CompactSeen`, `ScanVerified`, `ClineMsgCache`, the in-memory `ScanCache`, `CeilingCache`), and `Sync-SettingsFiles`.
-- **What happens:** measured on one machine's real transcripts (2026-11-23), about 78 KB of heap per transcript, about 3.5 MB a day at that machine's rate. `Sync-SettingsFiles` stats two settings files for every working folder seen, 2-5 ms each, at most every 5 s: about 25 ms per 5 s after a week, 120 ms after a month, at that machine's rate of new folders (arithmetic from those measurements).
-- **Why kept:** slow; nothing wrong is shown.
-- **Possible fix:** prune these caches against the listed sessions when the scan cache is saved, and check settings files only for listed sessions' folders.
-
 ### D30. Edge cases no real input reaches
 
 - A `claude` launcher that starts but cannot run Claude Code (an npm `.cmd` whose package an update has moved away: Node
@@ -219,7 +212,7 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 - **Possible fix:** one candidate order across products without counting a later product's discovery against
   an earlier product's reads, nor granting extra time when there is one product.
 
-### D38. Job rows: what a hidden owner, a wrong match and a narrow window leave out
+### D38. Job rows: what a hidden owner and a narrow window leave out
 
 - **Where:** job rows (2026.12.14.1): `New-JobRow`, the job attribution and row gates in `Build-Rows`, the transcript
   classifier's `NoteOnly`, `Get-JobOwnerId`, `Build-JobPeek`, and the cursor, peek and copy lookups in
@@ -231,27 +224,16 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
     it copy that session's (as the CHANGELOG and help say; its own peek and `d` are the job's); the session's peek
     shows only a count of its subagents' jobs, as on `main`, and toggling `s` closes a peek open on the subagent
     or on one of its jobs (the job row's id names the row it is listed under).
-  - When a stopped subagent leaves the keep window, its job is matched to the session instead, and has no row
-    while that session is in a turn.
   - At 80 columns a job row shows no CPU: it is in LAST ACTION, which that width drops for every row, as on `main`.
     Its age is in STATE (`running 46m`) at every width.
-  - A process that no open call's command claims (2026.12.22.1), such as a background job whose call has its result, or
-    that two rows' calls claim, goes to the nearest Bash or PowerShell call within 15 s. A wrong match can give a stopped
-    subagent a foreground call's process, which then shows as a job row; a finished sidecar can mark a subagent stopped
-    while its transcript still has a call open; and the row a running command was taken from reads red after 2 minutes
-    with nothing written, though nothing is wrong. Measured with fixtures. An estimate from 14 days of one machine's
-    transcripts (22 Dec 2026), with a process starting 1.85 s after its call, the median of 157: the nearest call is
-    another transcript's for 802 of 19,859 calls of sessions, and for 9,793 of 23,110 of subagents. Possible fix: keep
-    each call's command in the scan (`ToolLog`), and match by it.
   - A job whose PID is reused by another job of the same owner, with no frame between, keeps the old row's id, so
     the cursor stays on the new job.
   - A copy key pressed on a job row as it leaves, while an older worker reply is in flight, can be dropped (about
     one frame).
   - On Windows PowerShell 5.1, an owner id holding `|` defeats `Get-JobOwnerId` (a synthetic id; no real session
     or agent id has one).
-  - The hover box on a job row's cells gives the session meanings: PID "Claude's PID" (the number is the job's),
-    and TITLE, LAST ACTION and AGE likewise. When a peek closes because its job and owner both went, the first
-    table frame after it still shows no hover box (the next one does).
+  - When a peek closes because its job and owner both went, the first table frame after it shows no hover box (the
+    next one does).
   - A task notification that lands after a finished reply lets a session's job rows show while its transcript
     reads `thinking` (the 423 case). One the session does take up shows them until the model's first reply
     line lands, if the supervisor's `idle` has not cleared by then. A session with no supervisor status whose
@@ -277,7 +259,9 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   harm `main` already does; none makes the main path (a session waiting on its jobs lists them) fail.
 - **Possible fix:** carry the launcher on the row and resolve keys, peek and eligibility from it whatever row is
   drawn above it (Sol's invariant: "a job's eligibility and action target follow its launcher throughout the
-  job's lifetime"); add the job's start time to the row id; a job-specific PID caption.
+  job's lifetime"); add the job's start time to the row id. Since 2026.12.24.6 a job keeps the call that started it, and
+  its launcher with that; what is left here costs less than another mechanism for it.
+
 
 ### D39. VS Code's session: what the match does not cover
 
@@ -414,21 +398,21 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   that machine).
 - **Possible fix:** read the entry's own mark of where it came from (`origin`, `promptSource`), once it is documented.
 
-### D74. The running command: what telling it apart from the background jobs leaves out
+### D74. Whose a process is: what a call's command can't tell
 
-- **Where:** `Get-RunningCalls` and `Test-CallStarted` (2026.12.22.1), and the job attribution in `Build-Rows`.
+- **Where:** `Split-Jobs`, `Find-JobCall` and `Find-NearestCaller` (2026.12.24.6), and what reads their answer: peek, STATE and its color.
 - **What happens:**
-  - The PowerShell tool's command can't be read from outside, so its newest process since the call is taken. If one
-    reply starts a PowerShell job in the background and then makes a PowerShell call that waits for your approval, peek
-    shows the job's time on that call. Of 40,222 shell calls on one machine in 14 days, none was the PowerShell tool's.
-  - A background job that started after the call was written, or less than 2 s before, counts as the call's process, as
-    the same reply's can; so does the process of an older call still open. A call that then waits for your approval keeps
-    `working` green, and a wait loop reads `polling`, as before. In 14 days on one machine, 411 of 33,508 replies with a
-    shell call made both kinds; in 10 the other call was open for 2 minutes or more.
-  - A call that starts no process and takes over 2 minutes with nothing wrong (a slow MCP tool) turns red while an older
-    job runs, as it already did with no job. In those 14 days no such call was open beside an older job.
-  - Two commands that differ only in blanks, `?` or non-ASCII characters count as the same, as do two identical ones: a
-    background job that started less than 2 s before the call, or after it, is then taken for the call's.
+  - The PowerShell tool's command can't be read from outside, so the time decides whose its process is, and its newest process since
+    the call is taken for the open call's. If one reply starts a PowerShell job in the background and then makes a PowerShell call that
+    waits for your approval, peek shows the job's time on that call, and it stays green. Of 75,842 shell calls on one machine
+    in 14 days, none was the PowerShell tool's. The same goes for a command that a hook or a later Claude Code writes otherwise.
+  - ctop starts while a job runs: its call is looked for among the last 40 of each row listed. An agent's job whose call is older than
+    those, or whose agent has left the keep window, goes to the session. In those 14 days that was 2.9 and 1.4 of the 48.7
+    hours that agents' background jobs ran; with five starts a day (a guess), one job in 3,000 or fewer.
+  - Two rows that call the same command within 2 s can have each other's process. They look the same.
+  - The 2 minutes to red count from the transcript's last write, so a task notification that lands while a call waits for your
+    approval starts them again.
+  - A call that starts no process and takes over 2 minutes with nothing wrong (a slow MCP tool) turns red.
   - A call of the newest reply is missed when the reply's earlier lines are outside the tail that is read (256 KB; up to
     16 MB while no reply is in it), or when a prompt lies between its lines; its process then stays under JOBS.
   - A task notification that lands after you interrupted a turn makes STATE `thinking` until the next entry.
@@ -436,10 +420,10 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
     call in another field, would be misread; so would a subagent's record in an old transcript with a blank after
     `"isSidechain":`. None was seen. A result read while it is half written ends the call a
     moment early.
-  - `ps` on macOS prints a command of several lines as several lines (inference, not run): such a running command would
-    stay under JOBS.
-- **Possible fix:** let `Build-Rows`, which gives a process to the open call whose command it runs, keep that pairing on
-  the row, for peek, STATE and its color to read instead of asking again.
+  - `ps` on macOS prints a command of several lines as several lines (inference, not run): such a command has no call, so the time
+    decides, and while it runs it stays under JOBS.
+- **What would change that:** a process that names its call, or Claude Code's own record of its background tasks, if one is documented.
+
 
 ### D75. In a very small window, the marks' hover box loses its text
 

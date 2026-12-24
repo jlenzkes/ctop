@@ -200,7 +200,7 @@ Describe 'Save-ScanCache' {
     $script:ScanCachePath = Join-Path $TestDrive "cache-$([guid]::NewGuid().ToString('N')).json"
     $script:CacheDays = 2
     $now = (Get-Date).ToUniversalTime().Ticks
-    $script:ScanCache = @{ a = @{ Path = '/a.jsonl'; Used = $now } }
+    $script:ScanCache = @{ a = @{ Path = '/a.jsonl'; Used = $now } }; $script:LastSave = Get-Date
   }
   It 'writes a cache that reads back, and leaves no temporary file' {
     Save-ScanCache
@@ -218,6 +218,17 @@ Describe 'Save-ScanCache' {
     $c = Get-Content -Raw $script:ScanCachePath | ConvertFrom-Json
     $c.a.Path | Should -Be '/a.jsonl'
     $c.old | Should -BeNullOrEmpty
+  }
+  # ctop grew by about 3.5 MB a day for as long as it ran, most of it here (one machine, 23 Nov 2026)
+  It 'forgets a transcript not used for days, in memory as in the file' {
+    $script:ScanCache.b = @{ Path = '/b.jsonl'; Used = $now - [timespan]::FromDays(3).Ticks }
+    Save-ScanCache
+    @($script:ScanCache.Keys) | Should -Be 'a'; @((Get-Content -Raw $script:ScanCachePath | ConvertFrom-Json).PSObject.Properties.Name) | Should -Be 'a'
+  }
+  It 'forgets nothing that was in use when the computer went to sleep, however long it slept' {
+    $script:ScanCache.a.Used = $now - [timespan]::FromDays(3).Ticks; $script:LastSave = (Get-Date).AddDays(-3)
+    Save-ScanCache
+    @($script:ScanCache.Keys) | Should -Be 'a'; (Get-Content -Raw $script:ScanCachePath | ConvertFrom-Json).a.Path | Should -Be '/a.jsonl'
   }
   It 'leaves the old cache whole when the write dies half-way' {
     [IO.File]::WriteAllText($script:ScanCachePath, '{"old":{"Path":"/old.jsonl"}}')
