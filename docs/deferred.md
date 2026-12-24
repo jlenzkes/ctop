@@ -384,7 +384,7 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 
 - **Where:** `Layout-Columns`, `Fit-Hints`, `Wrap-Line` and the frame's final cut.
 - **What happens:** below about 12 columns a row's `[peer ID]` is cut at the window's edge, a width at which no other column shows
-  (Sol's round 1 on PR #2), and so is the key that closes: under 12 columns in a peek, 11 in help and 9 in the table. Below 23
+  (Sol's round 1 on PR #2), and so is the key that closes: under 12 columns in a peek, 11 in help and 9 in the table. Below 21
   columns peek's sparkline goes on in a second line. A character two cells wide does not show in a line of one. In a window under
   4 lines the table shows no row. (The bottom line and the rest: Sol's round 1 on PR #19.)
 - **Possible fix:** none planned; a window that small shows nothing usable.

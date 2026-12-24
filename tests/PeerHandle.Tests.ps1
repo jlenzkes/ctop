@@ -173,11 +173,6 @@ Describe 'Get-RegistryFile: where the contact says the current name is' {
     $os = $env:OS; $env:OS = $null
     try { Get-RegistryFile '1' | Should -BeExactly ((($script:ConfigDir -replace '\\', '/') + '/sessions/1.json')) } finally { $env:OS = $os }
   }
-  It 'does not take a folder with a backslash in its name for one in home, off Windows' -Skip:([bool]$IsWindows) {   # Sol's round 1 on PR #19
-    $script:ConfigDir = ([string]$HOME).TrimEnd('/', '\') + '\x'
-    $os = $env:OS; $env:OS = $null
-    try { Get-RegistryFile '1' | Should -Not -Match '^~' } finally { $env:OS = $os }
-  }
   It 'takes it for home on Windows, where it is' -Skip:(-not ($IsWindows -or $env:OS -eq 'Windows_NT')) {
     $script:ConfigDir = ([string]$HOME).ToUpperInvariant() + '\x'
     Get-RegistryFile '1' | Should -BeExactly '~/x/sessions/1.json'
@@ -190,6 +185,13 @@ Describe 'CWD with home written ~' {
   ) {
     $cwd = $HOME + $Rest; if ($Rest -eq '2/dev') { $Want = $cwd }
     (Format-Row @([pscustomobject]@{ Name = 'CWD'; Width = 90; Align = 'L'; Fixed = 0 }) (Session @{ CWD = $cwd }) '  ' 1)[0].TrimEnd() | Should -Be $Want
+  }
+}
+
+Describe 'CWD off Windows' -Skip:([bool]$IsWindows) {   # (Windows PowerShell without the OS variable stands in for it)
+  It 'is not ~ for a neighbour of home with a backslash in its name' {   # Sol's round 1 on PR #19
+    $cwd = ([string]$HOME).TrimEnd('/', '\') + '\dev'; $os = $env:OS; $env:OS = $null
+    try { (Format-Row @([pscustomobject]@{ Name = 'CWD'; Width = 90; Align = 'L'; Fixed = 0 }) (Session @{ CWD = $cwd }) '  ' 1)[0].TrimEnd() | Should -BeExactly $cwd } finally { $env:OS = $os }
   }
 }
 
