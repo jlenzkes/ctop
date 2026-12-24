@@ -15,7 +15,7 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 5. **Not in the queue:** no fix is known, it waits on evidence ctop does not have, or the fix costs more than the fault.
    Each entry keeps what would change that: D4, D5, D6, D8, D11, D13, D14, D15, D17, D18, D22, D23, D26, D30, D39, D43,
    D50, D51, D52, D55, D57, D58, D59, D65, D66, D67, D75, D76, D77, D78, D79, D83, D84, D87, D89, D91, D95, D96,
-   D99, D100, D101, D102
+   D99, D100, D102
 
 ## Behaviour
 
@@ -181,7 +181,7 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 
 ### D29. Long runs: caches grow, and settings files are re-checked for every folder ever seen
 
-- **Where:** script caches keyed by session or file (`TailCache`, `MetaCache`, `SpawnerCache`, `SidecarCache`, `AllAgents`, `History`, `CompactSeen`, `ScanVerified`, `ClineMsgCache`, the in-memory `ScanCache`, `CeilingCache`), and `Sync-SettingsFiles`.
+- **Where:** script caches keyed by session or file (`TailCache`, `MetaCache`, `SpawnerCache`, `SidecarCache`, `AgentFiles`, `History`, `CompactSeen`, `ScanVerified`, `ClineMsgCache`, the in-memory `ScanCache`, `CeilingCache`), and `Sync-SettingsFiles`.
 - **What happens:** measured on one machine's real transcripts (2026-11-23), about 78 KB of heap per transcript, about 3.5 MB a day at that machine's rate. `Sync-SettingsFiles` stats two settings files for every working folder seen, 2-5 ms each, at most every 5 s: about 25 ms per 5 s after a week, 120 ms after a month, at that machine's rate of new folders (arithmetic from those measurements).
 - **Why kept:** slow; nothing wrong is shown.
 - **Possible fix:** prune these caches against the listed sessions when the scan cache is saved, and check settings files only for listed sessions' folders.
@@ -696,16 +696,6 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   `working` while its session runs, however old it is. A stop that Claude Code records in the transcript reads as stopped.
 - **What would change that:** another sign that a subagent has ended. 529 of 536 had the mark on the owner's machine
   (23 Dec 2026), and none of the other 7 was listed as working.
-
-### D101. A worker that stops can drop a peek or a copy whose row is still to come
-
-- **Where:** `Invoke-Fallback` and `Build-Rows`' `$asked`, which looks for a session's id in the text of the peeked row's id (Sol,
-  round 2 on PR #20).
-- **What happens:** ctop goes on in one process and starts over in layers. A peek closes, and a copy is given up, where its row
-  is not in the first of them: an ended session, one that the registry does not have, or on Windows a subagent whose folder has
-  its session's id in other letter case. The row comes back a moment later, and the key works then.
-- **Why kept:** it needs a worker that stops with a peek open or a copy waiting: under 0.1% of starts, his estimate.
-- **Possible fix:** give up only once the start is over, and find the owner once, by its row, not in the id's text.
 
 ### D102. Claude's first answer can leave a launched session wrong in its launcher's total
 
