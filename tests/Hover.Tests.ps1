@@ -99,7 +99,11 @@ Describe 'Get-HoverParts' {
     (Get-HoverParts (Row 'a') 'BRANCH').Value | Should -Be 'claude/a-rather-long-branch-name'
   }
   It 'names a subagent row without its tree rail' {
-    (Get-HoverParts (Row '  ├ general-purpose') 'STATE').Title | Should -Be 'STATE · general-purpose'
+    $r = Row '  ├ general-purpose'; $r._Parent = 'p'
+    (Get-HoverParts $r 'STATE').Title | Should -Be 'STATE · general-purpose'
+  }
+  It 'names a session whole whose own name starts with a tree glyph' {
+    (Get-HoverParts (Row '└ notes') 'STATE').Title | Should -Be 'STATE · └ notes'
   }
   It 'says what the mark after STATE means, in the cells that have one (<Focus>)' -ForEach @(
     @{ Focus = '◆'; Words = 'open in VS Code: the window you used last' }

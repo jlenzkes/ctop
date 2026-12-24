@@ -5910,8 +5910,11 @@ function Get-NameTail($r) { $id = Get-RowPeerId $r; if ($id) { "  [$id]" } else 
 # repeat it or leave a blank that reads as missing.
 function Test-SameTitle($r) {
   $t = Clean ([string]$r.TITLE)
-  $t -and -not $r._Parent -and [string]::Equals($t, ((Clean ([string]$r.NAME)) -replace '^\s*[└├] ', ''), [StringComparison]::Ordinal)
+  $t -and -not $r._Parent -and [string]::Equals($t, (Get-OwnName $r), [StringComparison]::Ordinal)
 }
+# A row's name without the indent and tree glyph that NAME starts with on a row drawn under another. On any other row a
+# glyph there is the name's own.
+function Get-OwnName($r) { $n = Clean ([string]$r.NAME); if ($r._Parent -or $r._Depth) { $n -replace '^\s*[└├] ', '' } else { $n } }
 # + after a tree's cost that is a least amount: a claude -p run in it has not given its whole cost, or gave none.
 # Whether a session's cost has more to it than its own: its agents', or that of sessions it launched, known or not.
 function Test-TreeCost($r) { -not $r._Parent -and ($r._LaunchN -or [double]$r._TreeCost -ge [double]$r._Act.Cost + 0.005) }
@@ -5962,7 +5965,7 @@ function Format-Row([object[]]$cols, $r, [string]$sep, [int]$maxLines) {
     $cw = if ($merge -and $c.Name -eq 'NAME') { $nameW } else { $c.Width }
     $v = Get-ShownText $c.Name $r
     $cont = ''
-    if ($c.Name -eq 'NAME' -and (Get-PlainSessionText $v) -match '^(\s*)[└├] (.*)$') {
+    if ($c.Name -eq 'NAME' -and ($r._Parent -or $r._Depth) -and (Get-PlainSessionText $v) -match '^(\s*)[└├] (.*)$') {
       # a child: wrap the name inside its indent, and carry the tree rail down continuation lines
       # deeper than the column has room for: indented less, so 4 cells of the name are left
       $lead = $Matches[1].Substring(0, [math]::Min($Matches[1].Length, [math]::Max(0, $cw - 6))); $rest = $Matches[2]
@@ -7528,7 +7531,7 @@ function Get-HoverParts($r, [string]$name) {
     default       { [string]$r.$name }
   }
   $v = ((Clean ([string]$v)) -replace '\s+', ' ').Trim(); if (-not $v) { $v = '-' }
-  $who = ((Clean ([string]$r.NAME)) -replace '^\s*[│ ]*[└├] ', '').Trim()
+  $who = (Get-OwnName $r).Trim()
   $mean = ((Clean ([string](Get-ColumnMeaning $name))) -replace '\s+', ' ').Trim()
   return @{ Title = "$name · $who"; Value = $v; Meaning = $mean }
 }

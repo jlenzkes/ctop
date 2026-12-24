@@ -72,11 +72,14 @@ Describe 'NAME with its peer ID' {
     Get-CellWidth $got[0] | Should -BeLessOrEqual $Width
   }
   It 'keeps a child row''s tree rail, moving a word down or cutting the name' {
-    $one = Session @{ NAME = '  └ launched-by-it'; _TreeLast = $false; _Src = [pscustomobject]@{ name = 'launched-by-it'; pid = 111 } }
+    $one = Session @{ NAME = '  └ launched-by-it'; _Depth = 1; _TreeLast = $false; _Src = [pscustomobject]@{ name = 'launched-by-it'; pid = 111 } }
     (Lines $one 25 2) -join '|' | Should -Be '  ├ launched-by-it  [111]'
     (Lines $one 20 2) -join '|' | Should -Be '  ├ launched…  [111]'
-    $words = Session @{ NAME = '  └ launched by it'; _TreeLast = $false; _Src = [pscustomobject]@{ name = 'launched by it'; pid = 111 } }
+    $words = Session @{ NAME = '  └ launched by it'; _Depth = 1; _TreeLast = $false; _Src = [pscustomobject]@{ name = 'launched by it'; pid = 111 } }
     (Lines $words 20 2) -join '|' | Should -Be '  ├ launched by|  │ it  [111]'
+  }
+  It 'draws a session''s own name as it is where it starts with a tree glyph' {
+    (Lines (Session @{ NAME = '└ footest' }) 20 2) -join '|' | Should -Be '└ footest  [27556]'
   }
   It 'is drawn in bright white, and the name in its own color' {
     $script:Color = $true; $script:Palette = @{ white = '<w>'; off = '</w>' }
@@ -119,7 +122,12 @@ Describe 'TITLE: = NAME where it would repeat NAME' {
     Get-ShownText 'TITLE' (Session $Over) | Should -Be $Shown
   }
   It 'says = NAME for a launched session shown under its launcher (the tree prefix is not part of the name)' {
-    Get-ShownText 'TITLE' (Session @{ NAME = '  └ footest'; TITLE = 'footest' }) | Should -Be '= NAME'
+    Get-ShownText 'TITLE' (Session @{ NAME = '  └ footest'; TITLE = 'footest'; _Depth = 1 }) | Should -Be '= NAME'
+  }
+  It 'takes a tree glyph at the start of a session''s own name for part of it (TITLE <Title>)' -ForEach @(
+    @{ Title = '└ footest'; Shown = '= NAME' }, @{ Title = 'footest'; Shown = 'footest' }
+  ) {
+    Get-ShownText 'TITLE' (Session @{ NAME = '└ footest'; TITLE = $Title }) | Should -Be $Shown
   }
   It 'leaves the session''s TITLE itself untouched for peek, sorting and copying' {
     $r = Session @{}
