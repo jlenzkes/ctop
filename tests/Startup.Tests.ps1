@@ -267,7 +267,7 @@ Describe 'the first list, which the display process draws while the worker reads
     $t[1] | Should -Match 'frame +… .*roster +… .*poll +…' -Because 'nothing was polled for it'
   }
   It 'lists the kinds of session that the worker will (all: <Every>)' -ForEach @(@{ Every = $false; Want = @('s1', 's2') }, @{ Every = $true; Want = @('s1', 'b1', 's2') }) {
-    $script:Reg += Entry 'b1' 13 'background'; $All = $Every; (Get-FirstList (New-View)).Ids | Should -Be $Want
+    $script:Reg += Entry 'b1' 13 'background'; $script:Reg[2].startedAt += 5; $All = $Every; (Get-FirstList (New-View)).Ids | Should -Be $Want
   }
   It 'has one row for a process that two entries name' {
     $script:Reg += Entry 's3' 11; $script:Reg[2].startedAt += 5; (Get-FirstList (New-View)).Ids | Should -Be @('s3', 's2')
@@ -312,6 +312,16 @@ Describe 'the first list, which the display process draws while the worker reads
     $rows = foreach ($s in $script:Reg) { $r = New-ListedRow $s; $r._Unread = $false; $r._Room = $null; $r.TITLE = $(if ($s.name -eq $Name) { $title } else { $s.name }); $r.CTX = '120K'; $r.MODEL = 'fable-5-2'; $r.CWD = $s.cwd; $r.'LAST ACTION' = 'Bash: ' + ('git status and more ' * 9); $r }
     Look (Format-Frame $view @($rows) $null) | Should -Be $list
   }
+  # the reviewer's cases (round 1 on PR #22)
+  It 'has two lines for a session with no reply yet, whose compaction point is not known, and still has with its details' {
+    $WrapLines = 2; $view = New-View; (Get-FirstList $view).BodyMap | Should -Be @(0, 0, -1, 1, 1); $script:Start = 'live'
+    $rows = foreach ($s in $script:Reg) { $r = New-ListedRow $s; $r._Unread = $false; $r._Room = $null; $r.TITLE = $s.name; $r.CTX = $r.'LAST ACTION' = $r.MODEL = '-'; $r.CWD = $s.cwd; $r }
+    (Format-Frame $view @($rows) $null).BodyMap | Should -Be @(0, 0, -1, 1, 1)
+  }
+  It 'takes a title for the name again only till it is read (a title that is an ellipsis: <Unread>)' -ForEach @(@{ Unread = $true; Want = 0 }, @{ Unread = $false; Want = -1 }) {
+    $r = New-ListedRow $script:Reg[0]; $r.NAME = 'a name longer than its column'; $r._Unread = $Unread
+    Find-MergedName @(@{ Name = 'NAME'; Width = 16 }, @{ Name = 'TITLE'; Width = 12 }) $r | Should -Be $Want
+  }
   It 'is one line for each session where a row is one line' {
     $WrapLines = 2; $view = New-View; $view.LayoutMode = 1; Mock Get-RowCeiling { }; (Get-FirstList $view).BodyMap | Should -Be @(0, 1)
   }
@@ -338,13 +348,25 @@ Describe 'the line between two sessions' {
   It 'is there with a subagent listed and without, but where a row is one line (<Case>)' -ForEach @(
     @{ Case = 'two lines, alone'; Lines = 2; Mode = 0; Child = $false; Want = 1 }, @{ Case = 'two lines, with one'; Lines = 2; Mode = 0; Child = $true; Want = 1 }
     @{ Case = 'truncated, alone'; Lines = 2; Mode = 1; Child = $false; Want = 0 }, @{ Case = 'truncated, with one'; Lines = 2; Mode = 1; Child = $true; Want = 1 }
+    @{ Case = 'truncated, with a job'; Lines = 2; Mode = 1; Child = $true; Job = $true; Want = 1 }
     @{ Case = '-WrapLines 1, alone'; Lines = 1; Mode = 0; Child = $false; Want = 0 }, @{ Case = 'room for one line, alone'; Lines = 2; Mode = 0; Child = $false; Room = 1; Want = 0 }
   ) {
     $WrapLines = $Lines; $script:LayoutMode = $Mode
     $rows = @(foreach ($id in 'a', 'b') { New-ListedRow ([pscustomobject]@{ sessionId = $id; kind = 'interactive'; name = $id; status = 'idle' }) })
-    if ($Child) { $k = New-ListedRow ([pscustomobject]@{ sessionId = 'k'; kind = 'subagent'; name = '  └ k'; status = 'idle' }); $k._Parent = 'a'; $rows = @($rows[0], $k, $rows[1]) }
+    if ($Child) { $k = New-ListedRow ([pscustomobject]@{ sessionId = 'k'; kind = 'subagent'; name = '  └ k'; status = 'idle' }); $k._Parent = 'a'; if ($Job) { $k | Add-Member _Job $true }; $rows = @($rows[0], $k, $rows[1]) }
     $null = Render-Table $rows 'a' $(if ($Room) { $Room } else { 30 })
     @($script:LineRow | Where-Object { $_ -eq -1 }).Count | Should -Be $Want; $script:LineRow[0] | Should -Be 0; $script:LineRow[-1] | Should -Be ($rows.Count - 1)
+  }
+}
+
+Describe 'Test-Ceiling: whether a row has a compaction point, known or not' {
+  It 'is <Want> for <Case>, and Get-RowCeiling gives none where it is not' -ForEach @(
+    @{ Case = 'a session'; Row = @{ VIA = 'vscode' }; Want = $true }, @{ Case = 'a subagent'; Row = @{ VIA = ''; _Parent = 's' }; Want = $true }
+    @{ Case = 'a job'; Row = @{ VIA = ''; _Job = $true }; Want = $false }, @{ Case = 'a Cline session'; Row = @{ VIA = 'cline' }; Want = $false }
+    @{ Case = 'a Copilot chat'; Row = @{ VIA = 'copilot' }; Want = $false }, @{ Case = 'a Copilot CLI session'; Row = @{ VIA = 'copilot-cli' }; Want = $false }
+  ) {
+    Mock Get-CompactCeiling { @{ Tokens = 1 } }; $r = [pscustomobject](@{ CWD = '/w'; _Act = @{ Model = 'opus-5-6'; Ctx = 10 } } + $Row)
+    Test-Ceiling $r | Should -Be $Want; [bool](Get-RowCeiling $r) | Should -Be $Want
   }
 }
 

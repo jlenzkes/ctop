@@ -15,7 +15,7 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 5. **Not in the queue:** no fix is known, it waits on evidence ctop does not have, or the fix costs more than the fault.
    Each entry keeps what would change that: D4, D5, D6, D8, D11, D13, D14, D15, D17, D18, D22, D23, D26, D30, D39, D43,
    D50, D51, D52, D55, D57, D58, D59, D65, D66, D67, D75, D76, D77, D78, D79, D83, D84, D87, D89, D91, D95, D96,
-   D99, D100, D102, D103
+   D99, D100, D102, D103, D104
 
 ## Behaviour
 
@@ -721,6 +721,22 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   frame's, so it stands still while ctop starts, between the list and the details.
 - **Why kept:** under 1 in 100 starts, his estimate, and a second try works.
 - **Possible fix:** one identity for the row that shows and the row that keys go to; a peek that keeps its place till its row is there.
+
+### D104. What can still move a session, or its name, as the details come
+
+- **Where:** `Render-Table`, `Format-Row`, `Find-MergedName` and `Layout-Columns` (Sol, round 1 on PR #22).
+- **What happens:** the first list cannot know what it has not read.
+  - A name breaks at another word where the columns get another width: where every last action is short, NAME grows into the room
+    left. In a window of 208, 6 of his 16 made-up sessions' names did, and 12 before 2026.12.24.2.
+  - A title counts as the name again till it is read, but for a name that ends as Claude Code's own do (`-3f`). A name you gave
+    that ends so is cut to its column in the list, and one with another title is cut when that comes.
+  - Where CTX is hidden (60 columns), a long title can add a line; with `-WrapLines 3`, a long last action a third one.
+  - Two sessions change places when `busy` turns out to be `idle`.
+- **The line between sessions, too:** it is always there, so a window with 20 sessions and 44 lines shows 13 of them, and 19 before,
+  while no row is drawn under another; one with four lines for the table shows one, and two before. At the edge of such a window it can
+  stand beside a row that is left out because it does not fit. Drawn only where all fits, it would come and go with a session.
+- **Why kept:** the widths and the rest are in the transcripts, which the list is there not to wait for. Scrolling, or `v`,
+  shows the other sessions.
 
 ## Not yet checked (not bugs)
 

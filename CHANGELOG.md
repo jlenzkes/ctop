@@ -4,12 +4,14 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
 
 ## 2026.12.24.2 — the table keeps one look, from the first list on
 
-- The faint line between two sessions is always there. It came with the first subagent or job in the table and went with the last,
-  and every session moved up or down for it, at each start too.
-- It takes a line for each session but one: in a window too short for them all, fewer show at once while no subagent is listed. With
-  one line for each row (`v`) it comes and goes with the subagents as before.
-- The first list looks as the table does once the details are read: a name runs on under TITLE, and each session has its two lines.
-  A session you named yourself, with another title, can still have its name cut to its own column as the details come.
+- The faint line between two sessions is always there. It came with the first row drawn under a session (a subagent, a job) and went
+  with the last, and every session moved up or down for it, at each start too.
+- It takes a line for each session but one: in a window too short for them all, fewer show at once while no such row is listed. With
+  one line for each row (`v`) it comes and goes with those rows as before.
+- A Claude Code session has its two lines from the start: in the first list, and while Claude has not replied in it yet. It had one,
+  and grew when its compaction point came to be known.
+- In the first list a name runs on under TITLE, as it does later. It can still break at another word as the details come and the
+  columns get their widths, and that of a session you named yourself, with another title, can be cut to its own column.
 
 ## 2026.12.24.1 — the sessions are listed while their details are read
 
