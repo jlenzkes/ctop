@@ -210,6 +210,15 @@ Describe 'a start, layer by layer' {
     foreach ($n in 1, 2) { (Invoke-Frame $view).PeekId | Should -Be 'none' }
     $p = Invoke-Frame $view; $p.PeekId | Should -BeNullOrEmpty; $p.SelectedId | Should -Be $p.Ids[0]; Title $p | Should -Not -Match 'so far'
   }
+  # a frame without its row passed for one that fits, and the key was lost (Sol's round 1 on PR #24)
+  It 'scrolls an open peek whose row is still to come by the page keys pressed meanwhile, once it is there' {
+    Mock Build-Peek { foreach ($i in 0..99) { "line $i" } }; Reset-Start; $view = New-View; $view.PeekId = $view.SelectedId = 'g1'; $view.Rev = 1
+    foreach ($n in 1, 2) {
+      $p = Invoke-Frame $view; $p.Ids | Should -Not -Contain 'g1'; Sync-View $view $p
+      if ($n -eq 1) { Apply-Key $view ([ConsoleKeyInfo]::new([char]0, 'PageDown', $false, $false, $false)) $p | Out-Null }
+    }
+    $p = Invoke-Frame $view; $p.Ids | Should -Contain 'g1'; $p.PeekPlace.Top | Should -Be ((Get-WindowHeight) - 2)
+  }
   It 'keeps the peek at a job, not its launcher''s in its place, while ctop starts' {
     Mock Build-Peek { 'peek of ' + $r._SessionId }; Reset-Start; $view = New-View; $view.PeekId = $view.SelectedId = 'job|7|l1'; $view.Rev = 1
     (Invoke-Frame $view).PeekId | Should -Be 'job|7|l1'; (Invoke-Frame $view).PeekId | Should -Be 'l1' -Because 'the start is over, and the job is not there'

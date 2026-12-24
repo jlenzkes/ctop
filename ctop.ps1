@@ -8058,7 +8058,7 @@ function Format-Frame($view, [object[]]$rows, $selectedId) {
   $foot = Build-Footer
   # the hover box: drawn over the table, under the cell the pointer rests on (Windows, mouse on)
   $lines = Add-HoverBox $frame (Get-HoverBox $view $sorted (Get-WindowWidth) (Get-WindowHeight) $foot.Items) ((Get-WindowWidth) - 1); $footer = $foot.Line; $clicks = @(Get-ClickCells $foot.Items)
-  $w = Get-WindowWidth; $h = Get-WindowHeight; $peekMax = 0
+  $w = Get-WindowWidth; $h = Get-WindowHeight; $peekMax = $null   # how far the open peek can be scrolled: not known till its row is there
   # the open peek's place: as it came, where its row is still to come; none, where the frame closed the peek or gave it to a job's owner
   $place = $steps = $null; if ($script:PeekId -and [string]$script:PeekId -ceq [string]$view.PeekId) { $place = $view.PeekPlace; $steps = $view.PeekSteps }
   if ($script:PeekId) {
@@ -8116,9 +8116,9 @@ function Sync-View($view, $packet) {
   $view.SelectedId = $packet.SelectedId; $view.PeekId = $packet.PeekId; $view.PeekPlace = $packet.PeekPlace; $view.PeekSteps = @(foreach ($by in $packet.PeekSteps) { $by })
 }
 # Scrolls the open peek by $by lines, in the next frame; $false where the last one shows that it is at that end already: one of the view
-# as it is now, in a window of this size.
+# as it is now, in a window of this size, with the peek in it.
 function Step-Peek($view, [int]$by, $packet) {
-  if ([int]$packet.Rev -eq [int]$view.Rev -and [int]$packet.W -eq (Get-WindowWidth) -and [int]$packet.H -eq (Get-WindowHeight) -and
+  if ($null -ne $packet.PeekMax -and [int]$packet.Rev -eq [int]$view.Rev -and [int]$packet.W -eq (Get-WindowWidth) -and [int]$packet.H -eq (Get-WindowHeight) -and
       [int]$packet.PeekPlace.Top -eq $(if ($by -lt 0) { 0 } else { [int]$packet.PeekMax })) { return $false }
   $view.PeekSteps = @($view.PeekSteps) + $by; $view.Rev++
   return $true
@@ -8298,7 +8298,8 @@ function Read-Keys($view, $packet) {
       $ids = @($packet.Ids)
       $act = Resolve-Mouse $inp $script:ShownClicks ([bool]$view.PeekId) ([array]::IndexOf($ids, [string]$view.SelectedId))
       if (-not $act) { continue }
-      if ($act.Notches -and $view.PeekId -and [string]$packet.PeekId -ceq [string]$view.PeekId -and (Step-Wheel $view $act.Notches $packet)) { continue }
+      # (one just opened over the table, not drawn yet: it is the peek's; from peek to peek a fast turn goes on through the rows)
+      if ($act.Notches -and $view.PeekId -and (-not $packet.PeekId -or [string]$packet.PeekId -ceq [string]$view.PeekId) -and (Step-Wheel $view $act.Notches $packet)) { continue }
       if ($null -ne $act.Select -and $act.Select -lt $ids.Count) { $view.SelectedId = $ids[$act.Select]; $view.Rev++ }
       if (-not $act.Key) { continue }
       $k = $act.Key
