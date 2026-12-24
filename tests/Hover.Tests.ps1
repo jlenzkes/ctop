@@ -522,7 +522,7 @@ Describe 'Read-Keys and Show-Packet with a hover' {
     $view = New-View; $view.Hover = [pscustomobject]@{ X = 2; Y = 39 }; $was = $view.Compact
     $top = try { [Console]::WindowTop } catch { 0 }
     $script:InQ.Enqueue([pscustomobject]@{ Kind = 2; X = 2; Y = 39 + $top; Buttons = [uint32]1; Flags = [uint32]0 })
-    Mock Next-Input { if ($script:InQ.Count) { $script:InQ.Dequeue() } else { $null } }
+    Mock Add-WaitingInput { }
     Read-Keys $view @{ Ids = @('a'); PageRows = 1 } | Out-Null
     if ($Key -eq 'h help') { Should -Invoke Show-Help -Times 1 -Exactly } else { $view.Compact | Should -Be (-not $was) }
     $view.Hover | Should -BeNullOrEmpty
