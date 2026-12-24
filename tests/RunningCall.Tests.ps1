@@ -144,6 +144,7 @@ Describe 'Split-Jobs: which process is an open call''s' {
   It 'takes the PowerShell tool''s newest process since the call: its script can''t be read' {
     $act = Act @((Call 'Get-Job' 0 't1' 'one' 'PowerShell'), (Result 't1' 1), (Call 'dotnet test' 60 't2' 'two' 'PowerShell'))
     @((Given $act @((Job 'pwsh.exe' 1 11 'ps'), (Job 'dotnet.exe test' 62 12 'ps'))).Running) | ForEach-Object { $_.Job.Pid } | Should -Be 12
+    @((Given $act @((Job 'dotnet.exe a' 61 12 'ps'), (Job 'dotnet.exe b' 65 13 'ps'))).Running) | ForEach-Object { $_.Job.Pid } | Should -Be 13
     @((Given $act @(Job 'pwsh.exe' 1 11 'ps')).Running).Count | Should -Be 0
   }
   It 'has none for a session whose calls all have their results, or with no calls' {

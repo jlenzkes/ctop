@@ -722,6 +722,10 @@ Describe 'Build-Rows: a background job''s row' {
       Begin-Case 'open' @{ s = @(Say 'handed off' 0); a1 = @(Bash 'npm test' 600 'a1'); a2 = @((Bash 'npm test' 605 'b1'), (Result 'b1' 610), (Say 'passed' 611)) } @(Job 660 11 'npm test')
       Get-Owners | Should -BeExactly 's idle | a2 stopped | a1 working 11'
     }
+    It 'is one of each call, where two rows called the same command before either ran' {
+      Begin-Case 'each' @{ s = @(Say 'handed off' 0); a1 = @(& $bg 'npm test' 600 'a1'; Say 'started' 601); a2 = @(& $bg 'npm test' 600.5 'b1'; Say 'started' 601) } @((Job 602 11 'npm test'), (Job 603 12 'npm test'))
+      Get-Owners | Should -Match '^s idle \| a2 awaiting job 1[12] \| a1 awaiting job 1[12]$'
+    }
     It 'keeps its agent listed past the keep window, and lets it go with the job' {
       Begin-Case 'keep' @{ s = @(Say 'handed off' 0); a1 = @(& $bg 'npm test' 600 'a1'; Say 'started' 601) } @(Job 601 11 'npm test')
       Get-Owners | Should -BeExactly 's idle | a1 awaiting job 11'

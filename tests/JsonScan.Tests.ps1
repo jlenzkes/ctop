@@ -379,6 +379,19 @@ Describe 'Update-Scan without the compiled reader' {
     $st.Turns, $st.First, $st.Compacts, $st.LastCompactTrigger, $st.LastCompactPreTokens, $st.LastCompactPostTokens, $st.AiTitle, $st.MsgSummary, $st.Cwd |
       Should -Be @(1, 'the "first" prompt', 1, 'auto', 280717, 51232, 'An "AI" title', 'the plan', 'C:\a')
   }
+  It 'reads which call ran which command, and keeps the last 40, over what is added to the file (<Reader>)' -ForEach @(@{ Reader = 'rx' }, @{ Reader = 'cs' }) {
+    if ($Reader -eq 'cs' -and -not (Import-JsonType)) { Set-ItResult -Skipped -Because 'CtopJson does not compile here'; return }
+    $call = { param($n) '{"type":"assistant","timestamp":"2026-11-13T12:00:00.000Z","message":{"model":"m","id":"msg_' + $n + '","content":[' +
+      '{"type":"tool_use","id":"b' + $n + '","name":"Bash","input":{"description":"\"command\":\"no\"","command":"echo \"' + $n + '\"\nls"}},' +
+      '{"type":"tool_use","id":"p' + $n + '","name":"PowerShell","input":{"command":"Get-Job ' + $n + '"}}]}}' + "`n" }
+    $f = Join-Path $TestDrive "calls-$([guid]::NewGuid().ToString('N')).jsonl"; $script:ScanCache = @{}; $script:ScanVerified = @{}
+    try {
+      $script:EntryReader = $Reader
+      foreach ($some in @(, 1), (2..3), (4..30)) { [IO.File]::AppendAllText($f, (($some | ForEach-Object { & $call $_ }) -join '')); $st = Update-Scan (Get-Item -LiteralPath $f) 'calls'; if ($some[-1] -eq 3) { $st.ToolLog.Count | Should -Be 6 } }
+    } finally { $script:EntryReader = 'rx' }
+    @($st.ToolLog | ForEach-Object { "$($_.Tool) $($_.Id) $($_.Key)" }) |
+      Should -Be @(11..30 | ForEach-Object { "Bash b$_ " + (Get-CommandKey ('echo "' + $_ + '"' + "`n" + 'ls')); "PowerShell p$_ " + (Get-CommandKey "Get-Job $_") })
+  }
   It 'does not read look-alikes inside a tool input' {
     $st = Scan @($B.Replace('"input":{"ok":1}', '"input":{"type":"user","isSidechain":true,"usage":{"input_tokens":0},"model":"<synthetic>"}'))
     $st.CacheTtl, $st.RecacheTok, $st.Turns, $st.Model | Should -Be @('1h', 1203, 0, 'claude-opus-5-5')
