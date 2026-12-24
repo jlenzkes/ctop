@@ -4943,6 +4943,31 @@ function Stop-IfSame($d) {
   $start = $null; try { $start = $gp.StartTime } catch { return }   # cannot tell: leave it
   if ([math]::Abs(($start - $d.Created).TotalSeconds) -lt 1) { try { $gp.Kill() } catch {} }
 }
+# Of the sessions a list gives, those that get a row, in its order (_order).
+function Select-Sessions([object[]]$sessions) {
+  $sessions = @($sessions | Where-Object { Test-KindListed ([string]$_.kind) ([bool]$All) })
+  # a pid that is no number would stop ctop wherever a process is looked up by it
+  foreach ($x in $sessions) { if ($x.pid) { try { $x.pid = [int]$x.pid } catch { $x.pid = $null } } }
+  # One process, one row. After /clear (or a compaction that rolls to a new session id) the
+  # supervisor can still list the old session id under the same pid; keep the live one —
+  # the entry whose transcript was written most recently, then the newest startedAt.
+  $byPid = [ordered]@{}
+  foreach ($x in $sessions) {
+    $k = if ($x.pid) { [string]$x.pid } else { [string]$x.sessionId }
+    $cur = $byPid[$k]
+    if (-not $cur) { $byPid[$k] = $x; continue }
+    $tNew = Find-Transcript $x.sessionId; $tCur = Find-Transcript $cur.sessionId
+    $wNew = if ($tNew) { $tNew.LastWriteTimeUtc } else { [datetime]::MinValue }
+    $wCur = if ($tCur) { $tCur.LastWriteTimeUtc } else { [datetime]::MinValue }
+    if ($wNew -gt $wCur) { $byPid[$k] = $x }
+    elseif ($wNew -eq $wCur) {
+      try { $newStart = [long]$x.startedAt } catch { $newStart = 0L }
+      try { $curStart = [long]$cur.startedAt } catch { $curStart = 0L }
+      if ($newStart -gt $curStart) { $byPid[$k] = $x }
+    }
+  }
+  $i = 0; foreach ($x in $byPid.Values) { $x | Add-Member -NotePropertyName _order -NotePropertyValue $i -Force; $i++; $x }
+}
 function Read-Roster {
   $p = $script:Poll
   if (-not $p) { return $false }
@@ -4982,32 +5007,9 @@ function Read-Roster {
   if (-not $script:TracedRoster) { $script:TracedRoster = $true; Write-Trace "first roster in (poll $($script:PollMs) ms)" }
   $script:PollFail = $null; $script:PollFails = 0
   $script:RosterAt = $script:PollAt
-  $sessions = $res.Sessions
-  $sessions = @($sessions | Where-Object { Test-KindListed ([string]$_.kind) ([bool]$All) })
-  # a pid that is no number would stop ctop wherever a process is looked up by it
-  foreach ($x in $sessions) { if ($x.pid) { try { $x.pid = [int]$x.pid } catch { $x.pid = $null } } }
   $script:BranchCache = [hashtable]::new([StringComparer]::Ordinal)
   Update-TranscriptIndex
-  # One process, one row. After /clear (or a compaction that rolls to a new session id) the
-  # supervisor can still list the old session id under the same pid; keep the live one —
-  # the entry whose transcript was written most recently, then the newest startedAt.
-  $byPid = [ordered]@{}
-  foreach ($x in $sessions) {
-    $k = if ($x.pid) { [string]$x.pid } else { [string]$x.sessionId }
-    $cur = $byPid[$k]
-    if (-not $cur) { $byPid[$k] = $x; continue }
-    $tNew = $script:TranscriptIndex[[string]$x.sessionId];   $tCur = $script:TranscriptIndex[[string]$cur.sessionId]
-    $wNew = if ($tNew) { $tNew.LastWriteTimeUtc } else { [datetime]::MinValue }
-    $wCur = if ($tCur) { $tCur.LastWriteTimeUtc } else { [datetime]::MinValue }
-    if ($wNew -gt $wCur) { $byPid[$k] = $x }
-    elseif ($wNew -eq $wCur) {
-      try { $newStart = [long]$x.startedAt } catch { $newStart = 0L }
-      try { $curStart = [long]$cur.startedAt } catch { $curStart = 0L }
-      if ($newStart -gt $curStart) { $byPid[$k] = $x }
-    }
-  }
-  $live = @($byPid.Values)
-  $i = 0; foreach ($x in $live) { $x | Add-Member -NotePropertyName _order -NotePropertyValue $i -Force; $i++ }
+  $live = @(Select-Sessions $res.Sessions)
   # departed: anything we knew last poll that isn't in this one; listed while inside the keep window
   $read = @{}
   # Initialize-Feed's list was the registry's word alone: of a session that claude does not list, no end is logged and
@@ -7826,25 +7828,27 @@ function Add-HoverBox([object[]]$lines, $box, [int]$cells) {
 }
 
 # ---- one frame -------------------------------------------------------------------
-# Everything a frame needs from the outside world (roster, transcripts, processes) and everything it
-# draws, for one view: selection, peek, toggles, window size. The in-process loop calls it every tick;
-# in worker mode the worker process calls it for each request and sends the result back as JSON, so
-# the display process never waits on files. Returns the frame's lines and footer, the row ids in screen
-# order (for the keys), the mouse map, and what the copy keys need for the selected row.
-function Invoke-Frame($view) {
-  $frameSw = [Diagnostics.Stopwatch]::StartNew()
-  $selectedId = $view.SelectedId; $script:PeekId = $view.PeekId; $tick = [int]$view.Tick; $lastFrameMs = $script:LastFrameMs
+# What the view asks for, put where the rows are built and drawn from.
+function Set-View($view) {
+  $script:PeekId = $view.PeekId
   $script:KeepMin = [int]$view.KeepMin; $script:ShowSubagents = [bool]$view.ShowSubagents; $script:ShowJobs = [bool]$view.ShowJobs; $script:Compact = [bool]$view.Compact
   $script:SortMode = [int]$view.SortMode; $script:LayoutMode = [int]$view.LayoutMode; $script:ShowGone = [bool]$view.ShowGone
   Set-Theme $view.Theme   # the display process asked the terminal; a worker has none to ask
+}
+# Everything a frame needs from the outside world (roster, transcripts, processes) and everything it
+# draws, for one view: selection, peek, toggles, window size. The in-process loop calls it every tick;
+# in worker mode the worker process calls it for each request and sends the result back as JSON, so
+# the display process never waits on files. Returns Format-Frame's packet.
+function Invoke-Frame($view) {
+  $frameSw = [Diagnostics.Stopwatch]::StartNew()
+  Set-View $view
   if (@($view.Actions) -contains 'poll' -and -not $script:Poll) { Start-RosterPoll }   # r
-  $sorted = @()
   if ($script:FeedOwner -and (Test-Waited $script:LastSave 60)) { Save-ScanCache; $script:LastSave = Get-Date }
 
   # feed: harvest a finished poll, and (re)start one if it's time
-  $fresh = Read-Roster
+  $null = Read-Roster
   Read-ProcPoll
-  if ($script:Start -and -not $view.Rev) { $selectedId = $null }   # no key pressed yet: the first row, whichever that comes to be
+  $selectedId = if ($script:Start -and -not $view.Rev) { $null } else { $view.SelectedId }   # while starting, till a key: the first row, whichever that comes to be
   Step-Start ([bool]($view.PeekId -or $view.CopyFor))
   foreach ($feed in $(if (-not (Test-LiveOnly)) { Get-Feeds })) {
     if ((Get-Variable -Scope Script -ValueOnly -Name $feed.Pending -ErrorAction Ignore) -or
@@ -7859,6 +7863,15 @@ function Invoke-Frame($view) {
   $rows = @(Build-Rows "$($view.PeekId) $($view.CopyFor)")
   Complete-Start
   if (Test-AllRead) { Update-CodeFocus $rows }   # ◆ / ◇ on the sessions VS Code's windows show; what f goes to
+  $packet = Format-Frame $view $rows $selectedId
+  $script:LastFrameMs = [int]$frameSw.ElapsedMilliseconds
+  Write-SwallowedErrors
+  return $packet
+}
+# Draws a frame of these rows, as they are: nothing is polled or read for it but the ended ones that came into sight.
+# Returns the frame's lines and footer, the row ids in screen order (for the keys), the mouse map, and what the copy
+# keys need for the selected row.
+function Format-Frame($view, [object[]]$rows, $selectedId) {
   $sorted = @(Sort-Rows $rows)   # before the counts: it drops the older copy of a chat two VS Codes have open
   # one pass (five Where-Object pipelines over a long history cost more than the rest of the header)
   $topL = [System.Collections.Generic.List[object]]::new(); $goneN = 0; $subs = 0; $subsDone = 0; $subsOrph = 0
@@ -7888,8 +7901,8 @@ function Invoke-Frame($view) {
   while ($left.Length + 1 + $right.Length -gt $w - 1 -and $parts.Count -gt 3) { $parts = $parts[0..($parts.Count - 2)]; $right = ($parts -join ' · ') + ' ' }
   $title = $left + (' ' * [math]::Max(1, ($w - 1) - $left.Length - $right.Length)) + $right
   # instrument strip: fixed-width cells with explicit dividers
-  $strip = '  ' + (Cell 'tick'   "${tick}ms"        14) + '│ ' +
-                  (Cell 'frame'  "${lastFrameMs}ms" 14) + '│ ' +
+  $strip = '  ' + (Cell 'tick'   "$([int]$view.Tick)ms" 14) + '│ ' +
+                  (Cell 'frame'  "$($script:LastFrameMs)ms" 14) + '│ ' +
                   (Cell 'roster' "$rosterAge$pollFlag" 12) + '│ ' +
                   $(if ($script:PollFail) { Cell 'poll' "FAILED×$($script:PollFails)" 16 } else { Cell 'poll' "$($script:PollMs)ms" 16 }) +
            $(if ($script:Compact) { '│ compact ' }) +
@@ -8008,8 +8021,6 @@ function Invoke-Frame($view) {
     $copy = @{ Id = [string]$copyId; Transcript = $(if ($sel._Transcript -and $sel._Transcript -ne '-') { [string]$sel._Transcript } else { '' })
                Resume = (Get-ResumeCommand $sel); Contact = (Format-Contact $sel); PeerId = (Get-RowPeerId $sel); IdText = $cid.Text; IdWhat = $cid.What }
   }
-  $script:LastFrameMs = [int]$frameSw.ElapsedMilliseconds
-  Write-SwallowedErrors
   return @{ Lines = @($lines); Footer = $footer; Ids = @(foreach ($r in $sorted) { [string]$r._SessionId }); SelectedId = $selectedId
             PeekId = $script:PeekId; PeekTop = $peekTop; PeekMax = $peekMax; PageRows = [int]$script:PageRows; BodyMap = @($script:BodyMap); BodyY0 = [int]$script:BodyY0; Copy = $copy
             More = (Test-LiveOnly) -or [bool]$script:LivePending; Unread = -not (Test-AllRead); PollBusy = [bool]$script:Poll; Rev = $view.Rev; Front = [string]$script:CodeFront; FrontWhy = [string]$script:CodeWhy; Follow = $script:Follow }
