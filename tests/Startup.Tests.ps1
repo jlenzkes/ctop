@@ -294,6 +294,25 @@ Describe 'the first list, which the display process draws while the worker reads
     $view = New-View; $script:FixedSize = @{ W = 100; H = 40 }; $null = Get-FirstList $view; $script:HiddenCols.Count | Should -BeGreaterThan 0
     (Text (Format-Frame $view @() $null))[1] | Should -Not -Match 'hidden'
   }
+  # the owner: the change from one look to the other as ctop starts is jarring
+  It 'has each session on the lines where its details will have it (a window of <W>, <Name>)' -ForEach @(
+    foreach ($w in 120, 160, 208, 250) { foreach ($n in 'short', 'a name that is too long for its own column', 'a name too long even for the two columns that it runs over, NAME and TITLE') { @{ W = $w; Name = $n } } }
+  ) {
+    $WrapLines = 2; $script:FixedSize = @{ W = $W; H = 40 }; $script:Reg[0].name = $Name; $view = New-View
+    Mock Get-RowCeiling { if ($r.CTX -ne '…') { @{ Tokens = 967000 } } }
+    # which session each line belongs to (-1: the line between two), and what it says up to STATE
+    function Look($packet) {
+      $t = Text $packet; $at = ($t | Where-Object { $_ -match '^\s*NAME .*STATE ' } | Select-Object -First 1).IndexOf('STATE')
+      for ($i = 0; $i -lt $packet.BodyMap.Count; $i++) { "$($packet.BodyMap[$i])|" + ($t[$packet.BodyY0 + $i].PadRight($at).Substring(0, $at) -replace '…\s*$|= NAME', '').TrimEnd() }
+    }
+    $list = Look (Get-FirstList $view); $list -replace '\|.*' | Should -Be @(0, 0, -1, 1, 1)
+    $script:RowCache = New-RowCache; $script:Start = 'live'
+    $rows = foreach ($s in $script:Reg) { $r = New-ListedRow $s; $r._Unread = $false; $r._Room = $null; $r.TITLE = $s.name; $r.CTX = '120K'; $r.MODEL = 'fable-5-2'; $r.CWD = $s.cwd; $r.'LAST ACTION' = 'Bash: ' + ('git status and more ' * 9); $r }
+    Look (Format-Frame $view @($rows) $null) | Should -Be $list
+  }
+  It 'is one line for each session where a row is one line' {
+    $WrapLines = 2; $view = New-View; $view.LayoutMode = 1; Mock Get-RowCeiling { }; (Get-FirstList $view).BodyMap | Should -Be @(0, 1)
+  }
   It 'is none where no session would have a row' { $script:Reg = @(Entry 'b1' 13 'background'); Get-FirstList (New-View) | Should -BeNullOrEmpty }
   It 'answers nothing but where the cursor is: a copy, a peek and f wait for the worker' {
     $view = New-View; $p = Get-FirstList $view; Sync-View $view $p; $p.Copy | Should -BeNullOrEmpty; $p.Starting, $p.Unread | Should -Be @($true, $true)
@@ -302,6 +321,28 @@ Describe 'the first list, which the display process draws while the worker reads
   }
   It 'leaves the feed as it was: a worker that stops hands over to a start from the beginning' {
     $null = Get-FirstList (New-View); @($script:Roster).Count | Should -Be 0; $script:LiveRead.Count | Should -Be 0; $script:RosterAt | Should -BeNullOrEmpty; $script:TranscriptIndex | Should -BeNullOrEmpty
+  }
+}
+
+Describe 'the line between two sessions' {
+  BeforeAll {
+    $names = 'Columns', 'Palette', 'DarkPalette', 'LightPalette', 'Layouts', 'CeilingCache' | ForEach-Object { "`$script:$_" }
+    foreach ($s in $ctopAst.EndBlock.Statements) { if ($s.GetType().Name -eq 'AssignmentStatementAst' -and $s.Left.Extent.Text -in $names) { . ([scriptblock]::Create($s.Extent.Text)) } }
+    foreach ($c in $script:Columns) { if ($c.Auto) { $c.Floor = $c.Fixed } }; $HighlightModel = 'fable'; Mock Sync-SettingsFiles { '' }; Mock Get-RowCeiling { }; Mock Get-Process { }
+  }
+  BeforeEach { $script:FixedSize = @{ W = 200; H = 40 }; $script:LaunchedBy = @{}; $script:TranscriptIndex = @{}; $script:AutoWidth = @{}; $script:HighWater = @{}; $script:RowCache = New-RowCache }
+  AfterEach { $script:FixedSize = $null; $script:LayoutMode = 0 }
+  # it came with the first subagent and went with the last, and every session moved
+  It 'is there with a subagent listed and without, but where a row is one line (<Case>)' -ForEach @(
+    @{ Case = 'two lines, alone'; Lines = 2; Mode = 0; Child = $false; Want = 1 }, @{ Case = 'two lines, with one'; Lines = 2; Mode = 0; Child = $true; Want = 1 }
+    @{ Case = 'truncated, alone'; Lines = 2; Mode = 1; Child = $false; Want = 0 }, @{ Case = 'truncated, with one'; Lines = 2; Mode = 1; Child = $true; Want = 1 }
+    @{ Case = '-WrapLines 1, alone'; Lines = 1; Mode = 0; Child = $false; Want = 0 }, @{ Case = 'room for one line, alone'; Lines = 2; Mode = 0; Child = $false; Room = 1; Want = 0 }
+  ) {
+    $WrapLines = $Lines; $script:LayoutMode = $Mode
+    $rows = @(foreach ($id in 'a', 'b') { New-ListedRow ([pscustomobject]@{ sessionId = $id; kind = 'interactive'; name = $id; status = 'idle' }) })
+    if ($Child) { $k = New-ListedRow ([pscustomobject]@{ sessionId = 'k'; kind = 'subagent'; name = '  └ k'; status = 'idle' }); $k._Parent = 'a'; $rows = @($rows[0], $k, $rows[1]) }
+    $null = Render-Table $rows 'a' $(if ($Room) { $Room } else { 30 })
+    @($script:LineRow | Where-Object { $_ -eq -1 }).Count | Should -Be $Want; $script:LineRow[0] | Should -Be 0; $script:LineRow[-1] | Should -Be ($rows.Count - 1)
   }
 }
 
