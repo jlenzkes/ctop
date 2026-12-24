@@ -281,8 +281,9 @@ Describe 'CTX''s second line' {
     $script:CeilingCache = @{}; $script:RowCache = New-RowCache
     $script:ClaudeHome = Join-Path $TestDrive ([guid]::NewGuid().ToString('n'))
     $script:ManagedSettingsPath = Join-Path $TestDrive ('managed-' + [guid]::NewGuid().ToString('n') + '.json')
-    $script:Color = $false
+    $script:Color = $false; $env:DISABLE_AUTO_COMPACT = $null; $env:DISABLE_COMPACT = $null
   }
+  AfterEach { $env:DISABLE_AUTO_COMPACT = $null; $env:DISABLE_COMPACT = $null }
   It 'shows the ceiling under the context size on a Claude Code row' {
     $cols = @([pscustomobject]@{ Name = 'CTX'; Width = 5; Align = 'R'; Fixed = 5 })
     $r = [pscustomobject]@{ CTX = '806K'; VIA = 'vscode'; _Act = @{ Model = 'claude-opus-5-5'; Ctx = 806; Cwd = '' } }
@@ -357,11 +358,21 @@ Describe 'CTX''s second line' {
   It 'shows nothing under CTX where automatic compaction is off, and says so in the hover box' {
     $r = [pscustomobject]@{ NAME = 'a'; CTX = '806K'; VIA = 'cli'; CWD = '-'; _Act = @{ Model = 'claude-opus-5-5'; Ctx = 806; Cwd = '' } }
     $script:Color = $false; $cols = @([pscustomobject]@{ Name = 'CTX'; Width = 5; Align = 'R'; Fixed = 5 })
-    $on = Row-Key $cols $r ''; @(foreach ($l in (Format-Row $cols $r '' 2)) { (Strip-Ansi $l).Trim() }) | Should -Be @('806K', '/967K')
+    $env:DISABLE_COMPACT = '1'; $by = Row-Key $cols $r ''; $env:DISABLE_COMPACT = $null
+    $on = Row-Key $cols $r ''; $by | Should -Not -Be $on; @(foreach ($l in (Format-Row $cols $r '' 2)) { (Strip-Ansi $l).Trim() }) | Should -Be @('806K', '/967K')
     Settings $script:ClaudeHome '{ "autoCompactEnabled": false }'; $script:CeilingCache = @{}
     @(foreach ($l in (Format-Row $cols $r '' 2)) { (Strip-Ansi $l).Trim() }) | Should -Be @('806K', ''); Row-Key $cols $r '' | Should -Not -Be $on
     (Get-HoverParts $r 'CTX').Value | Should -Match '^806K tokens in context; automatic compaction is off \(autoCompactEnabled in .*settings\.json\)$'
     $r.CTX = '-'; (Get-HoverParts $r 'CTX').Value | Should -Match '^tokens in context not known; automatic compaction is off \('
+  }
+  # Sol, round 1 on PR #23: the model decides where the point is, and not whether there is one
+  It 'says that automatic compaction is off whatever the model is (<Case>)' -ForEach @(
+    @{ Case = 'none yet, or a run that tells none'; Model = '' }, @{ Case = 'a provider''s own ID for it'; Model = 'us.anthropic.claude-opus-4-8' }
+  ) {
+    $r = [pscustomobject]@{ NAME = 'a'; CTX = '-'; VIA = 'cli'; CWD = '-'; _Act = @{ Model = $Model; Ctx = '-'; Cwd = '' } }
+    (Get-HoverParts $r 'CTX').Value | Should -Be 'tokens in context not known'
+    $env:DISABLE_AUTO_COMPACT = '1'
+    (Get-HoverParts $r 'CTX').Value | Should -Be 'tokens in context not known; automatic compaction is off (DISABLE_AUTO_COMPACT)'
   }
   It 'says in the hover box where the ceiling comes from' {
     $r = [pscustomobject]@{ NAME = 'a'; CTX = '806K'; VIA = 'cli'; _Act = @{ Model = 'claude-opus-5-5'; Ctx = 806; Cwd = '' } }

@@ -6313,7 +6313,7 @@ function Render-Table([object[]]$rows, [string]$selectedId, [int]$room) {
   $first = $true
   $sig = ((@(foreach ($c in $cols) { "$($c.Name)=$($c.Width)" })) -join ',') + "|$maxLines|$($script:Color)|$($script:ThemeNow)"
   # a changed settings file or variable can move every row's ceiling (CTX's second line): redraw them all
-  if ($maxLines -gt 1 -and @($cols | Where-Object Name -eq 'CTX').Count) { $sig += "|$(Sync-SettingsFiles)|$env:CLAUDE_CODE_AUTO_COMPACT_WINDOW|$env:CLAUDE_CODE_DISABLE_1M_CONTEXT" }
+  if ($maxLines -gt 1 -and @($cols | Where-Object Name -eq 'CTX').Count) { $sig += "|$(Sync-SettingsFiles)|$(Get-CompactVars)" }
   # for scrolling: which body lines belong to the selected row, and which row each line belongs to
   $script:SelSpan = $null; $script:LineRow = [System.Collections.Generic.List[int]]::new(); $ord = 0
   foreach ($r in $rows) {
@@ -7587,8 +7587,8 @@ function Get-ColumnMeaning([string]$name) {
 # no file sets them; "" in a file cancels the shell's value.
 # Not seen by ctop: a --autocompact launch flag, a subagent's own window, idle compaction, the environment
 # of the process that started Claude Code (ctop reads its own), whether a project's env block applies yet
-# (Claude Code waits for the folder to be trusted), and a launch environment the Claude Desktop app builds,
-# which outranks the files.
+# (Claude Code waits for the folder to be trusted), a session told to leave settings files out (--setting-sources),
+# and a launch environment the Claude Desktop app builds, which outranks the files.
 $script:ClaudeHome = $ConfigDir
 $script:ManagedSettingsPath = if ($IsLinux) { '/etc/claude-code/managed-settings.json' }
                               elseif ($IsMacOS) { '/Library/Application Support/ClaudeCode/managed-settings.json' }
@@ -7666,6 +7666,8 @@ function Get-SessionEnv([string]$name, [string[]]$files) {
   }
   return @{ Value = [Environment]::GetEnvironmentVariable($name); From = $name }
 }
+# ctop's own variables that a compaction point goes by, as they are now.
+function Get-CompactVars { "$env:CLAUDE_CODE_AUTO_COMPACT_WINDOW|$env:CLAUDE_CODE_DISABLE_1M_CONTEXT|$env:DISABLE_AUTO_COMPACT|$env:DISABLE_COMPACT" }
 # What turns automatic compaction off for a session with these settings files, or $null while it is on.
 function Get-CompactOff([string[]]$files) {
   foreach ($name in 'DISABLE_AUTO_COMPACT', 'DISABLE_COMPACT') {
@@ -7677,12 +7679,12 @@ function Get-CompactOff([string[]]$files) {
     if ($d -and $d.autoCompactEnabled -is [bool]) { return $(if (-not $d.autoCompactEnabled) { "autoCompactEnabled in $f" }) }   # this file decides
   }
 }
-# @{ Tokens; Source } for a Claude model, @{ Off; Source } where automatic compaction is off, or $null. $ctxK: the
+# @{ Tokens; Source } for a Claude model, @{ Off; Source } where automatic compaction is off, for any, or $null. $ctxK: the
 # context seen, in K tokens (a 4.6 model past 200K must be running its [1m] variant). Kept for 5 s, and until a
 # settings file or ctop's own variables change: a row's cache key and its CTX cell both ask, and working it out
 # reads four files' entries.
 function Get-CompactCeiling([string]$model, [string]$cwd, [double]$ctxK) {
-  $mk = "`0$model`0$cwd`0$($ctxK -gt 200)`0$env:CLAUDE_CODE_AUTO_COMPACT_WINDOW`0$env:CLAUDE_CODE_DISABLE_1M_CONTEXT"   # `0: no file path
+  $mk = "`0$model`0$cwd`0$($ctxK -gt 200)`0$(Get-CompactVars)"   # `0: no file path
   $now = [datetime]::UtcNow
   $m = $script:CeilingCache[$mk]
   if ($m -and $m.Gen -eq $script:CeilingGen -and ($now - $m.At).TotalSeconds -lt 5) { return $m.Result }
@@ -7691,15 +7693,15 @@ function Get-CompactCeiling([string]$model, [string]$cwd, [double]$ctxK) {
   return $res
 }
 function Find-CompactCeiling([string]$model, [string]$cwd, [double]$ctxK) {
+  $files = Get-SettingsFiles $cwd
+  $never = Get-CompactOff $files   # whatever the model is
+  if ($never) { return @{ Off = $true; Source = $never } }
   $ext = $model -match '\[1m\]'   # an explicit [1m] ID: the 1M window (case-insensitive, as Claude Code reads it)
   $model = $model -replace '(?i)\[1m\]', ''
   if ($model -match '^(opus|sonnet|haiku|fable|mythos)-') { $model = 'claude-' + $model }   # ctop keeps the short name
   if ($model -notmatch '^claude-') { return $null }
   $canon = $model -replace '-\d{8}$', ''
   $native1M = $canon -match 'fable|mythos|sonnet-([5-9]|\d\d)|haiku-([5-9]|\d\d)|opus-4-([7-9])|opus-([5-9]|\d\d)'
-  $files = Get-SettingsFiles $cwd
-  $never = Get-CompactOff $files
-  if ($never) { return @{ Off = $true; Source = $never } }
   $off = Get-SessionEnv 'CLAUDE_CODE_DISABLE_1M_CONTEXT' $files
   $off1M = $off.Value -eq '1'
   $window = if ($off1M) { 200000 } elseif ($native1M -or $ext -or $ctxK -gt 200) { 1000000 } else { 200000 }

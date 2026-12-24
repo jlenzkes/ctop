@@ -15,7 +15,7 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 5. **Not in the queue:** no fix is known, it waits on evidence ctop does not have, or the fix costs more than the fault.
    Each entry keeps what would change that: D4, D5, D6, D8, D11, D13, D14, D15, D17, D18, D22, D23, D26, D30, D39, D43,
    D50, D51, D52, D55, D57, D58, D59, D65, D66, D67, D75, D76, D77, D78, D79, D83, D84, D87, D89, D91, D95, D96,
-   D99, D100, D102, D103, D104
+   D99, D100, D102, D103, D104, D106, D107
 
 ## Behaviour
 
@@ -680,6 +680,23 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   without a reply, or one of a model ctop does not know. A window of 44 lines with 20 of those, and short details, shows 13; it showed 20.
 - **Why kept:** the widths and the rest are in the transcripts, which the list is there not to wait for. Scrolling, or `v`,
   shows the other sessions.
+
+### D106. A helper DLL put in place at the last try is not used by the ctop that made it
+
+- **Where:** `Import-HelperDll` (Sol, round 1 on PR #23). Three tries have to fail first: another program holds the file, each time.
+- **What happens:** the fourth try puts the DLL there and does not load it, so this ctop compiles its helper in memory, as it does where
+  no DLL can be kept. The next start loads the DLL. Also, by Windows' documentation, a replacement can fail after the old file is gone; then
+  the next try, or the next start, compiles one.
+- **Why kept:** it costs one start about a second. Neither has been seen; he put both in by hand.
+
+### D107. The compaction point goes by the settings ctop reads, not by those the session read
+
+- **Where:** `Get-SettingsFiles` and `Get-SessionEnv`; the comment above `$script:ClaudeHome` lists what they cannot see.
+- **What happens:** a session started with `--setting-sources project` leaves your own settings out, and one started from another shell can
+  have other variables. If those are what sets its compaction point, or turns automatic compaction off, CTX and the box over it are wrong for it
+  (Sol, round 1 on PR #23; uncommon, his estimate). The box names the file or the variable it goes by.
+- **Possible fix:** for `--setting-sources`, the command line of the session's process, as `claude -p` runs are read now. Not for the variables:
+  a process's environment holds its keys too, and ctop has no business there.
 
 ## Not yet checked (not bugs)
 
