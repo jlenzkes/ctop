@@ -675,6 +675,19 @@ Describe 'a Copilot CLI session in a linked git worktree whose HEAD cannot be re
     Update-CopilotCliRoster $none 60000
     (New-CopilotCliRow @($script:CopilotCliRows)[0] $false).BRANCH | Should -Be 'wt:recorded-branch'
   }
+  # what `git worktree list` (2.56.1) puts first, for a worktree of each: peek said "main repo" and no more
+  It 'names the main repository of a worktree of <Kind> as git does' -ForEach @(
+    @{ Kind = 'a bare repository'; Git = 'repo.git'; Main = 'repo.git' }
+    @{ Kind = 'a submodule'; Git = 'super/.git/modules/sub'; Main = 'super/.git/modules/sub' }
+    @{ Kind = 'an ordinary repository'; Git = 'one/.git'; Main = 'one' }
+  ) {
+    $dir = Join-Path $work "$Git/worktrees/w"; $w = Join-Path $work 'w'; foreach ($d in $dir, $w) { [void][IO.Directory]::CreateDirectory($d) }
+    [IO.File]::WriteAllText((Join-Path $w '.git'), "gitdir: $($dir.Replace('\', '/'))`n"); [IO.File]::WriteAllText((Join-Path $dir 'commondir'), "../..`n")
+    [IO.File]::WriteAllText((Join-Path $dir 'HEAD'), "ref: refs/heads/b`n")
+    $g = Get-GitInfo $w; "$($g.Branch) $($g.Worktree)" | Should -Be 'b True'; $g.Main | Should -Be ([IO.Path]::GetFullPath((Join-Path $work $Main)))
+    [IO.File]::WriteAllText((Join-Path $dir 'commondir'), ''); $script:BranchCache = @{}
+    (Get-PeekText ([pscustomobject]@{ NAME = 'a'; STATE = 'idle'; _Act = @{}; _Git = (Get-GitInfo $w) })) -match 'WORKTREE' | Should -BeExactly '  WORKTREE     yes — branch b' -Because 'one that cannot be read is not named'
+  }
   It 'keeps the worktree marker while another program holds HEAD' {
     if (-not $enforced) { Set-ItResult -Skipped -Because 'this platform does not keep a reader out of a file held with FileShare.None'; return }
     $fs = [IO.File]::Open($head, 'Open', 'ReadWrite', 'None')

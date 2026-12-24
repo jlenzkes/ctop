@@ -2483,6 +2483,14 @@ function Read-ReftableHead([string]$dir) {
     if ($t -cmatch "\x00[\x21\x22]HEAD[\x80-\xFF]*[\x00-\x7F]([\s\S]{$idBytes})") { return -join ($latin1.GetBytes($Matches[1]) | ForEach-Object { $_.ToString('x2') }) }
   }
 }
+# The git directory that a linked worktree's own, $dir, shares with its main repository, from its commondir file (git worktree add
+# writes it); '' where that cannot be read.
+function Get-CommonGitDir([string]$dir) {
+  try {
+    $c = (Read-SharedText (Join-Path $dir 'commondir')) -replace '[\r\n]+\z', ''; if (-not $c) { return '' }
+    [IO.Path]::GetFullPath($(if ([IO.Path]::IsPathRooted($c)) { $c } else { Join-Path $dir $c }))
+  } catch { '' }
+}
 function Get-GitInfo([string]$dir) {
   $none = @{ Branch = '-'; Worktree = $false; Main = '' }
   if (-not $dir) { return $none }
@@ -2495,13 +2503,13 @@ function Get-GitInfo([string]$dir) {
       $g = Join-Path $d '.git'
       $wt = $false; $main = ''
       $headFile = if (Test-Path -LiteralPath $g -PathType Leaf) {
-        # .git is a pointer file "gitdir: <dir>": a linked worktree's dir has a commondir file naming the main
-        # repository's (git worktree add writes it); a submodule's, under the superproject's .git/modules/, has
-        # none: it is the submodule's own repository, not a worktree, whatever its path
+        # .git is a pointer file "gitdir: <dir>": a linked worktree's dir has a commondir file; a submodule's, under
+        # the superproject's .git/modules/, has none: it is the submodule's own repository, not a worktree, whatever its path.
+        # The main repository is named as git worktree list names it: by its folder, or by its git directory where that is no .git
         $ptr = ([string]$(try { Read-SharedText $g -FirstLine } catch { '' })) -replace '^gitdir:\s*', ''
         if (-not [IO.Path]::IsPathRooted($ptr)) { $ptr = Join-Path $d $ptr }
         $wt = [bool]$ptr -and (Test-Path -LiteralPath (Join-Path $ptr 'commondir') -PathType Leaf)
-        if ($ptr -match '^(.*)[\\/]\.git[\\/]worktrees[\\/]') { $main = $Matches[1] }
+        if ($wt) { $common = Get-CommonGitDir $ptr; $main = $common -replace '[\\/]\.git\z', '' }
         Join-Path $ptr 'HEAD'
       } else { Join-Path $g 'HEAD' }
       # a HEAD that is held, empty or too short gives branch '-' and keeps the worktree .git named above.
@@ -2539,12 +2547,7 @@ function Get-GitInfo([string]$dir) {
             # in its commondir file); read only here. A config that can't be read means SHA-1.
             $w = 40
             try {
-              $cd = Split-Path -Parent $headFile
-              $cf = Join-Path $cd 'commondir'
-              if (Test-Path -LiteralPath $cf -PathType Leaf) {
-                $c = (Read-SharedText $cf) -replace '[\r\n]+\z', ''
-                $cd = if ([IO.Path]::IsPathRooted($c)) { $c } else { Join-Path $cd $c }
-              }
+              $cd = if ($wt) { $common } else { Split-Path -Parent $headFile }
               $sec = ''
               foreach ($l in ((Read-SharedText (Join-Path $cd 'config')) -split '\r?\n')) {
                 if ($l -match '^\s*\[') { $sec = if ($l -match '^\s*\[\s*([A-Za-z0-9.-]+)\s*\]') { $Matches[1].ToLowerInvariant() } else { '' } }
@@ -6486,7 +6489,7 @@ function Build-Peek([object]$r, [object]$owner = $null) {
     $(Peek-Block 'LAST ACTION' $(if ($running.Count) { "$(Format-JobStatus $running[0].Job) $($running[0].Text)" } elseif ($r._Act.LastFull) { $r._Act.LastFull } else { $r.'LAST ACTION' })),
     $(Get-QuestionLines @($r._Act.Questions)),
     "  CWD          $cwd",
-    $(if ($r._Git.Worktree) { "  WORKTREE     yes — branch $(Get-PlainSessionText $r._Git.Branch); main repo $(Get-PlainSessionText $r._Git.Main)" } else { $null }),
+    $(if ($r._Git.Worktree) { "  WORKTREE     yes — branch $(Get-PlainSessionText $r._Git.Branch)$(if ($r._Git.Main) { "; main repo $(Get-PlainSessionText $r._Git.Main)" })" } else { $null }),
     $(if ($launchCwd -and -not [string]::Equals($launchCwd, $cwd, [StringComparison]::OrdinalIgnoreCase)) { "  LAUNCHED IN  $launchCwd   (session has since moved)" } else { $null }),
     $(if ($r._Parent) { "  PARENT       session $(Get-PlainSessionText $r._Parent)" + $(if ($r._Depth) { "   depth $(Get-PlainSessionText $r._Depth)" }) + $(if ($r._Spawner) { "   spawned by agent " + $spawner.Substring(0, [math]::Min(8, $spawner.Length)) } else { '   spawned by the session' }) } else { "  SESSION ID   $(Get-PlainSessionText $r._SessionId)" }),
     $(if (Test-TreeCost $r) {
