@@ -11,11 +11,12 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 1. **Wrong figures, wrong states and crashes:** none
 2. **Display and help:** none
 3. **Code that only a maintainer meets:** none
-4. **Larger, each with a design first:** D7, D12, D32
+4. **Larger, each with a design first:** none
 5. **Not in the queue:** no fix is known, it waits on evidence ctop does not have, or the fix costs more than the fault.
-   Each entry keeps what would change that: D4, D5, D6, D8, D11, D13, D14, D15, D17, D18, D22, D23, D26, D30, D31, D38, D39, D43,
-   D50, D51, D52, D55, D57, D58, D59, D65, D66, D74, D75, D76, D77, D78, D79, D83, D84, D87, D89, D91, D95, D96,
-   D99, D100, D102, D103, D104, D106, D107, D108
+   Each entry keeps what would change that: D4, D5, D6, D7, D8, D11, D12, D13, D14, D15, D17, D18, D22, D23, D26, D30, D31, D32, D38,
+   D39, D43, D50, D51, D52, D55, D57, D58, D59, D65, D66, D74, D75, D76, D77, D78, D79, D83, D84, D87, D89, D91, D95, D96,
+   D99, D100, D102, D103, D104, D106, D107, D108. (D7, D12 and D32 on the owner's word, 24 Dec 2026. Look at
+   one again when what its entry says would call for it has happened.)
 
 ## Behaviour
 
