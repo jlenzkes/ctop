@@ -113,7 +113,7 @@
   sees. Width: -MaxWidth, else the window's, else 200 columns.
 
 .NOTES
-  VERSION 2026.12.24.2 — calendar versioning: YYYY.MM.DD of the build, then that day's build
+  VERSION 2026.12.24.3 — calendar versioning: YYYY.MM.DD of the build, then that day's build
   number. Shown as "build …" at the end of the instrument strip (line 2), on the help screen and
   on any crash message; -Version prints it.
   Release notes: CHANGELOG.md, beside this script.
@@ -153,7 +153,7 @@ param(
   [switch]$Version,
   [Parameter(DontShow)][switch]$Worker
 )
-$script:CtopVersion = '2026.12.24.2'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
+$script:CtopVersion = '2026.12.24.3'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
 if ($Version) { "ctop $script:CtopVersion"; return }
 # CTOP_TRACE=<file>: each process appends when it reaches a startup phase (Unix ms, ms since its own start,
 # role, phase), to see where startup time goes. Off unless set; failures to write are ignored.
@@ -5959,7 +5959,7 @@ function Auto-Width([string]$name, [int]$floor, [object[]]$rows, [int]$max = 0) 
     $widths = $r._Widths; $l = $null
     if ($null -ne $widths) { $l = $widths[$name] }
     if ($null -eq $l) {
-      # Only controls or adjacent whitespace may change in Clean.
+      # Only controls or adjacent whitespace may change in Clean (asked here: a call for each cell costs a frame 15 ms).
       $text = [string]$r.$name
       if ([regex]::IsMatch($text, '\p{Cc}|\s\s')) { $text = Clean $text }
       $l = Get-CellWidth $text; if ($r._Room) { $l = [math]::Max($l, [int]$r._Room[$name]) }
@@ -6184,9 +6184,9 @@ function Format-Row([object[]]$cols, $r, [string]$sep, [int]$maxLines) {
     elseif ($c.Name -eq 'CTX' -and $maxLines -gt 1 -and (Test-Ceiling $r)) {
       # its line is there before the point is known (not read yet, or no reply yet), or the row would grow as it comes
       $ceil = Get-RowCeiling $r
-      $pieces = @(((Fit $v $c.Width $c.Align)).TrimEnd(), $(if ($ceil) { ((Fit (Format-Ceiling $ceil.Tokens) $c.Width $c.Align)).TrimEnd() } else { '' }))
+      $pieces = @(((Fit $v $c.Width $c.Align)).TrimEnd(), $(if ($ceil.Tokens) { ((Fit (Format-Ceiling $ceil.Tokens) $c.Width $c.Align)).TrimEnd() } else { '' }))
     }
-    elseif ($c.Name -eq 'ACTIVITY' -and $v -match '^[█▒·▁░▼ ]+$') {
+    elseif ($c.Name -eq 'ACTIVITY' -and $v -match '^[█▒·▁░▼ ]+\z') {
       # samples, not text: each blank is a 2 s sample, so none is collapsed (Fit's Clean would), and a history
       # shorter than the column (a row newer than ctop's run) is drawn flush right, newest sample at the right
       # edge as on a full one. Drawn from the left it grew rightward while the full ones moved left.
@@ -6313,7 +6313,7 @@ function Render-Table([object[]]$rows, [string]$selectedId, [int]$room) {
   $first = $true
   $sig = ((@(foreach ($c in $cols) { "$($c.Name)=$($c.Width)" })) -join ',') + "|$maxLines|$($script:Color)|$($script:ThemeNow)"
   # a changed settings file or variable can move every row's ceiling (CTX's second line): redraw them all
-  if ($maxLines -gt 1 -and @($cols | Where-Object Name -eq 'CTX').Count) { $sig += "|$(Sync-SettingsFiles)|$env:CLAUDE_CODE_AUTO_COMPACT_WINDOW|$env:CLAUDE_CODE_DISABLE_1M_CONTEXT" }
+  if ($maxLines -gt 1 -and @($cols | Where-Object Name -eq 'CTX').Count) { $sig += "|$(Sync-SettingsFiles)|$(Get-CompactVars)" }
   # for scrolling: which body lines belong to the selected row, and which row each line belongs to
   $script:SelSpan = $null; $script:LineRow = [System.Collections.Generic.List[int]]::new(); $ord = 0
   foreach ($r in $rows) {
@@ -6619,7 +6619,8 @@ function Get-ColumnDescriptions {
   @{ Source = 'T'; Name = 'CTX'; Meaning = @('context size in K tokens (input + cache tokens on the newest',   # 62 cells a line: whole at 80 columns
       'assistant entry). Under it, /967K: the latest point at which',
       'Claude Code compacts it, or the window you set. By default it',
-      'compacts a 1M model sooner, at about 367K') }
+      'compacts a 1M model sooner, at about 367K. Nothing there:',
+      'automatic compaction is off, or the model is not known') }
   @{ Source = 'T'; Name = 'CMP'; Meaning = @('compactions so far. Purple = one in the last 10 min, yellow =',
       'older. Each replaces the history with a summary; peek and the',
       'hover box say when, why and how big. While you were away =',
@@ -6805,7 +6806,7 @@ function Show-Help {
     '  Cline, Copilot and the Copilot CLI are read from their own files instead: see OTHER AGENTS.',
     ''
     foreach ($column in (Get-ColumnDescriptions)) {
-      '  {0,-11} {1}  {2}' -f $column.Name, $column.Source, $column.Meaning[0]
+      '  {0,-11} {1}  {2}' -f $column.Name, $column.Source, @($column.Meaning)[0]
       foreach ($line in ($column.Meaning | Select-Object -Skip 1)) { '                 ' + $line }
     }
     '',
@@ -7131,41 +7132,21 @@ function Get-DllRuntime { if ($PSVersionTable.PSEdition -eq 'Core') { "core$([En
 # Compiled under a name of its own and renamed into place (Import-ConType says why). Every path is taken
 # literally: Add-Type reads -OutputAssembly and -Path as wildcards, so a config folder with [ or ] in its name
 # would never keep a DLL and would compile on every start; the DLL is compiled from
-# inside the folder under a plain name. A DLL that is there but damaged (no assembly, or one that does not load)
-# is deleted and compiled again; one that can't be deleted (in use), or can't be opened for the moment, is left.
+# inside the folder under a plain name. One that is there but damaged (no assembly, or one that does not load) is
+# compiled again and replaced; one that can't be replaced (in use), or can't be opened for the moment, is left.
 # A compile that leaves no DLL is not tried again. $refs: assemblies the source needs beyond the defaults.
 # $noWrite (a snapshot): only an existing DLL is loaded, and nothing is compiled, renamed or deleted.
 function Import-HelperDll([string]$src, [string]$dll, [string]$prefix, [string]$typeName, [string[]]$refs = @(), [switch]$noWrite) {
-  $dir = Split-Path -Parent $dll
-  for ($try = 0; $try -lt 3; $try++) {
-    if (-not [IO.File]::Exists($dll)) {
-      if ($noWrite) { return $false }
-      $name = "$prefix-tmp-$PID-" + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.dll'
-      $tmp = Join-Path $dir $name
-      $pushed = $false
-      try {
-        # from inside the folder (entered literally), under a name with no wildcard in it: Add-Type reads
-        # -OutputAssembly as a wildcard path, so a folder with [ or ] (and a temp folder with them too) would
-        # never get a DLL
-        Push-Location -LiteralPath $dir -ErrorAction Stop; $pushed = $true
-        $opt = if ($PSVersionTable.PSEdition -eq 'Core') { @{ CompilerOptions = '/optimize+' } } else { @{} }   # (5.1 has no such option, and needs none)
-        Add-Type -TypeDefinition $src -OutputAssembly $name -OutputType Library -ReferencedAssemblies $refs @opt -ErrorAction Stop
-        Pop-Location; $pushed = $false
-        try { [IO.File]::Move($tmp, $dll); Remove-OldConDlls $dll $prefix } catch { }   # lost the race: the winner's DLL is there
-      } catch { }
-      finally { if ($pushed) { Pop-Location }; if ([IO.File]::Exists($tmp)) { try { [IO.File]::Delete($tmp) } catch { } } }
-      # no DLL after a compile (no compiler, a folder it can't write): compiling again fails the same way
-      if (-not [IO.File]::Exists($dll)) { break }
-    }
+  $dir = Split-Path -Parent $dll; $cannot = $false
+  for ($try = 0; $try -lt 4; $try++) {
     # Read once, then loaded from those bytes: the file is touched by that one read and never held after it. A DLL
     # that can't be read for the moment (another program holding it: an IOException) may well be whole, and is
     # waited for, not deleted. Damaged is what .NET says is no assembly (BadImageFormatException), or an assembly
     # without the type: compiled again. Not checked by its path and then loaded from it (LoadFrom): a program
-    # taking it between the two would make the load fail, which would be taken for damage and the whole DLL
-    # deleted; and an assembly without the type, loaded from its path, would hold its own file, which could then
-    # never be replaced.
-    $bad = $false; $bytes = $null
-    try { $bytes = [IO.File]::ReadAllBytes($dll) } catch { }   # held, denied, or gone: not damage
+    # taking it between the two would make the load fail, which would be taken for damage; and an assembly
+    # without the type, loaded from its path, would hold its own file, which could then never be replaced.
+    $missing = -not [IO.File]::Exists($dll); $bad = $false; $bytes = $null
+    if (-not $missing) { try { $bytes = [IO.File]::ReadAllBytes($dll) } catch { } }   # held, denied, or gone: not damage
     if ($null -ne $bytes) {
       try { $null = [Reflection.Assembly]::Load($bytes); if ($typeName -as [type]) { return $true }; $bad = $true } catch {
         $x = $_.Exception; while ($x.InnerException) { $x = $x.InnerException }
@@ -7173,23 +7154,25 @@ function Import-HelperDll([string]$src, [string]$dll, [string]$prefix, [string]$
       }
     }
     if ($noWrite) { return $false }
-    if ($bad) {
-      # Deleted only if it is still the file that was read: another ctop may have replaced it since (deleted the damaged
-      # one, compiled, renamed its own into place), and deleting by name would delete that one, for good where
-      # nothing compiles. So it is renamed aside in one step to a name of its own, compared there with the bytes
-      # read, and deleted only if they are the same; a different file is renamed back (if another was published in the
-      # meantime, that one stays and this goes). A kill between the two renames leaves a ctop-*-tmp-* file, which
-      # Remove-OldConDlls clears once it is 10 minutes old.
-      $aside = Join-Path $dir ("$prefix-tmp-$PID-" + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.dll')
-      $moved = $false
-      try { [IO.File]::Move($dll, $aside); $moved = $true } catch { Start-Sleep -Milliseconds (50 * ($try + 1)) }   # held, or gone
-      if ($moved) {
-        $now = $null; try { $now = [IO.File]::ReadAllBytes($aside) } catch { }
-        if ($null -ne $now -and [Linq.Enumerable]::SequenceEqual([byte[]]$now, [byte[]]$bytes)) { try { [IO.File]::Delete($aside) } catch { } }
-        else { try { [IO.File]::Move($aside, $dll) } catch { if ([IO.File]::Exists($dll)) { try { [IO.File]::Delete($aside) } catch { } } } }
-      }
-    }
-    else { Start-Sleep -Milliseconds (50 * ($try + 1)) }   # can't be opened for the moment, or gone
+    if (-not $missing -and -not $bad) { Start-Sleep -Milliseconds (50 * ($try + 1)); continue }   # can't be opened for the moment, or gone
+    if ($cannot) { break }   # compiling again would fail the same way
+    # A damaged DLL goes only as the one compiled here takes its place. By then another ctop may have put a whole one there:
+    # as good, and nothing is lost by that. Where nothing compiles, neither is ever taken away.
+    $name = "$prefix-tmp-$PID-" + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.dll'
+    $tmp = Join-Path $dir $name
+    $pushed = $false; $cannot = $true
+    try {
+      # from inside the folder (entered literally), under a name with no wildcard in it: Add-Type reads
+      # -OutputAssembly as a wildcard path, so a folder with [ or ] (and a temp folder with them too) would
+      # never get a DLL
+      Push-Location -LiteralPath $dir -ErrorAction Stop; $pushed = $true
+      $opt = if ($PSVersionTable.PSEdition -eq 'Core') { @{ CompilerOptions = '/optimize+' } } else { @{} }   # (5.1 has no such option, and needs none)
+      Add-Type -TypeDefinition $src -OutputAssembly $name -OutputType Library -ReferencedAssemblies $refs @opt -ErrorAction Stop
+      Pop-Location; $pushed = $false; $cannot = -not [IO.File]::Exists($tmp)
+      # not Move-Over: on 5.1 it needs one of these DLLs itself
+      try { if ($bad) { [IO.File]::Replace($tmp, $dll, [NullString]::Value) } else { [IO.File]::Move($tmp, $dll) }; Remove-OldConDlls $dll $prefix } catch { }   # lost the race: the winner's DLL is there
+    } catch { }
+    finally { if ($pushed) { Pop-Location }; if ([IO.File]::Exists($tmp)) { try { [IO.File]::Delete($tmp) } catch { } } }
   }
   return [bool]($typeName -as [type])
 }
@@ -7594,16 +7577,18 @@ function Get-ColumnMeaning([string]$name) {
 # highest-precedence one (managed > project local > project > user) that sets a window for the model
 # (modelSettings.<model>.autoCompactWindow) or for every model (the top-level autoCompactWindow)
 # decides, the model's own over the top-level in one file; "auto" means the default. Any window is capped
-# at the model's context window.
-# The two variables: Claude Code writes a settings file's env block into its own environment, over the
+# at the model's context window. With automatic compaction off there is no such point: autoCompactEnabled false in the
+# highest-precedence file that sets it, or DISABLE_AUTO_COMPACT or DISABLE_COMPACT on, whatever the setting says
+# (settings-reference and env-vars, read 2026-12-24).
+# The variables: Claude Code writes a settings file's env block into its own environment, over the
 # value it inherited from the shell (code.claude.com/docs/en/settings-reference, "How env values interact
 # with your shell"), the highest-precedence file's value when several set it. So ctop takes them from the
 # settings files' env blocks first, and from its own environment (its best guess at the shell's) only when
 # no file sets them; "" in a file cancels the shell's value.
 # Not seen by ctop: a --autocompact launch flag, a subagent's own window, idle compaction, the environment
 # of the process that started Claude Code (ctop reads its own), whether a project's env block applies yet
-# (Claude Code waits for the folder to be trusted), and a launch environment the Claude Desktop app builds,
-# which outranks the files.
+# (Claude Code waits for the folder to be trusted), a session told to leave settings files out (--setting-sources),
+# and a launch environment the Claude Desktop app builds, which outranks the files.
 $script:ClaudeHome = $ConfigDir
 $script:ManagedSettingsPath = if ($IsLinux) { '/etc/claude-code/managed-settings.json' }
                               elseif ($IsMacOS) { '/Library/Application Support/ClaudeCode/managed-settings.json' }
@@ -7681,11 +7666,25 @@ function Get-SessionEnv([string]$name, [string[]]$files) {
   }
   return @{ Value = [Environment]::GetEnvironmentVariable($name); From = $name }
 }
-# @{ Tokens; Source } for a Claude model, or $null. $ctxK: the context seen, in K tokens (a 4.6 model past
-# 200K must be running its [1m] variant). Kept for 5 s, and until a settings file or ctop's own variables
-# change: a row's cache key and its CTX cell both ask, and working it out reads four files' entries.
+# ctop's own variables that a compaction point goes by, as they are now.
+function Get-CompactVars { "$env:CLAUDE_CODE_AUTO_COMPACT_WINDOW|$env:CLAUDE_CODE_DISABLE_1M_CONTEXT|$env:DISABLE_AUTO_COMPACT|$env:DISABLE_COMPACT" }
+# What turns automatic compaction off for a session with these settings files, or $null while it is on.
+function Get-CompactOff([string[]]$files) {
+  foreach ($name in 'DISABLE_AUTO_COMPACT', 'DISABLE_COMPACT') {
+    $v = Get-SessionEnv $name $files
+    if ([string]$v.Value -in '1', 'true', 'yes', 'on') { return $v.From }
+  }
+  foreach ($f in $files) {
+    $d = Read-SettingsFile $f
+    if ($d -and $d.autoCompactEnabled -is [bool]) { return $(if (-not $d.autoCompactEnabled) { "autoCompactEnabled in $f" }) }   # this file decides
+  }
+}
+# @{ Tokens; Source } for a Claude model, @{ Off; Source } where automatic compaction is off, for any, or $null. $ctxK: the
+# context seen, in K tokens (a 4.6 model past 200K must be running its [1m] variant). Kept for 5 s, and until a
+# settings file or ctop's own variables change: a row's cache key and its CTX cell both ask, and working it out
+# reads four files' entries.
 function Get-CompactCeiling([string]$model, [string]$cwd, [double]$ctxK) {
-  $mk = "`0$model`0$cwd`0$($ctxK -gt 200)`0$env:CLAUDE_CODE_AUTO_COMPACT_WINDOW`0$env:CLAUDE_CODE_DISABLE_1M_CONTEXT"   # `0: no file path
+  $mk = "`0$model`0$cwd`0$($ctxK -gt 200)`0$(Get-CompactVars)"   # `0: no file path
   $now = [datetime]::UtcNow
   $m = $script:CeilingCache[$mk]
   if ($m -and $m.Gen -eq $script:CeilingGen -and ($now - $m.At).TotalSeconds -lt 5) { return $m.Result }
@@ -7694,13 +7693,15 @@ function Get-CompactCeiling([string]$model, [string]$cwd, [double]$ctxK) {
   return $res
 }
 function Find-CompactCeiling([string]$model, [string]$cwd, [double]$ctxK) {
+  $files = Get-SettingsFiles $cwd
+  $never = Get-CompactOff $files   # whatever the model is
+  if ($never) { return @{ Off = $true; Source = $never } }
   $ext = $model -match '\[1m\]'   # an explicit [1m] ID: the 1M window (case-insensitive, as Claude Code reads it)
   $model = $model -replace '(?i)\[1m\]', ''
   if ($model -match '^(opus|sonnet|haiku|fable|mythos)-') { $model = 'claude-' + $model }   # ctop keeps the short name
   if ($model -notmatch '^claude-') { return $null }
   $canon = $model -replace '-\d{8}$', ''
   $native1M = $canon -match 'fable|mythos|sonnet-([5-9]|\d\d)|haiku-([5-9]|\d\d)|opus-4-([7-9])|opus-([5-9]|\d\d)'
-  $files = Get-SettingsFiles $cwd
   $off = Get-SessionEnv 'CLAUDE_CODE_DISABLE_1M_CONTEXT' $files
   $off1M = $off.Value -eq '1'
   $window = if ($off1M) { 200000 } elseif ($native1M -or $ext -or $ctxK -gt 200) { 1000000 } else { 200000 }
@@ -7734,8 +7735,8 @@ function Format-Ceiling([long]$tokens) {
   return '/' + $k + 'K'   # 999,500 rounds to 1000K: shown as /1M above, not six characters in CTX's five
 }
 # The ceiling for a row, or $null: Claude Code rows only (Copilot and Cline compact by their own rules).
-# Whether a row has such a point, known or not: a job has no context, and the other agents' is not known.
-function Test-Ceiling($r) { $r._Act -and -not $r._Job -and [string]$r.VIA -notin 'copilot', 'cline', 'copilot-cli' }
+# Whether a row can have such a point, known or not: a job has no context, and the other agents' is not known.
+function Test-Ceiling($r) { $r._Act -and -not $r._Job -and -not $r._Agent }
 function Get-RowCeiling($r) {
   if (-not (Test-Ceiling $r)) { return $null }
   $k = 0.0; [void][double]::TryParse([string]$r._Act.Ctx, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$k)
@@ -7754,7 +7755,9 @@ function Get-HoverParts($r, [string]$name) {
                     if ($null -ne $d) { '$' + $d.ToString('0.00', $inv) + " to write $([math]::Round([double]$r._Cache.RecacheTokens / 1000))K tokens back into the cache ($($r._Cache.Ttl))" } else { [string]$r.RECACHE } }
     'CTX'         { $ceil = Get-RowCeiling $r
                     $unknown = if ($r.CTX -eq '-') { 'tokens in context not known' }
-                    if ($ceil) { "$(if ($unknown) { $unknown } else { "$($r.CTX) tokens in context" }); compacts at $(if ($ceil.Latest) { 'the latest at ' })about $([math]::Round($ceil.Tokens / 1000))K ($($ceil.Source))" } elseif ($unknown) { $unknown } else { [string]$r.CTX } }
+                    $now = if ($unknown) { $unknown } else { "$($r.CTX) tokens in context" }
+                    if ($ceil.Off) { "$now; automatic compaction is off ($($ceil.Source))" }
+                    elseif ($ceil) { "$now; compacts at $(if ($ceil.Latest) { 'the latest at ' })about $([math]::Round($ceil.Tokens / 1000))K ($($ceil.Source))" } elseif ($unknown) { $unknown } else { [string]$r.CTX } }
     'CMP'         { if ($r.CMP) { Format-Compactions $r._Act } else { '' } }
     'LAST ACTION' { if ($r._Act.LastFull) { [string]$r._Act.LastFull } else { [string]$r.$name } }
     'MODEL'       { $t = [string]$r.MODEL; $e = Get-ThinkingLevel $r._Act

@@ -2,6 +2,13 @@
 
 Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build number. Newest first.
 
+## 2026.12.24.3 — no compaction point where automatic compaction is off
+
+- With automatic compaction turned off in Claude Code, CTX no longer shows `/967K` under a session's context size, and the box over it
+  says that it is off, and by what: `autoCompactEnabled` set to false in a settings file (the Auto-compact row of `/config`), or
+  `DISABLE_AUTO_COMPACT` or `DISABLE_COMPACT` in a settings file or in the environment ctop was started in.
+- A damaged helper DLL in Claude's folder is replaced once a new one is compiled, and never taken away before.
+
 ## 2026.12.24.2 — the table keeps one look, from the first list on
 
 - The faint line between two sessions is always there. It came with the first row drawn under a session (a subagent, a job) and went

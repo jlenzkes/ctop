@@ -60,13 +60,14 @@ Describe 'Column help and hover' {
   It 'shows a changed column record in help and hover' {
     $columns = @(Get-ColumnDescriptions)
     $turn = $columns | Where-Object Name -eq 'TURN'
-    $turn.Meaning = @('new first line', 'new continuation')
+    $turn.Meaning = @('new first line', 'new continuation'); ($columns | Where-Object Name -eq 'PID').Meaning = 'one line, not in a list'
     Mock Get-ColumnDescriptions { $columns }
 
     { Show-Help } | Should -Throw 'help frame captured'
     $script:HelpLines | Should -Contain '  TURN        T  new first line'
     $script:HelpLines | Should -Contain '                 new continuation'
     Get-ColumnMeaning 'TURN' | Should -BeExactly 'new first line new continuation'
+    $script:HelpLines | Should -Contain '  PID         O  one line, not in a list'; Get-ColumnMeaning 'PID' | Should -BeExactly 'one line, not in a list'
   }
   It 'has the mouse''s part of help whole at 80 columns' {
     { Show-Help } | Should -Throw 'help frame captured'
