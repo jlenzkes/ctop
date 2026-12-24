@@ -9,8 +9,8 @@ if ($parseErrors) { throw "ctop.ps1 does not parse: $($parseErrors[0].Message) (
 foreach ($def in $ctopAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false)) {
   . ([scriptblock]::Create($def.Extent.Text))
 }
-# What Save-ScanCache counts the days back from
-$script:LastSave = Get-Date
+# What Save-ScanCache counts the days back from, and Sync-SettingsFiles its hour
+$script:LastSave = $script:CeilingFrom = Get-Date
 # What Add-Sample adds to: a sample falls due 2 s after the last, so on a slow machine in the middle of any test that builds rows
 $script:History = @{}; $script:CompactSeen = @{}; $script:SparkLen = 20
 # A row's peek as text: each line of it, or, with a width, each line that a window so wide draws of it

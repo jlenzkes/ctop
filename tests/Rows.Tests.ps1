@@ -330,6 +330,10 @@ Describe 'Build-Rows: a gone row''s cache' {
     $peek | Should -Match ([regex]::Escape('out.jsonl'))
     $peek | Should -Match '  out 3\+  ' -Because 'they are as each reply began'
     $peek | Should -Not -Match 'resume'
+    # its running command, and a background one, are known by their calls
+    $script:JobMap = @{ 2147483646 = @{ Helpers = 0; Hooks = @(); Jobs = @(foreach ($j in @('make', -249, 6), @('test', -99, 7)) { @{ Kind = 'bash'; Label = $j[0]; Full = $j[0]; Since = (Get-Date).AddSeconds($j[1]); Pid = $j[2] } }) } }
+    $peek = @(Get-PeekText (Row)) -join "`n"; $script:JobMap = @{}
+    $peek | Should -Match '(?m)^  LAST ACTION  running .*pid 7'; $peek | Should -Match '(?m)^  JOBS .*\r?\n?.*pid 6'
     # several runs in one call, their output not redirected: one file has the records of all, and a row its own run's
     [IO.File]::AppendAllText($out, (('{"type":"system","subtype":"init","cwd":"/x","session_id":"' + $sid + '"}'), (Say 'msg_8' (Tool 't8' 'theirs') 70000 80), ('{"type":"later","cwd":"/x","session_id":"' + $sid + '"}') -join "`n").Replace($sid, 'another') + "`n")
     $r = Row

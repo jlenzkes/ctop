@@ -50,7 +50,11 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 
 - **Where:** the script-level setting near the top of `ctop.ps1`.
 - **What happens:** every cmdlet error in ctop is silent unless code checks for it. `CTOP_TRACE` records them, but by default nothing is shown.
+  A cell whose step failed can show `-` or its last value, and nothing says that it did. One whole start on one machine swallowed
+  two errors (24 Dec 2026), both harmless: a process that had just ended, and no console to ask for its size.
 - **Possible fix:** set `SilentlyContinue` only around the reads that expect to fail (files mid-write, processes gone), and keep the default elsewhere.
+  It would show little: most reading is done in the worker, whose error output is not on the screen.
+- **What would call for it:** a cell with `-` or an old value that proves to hide a fault.
 
 ### D8. Copilot chats: "live" is a heuristic
 
@@ -75,8 +79,11 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 
 - **Where:** `Read-CopilotChat` (the whole file is parsed at once); called from `Update-CopilotRoster`, which `Invoke-Frame` calls.
 - **What happens:** the per-call budget is checked between files, so a single large chat in the window or the 7-day horizon delays that frame for as long as its read takes: a 28.8 MB chat takes 2.1 s in one roster call on either runtime. The strip's `copilot` cell can't move during it; the frontend shows the screen's age once a frame is 5 s late. Keys still work in the default two-process mode.
+  A chat over 64 MB is not read at all (`CopilotMaxBytes`): it has no row, or keeps the one it had below that size. Of 648 chats on
+  one machine (24 Dec 2026) 10 are over 5 MB, the largest 102.5 and 78.8 MB; none of these was written to since 11 Oct.
 - **Why kept:** the 7-day horizon and the strip's progress cell stand in for a background reader.
 - **Possible fix:** read Copilot chats on a background thread (a runspace, since `Start-ThreadJob` may be missing on 5.1), and remember finished chats between runs.
+- **What would call for it:** a Copilot chat of tens of MB in use.
 
 ### D13. The `copilot` cell goes while a chat that is locked still waits to be read
 
@@ -211,6 +218,7 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   the three-round limit.
 - **Possible fix:** one candidate order across products without counting a later product's discovery against
   an earlier product's reads, nor granting extra time when there is one product.
+- **What would call for it:** a user of ctop with chats in both products.
 
 ### D38. Job rows: what a hidden owner and a narrow window leave out
 
