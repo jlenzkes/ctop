@@ -5915,6 +5915,14 @@ function Test-SameTitle($r) {
 # A row's name without the indent and tree glyph that NAME starts with on a row drawn under another. On any other row a
 # glyph there is the name's own.
 function Get-OwnName($r) { $n = Clean ([string]$r.NAME); if ($r._Parent -or $r._Depth) { $n -replace '^\s*[└├] ', '' } else { $n } }
+# NAME and TITLE merge into one cell, as a spreadsheet merges cells, while TITLE only repeats NAME; they split
+# again when the two differ. Only when TITLE is drawn right after NAME, and the name needs the room. Where NAME is in
+# $cols (the columns drawn) when they merge on this row, else -1.
+function Find-MergedName([object[]]$cols, $r) {
+  $ni = -1; for ($k = 0; $k -lt $cols.Count; $k++) { if ($cols[$k].Name -eq 'NAME') { $ni = $k } }
+  if ($ni -ge 0 -and $ni + 1 -lt $cols.Count -and $cols[$ni + 1].Name -eq 'TITLE' -and (Test-SameTitle $r) -and
+    (Get-CellWidth (Clean ([string]$r.NAME))) + (Get-NameTail $r).Length -gt $cols[$ni].Width) { $ni } else { -1 }
+}
 # + after a tree's cost that is a least amount: a claude -p run in it has not given its whole cost, or gave none.
 # Whether a session's cost has more to it than its own: its agents', or that of sessions it launched, known or not.
 function Test-TreeCost($r) { -not $r._Parent -and ($r._LaunchN -or [double]$r._TreeCost -ge [double]$r._Act.Cost + 0.005) }
@@ -5954,11 +5962,7 @@ function Get-StateTail($r) { $(if ($r._LiveKids -gt 0) { " +$($r._LiveKids)" }) 
 function Format-Row([object[]]$cols, $r, [string]$sep, [int]$maxLines) {
   $cells = @{}; $height = 1
   $tail = Get-NameTail $r; $tailAt = -1
-  # NAME and TITLE merge into one cell, as a spreadsheet merges cells, while TITLE only repeats NAME; they split
-  # again when the two differ. Only when TITLE is drawn right after NAME.
-  $ni = -1; for ($k = 0; $k -lt $cols.Count; $k++) { if ($cols[$k].Name -eq 'NAME') { $ni = $k } }
-  $merge = $ni -ge 0 -and $ni + 1 -lt $cols.Count -and $cols[$ni + 1].Name -eq 'TITLE' -and (Test-SameTitle $r) -and
-    (Get-CellWidth (Clean ([string]$r.NAME))) + $tail.Length -gt $cols[$ni].Width   # merged only when the name needs the room
+  $ni = Find-MergedName $cols $r; $merge = $ni -ge 0
   $nameW = if ($merge) { $cols[$ni].Width + $sep.Length + $cols[$ni + 1].Width } else { 0 }
   foreach ($c in $cols) {
     if ($merge -and $c.Name -eq 'TITLE') { $cells['TITLE'] = @(); continue }
@@ -7331,12 +7335,13 @@ function Resolve-Mouse($e, [string]$footer, [bool]$inPeek, [int]$selOrd) {
 # ---- the hover line ----------------------------------------------------------------
 # With the mouse on (Windows), the console reports pointer moves. The footer then shows the cell under the
 # pointer in full, and what its column means, in the help screen's own words: a tooltip, in a console.
-# The column under screen column $x in the last table drawn; $null on a gap between columns or past the end.
-function Get-ColumnAt([int]$x) {
-  $at = 0
-  foreach ($c in @($script:ShownCols)) {
-    if ($x -ge $at -and $x -lt $at + [int]$c.Width) { return $c.Name }
-    $at += [int]$c.Width + [int]$script:ShownSep
+# The column under screen column $x of row $r in the last table drawn; $null on a gap between columns or past the end.
+function Get-ColumnAt([int]$x, $r) {
+  $cols = @($script:ShownCols); $ni = Find-MergedName $cols $r; $at = 0
+  for ($k = 0; $k -lt $cols.Count; $k++) {
+    $end = $at + [int]$cols[$k].Width
+    if ($x -ge $at -and $x -lt $(if ($k -eq $ni) { $end + [int]$script:ShownSep + [int]$cols[$k + 1].Width } else { $end })) { return $cols[$k].Name }
+    $at = $end + [int]$script:ShownSep
   }
   return $null
 }
@@ -7577,7 +7582,7 @@ function Get-HoverBox($view, [object[]]$sorted, [int]$width, [int]$height) {
     $map = @($script:BodyMap); $i = [int]$view.Hover.Y - [int]$script:BodyY0
     if ($null -eq $script:BodyMap -or $i -lt 0 -or $i -ge $map.Count -or [int]$map[$i] -lt 0 -or [int]$map[$i] -ge $sorted.Count) { return $null }
     $ord = [int]$map[$i]
-    $col = Get-ColumnAt $hx
+    $col = Get-ColumnAt $hx $sorted[$ord]
     if (-not $col) { return $null }
     $parts = Get-HoverParts $sorted[$ord] $col
     $x = 0; foreach ($c in @($script:ShownCols)) { if ($c.Name -eq $col) { break }; $x += [int]$c.Width + [int]$script:ShownSep }   # the column's left edge

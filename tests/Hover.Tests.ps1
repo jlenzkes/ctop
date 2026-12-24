@@ -580,6 +580,38 @@ Describe 'a lone row of one line' {
   }
 }
 
+# A name too long for NAME runs on across TITLE's cell where TITLE repeats it. In this window NAME and TITLE get the least
+# they can, 12 cells each, with two blanks between columns.
+Describe 'the hover box over a name that runs on across TITLE' {
+  BeforeEach {
+    Mock Read-Roster { }; Mock Read-ProcPoll { }; Mock Update-ClineRoster { }; Mock Update-CopilotRoster { }; Mock Update-CopilotCliRoster { }; Mock Write-SwallowedErrors { }
+    Mock Build-Rows { $script:FixtureRows }
+    $script:FixedSize = @{ W = 42; H = 40 }; $script:ReadOnly = $true
+    $script:ClineAt = Get-Date; $script:CopilotAt = Get-Date; $script:CopilotCliAt = Get-Date
+    $script:Departed = @{}; $script:RefreshIds = [Collections.Generic.HashSet[string]]::new(); $script:RowCache = New-RowCache; $script:AutoWidth = @{}
+    $script:HighWater = @{}; $script:HiddenCols = @()
+    $script:Columns = @(@(foreach ($n in 'NAME', 'TITLE') { @{ Name = $n; Fixed = 0; Min = 12; Flex = 3; Align = 'L'; Priority = 100 } }) + @{ Name = 'STATE'; Fixed = 12; Align = 'L'; Priority = 100 })
+    $script:SortModes = @('activity', 'roster', 'start', 'cost', 'ctx', 'cache'); $script:Layouts = @('wrap', 'truncate')
+  }
+  AfterEach { $script:FixedSize = $null }
+  It 'is <Want>''s at cell <X> of the row named "<Name>"' -ForEach @(
+    @{ Name = 'Queue item 423 gate replacement'; X = 3;  Want = 'NAME' }
+    @{ Name = 'Queue item 423 gate replacement'; X = 13; Want = 'NAME' }
+    @{ Name = 'Queue item 423 gate replacement'; X = 25; Want = 'NAME' }
+    @{ Name = 'Queue item 423 gate replacement'; X = 28; Want = 'STATE' }
+    @{ Name = 'footest';                         X = 3;  Want = 'NAME' }
+    @{ Name = 'footest';                         X = 15; Want = 'TITLE' }
+  ) {
+    $script:FixtureRows = @([pscustomobject]@{ NAME = $Name; TITLE = $Name; STATE = 'idle'; _SessionId = 'demo'; _Dirty = $true; _LinesSig = ''; _Lines = $null; _Widths = $null })
+    $view = @{ Hover = $null; LayoutMode = 1; SortMode = 0; KeepMin = 0; Actions = @() }
+    $text = { param($l) Strip-Ansi $(if ($l -is [string]) { $l } else { [string]$l.Text }) }
+    $first = Invoke-Frame $view; $y = [int]$first.BodyY0
+    (& $text $first.Lines[$y]).Substring(0, 28) | Should -Be $(if ($Name -eq 'footest') { 'footest       = NAME        ' } else { 'Queue item 423 gate repla…  ' })
+    $view.Hover = @{ X = $X; Y = $y }
+    ((Invoke-Frame $view).Lines | ForEach-Object { & $text $_ }) -join "`n" | Should -Match "┌ $Want · $($Name.Substring(0, 7))"
+  }
+}
+
 # A click on the footer line presses a key only on the footer's own items: a status line or a flash shown there
 # instead ("starting: no frame yet ... (q quits)") holds no controls, though its words can look like items.
 Describe 'a click on a status line shown in the footer' {
