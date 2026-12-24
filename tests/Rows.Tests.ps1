@@ -996,6 +996,10 @@ Describe 'a job''s peek page' {
   It 'names a subagent owner as a subagent' {
     ($(Text (Build-Peek (JobRow 'sleep 300') $kid)) -join "`n") | Should -Match 'OWNER\s+Explore\s+\(subagent, awaiting job\)'
   }
+  It 'keeps a glyph that is the owner''s own name''s' {
+    $own = [pscustomobject]@{ NAME = '└ notes'; STATE = 'awaiting job'; _SessionId = 's1'; _Parent = $null; _Act = @{} }
+    ($(Text (Build-Peek (JobRow 'sleep 300') $own)) -join "`n") | Should -Match 'OWNER\s+└ notes\s+\(session, awaiting job\)'
+  }
 
   It 'gives a long command whole, after the job''s facts: peek scrolls' {
     $t = Text (Build-Peek (JobRow ((1..200 | ForEach-Object { "step$_" }) -join "`n")) $owner)

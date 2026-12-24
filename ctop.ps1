@@ -2529,7 +2529,7 @@ function Format-Contact($r, [string]$machine = [Environment]::MachineName) {
   if ($r._Parent) {
     $agentId = (Get-CopyId $r).Text
     $lines.Add('Claude Code subagent')
-    & $row 'Agent' (& $c (([string]$r.NAME) -replace '^[\s└├│]+', ''))
+    & $row 'Agent' (& $c (Get-OwnName $r))
     & $row 'Agent ID' (& $c $agentId)
     & $row 'Parent session' (& $c $r._Parent)
     & $row 'State' (& $c $r.STATE)
@@ -6188,13 +6188,13 @@ function Get-QuestionLines([object[]]$qs, [int]$width) {
 # A job row's peek: the job itself, with the command whole and as written (Get-JobCommand), and its owner as the frame lists it ($owner: the row the job is drawn under; $null when not listed).
 function Build-JobPeek([object]$r, [object]$owner) {
   $jb = $r._JobRec; $pw = (Get-WindowWidth) - 2
-  $kind = ((Get-PlainSessionText $r.NAME) -replace '^[\s└]+', '').Trim()
+  $kind = (Get-OwnName $r).Trim()
   $bits = @("PID          $(Get-PlainSessionText $r.PID)")
   if ($jb.Now) { $bits += "now in $(Get-PlainSessionText $jb.Now)" }
   if ($null -ne $jb.Cpu) { $bits += "cpu $([math]::Round([double]$jb.Cpu))%" }
   if ($jb.Via) { $bits += "via $(Get-PlainSessionText $jb.Via)" }
   $ownerLine = if ($owner) {
-    "  OWNER        $(((Get-PlainSessionText $owner.NAME) -replace '^[\s└]+', '').Trim())   ($(if ($owner._Parent) { 'subagent' } else { 'session' }), $(Get-PlainSessionText $owner.STATE))"
+    "  OWNER        $((Get-OwnName $owner).Trim())   ($(if ($owner._Parent) { 'subagent' } else { 'session' }), $(Get-PlainSessionText $owner.STATE))"
   } else { '  OWNER        not listed' }
   $rest = @(
     "  STATE        $(Paint (Get-PlainSessionText $r.STATE) (Cell-Color 'STATE' $r))",
