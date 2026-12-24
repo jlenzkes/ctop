@@ -12,12 +12,11 @@ BeforeAll {
 }
 
 Describe 'Get-ColumnAt' {
-  BeforeAll { $script:ShownCols = @(@{ Name = 'NAME'; Width = 10 }, @{ Name = 'STATE'; Width = 8 }); $script:ShownSep = 2 }
   It 'is <Want> at x = <X>' -ForEach @(
     @{ X = 0; Want = 'NAME' }, @{ X = 9; Want = 'NAME' }, @{ X = 10; Want = $null }, @{ X = 12; Want = 'STATE' }
     @{ X = 19; Want = 'STATE' }, @{ X = 20; Want = $null }, @{ X = -1; Want = $null }
   ) {
-    Get-ColumnAt $X | Should -Be $Want
+    (Get-ColumnAt $X $null @(@{ Name = 'NAME'; Width = 10; X = 0 }, @{ Name = 'STATE'; Width = 8; X = 12 })).Name | Should -Be $Want
   }
 }
 
@@ -153,13 +152,12 @@ Describe 'Get-HoverParts' {
       $p.Meaning | Should -Match 'audit -pricing\.json$'
     }
     It 'wraps COST''s meaning as the plain form does (width <Width>)' -ForEach @(@{ Width = 19 }, @{ Width = 24 }, @{ Width = 40 }, @{ Width = 61 }) {
-      $script:ShownCols = @(@{ Name = 'COST'; Width = 10 }); $script:ShownSep = 2
-      $script:BodyY0 = 4; $script:BodyMap = @(0, 0)
+      $shown = @{ Cols = @(@{ Name = 'COST'; Width = 10; X = 0 }); BodyY0 = 4; BodyMap = @(0, 0) }
       $view = [pscustomobject]@{ Hover = [pscustomobject]@{ X = 3; Y = 4 }; PeekId = $null }
       $script:PriceFrom = "-PricingFile C:\p\audit$([char]0x9B)-pricing.json"
-      $late = @((Get-HoverBox $view @(Row 'a') $Width 30).Lines)
+      $late = @((Get-HoverBox $view @(Row 'a') $Width 30 $shown).Lines)
       $script:PriceFrom = '-PricingFile C:\p\auditricing.json'
-      $early = @((Get-HoverBox $view @(Row 'a') $Width 30).Lines)
+      $early = @((Get-HoverBox $view @(Row 'a') $Width 30 $shown).Lines)
       ($late -join "`n") | Should -Not -Match '[\x80-\x9F]'
       ($late -join "`n") | Should -BeExactly ($early -join "`n")
     }
@@ -184,11 +182,10 @@ Describe 'Get-HoverBox' {
     $rows = @((Row 'first'), (Row 'second'))
   }
   BeforeEach {
-    $script:ShownCols = @(@{ Name = 'NAME'; Width = 10 }, @{ Name = 'CACHE'; Width = 5 }); $script:ShownSep = 2
-    $script:BodyY0 = 5; $script:BodyMap = @(0, 0, -1, 1, 1)   # two rows of two lines, a gap line between
-  }   # two rows of two lines, a gap line between
+    $shown = @{ Cols = @(@{ Name = 'NAME'; Width = 10; X = 0 }, @{ Name = 'CACHE'; Width = 5; X = 12 }); BodyY0 = 5; BodyMap = @(0, 0, -1, 1, 1) }   # two rows of two lines, a gap line between
+  }
   It 'is a framed box under the hovered row, at its column''s left edge' {
-    $b = Get-HoverBox ([pscustomobject]@{ Hover = [pscustomobject]@{ X = 13; Y = 6 }; PeekId = $null }) $rows 120 40
+    $b = Get-HoverBox ([pscustomobject]@{ Hover = [pscustomobject]@{ X = 13; Y = 6 }; PeekId = $null }) $rows 120 40 $shown
     $b.Y | Should -Be 7          # under the first row's two lines (5, 6)
     $b.X | Should -Be 12         # CACHE starts after NAME (10) and the separator (2)
     $b.Lines[0] | Should -Match '^┌ CACHE · first ─+┐$'
@@ -197,34 +194,34 @@ Describe 'Get-HoverBox' {
     foreach ($l in $b.Lines) { Get-CellWidth (Strip-Ansi $l) | Should -Be $w }
   }
   It 'opens above the row when there is no room below' {
-    $b = Get-HoverBox ([pscustomobject]@{ Hover = [pscustomobject]@{ X = 2; Y = 9 }; PeekId = $null }) $rows 120 12
+    $b = Get-HoverBox ([pscustomobject]@{ Hover = [pscustomobject]@{ X = 2; Y = 9 }; PeekId = $null }) $rows 120 12 $shown
     ($b.Y + $b.Lines.Count) | Should -BeLessOrEqual 8   # ends above the second row (lines 8, 9)
   }
   # Write-Frame draws a line's first width - 1 cells, so a box reaching the last column would lose its right edge
   It 'keeps its right edge on screen, in the first width - 1 cells Write-Frame draws (width <Width>, column at <X>)' -ForEach @(
     @{ Width = 30; X = 13 }, @{ Width = 60; X = 13 }, @{ Width = 70; X = 13 }, @{ Width = 120; X = 13 }
   ) {
-    $script:ShownCols = @(@{ Name = 'NAME'; Width = 10 }, @{ Name = 'CACHE'; Width = 5 }, @{ Name = 'BRANCH'; Width = 100 })
-    $b = Get-HoverBox ([pscustomobject]@{ Hover = [pscustomobject]@{ X = $X; Y = 6 }; PeekId = $null }) $rows $Width 40
+    $shown.Cols = @(@{ Name = 'NAME'; Width = 10; X = 0 }, @{ Name = 'CACHE'; Width = 5; X = 12 }, @{ Name = 'BRANCH'; Width = 100; X = 19 })
+    $b = Get-HoverBox ([pscustomobject]@{ Hover = [pscustomobject]@{ X = $X; Y = 6 }; PeekId = $null }) $rows $Width 40 $shown
     ($b.X + (Get-CellWidth (Strip-Ansi $b.Lines[0]))) | Should -BeLessOrEqual ($Width - 1)
   }
   It 'keeps its right edge on screen when pushed left from a column near the right' {
-    $script:ShownCols = @(@{ Name = 'NAME'; Width = 10 }, @{ Name = 'CACHE'; Width = 5 }, @{ Name = 'BRANCH'; Width = 100 })
-    $b = Get-HoverBox ([pscustomobject]@{ Hover = [pscustomobject]@{ X = 20; Y = 6 }; PeekId = $null }) $rows 70 40
+    $shown.Cols = @(@{ Name = 'NAME'; Width = 10; X = 0 }, @{ Name = 'CACHE'; Width = 5; X = 12 }, @{ Name = 'BRANCH'; Width = 100; X = 19 })
+    $b = Get-HoverBox ([pscustomobject]@{ Hover = [pscustomobject]@{ X = 20; Y = 6 }; PeekId = $null }) $rows 70 40 $shown
     ($b.X + (Get-CellWidth (Strip-Ansi $b.Lines[0]))) | Should -Be 69
   }
   It 'lines up its right edge with control characters in the value' {
     $r = [pscustomobject]@{ NAME = 'n'; 'LAST ACTION' = 'x'; _Act = @{ LastFull = "a$([char]27)[31mred$([char]27)[0m b" } }
-    $script:ShownCols = @(@{ Name = 'NAME'; Width = 10 }, @{ Name = 'LAST ACTION'; Width = 20 })
-    $script:BodyMap = @(0, 0)
-    $b = Get-HoverBox ([pscustomobject]@{ Hover = [pscustomobject]@{ X = 13; Y = 5 }; PeekId = $null }) @($r) 120 40
+    $shown.Cols = @(@{ Name = 'NAME'; Width = 10; X = 0 }, @{ Name = 'LAST ACTION'; Width = 20; X = 12 })
+    $shown.BodyMap = @(0, 0)
+    $b = Get-HoverBox ([pscustomobject]@{ Hover = [pscustomobject]@{ X = 13; Y = 5 }; PeekId = $null }) @($r) 120 40 $shown
     $w = @($b.Lines | ForEach-Object { Get-CellWidth (Strip-Ansi (Protect-TerminalText $_)) } | Select-Object -Unique)
     $w.Count | Should -Be 1
   }
   It 'shows a long value whole, and the column''s meaning whole, when the window holds them' {
     $long = [pscustomobject]@{ NAME = 'long'; 'LAST ACTION' = 'Bash x…'; _Act = @{ LastFull = ('x' * 350) + 'ENDMARK' } }
-    $script:ShownCols = @(@{ Name = 'NAME'; Width = 12 }, @{ Name = 'LAST ACTION'; Width = 50 })
-    $b = Get-HoverBox ([pscustomobject]@{ Hover = [pscustomobject]@{ X = 15; Y = 5 }; PeekId = $null }) @($long) 120 40
+    $shown.Cols = @(@{ Name = 'NAME'; Width = 12; X = 0 }, @{ Name = 'LAST ACTION'; Width = 50; X = 14 })
+    $b = Get-HoverBox ([pscustomobject]@{ Hover = [pscustomobject]@{ X = 15; Y = 5 }; PeekId = $null }) @($long) 120 40 $shown
     $text = (($b.Lines | ForEach-Object { Strip-Ansi $_ }) -join '') -replace '[│ ]', ''
     $text | Should -Match ('x{350}ENDMARK')   # the value, across its lines
     $text | Should -Not -Match '…'
@@ -232,9 +229,9 @@ Describe 'Get-HoverBox' {
   }
   It 'in a short window, never covers the hovered row nor leaves the window, and is cut with … to fit (height 8, row at 4)' {
     $long = [pscustomobject]@{ NAME = 'long'; 'LAST ACTION' = 'Bash x…'; _Act = @{ LastFull = ('x' * 350) + 'ENDMARK' } }
-    $script:ShownCols = @(@{ Name = 'NAME'; Width = 12 }, @{ Name = 'LAST ACTION'; Width = 50 })
-    $script:BodyY0 = 4; $script:BodyMap = @(0, 0)   # the row's lines are 4 and 5; 6 is free, 7 is the footer
-    $b = Get-HoverBox ([pscustomobject]@{ Hover = [pscustomobject]@{ X = 15; Y = 4 }; PeekId = $null }) @($long) 120 8
+    $shown.Cols = @(@{ Name = 'NAME'; Width = 12; X = 0 }, @{ Name = 'LAST ACTION'; Width = 50; X = 14 })
+    $shown.BodyY0 = 4; $shown.BodyMap = @(0, 0)   # the row's lines are 4 and 5; 6 is free, 7 is the footer
+    $b = Get-HoverBox ([pscustomobject]@{ Hover = [pscustomobject]@{ X = 15; Y = 4 }; PeekId = $null }) @($long) 120 8 $shown
     $b.Y | Should -BeGreaterOrEqual 0
     ($b.Y + $b.Lines.Count - 1) | Should -BeLessOrEqual 3   # above the row: more room there (4 lines) than below (1)
     $b.Lines[0] | Should -Match '^┌'
@@ -242,8 +239,8 @@ Describe 'Get-HoverBox' {
     (Strip-Ansi $b.Lines[-2]) | Should -Match '… │$'
   }
   It 'opens above, whole, when only above has room for it' {
-    $script:BodyY0 = 14; $script:BodyMap = @(0, 0)
-    $b = Get-HoverBox ([pscustomobject]@{ Hover = [pscustomobject]@{ X = 2; Y = 14 }; PeekId = $null }) $rows 120 18
+    $shown.BodyY0 = 14; $shown.BodyMap = @(0, 0)
+    $b = Get-HoverBox ([pscustomobject]@{ Hover = [pscustomobject]@{ X = 2; Y = 14 }; PeekId = $null }) $rows 120 18 $shown
     ($b.Y + $b.Lines.Count) | Should -Be 14
     (($b.Lines | ForEach-Object { Strip-Ansi $_ }) -join '') | Should -Not -Match '…'
   }
@@ -251,16 +248,16 @@ Describe 'Get-HoverBox' {
   It 'shows the box for the only row, one line high (body map of a single 0, as <Kind>)' -ForEach @(
     @{ Kind = 'an array' }, @{ Kind = 'a List[int]' }
   ) {
-    $script:BodyY0 = 5
-    $script:BodyMap = if ($Kind -eq 'an array') { @(0) } else { $l = [System.Collections.Generic.List[int]]::new(); $l.Add(0); , $l }
-    $b = Get-HoverBox ([pscustomobject]@{ Hover = [pscustomobject]@{ X = 13; Y = 5 }; PeekId = $null }) @(Row 'only') 120 40
+    $shown.BodyY0 = 5
+    $shown.BodyMap = if ($Kind -eq 'an array') { @(0) } else { $l = [System.Collections.Generic.List[int]]::new(); $l.Add(0); , $l }
+    $b = Get-HoverBox ([pscustomobject]@{ Hover = [pscustomobject]@{ X = 13; Y = 5 }; PeekId = $null }) @(Row 'only') 120 40 $shown
     $b | Should -Not -BeNullOrEmpty
     $b.Y | Should -Be 6
     $b.Lines[0] | Should -Match '^┌ CACHE · only ─+┐$'
   }
   It 'is none when neither side has room for one line of it' {
-    $script:BodyY0 = 1; $script:BodyMap = @(0, 0)
-    Get-HoverBox ([pscustomobject]@{ Hover = [pscustomobject]@{ X = 2; Y = 1 }; PeekId = $null }) $rows 120 5 | Should -BeNullOrEmpty
+    $shown.BodyY0 = 1; $shown.BodyMap = @(0, 0)
+    Get-HoverBox ([pscustomobject]@{ Hover = [pscustomobject]@{ X = 2; Y = 1 }; PeekId = $null }) $rows 120 5 $shown | Should -BeNullOrEmpty
   }
   It 'is none <Name>' -ForEach @(
     @{ Name = 'with no pointer seen';     Hover = $null;                                     Peek = $null }
@@ -270,7 +267,7 @@ Describe 'Get-HoverBox' {
     @{ Name = 'below the table';          Hover = [pscustomobject]@{ X = 2; Y = 30 };        Peek = $null }
     @{ Name = 'in peek';                  Hover = [pscustomobject]@{ X = 2; Y = 5 };         Peek = 'x' }
   ) {
-    Get-HoverBox ([pscustomobject]@{ Hover = $Hover; PeekId = $Peek }) $rows 120 40 | Should -BeNullOrEmpty
+    Get-HoverBox ([pscustomobject]@{ Hover = $Hover; PeekId = $Peek }) $rows 120 40 $shown | Should -BeNullOrEmpty
   }
 }
 
@@ -281,7 +278,7 @@ Describe 'Get-HoverBox over the bottom line' {
       Mock Get-WindowWidth { $width }.GetNewClosure()
       $foot = Build-Footer; $plain = Strip-Ansi $foot.Line; $x = $plain.IndexOf($text)
       if ($x -lt 0) { throw "no '$text' in: $plain" }
-      Get-HoverBox ([pscustomobject]@{ Hover = [pscustomobject]@{ X = $x + $at; Y = 39 }; PeekId = $null }) @() $width 40 $foot.Items
+      Get-HoverBox ([pscustomobject]@{ Hover = [pscustomobject]@{ X = $x + $at; Y = 39 }; PeekId = $null }) @() $width 40 @{ Keys = $foot.Items }
     }
     function Words($box) { ((@($box.Lines | Select-Object -Skip 1 -First ($box.Lines.Count - 2)) | ForEach-Object { (Strip-Ansi $_).Trim('│', ' ') }) -join ' ') }
   }
@@ -289,7 +286,6 @@ Describe 'Get-HoverBox over the bottom line' {
     $script:SortModes = @('activity', 'roster', 'start', 'cost', 'ctx', 'cache'); $script:SortMode = 0
     $script:Layouts = @('wrap', 'truncate'); $script:LayoutMode = 0; $script:KeepMin = 15
     $script:Compact = $false; $script:ShowSubagents = $true; $script:ShowJobs = $false; $script:ShowGone = $true
-    $script:BodyMap = @(); $script:BodyY0 = 0   # no rows: the keys have their box all the same
   }
   It 'explains every key, from its first cell to its last, and is titled as the key reads' {
     Mock Get-WindowWidth { 260 }
@@ -345,8 +341,8 @@ Describe 'Get-HoverBox over the bottom line' {
   It 'is none past the last key, or in peek' {
     Mock Get-WindowWidth { 260 }
     $foot = Build-Footer; $end = (Strip-Ansi $foot.Line).Length
-    Get-HoverBox ([pscustomobject]@{ Hover = [pscustomobject]@{ X = $end + 3; Y = 39 }; PeekId = $null }) @() 260 40 $foot.Items | Should -BeNullOrEmpty
-    Get-HoverBox ([pscustomobject]@{ Hover = [pscustomobject]@{ X = 5; Y = 39 }; PeekId = 'x' }) @() 260 40 $foot.Items | Should -BeNullOrEmpty
+    Get-HoverBox ([pscustomobject]@{ Hover = [pscustomobject]@{ X = $end + 3; Y = 39 }; PeekId = $null }) @() 260 40 @{ Keys = $foot.Items } | Should -BeNullOrEmpty
+    Get-HoverBox ([pscustomobject]@{ Hover = [pscustomobject]@{ X = 5; Y = 39 }; PeekId = 'x' }) @() 260 40 @{ Keys = $foot.Items } | Should -BeNullOrEmpty
   }
 }
 
@@ -600,7 +596,7 @@ Describe 'the hover box over a name that runs on across TITLE' {
     $script:FixedSize = @{ W = 42; H = 40 }; $script:ReadOnly = $true
     $script:ClineAt = Get-Date; $script:CopilotAt = Get-Date; $script:CopilotCliAt = Get-Date
     $script:Departed = @{}; $script:RefreshIds = [Collections.Generic.HashSet[string]]::new(); $script:RowCache = New-RowCache; $script:AutoWidth = @{}
-    $script:HighWater = @{}; $script:HiddenCols = @()
+    $script:HighWater = @{}
     $script:Columns = @(@(foreach ($n in 'NAME', 'TITLE') { @{ Name = $n; Fixed = 0; Min = 12; Flex = 3; Align = 'L'; Priority = 100 } }) + @{ Name = 'STATE'; Fixed = 12; Align = 'L'; Priority = 100 })
     $script:SortModes = @('activity', 'roster', 'start', 'cost', 'ctx', 'cache'); $script:Layouts = @('wrap', 'truncate')
   }

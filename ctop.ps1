@@ -5958,7 +5958,6 @@ $script:Columns = @(
 foreach ($c in $script:Columns) { if ($c.Auto) { $c.Floor = $c.Fixed } }
 if ($All) { ($script:Columns | Where-Object Name -eq 'STATE').Floor = 12 }   # "waiting: permission prompt"
 $script:HighWater = @{}
-$script:HiddenCols = @()
 
 # Collapse interior whitespace in plain text, keeping leading indentation (subagent depth).
 function Clean([string]$text) {
@@ -5974,8 +5973,8 @@ function Fit([string]$text, [int]$width, [string]$align) {
   if ($align -eq 'R') { $pad + $text } else { $text + $pad }
 }
 
-# Allocate widths for a set of columns inside $avail. Returns the visible columns (declared
-# order) with .Width set, and records anything it had to hide.
+# Allocate widths for a set of columns inside $avail. Returns those there is room for, in declared order, with .Width set, and .X, the
+# cell each begins at.
 # Auto columns (MODEL, BRANCH, VIA, KIND, STATE) size to their content: grow at once, shrink only 5 minutes after the
 # content last needed the width, so the columns do not move back and forth as the longest STATE comes and goes.
 $script:AutoWidth = @{}
@@ -6039,7 +6038,6 @@ function Layout-Columns([object[]]$candidates, [object[]]$rows, [int]$avail, [st
   $needMin = { param($cs) ($cs | ForEach-Object { if ($_.Fixed -gt 0) { $_.Fixed } else { $_.Min } } | Measure-Object -Sum).Sum + $sep.Length * ($cs.Count - 1) }
   while ($cols.Count -gt 2 -and (& $needNat $cols) -gt $avail -and $cols[-1].Priority -lt 50) { $cols = @($cols[0..($cols.Count - 2)]) }
   while ($cols.Count -gt 2 -and (& $needMin $cols) -gt $avail) { $cols = @($cols[0..($cols.Count - 2)]) }
-  $script:HiddenCols += @($candidates | Where-Object { $_.Name -notin $cols.Name } | ForEach-Object Name)
   $fixedSum = ($cols | Where-Object { $_.Fixed -gt 0 } | ForEach-Object Fixed | Measure-Object -Sum).Sum
   $left = $avail - $fixedSum - $sep.Length * ($cols.Count - 1)
   $flex = @($cols | Where-Object { $_.Fixed -eq 0 })
@@ -6060,7 +6058,7 @@ function Layout-Columns([object[]]$candidates, [object[]]$rows, [int]$avail, [st
     if ($c -and $left - $used -gt 0 -and $c.Width -lt $c.Natural) { $add = [math]::Min($left - $used, $c.Natural - $c.Width); $c.Width += $add; $used += $add }
   }
   foreach ($c in $cols | Where-Object { $_.Fixed -gt 0 }) { $c.Width = $c.Fixed }
-  return @($candidates | Where-Object { $_.Name -in $cols.Name })
+  $x = 0; foreach ($c in $candidates) { if ($c.Name -in $cols.Name) { $c.X = $x; $x += $c.Width + $sep.Length; $c } }
 }
 
 # Split a cell into up to $maxLines pieces of $width. Word-wrap on spaces where possible;
@@ -6305,20 +6303,18 @@ function Style-Line([string]$text, $r, [string]$selectedId, [bool]$dim) {
 $script:Layouts = @('wrap', 'truncate')
 $script:LayoutMode = [array]::IndexOf($script:Layouts, $Layout.ToLowerInvariant())
 
-# The table's lines: its header, then its rows, none of more lines than the $room there is for them, so that a row can always show whole.
+# The table, no row of more lines than the $room there is for them, so that a row can always show whole: Head, its two lines, and Body, the
+# rows'; RowOf, the row each of Body's lines belongs to (-1: none); Selected, the first and the last line of the selected row in Body; Cols,
+# the columns drawn (Layout-Columns), and Hidden, how many there was no room for.
 function Render-Table([object[]]$rows, [string]$selectedId, [int]$room) {
   $sep = '  '
   $avail = (Get-WindowWidth) - 2
   if ($MaxWidth -gt 0) { $avail = [math]::Min($avail, $MaxWidth) }
-  $script:HiddenCols = @()
   $cands = @($script:Columns)
   if ($script:Compact) { $cands = @($cands | Where-Object { $_.Priority -ge 60 }) }
   $maxLines = if ($script:Layouts[$script:LayoutMode] -eq 'wrap') { [math]::Max(1, [math]::Min($WrapLines, $room)) } else { 1 }
-  $cols = Layout-Columns $cands $rows $avail $sep
-  $script:ShownCols = @(foreach ($c in $cols) { @{ Name = $c.Name; Width = [int]$c.Width } }); $script:ShownSep = $sep.Length   # hover
-  $out = [System.Collections.Generic.List[object]]::new()   # a List: += on an array copies it every time
-  $out.Add((($cols | ForEach-Object { Fit $_.Name $_.Width $_.Align }) -join $sep))
-  $out.Add((($cols | ForEach-Object { '-' * $_.Width }) -join $sep))
+  $cols = @(Layout-Columns $cands $rows $avail $sep)
+  $head = @((($cols | ForEach-Object { Fit $_.Name $_.Width $_.Align }) -join $sep), (($cols | ForEach-Object { '-' * $_.Width }) -join $sep))
   # tree shape: a child is the last at its level if no later sibling (same session, same depth)
   # appears before the group ends or climbs back above its depth
   for ($i = 0; $i -lt $rows.Count; $i++) {
@@ -6341,21 +6337,21 @@ function Render-Table([object[]]$rows, [string]$selectedId, [int]$room) {
   $sig = ((@(foreach ($c in $cols) { "$($c.Name)=$($c.Width)" })) -join ',') + "|$maxLines|$($script:Color)|$($script:ThemeNow)"
   # a changed settings file or variable can move every row's ceiling (CTX's second line): redraw them all
   if ($maxLines -gt 1 -and @($cols | Where-Object Name -eq 'CTX').Count) { $sig += "|$(Sync-SettingsFiles)|$(Get-CompactVars)" }
-  # for scrolling: which body lines belong to the selected row, and which row each line belongs to
-  $script:SelSpan = $null; $script:LineRow = [System.Collections.Generic.List[int]]::new(); $ord = 0
+  $body = [System.Collections.Generic.List[object]]::new(); $rowOf = [System.Collections.Generic.List[int]]::new()   # Lists: += on an array copies it every time
+  $selected = $null; $ord = 0
   foreach ($r in $rows) {
-    if ($ruled -and -not $r._Parent -and -not $r._Depth -and -not $first) { $out.Add(@{ Text = ('╌' * $ruleW); Fg = 'DarkGray' }); $script:LineRow.Add(-1) }
+    if ($ruled -and -not $r._Parent -and -not $r._Depth -and -not $first) { $body.Add(@{ Text = ('╌' * $ruleW); Fg = 'DarkGray' }); $rowOf.Add(-1) }
     $first = $false
-    $start = $out.Count
+    $start = $body.Count
     # an unchanged row (a gone row off screen, say) reuses its lines without even building its cache key
     if ($r._Dirty -or $r._LinesSig -ne $sig -or $null -eq $r._Lines) {
       $r._Lines = Get-RowLines $cols $r $sep $maxLines $sig; $r._LinesSig = $sig; $r._Dirty = $false
     }
-    foreach ($line in $r._Lines) { $out.Add($line); $script:LineRow.Add($ord) }   # styled by the main loop, on screen only
-    if ($selectedId -and $r._SessionId -eq $selectedId) { $script:SelSpan = @(($start - 2), ($out.Count - 3)) }   # body-relative
+    foreach ($line in $r._Lines) { $body.Add($line); $rowOf.Add($ord) }   # styled by the main loop, on screen only
+    if ($selectedId -and $r._SessionId -eq $selectedId) { $selected = @($start, ($body.Count - 1)) }
     $ord++
   }
-  return $out.ToArray()
+  return @{ Head = $head; Body = $body; RowOf = $rowOf; Selected = $selected; Cols = $cols; Hidden = $cands.Count - $cols.Count }
 }
 
 # ---- peek view ------------------------------------------------------------------
@@ -7017,7 +7013,6 @@ $script:PollFails = 0      # consecutive failed polls
 $script:PollTimeoutS = [math]::Max(5, 5 * $RosterInterval)   # a poll running longer is stopped and counted as failed
 $selectedId = $null       # session id of the highlighted row
 $script:ScrollTop = 0     # first visible body line when the list is taller than the window
-$script:PageRows = 10     # rows per screenful, for PgUp / PgDn
 $script:PeekId = $null    # when set, the peek screen for this session is drawn live instead of the table
 $script:ShowSubagents = -not $NoSubagents
 $script:ShowJobs = $Jobs -and -not $NoJobs   # job rows start hidden (the owner's choice, 17 Dec 2026)
@@ -7569,13 +7564,12 @@ function Resolve-Mouse($e, [object[]]$clicks, [bool]$inPeek, [int]$selOrd) {
 # ---- the hover line ----------------------------------------------------------------
 # With the mouse on (Windows), the console reports pointer moves. The footer then shows the cell under the
 # pointer in full, and what its column means, in the help screen's own words: a tooltip, in a console.
-# The column under screen column $x of row $r in the last table drawn; $null on a gap between columns or past the end.
-function Get-ColumnAt([int]$x, $r) {
-  $cols = @($script:ShownCols); $ni = Find-MergedName $cols $r; $at = 0
+# The column of $cols, those drawn, under cell $x of row $r; $null on a gap between columns or past the end.
+function Get-ColumnAt([int]$x, $r, [object[]]$cols) {
+  $ni = Find-MergedName $cols $r
   for ($k = 0; $k -lt $cols.Count; $k++) {
-    $end = $at + [int]$cols[$k].Width
-    if ($x -ge $at -and $x -lt $(if ($k -eq $ni) { $end + [int]$script:ShownSep + [int]$cols[$k + 1].Width } else { $end })) { return $cols[$k].Name }
-    $at = $end + [int]$script:ShownSep
+    $last = if ($k -eq $ni) { $cols[$k + 1] } else { $cols[$k] }
+    if ($x -ge $cols[$k].X -and $x -lt $last.X + $last.Width) { return $cols[$k] }
   }
   return $null
 }
@@ -7818,31 +7812,32 @@ function Split-Words([string]$text, [int]$w, [int]$max) {
 # The hover box for this frame, or $null: with the pointer over a cell of a row (not the header, a line
 # between rows, a gap between columns, or peek), a framed box under that row (above it when there is no
 # room below), lined up with the column: @{ X; Y; Lines } in screen cells, lines already painted.
-# Over a key of the bottom line ($keys: Build-Footer's Items), the box is above that line, lined up with the key.
+# Over a key of the bottom line, the box is above that line, lined up with the key.
+# $shown is what is where in the frame: Cols, the columns; BodyMap, the row on each line of the table (-1: none), from line BodyY0 on; and
+# Keys, those of the bottom line (Build-Footer's Items).
 # The box holds the cell's whole value and the column's whole meaning. It never covers the hovered row's
 # own lines, the footer, or anything outside the window: when neither side has room for all of it, it takes
 # the side with more room and is cut to fit, the meaning first, then the value (its last line ends in …).
 # With no room for even one line of it on either side, there is no box.
-function Get-HoverBox($view, [object[]]$sorted, [int]$width, [int]$height, [object[]]$keys) {
+function Get-HoverBox($view, [object[]]$sorted, [int]$width, [int]$height, $shown) {
   if ($view.PeekId -or -not $view.Hover) { return $null }
   $inner = [math]::Min(56, $width - 5)   # the box and its frame in the first $width - 1 cells, all Write-Frame draws of a line
   if ($inner -lt 4) { return $null }
   $hx = [int]$view.Hover.X
   if ([int]$view.Hover.Y -eq $height - 1) {
-    $key = $keys | Where-Object { $hx -ge $_.X -and $hx -lt $_.X + $_.W } | Select-Object -First 1
+    $key = $shown.Keys | Where-Object { $hx -ge $_.X -and $hx -lt $_.X + $_.W } | Select-Object -First 1
     if (-not $key) { return $null }
     $x = $key.X
     $parts = @{ Title = (Strip-Ansi $key.Text).Trim(); Value = $key.Tip; Meaning = $key.More }
     $top = $height - 1; $below = $height
   } else {
-    $map = @($script:BodyMap); $i = [int]$view.Hover.Y - [int]$script:BodyY0
-    if ($null -eq $script:BodyMap -or $i -lt 0 -or $i -ge $map.Count -or [int]$map[$i] -lt 0 -or [int]$map[$i] -ge $sorted.Count) { return $null }
+    $map = @($shown.BodyMap); $i = [int]$view.Hover.Y - $shown.BodyY0
+    if ($i -lt 0 -or $i -ge $map.Count -or [int]$map[$i] -lt 0 -or [int]$map[$i] -ge $sorted.Count) { return $null }
     $ord = [int]$map[$i]
-    $col = Get-ColumnAt $hx $sorted[$ord]
+    $col = Get-ColumnAt $hx $sorted[$ord] $shown.Cols
     if (-not $col) { return $null }
-    $parts = Get-HoverParts $sorted[$ord] $col
-    $x = 0; foreach ($c in @($script:ShownCols)) { if ($c.Name -eq $col) { break }; $x += [int]$c.Width + [int]$script:ShownSep }   # the column's left edge
-    $top = [int]$script:BodyY0 + [array]::IndexOf($map, $ord); $below = [int]$script:BodyY0 + [array]::LastIndexOf($map, $ord) + 1
+    $parts = Get-HoverParts $sorted[$ord] $col.Name
+    $x = $col.X; $top = $shown.BodyY0 + [array]::IndexOf($map, $ord); $below = $shown.BodyY0 + [array]::LastIndexOf($map, $ord) + 1
   }
   # the room below what is hovered (the footer line kept) and above it
   $roomBelow = [math]::Max(0, ($height - 1) - $below)
@@ -7967,24 +7962,24 @@ function Format-Frame($view, [object[]]$rows, $selectedId) {
   if ($left.Length + 1 + $right.Length -gt $w - 1) { $right = ($parts -join ' · ') + ' ' }
   while ($left.Length + 1 + $right.Length -gt $w - 1 -and $parts.Count -gt 3) { $parts = $parts[0..($parts.Count - 2)]; $right = ($parts -join ' · ') + ' ' }
   $title = $left + (' ' * [math]::Max(1, ($w - 1) - $left.Length - $right.Length)) + $right
-  # instrument strip: fixed-width cells with explicit dividers
-  $strip = '  ' + (Cell 'tick'   "$([int]$view.Tick)ms" 14) + '│ ' +
+  # instrument strip: fixed-width cells with explicit dividers. In its middle, once the table is laid out: how many columns are hidden
+  $strip = @(('  ' + (Cell 'tick'   "$([int]$view.Tick)ms" 14) + '│ ' +
                   (Cell 'frame'  $(if ($script:LastFrameMs) { "$($script:LastFrameMs)ms" } else { '…' }) 14) + '│ ' +
                   (Cell 'roster' "$rosterAge$pollFlag" 12) + '│ ' +
                   $(if ($script:PollFail) { Cell 'poll' "FAILED×$($script:PollFails)" 16 } else { Cell 'poll' $(if ($script:PollAt) { "$($script:PollMs)ms" } else { '…' }) 16 }) +
-           $(if ($script:Compact) { '│ compact ' }) +
-           $(if ($rows.Count -and $script:HiddenCols.Count) { '│ ' + (Cell 'hidden' "$($script:HiddenCols.Count) cols" 15) }) +
+           $(if ($script:Compact) { '│ compact ' })), '', (
            '│ ' + (Cell 'keep' (Format-Keep $script:KeepMin) 12) +
            $(if ($script:CopilotScan) { '│ ' + (Cell 'copilot' (Format-CopilotScan) 22) }) +
            $(if ($keptGone) { '│ ' + (Cell 'gone' $(if ($script:GonePending -and $script:ShowGone) { "$($keptGone - $script:GonePending)/$keptGone" } else { "$keptGone$(if (-not $script:ShowGone) { ' hidden' })" }) 14) }) +
-           '│ ' + (Cell 'build' $script:CtopVersion 20)   # labeled and away from the clock: a bare date beside it reads as "now"
+           '│ ' + (Cell 'build' $script:CtopVersion 20)))   # labeled and away from the clock: a bare date beside it reads as "now"
   $frame = @()
   $frame += @{ Text = $title; Inverse = $true }
-  $frame += @{ Text = $strip; Fg = 'DarkCyan' }
+  $frame += @{ Text = -join $strip; Fg = 'DarkCyan' }
   $frame += ''
+  $shown = @{ Cols = @(); BodyMap = @(); BodyY0 = 0; Keys = @() }; $pageRows = 1
   if ($rows.Count -eq 0) {
     # nothing to draw, live or gone: no row can be selected, peeked or copied
-    $script:BodyMap = $null; $sorted = @(); if (-not $script:Start) { $selectedId = $null; $script:PeekId = $null }
+    $sorted = @(); if (-not $script:Start) { $selectedId = $null; $script:PeekId = $null }
     $hiddenGone = if (-not $script:ShowGone -and $script:KeptGone.Count) { "; g shows $($script:KeptGone.Count) gone" } else { '' }
     $frame += if ($script:RosterAt -and -not $script:ClaudeCmd) { "(no Claude Code sessions running: none in $(Join-Path $ConfigDir 'sessions'), and no claude command$hiddenGone)" }
               elseif ($script:RosterAt) { "(no interactive sessions reported by 'claude agents --json'$hiddenGone)" }
@@ -8009,38 +8004,35 @@ function Format-Frame($view, [object[]]$rows, $selectedId) {
     $room = (Get-WindowHeight) - 1 - $frame.Count - 2
     if ($room -lt 1) { $frame = @($frame | Select-Object -First ([math]::Max(0, $frame.Count + $room - 1))); $room = 1 }
     for ($pass = 0; $pass -lt 2; $pass++) {
-      $tbl  = @(Render-Table $sorted $selectedId $room)
-      # @(if …): an if's output unrolls, and a one-line body would come back as a bare string that the
-      # styling loop below would then index character by character (a lone one-line row would draw nothing)
-      $head = @($tbl[0..1]); $body = @(if ($tbl.Count -gt 2) { $tbl[2..($tbl.Count - 1)] })
-      $script:BodyY0 = $frame.Count + $head.Count   # screen line of the first body line (for mouse clicks)
+      $tbl = Render-Table $sorted $selectedId $room; $body = $tbl.Body; $lineRow = $tbl.RowOf
+      $shown.Cols = $tbl.Cols; $shown.BodyY0 = $frame.Count + $tbl.Head.Count   # screen line of the first body line (for mouse clicks)
       $vis = @(); $where = ''
       if ($body.Count -le $room) {
-        $script:ScrollTop = 0; $script:PageRows = [math]::Max(1, $sorted.Count); $script:BodyMap = $script:LineRow; $vis = @(0..($sorted.Count - 1))
-        $body = @(for ($li = 0; $li -lt $body.Count; $li++) { $x = $body[$li]; $rowOf = $script:LineRow[$li]; if ($x -is [string] -and $rowOf -ge 0) { Style-Line $x $sorted[$rowOf] $selectedId $false } else { $x } })
+        $script:ScrollTop = 0; $pageRows = [math]::Max(1, $sorted.Count); $shown.BodyMap = $lineRow; $vis = @(0..($sorted.Count - 1))
+        $body = @(for ($li = 0; $li -lt $body.Count; $li++) { $x = $body[$li]; $rowOf = $lineRow[$li]; if ($x -is [string] -and $rowOf -ge 0) { Style-Line $x $sorted[$rowOf] $selectedId $false } else { $x } })
       }
       else {
         # scroll just enough to keep every line of the selected row visible
-        if ($script:SelSpan) {
-          if ($script:SelSpan[0] -lt $script:ScrollTop) { $script:ScrollTop = $script:SelSpan[0] }
-          if ($script:SelSpan[1] -ge $script:ScrollTop + $room) { $script:ScrollTop = $script:SelSpan[1] - $room + 1 }
+        if ($tbl.Selected) {
+          if ($tbl.Selected[0] -lt $script:ScrollTop) { $script:ScrollTop = $tbl.Selected[0] }
+          if ($tbl.Selected[1] -ge $script:ScrollTop + $room) { $script:ScrollTop = $tbl.Selected[1] - $room + 1 }
         }
         $script:ScrollTop = [math]::Max(0, [math]::Min($script:ScrollTop, $body.Count - $room))
         $vTop = $script:ScrollTop; $end = $vTop + $room - 1
         # a wrapped row cut by the window edge would read as a shorter row: leave it out entirely
-        $cutTop = if ($vTop -gt 0 -and $script:LineRow[$vTop] -ge 0 -and $script:LineRow[$vTop - 1] -eq $script:LineRow[$vTop]) { $script:LineRow[$vTop] } else { -2 }
-        $cutEnd = if ($end + 1 -lt $script:LineRow.Count -and $script:LineRow[$end] -ge 0 -and $script:LineRow[$end + 1] -eq $script:LineRow[$end]) { $script:LineRow[$end] } else { -2 }
+        $cutTop = if ($vTop -gt 0 -and $lineRow[$vTop] -ge 0 -and $lineRow[$vTop - 1] -eq $lineRow[$vTop]) { $lineRow[$vTop] } else { -2 }
+        $cutEnd = if ($end + 1 -lt $lineRow.Count -and $lineRow[$end] -ge 0 -and $lineRow[$end + 1] -eq $lineRow[$end]) { $lineRow[$end] } else { -2 }
         $slice = [System.Collections.Generic.List[object]]::new(); $visRows = [System.Collections.Generic.List[int]]::new()
-        $script:BodyMap = [System.Collections.Generic.List[int]]::new()
+        $shown.BodyMap = [System.Collections.Generic.List[int]]::new()
         for ($li = $vTop; $li -le $end -and $li -lt $body.Count; $li++) {
-          $rowOf = $script:LineRow[$li]
-          if ($rowOf -ge 0 -and ($rowOf -eq $cutTop -or $rowOf -eq $cutEnd)) { $slice.Add(''); $script:BodyMap.Add(-1); continue }
+          $rowOf = $lineRow[$li]
+          if ($rowOf -ge 0 -and ($rowOf -eq $cutTop -or $rowOf -eq $cutEnd)) { $slice.Add(''); $shown.BodyMap.Add(-1); continue }
           $x = $body[$li]; if ($x -is [string] -and $rowOf -ge 0) { $x = Style-Line $x $sorted[$rowOf] $selectedId $false }
-          $slice.Add($x); $script:BodyMap.Add($rowOf); if ($rowOf -ge 0) { $visRows.Add($rowOf) }
+          $slice.Add($x); $shown.BodyMap.Add($rowOf); if ($rowOf -ge 0) { $visRows.Add($rowOf) }
         }
         $vis = @($visRows | Select-Object -Unique)
         $vMin = ($vis | Measure-Object -Minimum).Minimum; $vMax = ($vis | Measure-Object -Maximum).Maximum
-        $script:PageRows = [math]::Max(1, $vMax - $vMin)
+        $pageRows = [math]::Max(1, $vMax - $vMin)
         $body = $slice.ToArray()
         $where = "   │ rows $($vMin + 1)–$($vMax + 1) of $($sorted.Count)"   # where we are, in the instrument strip
       }
@@ -8052,12 +8044,13 @@ function Format-Frame($view, [object[]]$rows, $selectedId) {
     $script:RefreshIds.Clear()
     foreach ($i in $vis) { [void]$script:RefreshIds.Add([string]$sorted[$i]._SessionId) }
     if ($script:PeekId) { [void]$script:RefreshIds.Add([string]$script:PeekId) }
-    if ($where -and $frame.Count -gt 1) { $frame[1].Text = $frame[1].Text.TrimEnd() + $where }
-    $frame += $head + $body
+    if ($tbl.Hidden) { $strip[1] = '│ ' + (Cell 'hidden' "$($tbl.Hidden) cols" 15) }
+    if ($frame.Count -gt 1) { $frame[1].Text = (-join $strip).TrimEnd() + $where }
+    $frame += $tbl.Head + $body
   }
-  $foot = Build-Footer
+  $foot = Build-Footer; $shown.Keys = $foot.Items
   # the hover box: drawn over the table, under the cell the pointer rests on (Windows, mouse on)
-  $lines = Add-HoverBox $frame (Get-HoverBox $view $sorted (Get-WindowWidth) (Get-WindowHeight) $foot.Items) ((Get-WindowWidth) - 1); $footer = $foot.Line; $clicks = @(Get-ClickCells $foot.Items)
+  $lines = Add-HoverBox $frame (Get-HoverBox $view $sorted (Get-WindowWidth) (Get-WindowHeight) $shown) ((Get-WindowWidth) - 1); $footer = $foot.Line; $clicks = @(Get-ClickCells $foot.Items)
   $w = Get-WindowWidth; $h = Get-WindowHeight; $peekMax = $null   # how far the open peek can be scrolled: not known till its row is there
   # the open peek's place: as it came, where its row is still to come; none, where the frame closed the peek or gave it to a job's owner
   $place = $steps = $null; if ($script:PeekId -and [string]$script:PeekId -ceq [string]$view.PeekId) { $place = $view.PeekPlace; $steps = $view.PeekSteps }
@@ -8090,7 +8083,7 @@ function Format-Frame($view, [object[]]$rows, $selectedId) {
                Resume = (Get-ResumeCommand $sel); Contact = (Format-Contact $sel); PeerId = (Get-RowPeerId $sel); IdText = $cid.Text; IdWhat = $cid.What }
   }
   return @{ Lines = @($lines); Footer = $footer; Clicks = $clicks; Ids = @(foreach ($r in $sorted) { [string]$r._SessionId }); SelectedId = $selectedId
-            PeekId = $script:PeekId; PeekPlace = $place; PeekSteps = $steps; PeekMax = $peekMax; W = $w; H = $h; PageRows = [int]$script:PageRows; BodyMap = @($script:BodyMap); BodyY0 = [int]$script:BodyY0; Copy = $copy
+            PeekId = $script:PeekId; PeekPlace = $place; PeekSteps = $steps; PeekMax = $peekMax; W = $w; H = $h; PageRows = $pageRows; BodyMap = @($shown.BodyMap); BodyY0 = $shown.BodyY0; Copy = $copy
             More = (Test-LiveOnly) -or [bool]$script:LivePending; Unread = -not (Test-AllRead); Starting = [bool]$script:Start; PollBusy = [bool]$script:Poll; Rev = $view.Rev; Front = [string]$script:CodeFront; FrontWhy = [string]$script:CodeWhy; Follow = $script:Follow }
 }
 
@@ -8571,11 +8564,7 @@ try {
     $psw = [Diagnostics.Stopwatch]::StartNew()
     while ($script:ProcJob -and $psw.ElapsedMilliseconds -lt 10000) { Read-ProcPoll; if ($script:ProcJob) { Start-Sleep -Milliseconds 25 } }
     $procNote = if ($script:ProcJob) { 'note: process data (jobs, CPU, memory) not read within 10 s: not shown' }
-    # the strip is built before the table finds which columns fit (hidden N cols), so it is a frame behind:
-    # print the second frame, which also times the first as "frame"
-    $view = New-View
-    $null = Invoke-Frame $view
-    $packet = Invoke-Frame $view
+    $packet = Invoke-Frame (New-View)
     $sw = $script:FixedSize.W - 1
     foreach ($item in @($packet.Lines)) {
       $t = Strip-Ansi (Protect-TerminalText $(if ($item -is [string]) { $item } else { [string]$item.Text }))

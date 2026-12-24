@@ -310,37 +310,37 @@ Describe 'CTX''s second line' {
   }
   It 'redraws a table row whose lines it kept when a settings file changes' {
     $script:Columns = @(@{ Name = 'NAME'; Fixed = 0; Min = 6; Flex = 1; Align = 'L'; Priority = 100 }, @{ Name = 'CTX'; Fixed = 5; Align = 'R'; Priority = 80 })
-    $script:HighWater = @{}; $script:AutoWidth = @{}; $script:HiddenCols = @(); $script:Layouts = @('wrap'); $script:LayoutMode = 0; $script:Compact = $false
+    $script:HighWater = @{}; $script:AutoWidth = @{}; $script:Layouts = @('wrap'); $script:LayoutMode = 0; $script:Compact = $false
     $script:FixedSize = @{ W = 60; H = 20 }; $WrapLines = 2; $MaxWidth = 0
     $settings = Join-Path $script:ClaudeHome 'settings.json'
     Settings $script:ClaudeHome '{ "autoCompactWindow": 600000 }'
     $r = [pscustomobject]@{ NAME = 'a'; CTX = '120K'; VIA = 'cli'; _Act = @{ Model = 'fable-5-2'; Ctx = 120; Cwd = '' }; _Dirty = $true; _Lines = $null; _LinesSig = $null; _Widths = $null }
-    ((Render-Table @($r) '' 14) -join "`n") | Should -Match '/600K'
+    ((Render-Table @($r) '' 14).Body -join "`n") | Should -Match '/600K'
     Set-Content -LiteralPath $settings -Value '{ "autoCompactWindow": 450000 }' -Encoding UTF8
     (Get-Item -LiteralPath $settings).LastWriteTimeUtc = [datetime]::UtcNow.AddSeconds(5)   # a later write time
     foreach ($e in @($script:CeilingCache.Values)) { if ($e -is [hashtable] -and $e.ContainsKey('At')) { $e.At = [datetime]::UtcNow.AddSeconds(-10) } }   # past the 5 s re-check
-    ((Render-Table @($r) '' 14) -join "`n") | Should -Match '/450K'
+    ((Render-Table @($r) '' 14).Body -join "`n") | Should -Match '/450K'
     $script:FixedSize = $null
   }
   # from /600K, a change to 450K read while the file is locked must not show /967K, nor keep it after the lock
   # goes until the file's write time changes again
   It 'shows the new ceiling once a changed settings file that could not be read can be' {
     $script:Columns = @(@{ Name = 'NAME'; Fixed = 0; Min = 6; Flex = 1; Align = 'L'; Priority = 100 }, @{ Name = 'CTX'; Fixed = 5; Align = 'R'; Priority = 80 })
-    $script:HighWater = @{}; $script:AutoWidth = @{}; $script:HiddenCols = @(); $script:Layouts = @('wrap'); $script:LayoutMode = 0; $script:Compact = $false
+    $script:HighWater = @{}; $script:AutoWidth = @{}; $script:Layouts = @('wrap'); $script:LayoutMode = 0; $script:Compact = $false
     $script:FixedSize = @{ W = 60; H = 20 }; $WrapLines = 2; $MaxWidth = 0
     $settings = Join-Path $script:ClaudeHome 'settings.json'
     Settings $script:ClaudeHome '{ "autoCompactWindow": 600000 }'
     $r = [pscustomobject]@{ NAME = 'a'; CTX = '120K'; VIA = 'cli'; _Act = @{ Model = 'fable-5-2'; Ctx = 120; Cwd = '' }; _Dirty = $true; _Lines = $null; _LinesSig = $null; _Widths = $null }
-    ((Render-Table @($r) '' 14) -join "`n") | Should -Match '/600K'
+    ((Render-Table @($r) '' 14).Body -join "`n") | Should -Match '/600K'
     Set-Content -LiteralPath $settings -Value '{ "autoCompactWindow": 450000 }' -Encoding UTF8
     (Get-Item -LiteralPath $settings).LastWriteTimeUtc = [datetime]::UtcNow.AddSeconds(5)
     $script:FailRead = $true
     Mock Read-SharedText -ParameterFilter { $script:FailRead } { throw 'locked' }
     foreach ($e in @($script:CeilingCache.Values)) { $e.At = [datetime]::UtcNow.AddSeconds(-10) }
-    ((Render-Table @($r) '' 14) -join "`n") | Should -Match '/600K'   # the last settings read, while the new ones can't be
+    ((Render-Table @($r) '' 14).Body -join "`n") | Should -Match '/600K'   # the last settings read, while the new ones can't be
     $script:FailRead = $false
     foreach ($e in @($script:CeilingCache.Values)) { $e.At = [datetime]::UtcNow.AddSeconds(-10) }
-    ((Render-Table @($r) '' 14) -join "`n") | Should -Match '/450K'
+    ((Render-Table @($r) '' 14).Body -join "`n") | Should -Match '/450K'
     $script:FixedSize = $null
   }
   # the row's CWD, not the transcript's cwd as written (Git Bash: /c/dev/x, or none yet): the row's is the

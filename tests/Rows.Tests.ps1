@@ -471,7 +471,7 @@ Describe 'the feed list' {
     $script:Roster = @(); $script:Departed = @{}; $script:GoneRows = @{}; $script:AgentRows = @{}
     $script:HistoryAt = $script:GoneCheckedAt = $now; $script:ReadOnly = $true
     $script:FreshIds = [Collections.Generic.HashSet[string]]::new(); $script:RefreshIds = [Collections.Generic.HashSet[string]]::new()
-    Mock Sort-Rows { $rows }; Mock Render-Table { 'header', 'divider' }
+    Mock Sort-Rows { $rows }; Mock Render-Table { Get-EmptyTable }
     $script:FixedSize = @{ W = 100; H = 30 }
     $script:TestFeedRows = @(); $script:TestFeedAt = $now; $script:TestFeedPending = 0; $script:TestFeedCalls = @()
     $entry = @{
@@ -856,7 +856,7 @@ Describe 'a job row in the title bar and under the keys' {
       Mock Update-ClineRoster { }; Mock Update-CopilotRoster { }; Mock Update-CopilotCliRoster { }
       Mock Get-GitInfo { @{} }
       $script:BuiltRows = $rows
-      Mock Build-Rows { $script:BuiltRows }; Mock Sort-Rows { $rows }; Mock Render-Table { 'header', 'divider' }
+      Mock Build-Rows { $script:BuiltRows }; Mock Sort-Rows { $rows }; Mock Render-Table { Get-EmptyTable }
       Mock Build-Peek { if ($script:PeekLines) { return ,$script:PeekLines }; ,@("peek of $($r._SessionId) owned by $($owner._SessionId)") }
       $now = Get-Date
       $script:RosterAt = $now; $script:Poll = $script:PollAt = $script:PollFail = $null

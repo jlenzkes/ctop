@@ -638,7 +638,7 @@ Describe 'BRANCH: at most 14 wide, a longer name on the row''s second line; LAST
     $one = @([pscustomobject]@{ Name = 'BRANCH'; Width = 14; Align = 'L'; Fixed = 14 })
   }
   BeforeEach {
-    $script:HighWater = @{}; $script:AutoWidth = @{}; $script:HiddenCols = @()
+    $script:HighWater = @{}; $script:AutoWidth = @{}
     $script:Layouts = @('wrap', 'truncate'); $script:LayoutMode = 0; $script:Compact = $false
   }
   It 'is <Want> wide for <Names>' -ForEach @(
