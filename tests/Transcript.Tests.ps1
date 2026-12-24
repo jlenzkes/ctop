@@ -9,7 +9,7 @@ Describe 'a config folder with brackets in its path' {
     $script:ProjectsDir = $ProjectsDir = Join-Path $TestDrive 'work [lab]/projects'
     $dir = Join-Path $ProjectsDir '-w [x]'; $sub = Join-Path $dir 's1/subagents'; [void][IO.Directory]::CreateDirectory($sub)
     [IO.File]::WriteAllText((Join-Path $dir 's1.jsonl'), "{}`n"); [IO.File]::WriteAllText((Join-Path $sub 'agent-a1.jsonl'), "{}`n")
-    $script:SidecarCache = @{}; $script:AllAgents = @{}; $script:RosterAt = Get-Date
+    $script:SidecarCache = @{}; $script:AgentFiles = @{}; $script:RosterAt = Get-Date
     try {
       Update-TranscriptIndex
       (Find-Transcript 's1').Name | Should -Be 's1.jsonl'
@@ -21,7 +21,7 @@ Describe 'a config folder with brackets in its path' {
 Describe 'Get-AgentFiles: which folders hold a session''s subagents is looked for again at each roster' {
   It 'finds the first subagent of a session after the clock was set back, too' {
     $keep = $script:ProjectsDir; $script:ProjectsDir = $ProjectsDir = Join-Path $TestDrive 'first/projects'
-    $script:SidecarCache = @{}; $script:AllAgents = @{}; $script:RosterAt = Get-Date
+    $script:SidecarCache = @{}; $script:AgentFiles = @{}; $script:RosterAt = Get-Date
     $sub = Join-Path $ProjectsDir '-w/s1/subagents'; New-Item -ItemType Directory -Force -Path (Join-Path $ProjectsDir '-w') | Out-Null
     try {
       @(Get-AgentFiles $null 's1' | ForEach-Object { $_ }).Count | Should -Be 0

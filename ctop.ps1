@@ -714,7 +714,7 @@ function Get-Spawner([System.IO.FileInfo]$sf, $meta, [object[]]$siblings) {
 # Subagent transcripts live in a sidecar dir beside the parent transcript:
 #   <project>/<sessionId>/subagents/agent-<hex>.jsonl
 # (third-party parser consensus, not official docs). Returns the files to list (Test-SubagentListed).
-$script:AllAgents = @{}   # sessionId -> every agent-*.jsonl of that session (Find-Subagents)
+$script:AgentFiles = @{}   # sessionId -> @{ All; Open; Settled }: its agent-*.jsonl, as Get-AgentFiles and Split-AgentFiles leave them
 # The folders that hold a session's subagents. They can sit under a different project dir than its transcript when the
 # session changed working directory (Claude Code files by cwd), so every project dir is looked at: once for all
 # sessions, and again only when a roster has landed (every -RosterInterval s).
@@ -728,7 +728,7 @@ function Get-AgentDirs([string]$sessionId) {
   }
   foreach ($d in $script:SidecarCache.Dirs[$sessionId]) { if ($d) { $a = [IO.Path]::Combine($d, 'subagents'); if ([IO.Directory]::Exists($a)) { $a } } }
 }
-# Every agent transcript of a session, listed or not (recorded in AllAgents, for the tree's Σ cost).
+# Every agent transcript of a session, listed or not (recorded in AgentFiles, for the tree's Σ cost).
 function Get-AgentFiles([System.IO.FileInfo]$parent, [string]$sessionId) {
   if (-not $sessionId -and $parent) { $sessionId = $parent.BaseName }
   if (-not $sessionId) { return ,@() }
@@ -736,14 +736,36 @@ function Get-AgentFiles([System.IO.FileInfo]$parent, [string]$sessionId) {
   foreach ($dir in Get-AgentDirs $sessionId) {
     $found += @(Get-ChildItem -LiteralPath $dir -Filter 'agent-*.jsonl' -File -Recurse -ErrorAction SilentlyContinue)
   }
-  $script:AllAgents[$sessionId] = $found   # every agent file, listed or not: for the tree's Σ cost
+  $script:AgentFiles[$sessionId] = @{ All = $found; Open = $null; Settled = 0.0 }
   return ,$found
 }
+# A session can have run hundreds of agents, and nearly all have ended and are past the keep window: they are no rows,
+# and only their cost counts. Such a one is settled: its scan holds what it was when all of it was read and Claude Code
+# had marked it finished (Done, a Get-AgentPrint), and it is not looked into again while its transcript and its marks
+# are still those. Of the files Get-AgentFiles found last, this leaves what the settled ones cost, and the others
+# (Open), to be looked into: once for each finding, by whoever asks first.
+function Split-AgentFiles([string]$sessionId) {
+  $a = $script:AgentFiles[$sessionId]
+  if (-not $a -or $null -ne $a.Open) { return $a }
+  $now = Get-Date; $used = $now.ToUniversalTime().Ticks; $cut = Get-KeepCut $now $script:KeepMin
+  $a.Open = @(foreach ($f in $a.All) {
+    $st = $script:ScanCache['sub:' + $f.FullName]
+    if ($st.Done -and $f.LastWriteTimeUtc -lt $cut -and $st.Path -ceq $f.FullName -and $st.Done -ceq (Get-AgentPrint $f ([IO.File]::GetLastWriteTimeUtc((Get-MetaPath $f))))) { $a.Settled += [double]$st.Cost; $st.Used = $used }
+    else { $f }
+  })
+  return $a
+}
+# What a settled agent rests on: its transcript, its marks file by its write time ($marked), and the reader of its scan.
+function Get-AgentPrint([System.IO.FileInfo]$sf, [datetime]$marked) { "$($sf.Length)|$($sf.LastWriteTimeUtc.Ticks)|$($marked.Ticks)|$(Get-EntryReader)" }
 # What every agent a session ever ran has cost, listed or aged out, of the files Get-AgentFiles found last (each
 # file's scan is cached and incremental, so an unchanged agent costs one length check).
 function Get-AgentCost([string]$sessionId) {
-  $sum = 0.0
-  foreach ($af in @($script:AllAgents[$sessionId])) { if ($af) { $sum += [double](Update-Scan $af ('sub:' + $af.FullName)).Cost } }
+  $a = Split-AgentFiles $sessionId; $sum = [double]$a.Settled
+  foreach ($af in $a.Open) {
+    $st = Update-Scan $af ('sub:' + $af.FullName); $sum += [double]$st.Cost
+    $mp = Get-MetaPath $af   # (of the marks that Find-Subagents has read: none is opened for this)
+    if ($st.Offset -eq $af.Length -and (Test-Finished $af $script:MetaCache[$mp])) { $st.Done = Get-AgentPrint $af $script:MetaWrite[$mp] }
+  }
   return $sum
 }
 # Length and write time of each agent file found for a session: part of a gone row's cache key, so its
@@ -751,8 +773,7 @@ function Get-AgentCost([string]$sessionId) {
 # agent file of a gone session is found when its own transcript changes, or at the next start.
 function Get-AgentSig([string]$sessionId) {
   $sig = [Text.StringBuilder]::new()
-  foreach ($f in @($script:AllAgents[$sessionId])) {
-    if (-not $f) { continue }
+  foreach ($f in $script:AgentFiles[$sessionId].All) {
     $f.Refresh()
     if ($f.Exists) { [void]$sig.Append($f.Length).Append('.').Append($f.LastWriteTimeUtc.Ticks).Append(',') } else { [void]$sig.Append('-,') }
   }
@@ -768,11 +789,12 @@ function Find-Subagents([System.IO.FileInfo]$parent, [string]$sessionId) {
   if (-not $sessionId -and $parent) { $sessionId = $parent.BaseName }
   if (-not $sessionId) { return @() }
   $now = Get-Date
-  $found = Get-AgentFiles $parent $sessionId
-  # Which agents are listed: Test-SubagentListed. Inside the keep window needs no transcript read; outside it only a
-  # live (working / thinking) agent can still be listed, and one Claude Code marked finished is not live: its state is
-  # read only without that mark. (A session can have run hundreds: reading the end of each was over half of a start.)
-  $found = @($found | Where-Object {
+  $null = Get-AgentFiles $parent $sessionId
+  # Which agents are listed: Test-SubagentListed. No settled one is. Of the others, one inside the keep window needs no
+  # transcript read; outside it only a live (working / thinking) agent can still be listed, and one Claude Code marked
+  # finished is not live: its state is read only without that mark. (A session can have run hundreds: reading the end
+  # of each was over half of a start.)
+  $found = @((Split-AgentFiles $sessionId).Open | Where-Object {
     if (Test-KeepWindow $_.LastWriteTime $now $script:KeepMin) { return $true }
     if (Test-Finished $_ (Get-SubagentMeta $_)) { return $false }
     Test-SubagentListed -LastWrite $_.LastWriteTime -Now $now -KeepMinutes $script:KeepMin -State (Get-LastAction $_ ('sub:' + $_.FullName)).State -Finished $false
@@ -2534,8 +2556,9 @@ function Add-Sample([string]$key, [string]$state, [int]$compacts = 0) {
 # is re-read whenever the file's write time changes (one stat per agent per tick).
 $script:MetaCache = @{}; $script:MetaMiss = @{}; $script:MetaWrite = @{}
 $script:AgentBorn = @{}   # a subagent with no transcript -> when its sidecar was first made (Build-Rows)
+function Get-MetaPath([System.IO.FileInfo]$sf) { [IO.Path]::ChangeExtension($sf.FullName, '.meta.json') }
 function Get-SubagentMeta([System.IO.FileInfo]$sf) {
-  $mp = [IO.Path]::ChangeExtension($sf.FullName, '.meta.json')
+  $mp = Get-MetaPath $sf
   $w = [IO.File]::GetLastWriteTimeUtc($mp)   # 1601-01-01 when the file doesn't exist
   if ($script:MetaCache.ContainsKey($mp) -and $script:MetaWrite[$mp] -eq $w) { return $script:MetaCache[$mp] }
   if (-not $script:MetaCache.ContainsKey($mp) -and $script:MetaMiss.ContainsKey($mp) -and -not (Test-Waited $script:MetaMiss[$mp] 2)) { return $null }
@@ -2555,7 +2578,7 @@ function Get-SubagentMeta([System.IO.FileInfo]$sf) {
 # past the sidecar's time, and the transcript decides again).
 function Test-Finished([System.IO.FileInfo]$sf, $meta) {
   if (-not $meta -or $meta.finished -ne $true) { return $false }
-  $mw = $script:MetaWrite[[IO.Path]::ChangeExtension($sf.FullName, '.meta.json')]
+  $mw = $script:MetaWrite[(Get-MetaPath $sf)]
   return ($mw -and $sf.LastWriteTimeUtc -le $mw.AddSeconds(2))
 }
 
@@ -5517,7 +5540,7 @@ function Build-Rows([string]$asked = '') {
       # gone or live, a session's subagents cost what they cost: a gone row is built once (then cached),
       # so finding its agent files then is cheap; its agents are not listed as rows
       _AgentCost  = Get-AgentCost $s.sessionId
-      _AgentN     = @($script:AllAgents[$s.sessionId] | Where-Object { $_ }).Count
+      _AgentN     = $script:AgentFiles[$s.sessionId].All.Count
       _Act        = $act
       _Transcript = if ($file) { $file.FullName } else { '-' }
       _StartedAt  = ConvertFrom-UnixMs $s.startedAt

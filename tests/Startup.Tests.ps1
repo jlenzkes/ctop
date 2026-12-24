@@ -22,7 +22,7 @@ Describe 'a start, layer by layer' {
       $script:GoneRows = @{}; $script:AgentRows = @{}; $script:History = @{}; $script:RosterAt = $script:HistoryAt = $script:GoneCheckedAt = $script:PollAt = $script:LastSave = Get-Date
       $script:ClineAt = $script:CopilotAt = $script:CopilotCliAt = [datetime]::MinValue; $script:HistoryFrom = [datetime]::MinValue
       $script:FreshIds = [Collections.Generic.HashSet[string]]::new(); $script:RefreshIds = [Collections.Generic.HashSet[string]]::new()
-      $script:AllAgents = @{}; $script:SidecarCache = @{}; $script:SpawnerCache = @{}; $script:MetaCache = @{}; $script:MetaWrite = @{}; $script:MetaMiss = @{}
+      $script:AgentFiles = @{}; $script:SidecarCache = @{}; $script:SpawnerCache = @{}; $script:MetaCache = @{}; $script:MetaWrite = @{}; $script:MetaMiss = @{}
       $script:ScanCache = @{}; $script:ScanVerified = @{}; $script:TailCache = @{}; $script:LaunchedBy = @{}; $script:JobMap = @{}; $script:GoneBuildMs = 60000
       $script:Pricing = @(@{ Match = '^m$'; In = 1000; W5 = 0; W1h = 0; Read = 0; Out = 0 }); $script:PriceVer = 2; $script:ScanVer = 2
       $script:SortModes = @('activity', 'roster', 'start', 'cost', 'ctx', 'cache'); $script:SortMode = 0; $script:RowCache = New-RowCache; $script:AutoWidth = @{}
@@ -352,7 +352,7 @@ Describe 'the subagents of a live session, at a start' {
         $f = Join-Path $dir "agent-a$i.jsonl"; [IO.File]::WriteAllText($f, '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t","name":"Bash","input":{}}]}}' + "`n"); [IO.File]::SetLastWriteTimeUtc($f, $old)
         $m = Join-Path $dir "agent-a$i.meta.json"; [IO.File]::WriteAllText($m, $(if ($i -gt 1) { '{"agentType":"x","finished":true}' } else { '{"agentType":"x"}' })); [IO.File]::SetLastWriteTimeUtc($m, $old)
       }
-      $script:SidecarCache = @{}; $script:AllAgents = @{}; $script:RosterAt = Get-Date; $script:KeepMin = 15; $script:MetaCache = @{}; $script:MetaWrite = @{}; $script:MetaMiss = @{}
+      $script:SidecarCache = @{}; $script:AgentFiles = @{}; $script:RosterAt = Get-Date; $script:KeepMin = 15; $script:MetaCache = @{}; $script:MetaWrite = @{}; $script:MetaMiss = @{}
       $script:ScanCache = @{}; $script:ScanVerified = @{}; $script:TailCache = @{}; $script:Pricing = @(); $script:PriceVer = 2; $script:ScanVer = 2
     }
   }
@@ -394,5 +394,79 @@ Describe 'the subagents of a live session, at a start' {
     Reset-Agents 1; $null = Get-AgentFiles $null 's1'; $late = Join-Path $ProjectsDir '-w/s2/subagents'; New-Item -ItemType Directory -Force -Path $late | Out-Null; [IO.File]::WriteAllText((Join-Path $late 'agent-b1.jsonl'), "{}`n")
     @(Get-AgentFiles $null 's2' | ForEach-Object { $_ }).Count | Should -Be 0
     $script:RosterAt = (Get-Date).AddSeconds(2); @(Get-AgentFiles $null 's2' | ForEach-Object { $_.Name }) | Should -Be @('agent-b1.jsonl')
+  }
+}
+
+# A session can have run hundreds of subagents. One that has ended, and is past the keep window, is settled: its cost
+# counts in the session's total, and nothing else of it is shown. What ctop remembers of it is right only as long as
+# nothing has changed that a ctop just started would see: each case here compares the two.
+Describe 'the subagents of a session that are settled' {
+  BeforeAll {
+    $keepReader = $script:EntryReader
+    function Call([int]$tokens, [string]$key = 'message') { '{"type":"assistant","timestamp":"2026-12-23T12:00:00Z","' + $key + '":{"role":"assistant","model":"m","id":"' + [guid]::NewGuid() + '","content":[{"type":"tool_use","id":"t","name":"Bash","input":{}}],"usage":{"input_tokens":' + $tokens + ',"output_tokens":0}}}' }
+    function Set-Agent([string]$name, [string]$text, [double]$minutesAgo = 300) { $f = Join-Path $dir "agent-$name.jsonl"; [IO.File]::WriteAllText($f, $text); [IO.File]::SetLastWriteTimeUtc($f, $at.AddMinutes(-$minutesAgo)) }
+    function Set-Marks([string]$name, [bool]$finished = $true, [double]$minutesAgo = 300) { $m = Join-Path $dir "agent-$name.meta.json"; [IO.File]::WriteAllText($m, $(if ($finished) { '{"agentType":"x","finished":true}' } else { '{"agentType":"x"}' })); [IO.File]::SetLastWriteTimeUtc($m, $at.AddMinutes(-$minutesAgo)) }
+    function Clear-Memory { $script:SidecarCache = @{}; $script:AgentFiles = @{}; $script:MetaCache = @{}; $script:MetaWrite = @{}; $script:MetaMiss = @{}; $script:ScanCache = @{}; $script:ScanVerified = @{}; $script:TailCache = @{} }
+    # which subagents are listed, and what all of them cost
+    function Look { $l = @(Find-Subagents $null 's1' | ForEach-Object { $_.BaseName }) -join ' '; "[$l] $((Get-AgentCost 's1').ToString('0.0000', [Globalization.CultureInfo]::InvariantCulture))" }
+    function Restart { Save-ScanCache; Clear-Memory; Load-ScanCache }
+  }
+  BeforeEach {
+    $script:ProjectsDir = $ProjectsDir = Join-Path $TestDrive ([guid]::NewGuid().ToString('N')); $dir = Join-Path $ProjectsDir '-w/s1/subagents'; New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    $script:ScanCachePath = Join-Path $ProjectsDir 'scans.json'; $script:CacheDays = 2; $script:RosterAt = Get-Date; $script:KeepMin = 15
+    $script:Pricing = @(@{ Match = '^m$'; In = 1000; W5 = 0; W1h = 0; Read = 0; Out = 0 }); $script:PriceVer = 2; $script:ScanVer = 2; Clear-Memory
+    $at = [datetime]::UtcNow; $at = $at.AddTicks(-($at.Ticks % 10000000)); $script:Now = $at.ToLocalTime(); Mock Get-Date { $script:Now }; $script:Fail = 'none'; $script:Refused = 0
+    Mock Open-Shared { if ($path -like $script:Fail) { $script:Refused++; throw 'not now' }; [IO.File]::Open($path, 'Open', 'Read', [IO.FileShare]'ReadWrite, Delete') }
+    $one = (Call 1000) + "`n"; Set-Agent 'a1' $one; Set-Marks 'a1'; Set-Agent 'a2' ((Call 2000) + "`n"); Set-Marks 'a2'
+  }
+  AfterEach { $script:EntryReader = $keepReader }
+  It 'count in the total, and none of their files is opened again: not in the next frame, nor by the next ctop' {
+    Look | Should -Be '[] 3.0000'
+    $script:Fail = '*'; Look | Should -Be '[] 3.0000'; $script:Fail = 'none'
+    Restart; $script:Fail = '*'; Look | Should -Be '[] 3.0000'; $script:Refused | Should -Be 0
+  }
+  It 'are looked into again when <Case> (after a restart: <Again>)' -ForEach @(foreach ($again in $false, $true) {
+      @{ Again = $again; Case = 'nothing has changed'; Change = { }; Want = '[] 3.0000' }
+      @{ Again = $again; Case = 'one has gone on'; Change = { Set-Agent 'a1' ($one + (Call 500) + "`n") 200 }; Want = '[agent-a1] 3.5000' }
+      @{ Again = $again; Case = 'one has gone on, and ended again'; Change = { Set-Agent 'a1' ($one + (Call 500) + "`n") 200; Set-Marks 'a1' $true 200 }; Want = '[] 3.5000' }
+      @{ Again = $again; Case = 'one was written again at the same length'; Change = { Set-Agent 'a1' ($one -replace '1000', '7000') 299.99 }; Want = '[] 9.0000' }
+      @{ Again = $again; Case = 'one was cut short'; Change = { Set-Agent 'a1' '' }; Want = '[] 2.0000' }
+      @{ Again = $again; Case = 'one is gone'; Change = { Remove-Item (Join-Path $dir 'agent-a1.jsonl') }; Want = '[] 2.0000' }
+      @{ Again = $again; Case = 'there is one more'; Change = { Set-Agent 'a3' ((Call 4000) + "`n"); Set-Marks 'a3' }; Want = '[] 7.0000' }
+      @{ Again = $again; Case = 'its mark is gone'; Change = { Remove-Item (Join-Path $dir 'agent-a1.meta.json') }; Want = $(if ($again) { '[agent-a1] 3.0000' } else { '[] 3.0000' }) }   # (gone in the middle of a rewrite, for all that ctop knows: it keeps the one it had)
+      @{ Again = $again; Case = 'its mark says that it runs'; Change = { Set-Marks 'a1' $false 100 }; Want = '[agent-a1] 3.0000' }
+      @{ Again = $again; Case = 'its mark was written again'; Change = { Set-Marks 'a1' $true 100 }; Want = '[] 3.0000' }
+      @{ Again = $again; Case = 'the keep window reaches back to them'; Change = { $script:KeepMin = 300 }; Want = '[agent-a1 agent-a2] 3.0000' }
+      @{ Again = $again; Case = 'the keep window ends just after them'; Change = { $script:KeepMin = 299 }; Want = '[] 3.0000' }
+      @{ Again = $again; Case = 'all are kept'; Change = { $script:KeepMin = -1 }; Want = '[agent-a1 agent-a2] 3.0000' }
+      @{ Again = $again; Case = 'none is kept'; Change = { $script:KeepMin = 0 }; Want = '[] 3.0000' }
+      @{ Again = $again; Case = 'one''s time is still to come'; Change = { Set-Agent 'a1' $one -60 }; Want = '[agent-a1] 3.0000' }
+    }) {
+    $null = Look; if ($Again) { Restart }; . $Change; Look | Should -Be $Want; Look | Should -Be $Want -Because 'the next frame has it too'
+    if ($Again -or $Case -ne 'its mark is gone') { Clear-Memory; Look | Should -Be $Want -Because 'a ctop just started says so' }
+  }
+  It 'are read again by the other reader, where that is the one there is' {
+    if ((Get-EntryReader) -ne 'cs') { Set-ItResult -Skipped -Because 'CtopJson does not compile here'; return }
+    Set-Agent 'a1' ($one + (Call 500 'mess\u0061ge') + "`n"); Look | Should -Be '[] 3.5000'
+    Restart; $script:EntryReader = 'rx'; Look | Should -Be '[] 3.0000' -Because 'it does not read an escaped key'
+  }
+  It 'are not settled before all of them is read: <Case>' -ForEach @(
+    @{ Case = 'a line half written'; First = { Set-Agent 'a1' ($one + (Call 500).Substring(0, 60)) }; Then = { Set-Agent 'a1' ($one + (Call 500) + "`n") }; Before = '[] 3.0000'; Want = '[] 3.5000' }
+    @{ Case = 'a file that could not be opened'; First = { $script:Fail = '*.jsonl' }; Then = { $script:Fail = 'none' }; Before = '[] 0.0000'; Want = '[] 3.0000' }
+  ) { . $First; Look | Should -Be $Before; . $Then; Look | Should -Be $Want }
+  It 'give an ended session a total no older than the key its row is kept under' {
+    $null = Look; $null = Get-AgentFiles $null 's1'; Set-Agent 'a1' ($one + (Call 500) + "`n") 200   # written to after its files were found
+    $null = Get-AgentSig 's1'; Get-AgentCost 's1' | Should -Be 3.5
+  }
+  It 'have their marks read for a live session alone: an ended one lists none of them' {
+    $script:Fail = '*.meta.json'; $null = Get-AgentFiles $null 's1'; Get-AgentCost 's1' | Should -Be 3; $script:Refused | Should -Be 0
+  }
+  It 'count in the last cost of a launched session, which no frame asks for before' { $null = Get-AgentFiles $null 's1'; Get-AgentCost 's1' | Should -Be 3; $null = Get-AgentFiles $null 's1'; Get-AgentCost 's1' | Should -Be 3 }
+  It 'are told apart where their names differ in letter case alone, and the system tells them apart' {
+    if ($IsWindows -or $env:OS -eq 'Windows_NT' -or $IsMacOS) { Set-ItResult -Skipped -Because 'they are one file here'; return }
+    Set-Agent 'A1' ((Call 4000) + "`n"); Set-Marks 'A1'; Look | Should -Be '[] 7.0000'; Look | Should -Be '[] 7.0000'
+  }
+  It 'stay in the saved scans for as long as they count' {
+    $null = Look; $old = $script:Now; $script:Now = $script:Now.AddDays(3); $null = Look; Restart; $script:Fail = '*'; Look | Should -Be '[] 3.0000'; $script:Now = $old
   }
 }
