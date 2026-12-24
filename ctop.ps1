@@ -113,7 +113,7 @@
   sees. Width: -MaxWidth, else the window's, else 200 columns.
 
 .NOTES
-  VERSION 2026.12.24.5 — calendar versioning: YYYY.MM.DD of the build, then that day's build
+  VERSION 2026.12.24.6 — calendar versioning: YYYY.MM.DD of the build, then that day's build
   number. Shown as "build …" at the end of the instrument strip (line 2), on the help screen and
   on any crash message; -Version prints it.
   Release notes: CHANGELOG.md, beside this script.
@@ -153,7 +153,7 @@ param(
   [switch]$Version,
   [Parameter(DontShow)][switch]$Worker
 )
-$script:CtopVersion = '2026.12.24.5'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
+$script:CtopVersion = '2026.12.24.6'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
 if ($Version) { "ctop $script:CtopVersion"; return }
 # CTOP_TRACE=<file>: each process appends when it reaches a startup phase (Unix ms, ms since its own start,
 # role, phase), to see where startup time goes. Off unless set; failures to write are ignored.
@@ -806,8 +806,8 @@ function Get-AgentSig([string]$sessionId) {
 function Get-GoneKey($gf, $e, [string]$sessionId) {
   "$(if ($gf) { "$($gf.FullName)|$($gf.Length)|$($gf.LastWriteTimeUtc.Ticks)" })|$($e.Cleared)|$($e.Successor)|$($e.GoneAt.Ticks)|$(Get-AgentSig $sessionId)"
 }
-# The agent transcripts of a session that are listed as rows.
-function Find-Subagents([System.IO.FileInfo]$parent, [string]$sessionId) {
+# The agent transcripts of a session that are listed as rows; those in $named (as 'sub:<file>') are, however old.
+function Find-Subagents([System.IO.FileInfo]$parent, [string]$sessionId, [string[]]$named = @()) {
   if (-not $sessionId -and $parent) { $sessionId = $parent.BaseName }
   if (-not $sessionId) { return @() }
   $now = Get-Date
@@ -816,7 +816,9 @@ function Find-Subagents([System.IO.FileInfo]$parent, [string]$sessionId) {
   # transcript read; outside it only a live (working / thinking) agent can still be listed, and one Claude Code marked
   # finished is not live: its state is read only without that mark. (A session can have run hundreds: reading the end
   # of each was over half of a start.)
-  $found = @((Split-AgentFiles $sessionId $now).Open | Where-Object {
+  $a = Split-AgentFiles $sessionId $now
+  $found = @(foreach ($f in $a.All) { if ($named -ccontains "sub:$($f.FullName)") { $f } }) + @($a.Open | Where-Object {
+    if ($named -ccontains "sub:$($_.FullName)") { return $false }
     if (Test-KeepWindow $_.LastWriteTime $now $script:KeepMin) { return $true }
     if (Test-Finished $_ (Get-SubagentMeta $_)) { return $false }
     Test-SubagentListed -LastWrite $_.LastWriteTime -Now $now -KeepMinutes $script:KeepMin -State (Get-LastAction $_ ('sub:' + $_.FullName)).State -Finished $false
@@ -854,7 +856,7 @@ $script:PriceVer = 7   # the price table's version: raise it with any change to 
 $script:PriceFrom = 'the built-in table, read 2026-12-21 (-PricingFile for your own)'   # the date in the Source line above; peek and help show it
 # ScanVer: the version of what a scan extracts. Raise it whenever that changes: cached scan state saved under
 # another version is redone once.
-$script:ScanVer = 21
+$script:ScanVer = 22
 $script:Pricing = @(
   @{ Match = '(fable|mythos)-5-2(-\d{8})?-fast'; In = 16; W5 = 20; W1h = 32; Read = 0.4; Out = 80 }   # fast mode: Foundry's id, and speed: "fast" on the standard id
   @{ Match = '(fable|mythos)-5-2\b'; In = 8;   W5 = 10;    W1h = 16;  Read = 0.2;  Out = 40 }
@@ -968,7 +970,9 @@ namespace CtopJson {
   public sealed class Block {
     public string Type;           // its "type", when a string
     public string Name;           // its "name", when a string
+    public string Id = "";
     public string InputSummary;   // its "input"'s "summary", when the input is an object and the summary a string
+    public string InputCommand;   // and its "command"
   }
   // What Update-Scan reads from a transcript line. A string field is null when absent or not a string; a
   // Has... flag says a member is there at all, its string then "" when it is not a string. A count is the
@@ -1011,8 +1015,8 @@ namespace CtopJson {
     static readonly string[] UsageKeys = { "input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "cache_creation",
                                            "speed", "inference_geo", "service_tier" };
     static readonly string[] WriteKeys = { "ephemeral_1h_input_tokens", "ephemeral_5m_input_tokens" };
-    static readonly string[] BlockKeys = { "type", "name", "input" };
-    static readonly string[] InputKeys = { "summary" };
+    static readonly string[] BlockKeys = { "type", "name", "input", "id" };
+    static readonly string[] InputKeys = { "summary", "command" };
     readonly string s; readonly int n; int i;
     bool[] stack = new bool[32]; int sp;   // Skip's open containers: true an object, false an array
     readonly StringBuilder sb = new StringBuilder();
@@ -1397,7 +1401,8 @@ namespace CtopJson {
           case -2: return false;
           case 0: ok = StrOrNull(out b.Type); break;
           case 1: ok = StrOrNull(out b.Name); break;
-          case 2: b.InputSummary = null; ok = s[i] == '{' ? InputObj(b) : Skip(); break;
+          case 2: b.InputSummary = b.InputCommand = null; ok = s[i] == '{' ? InputObj(b) : Skip(); break;
+          case 3: ok = StrOrNull(out b.Id); break;
           default: ok = Skip(); break;
         }
         if (!ok) return false;
@@ -1411,6 +1416,7 @@ namespace CtopJson {
         switch (k) {
           case -2: return false;
           case 0: ok = StrOrNull(out b.InputSummary); break;
+          case 1: ok = StrOrNull(out b.InputCommand); break;
           default: ok = Skip(); break;
         }
         if (!ok) return false;
@@ -1502,7 +1508,7 @@ function Get-JsonRx {
       Entry = [regex]::new('\G\uFEFF?\s*' + $entry + '\s*\z', 'Compiled')
       # the line filter: a line naming none of the kinds Update-Scan reads is not matched at all
       Kind = [regex]::new('"type"\s*:\s*"(?:user|assistant|system|ai-title|summary|custom-title|queued_command)"', 'Compiled')
-      Type = & $first 'type'; Name = & $first 'name'; Input = & $first 'input'; Summary = & $first 'summary'
+      Type = & $first 'type'; Name = & $first 'name'; Input = & $first 'input'; Summary = & $first 'summary'; Command = & $first 'command'; Id = & $first 'id'
       # the fields Read-EntryRx reads: capture, Entry field, its Has flag
       StrFields = @(@('type', 'Type', $null), @('subtype', 'Subtype', $null), @('timestamp', 'Timestamp', $null),
         @('cwd', 'Cwd', 'HasCwd'), @('gitBranch', 'GitBranch', 'HasGitBranch'), @('aiTitle', 'AiTitle', 'HasAiTitle'),
@@ -1551,12 +1557,15 @@ function Read-EntryRx([string]$line) {
     $t = $rx.Type.Match($v).Groups['v']; $nm = $rx.Name.Match($v).Groups['v']
     $t = if (-not $t.Success -or $t.Length -lt 2 -or $t.Value[0] -ne [char]34) { '' } elseif ($t.Value.IndexOf([char]92) -lt 0) { $t.Value.Substring(1, $t.Length - 2) } else { Get-JsonStr $t.Value }
     $nm = if (-not $nm.Success -or $nm.Length -lt 2 -or $nm.Value[0] -ne [char]34) { '' } elseif ($nm.Value.IndexOf([char]92) -lt 0) { $nm.Value.Substring(1, $nm.Length - 2) } else { Get-JsonStr $nm.Value }
-    $sum = $null
-    if ($nm -ceq 'SendMessage') {   # the only input Update-Scan reads
-      $inp = $rx.Input.Match($v).Groups['v']
-      if ($inp.Success -and $v[$inp.Index] -eq '{') { $sum = Get-JsonString $rx.Summary.Match($v, $inp.Index).Groups['v'] }
+    $b = @{ Type = $t; Name = $nm; Id = ''; InputSummary = $null; InputCommand = $null }
+    if ($nm -cin 'SendMessage', 'Bash', 'PowerShell') {   # the only ones Update-Scan reads more of
+      $b.Id = Get-JsonString $rx.Id.Match($v).Groups['v']; $inp = $rx.Input.Match($v).Groups['v']
+      if ($inp.Success -and $v[$inp.Index] -eq '{') {
+        if ($nm -ceq 'SendMessage') { $b.InputSummary = Get-JsonString $rx.Summary.Match($v, $inp.Index).Groups['v'] }
+        else { $b.InputCommand = Get-JsonString $rx.Command.Match($v, $inp.Index).Groups['v'] }
+      }
     }
-    @{ Type = $t; Name = $nm; InputSummary = $sum }
+    $b
   }
   $e = @{ IsSidechain = $g['isSidechain'].Value -ceq 'true'; IsCompactSummary = $g['isCompactSummary'].Value -ceq 'true'; IsMeta = $g['isMeta'].Value -ceq 'true'; Blocks = @($blocks) }
   foreach ($f in $rx.StrFields) {
@@ -1658,16 +1667,17 @@ function Load-ScanCache {
 }
 function Save-ScanCache {
   try {
-    $cut = (Get-Date).ToUniversalTime().AddDays(-$script:CacheDays).Ticks
-    $keep = @{}
-    foreach ($k in @($script:ScanCache.Keys)) { $e = $script:ScanCache[$k]; if ($e.Path -and $e.Used -and [long]$e.Used -ge $cut) { $keep[$k] = $e } }
+    # not used for days: forgotten, here too, with what was made from it. Days before the last save, not before now: a computer that
+    # slept has used none since
+    $cut = ([datetime]$script:LastSave).ToUniversalTime().AddDays(-$script:CacheDays).Ticks
+    foreach ($k in @($script:ScanCache.Keys)) { $e = $script:ScanCache[$k]; if (-not $e.Path -or [long]$e.Used -lt $cut) { foreach ($c in $script:ScanCache, $script:TailCache, $script:ScanVerified) { $c.Remove($k) } } }
     # written beside the cache and then renamed over it in one step, so a kill or a crash mid-save leaves the
     # old cache or the new one, whole (a truncated one Load-ScanCache would drop, rescanning everything).
     # Not File.Replace: that is several steps, and a kill between them can leave no cache at all (seen in 3
     # of 130 kills).
     $tmp = "$($script:ScanCachePath).$PID.tmp"
     try {
-      $keep | ConvertTo-Json -Depth 5 -Compress | Set-Content -LiteralPath $tmp -Encoding UTF8 -ErrorAction Stop
+      $script:ScanCache | ConvertTo-Json -Depth 5 -Compress | Set-Content -LiteralPath $tmp -Encoding UTF8 -ErrorAction Stop
       Move-Over $tmp $script:ScanCachePath
     } finally { if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue } }
   } catch {}
@@ -1818,6 +1828,7 @@ function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
     $lines = $text.Split("`n"); $cwdAt = -1; $branchAt = -1
     if ($run) { $lines = @(Select-RunLines $lines $run) }
     $read = if ($cs) { , [CtopJson.Reader]::ReadAll($lines) }
+    $calls = [Collections.Generic.List[hashtable]]::new()
     for ($li = 0; $li -lt $lines.Length; $li++) {
       $line = $lines[$li]
       $e = if ($cs) { $read[$li] } else { Read-EntryRx $line }
@@ -1916,8 +1927,7 @@ function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
         $n = [string]$b.Name
         if (-not $n) { continue }
         $st.ToolCounts[$n] = 1 + [int]$st.ToolCounts[$n]
-        # when this agent made each Bash / PowerShell call: used to tell which agent a running job belongs to
-        if (($n -ceq 'Bash' -or $n -ceq 'PowerShell') -and $ts) { $st.ToolLog = @(@($st.ToolLog) + @(@{ Tool = $n; At = $ts }) | Select-Object -Last 40) }
+        if (($n -ceq 'Bash' -or $n -ceq 'PowerShell') -and $ts) { $calls.Add(@{ Tool = $n; At = $ts; Id = [string]$b.Id; Key = $b.InputCommand }) }
         # The VS Code picker titles an otherwise-untitled session by the "summary" of its FIRST
         # outbound SendMessage, and keeps it when later messages are sent (verified 2026-09-14 against
         # sessions that sent a re-verdict: the picker kept the original). First wins.
@@ -1969,6 +1979,11 @@ function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
         if ($price) { $st.PricedCalls++ } else { $st.UnpricedCalls++ }   # which calls CacheSaved covers: a call is priced when a row fits it, whatever it cost
         if ($id) { $st.RecentCalls = @(@($st.RecentCalls) + @(@{ Id = $id; Cost = $c; Saved = $sv; Out = $out }) | Select-Object -Last 8) }
       }
+    }
+    # the last 40 Bash / PowerShell calls, when each was made and of which command: used to tell whose a running job is (Split-Jobs)
+    if ($calls.Count) {
+      $last = @($calls | Select-Object -Last 40); foreach ($c in $last) { $c.Key = Get-CommandKey $c.Key }
+      $st.ToolLog = @(@($st.ToolLog) + $last | Select-Object -Last 40)
     }
     # The regex reader skips the kinds it doesn't read (Read-EntryRx), but a newer entry of such a kind (a
     # progress entry, say) still has the session's cwd and branch: look back over those after the last one
@@ -2245,6 +2260,7 @@ function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
   $stamp = $script:TailCache[$sessionId]
   # the same file, unchanged: a session's transcript can become another file (it follows the cwd)
   if ($stamp -and $stamp.Path -ceq $file.FullName -and $stamp.Length -eq $file.Length -and $stamp.Write -eq $file.LastWriteTimeUtc) {
+    if ($script:ScanCache[$sessionId]) { $script:ScanCache[$sessionId].Used = [datetime]::UtcNow.Ticks }   # in use: its title is read there
     return $stamp.Result
   }
   # Read the tail by BYTES, not lines: Get-Content -Tail on a large transcript whose single lines
@@ -2365,7 +2381,7 @@ function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
         if (-not $ended) { $a }
       }
     })
-    $out.OpenCalls = @(foreach ($a in $open) { @{ Tool = [string]$a.Call.name; Cmd = [string]$a.Call.input.command; At = $(try { ([datetime]$a.Time).ToUniversalTime() } catch { $null }) } })
+    $out.OpenCalls = @(foreach ($a in $open) { @{ Id = [string]$a.Call.id; Tool = [string]$a.Call.name; Cmd = [string]$a.Call.input.command; At = $(try { ([datetime]$a.Time).ToUniversalTime() } catch { $null }) } })
     # What the session does now: a question that waits is what matters to you, whatever came after it. Else, when a
     # call's result is the newest entry, a call beside it that is still open: the model goes on once all have theirs.
     $asks = $open | Where-Object { $_.Call.name -eq 'AskUserQuestion' } | Select-Object -First 1
@@ -4575,7 +4591,7 @@ $script:LaunchedBy = @{}
 # pid -> @{ Id; Model; Effort; Title; Stream } for a session run with --no-session-persistence, by its command line: nothing
 # else names them. Stream: the file its stream-json output goes to, if it was found.
 $script:Unsaved = @{}
-$script:ProcAt = Get-Date; $script:JobCpuPrev = @{}   # job key -> @{ At } (when the job was last sampled)
+$script:ProcAt = Get-Date; $script:JobCpuPrev = @{}   # job key -> the job as the last poll found it
 $script:ProcCpuPrev = @{}   # pid -> @{ Born; Cpu (seconds) } at the previous poll, per process
 # Each process: Pid, Ppid, Name, Cmd, Start, Cpu (seconds used), and Born, which with the pid names it from poll to
 # poll. Born is the creation time on Windows and the start tick in /proc/<pid>/stat on Linux: Start there is now less
@@ -4645,7 +4661,7 @@ function Start-ProcPoll([bool]$soon = $false) {   # $soon: a list waits to be dr
   if ($script:ProcJob) { return }
   $script:ProcBox = [hashtable]::Synchronized(@{})
   if (Get-Command Start-ThreadJob -ErrorAction SilentlyContinue) { $script:ProcJob = Start-ThreadJob -ScriptBlock $script:ProcScript -ArgumentList $script:ProcBox }
-  elseif (-not $soon) { $script:ProcTable = @(& $script:ProcScript $null); $script:ProcAt = Get-Date; Update-JobMap }   # no ThreadJob module: run inline
+  elseif (-not $soon) { Set-ProcTable @(& $script:ProcScript $null) }   # no ThreadJob module: run inline
 }
 # End a process-table read still running (ctop is exiting): end the ps it started, give the job a moment
 # to finish, and remove it. Never ends the PowerShell process: ctop may be running inside yours.
@@ -4661,10 +4677,14 @@ function Stop-ProcPoll {
 function Read-ProcPoll {
   $j = $script:ProcJob
   if (-not $j -or $j.State -notin 'Completed', 'Failed', 'Stopped') { return }
-  $script:ProcTable = @(Receive-Job $j -ErrorAction SilentlyContinue)
-  $script:ProcAt = Get-Date
+  $table = @(Receive-Job $j -ErrorAction SilentlyContinue)
   Remove-Job $j -Force -ErrorAction SilentlyContinue
   $script:ProcJob = $null
+  Set-ProcTable $table
+}
+function Set-ProcTable([object[]]$table) {
+  if (-not $table -and $script:ProcTable) { return }   # no process at all: the poll failed, and what the one before found stands
+  $script:ProcTable = $table; $script:ProcAt = Get-Date
   Update-JobMap
 }
 # Long-lived helpers a session hosts that are not "work it is waiting on": MCP servers, language
@@ -4680,38 +4700,82 @@ function Test-StartedSince($jb, $at) {
   if (-not $at -or -not $jb.Since) { return $true }   # not known: it may have
   return (([datetime]$jb.Since).ToUniversalTime() - $at).TotalSeconds -gt -2
 }
-# Whether an open call may have a process: a job has started since the first of them. If none has, only older
-# background jobs run, and the call has not started: it may be waiting for your approval. Asked for every row
-# drawn, every frame (Row-Key): loops, not pipelines, which took 0.2 ms a row.
-function Test-CallStarted($act, $jobs) {
-  if (-not $jobs) { return $false }
-  $first = $null; foreach ($c in $act.OpenCalls) { if ($c) { $first = $c } }   # they are newest first
-  foreach ($jb in $jobs) { if ($jb -and (-not $first -or (Test-StartedSince $jb $first.At))) { return $true } }
-  return $false
+# A command, to compare: a hash of it without blanks, ? and non-ASCII characters, as ps can print a blank or ? for a newline, a tab
+# or a letter. None for a command with nothing else in it, or that can't be read.
+function Get-CommandKey([string]$cmd) {
+  $b = [Text.Encoding]::ASCII.GetBytes(($cmd -creplace '[^!->@-~]+', ''))
+  $h = if ($b.Length) { Get-BytesHash $b $b.Length }
+  if ($h) { $h.Substring(0, 8) } else { '' }
 }
-# The jobs that are not background ones but an open call's own process, newest call first: @{ Job; Text }. A Bash
-# call's runs the call's command: compared without blanks, ? and non-ASCII characters, as ps can print a blank or ?
-# for a newline, a tab or a letter. Not the job nearest in time: of 68 real ones that was the wrong call for 40.
-# The PowerShell tool's command can't be read, so its newest process since the call is taken.
-function Get-CommandKey([string]$cmd) { $cmd -creplace '[\s?]|[^\x21-\x7E]', '' }
-function Get-RunningCalls($act, [object[]]$jobs) {
-  $left = @($jobs | Where-Object { $_ })
-  foreach ($c in @($act.OpenCalls | Where-Object { $_ -and $_.Tool -in 'Bash', 'PowerShell' })) {
-    $kind = if ($c.Tool -eq 'Bash') { 'bash' } else { 'ps' }; $want = Get-CommandKey $c.Cmd
-    $hit = $left | Where-Object { $_.Kind -eq $kind -and (Test-StartedSince $_ $c.At) -and ($kind -eq 'ps' -or (Get-CommandKey $_.Full) -ceq $want) } |
-      Sort-Object { $_.Since } -Descending | Select-Object -First 1
-    if (-not $hit) { continue }
-    @{ Job = $hit; Text = "$($c.Tool) $($c.Cmd)" }
-    $left = @($left | Where-Object { $_.Pid -ne $hit.Pid })
+# The call whose command a Bash job runs: @{ Row; Id }, or $null. One made before the job began goes before one made up to 2 s after
+# (ps gives whole seconds), then one still open, then the newest. A call starts one process: those in $taken have theirs.
+function Find-JobCall($jb, [object[]]$cands, [hashtable]$taken) {
+  $key = if ($jb.Kind -eq 'bash') { Get-CommandKey $jb.Full }
+  if (-not $key) { return }
+  $since = if ($jb.Since) { ([datetime]$jb.Since).ToUniversalTime() } else { [datetime]::MaxValue }
+  $found = foreach ($cd in $cands) {
+    $open = @(if (-not $cd.Done) { foreach ($c in $cd.Act.OpenCalls) { $c.Id } })   # a finished agent's transcript may still end in a call
+    foreach ($c in $cd.Act.ToolLog) {
+      if ($c.Key -cne $key -or -not $c.Id -or $taken[$c.Id]) { continue }
+      try { $late = (([datetime]$c.At).ToUniversalTime() - $since).TotalSeconds } catch { continue }
+      if ($late -lt 2) { @{ Row = $cd.Id; Id = $c.Id; Before = $late -le 0; Open = $open -ccontains $c.Id; Late = $late } }
+    }
   }
+  $c = $found | Sort-Object { $_.Before }, { $_.Open }, { $_.Late } -Descending | Select-Object -First 1
+  if ($c) { @{ Row = $c.Row; Id = $c.Id } }
 }
-# A row is polling if it has running work and every command behind it is a wait loop:
-# its own pending tool call (when working) or its jobs' commands (when awaiting).
-function Test-Polling([string]$state, $act, [object[]]$jobs) {
-  $js = @($jobs | Where-Object { $_ })
-  if (-not $js.Count) { return $false }
-  if ($state -eq 'working') { return (Test-CallStarted $act $js) -and [string]$act.LastFull -match $script:PollRx }
-  if ($state -like 'awaiting*') { return -not ($js | Where-Object { [string]$_.Label -notmatch $script:PollRx }) }
+# The row that made the Bash / PowerShell call nearest in time to the job's start, within 15 s; else '', the session.
+function Find-NearestCaller($jb, [object[]]$cands) {
+  $tool = switch ($jb.Kind) { 'bash' { 'Bash' } 'ps' { 'PowerShell' } }
+  $row = ''; $best = 15.0
+  if (-not $tool -or -not $jb.Since) { return $row }
+  $since = ([datetime]$jb.Since).ToUniversalTime()
+  foreach ($cd in $cands) {
+    foreach ($c in $cd.Act.ToolLog) {
+      if ($c.Tool -ne $tool) { continue }
+      # in UTC: a call time read live is a "…Z" string ([datetime] makes it Local), but one restored from the scan cache is a Utc
+      # DateTime (ConvertFrom-Json parses ISO dates), and .NET subtracts DateTimes without looking at Kind: a 7 h "gap" in UTC-7
+      try { $gap = [math]::Abs((([datetime]$c.At).ToUniversalTime() - $since).TotalSeconds) } catch { continue }
+      if ($gap -lt $best) { $best = $gap; $row = $cd.Id }
+    }
+  }
+  return $row
+}
+# A session's jobs, given to its rows. Its subagents run inside its process, so the process tree can't say whose a job is. The call
+# of its command does; once found it is the job's (Call) for as long as that runs. Until one is (it is not written yet, a hook
+# rewrote the command, or it is the PowerShell tool's, which can't be read), the time decides, in each frame.
+# $cands: @{ Id; Act; Done } of the session (Id '') and its subagents. Gives, by Id: @{ Jobs; ByTime; Running; Started }.
+# Running: the open calls whose process is known, the newest first, each @{ Job; Text }. Started: an open call has its process, or
+# may have: a job given by time began since the first of them. If neither, the call may be waiting for your approval. (Of two open calls the
+# second waits for the first: Claude Code runs a reply's commands one after the other.)
+function Split-Jobs([object[]]$jobs, [object[]]$cands) {
+  $of = @{}; foreach ($cd in $cands) { $of[$cd.Id] = @{ Jobs = @(); ByTime = @(); Running = @(); Started = $false } }
+  $taken = @{}; foreach ($jb in $jobs) { if ($jb.Call) { $taken[$jb.Call.Id] = $jb } }
+  foreach ($jb in $jobs) {
+    if (-not $jb.Call) { $jb.Call = Find-JobCall $jb $cands $taken; if ($jb.Call) { $taken[$jb.Call.Id] = $jb } }
+    $row = if ($jb.Call) { $jb.Call.Row } else { Find-NearestCaller $jb $cands }
+    $to = if ($of[$row]) { $of[$row] } else { $of[''] }   # an agent that is not listed (the session was cleared, say)
+    $to.Jobs += $jb; if (-not $jb.Call) { $to.ByTime += $jb }
+  }
+  foreach ($cd in $cands) {
+    $mine = $of[$cd.Id]; $first = $null
+    if (-not $mine.Jobs) { continue }
+    $left = @($mine.ByTime | Where-Object { $_.Kind -eq 'ps' } | Sort-Object { $_.Since } -Descending)
+    $mine.Running = @(foreach ($c in $cd.Act.OpenCalls) {
+      $first = $c
+      # (Job: a call made up from the job itself, Complete-RunAction.) The PowerShell tool's: its newest process since the call
+      $jb = if ($c.Job) { $c.Job } elseif ($c.Tool -eq 'PowerShell') { $left | Where-Object { Test-StartedSince $_ $c.At } | Select-Object -First 1 } elseif ($c.Id) { $taken[$c.Id] }
+      if ($jb) { @{ Job = $jb; Text = "$($c.Tool) $($c.Cmd)" }; $left = @($left | Where-Object { $_.Pid -ne $jb.Pid }) }
+    })
+    $mine.Started = [bool]($mine.Running -or ($mine.ByTime | Where-Object { -not $first -or (Test-StartedSince $_ $first.At) }))
+  }
+  return $of
+}
+# A row is polling if it has running work and what runs is a wait loop: its open call's command (when working), or each of its
+# jobs' (when awaiting). $own: what Split-Jobs gave the row.
+function Test-Polling([string]$state, $act, $own) {
+  if ($state -eq 'working') { return $own.Started -and $(if ($own.Running) { $own.Running[0].Text } else { [string]$act.LastFull }) -match $script:PollRx }
+  if ($state -like 'awaiting*') { return $own.Jobs -and -not ($own.Jobs | Where-Object { [string]$_.Label -notmatch $script:PollRx }) }
   return $false
 }
 # The open tool call started an agent and is waiting for it: a foreground Agent / Task call, or a
@@ -4817,7 +4881,7 @@ function Complete-RunAction($act, $run, $began, [object[]]$jobs, [bool]$streams)
   $act.Turns = 1; $act.TurnStart = $began   # one prompt, given at its start
   $jobs = @($jobs | Where-Object { $_ } | Sort-Object { $_.Since } -Descending)
   if ($jobs -and -not $streams) {   # no record says which calls are open: each of its commands is one, for a run ends with them
-    $act.OpenCalls = @(foreach ($jb in $jobs) { @{ Tool = $(if ($jb.Kind -eq 'ps') { 'PowerShell' } else { 'Bash' }); Cmd = $jb.Full; At = $(if ($jb.Since) { ([datetime]$jb.Since).ToUniversalTime() }) } })
+    $act.OpenCalls = @(foreach ($jb in $jobs) { @{ Job = $jb; Tool = $(if ($jb.Kind -eq 'ps') { 'PowerShell' } else { 'Bash' }); Cmd = $jb.Full; At = $(if ($jb.Since) { ([datetime]$jb.Since).ToUniversalTime() }) } })
     $text = "$($act.OpenCalls[0].Tool) $(if ($jobs[0].Full) { $jobs[0].Full } else { $jobs[0].Label })"
     $act.State = 'working'; $act.LastFull = ((Get-PlainSessionText $text) -replace '\s+', ' ').Trim()
     $act.Last = if ($act.LastFull.Length -gt 120) { (Limit-Chars $act.LastFull 119) + '…' } else { $act.LastFull }
@@ -4934,14 +4998,13 @@ function Update-JobMap {
       # CPU rate across the job's whole process tree since the previous poll (needs two polls)
       $rate = $null
       if ($prev -and $null -ne $tree.Grow) { $dt = (Get-Elapsed $prev.At $script:ProcAt).TotalSeconds; if ($dt -gt 0.5) { $rate = $tree.Grow / $dt * 100 } }
-      $sampled[$key] = @{ At = $script:ProcAt }
       $label = Get-JobLabel $src.Cmd $src.Name
       foreach ($t in $tree.Procs) {
         $id = [int]$t.P.Pid; $cpu[$id] = @{ Born = $t.P.Born; Cpu = [double]$t.P.Cpu }
         # a job can hold a session that has a job of its own: the nearest session's is what launched the process
         if (-not $launched[$id] -or $t.Depth -lt $launched[$id].Depth) { $launched[$id] = @{ SessPid = $sp; JobPid = [int]$c.Pid; Label = $label; Depth = $t.Depth } }
       }
-      $jobs += @{ Label = $label; Since = $c.Start; Pid = $c.Pid; Now = $tree.Now; Cpu = $rate; Kind = $kind; Via = $(if ($kind -eq 'ps') { 'PowerShell tool' } else { '' })
+      $jobs += $sampled[$key] = @{ At = $script:ProcAt; Call = $prev.Call; Label = $label; Since = $c.Start; Pid = $c.Pid; Now = $tree.Now; Cpu = $rate; Kind = $kind; Via = $(if ($kind -eq 'ps') { 'PowerShell tool' } else { '' })
                   Full = $(if ($kind -eq 'ps') { '' } else { Get-JobCommand ([string]$src.Cmd) ([string]$src.Name) }) }   # the PowerShell tool's script can't be read
     }
     $map[$sp] = @{ Jobs = $jobs; Helpers = $helpers; Hooks = $hooks }
@@ -5389,7 +5452,7 @@ function Build-Rows([string]$asked = '') {
     # are live (the rollup badge); they are only emitted when s is on
     $kids = @()
     if (-not $gone) {
-      $agentFiles = @(Find-Subagents $(if (-not $run) { $file }) $s.sessionId | ForEach-Object { $_ } | Where-Object { $_ -is [System.IO.FileInfo] })
+      $agentFiles = @(Find-Subagents $(if (-not $run) { $file }) $s.sessionId @($jobs | ForEach-Object { $_.Call.Row } | Where-Object { $_ }) | ForEach-Object { $_ } | Where-Object { $_ -is [System.IO.FileInfo] })
       if ($run) { $agentFiles += @(Get-RunAgents $s.sessionId) }
       foreach ($sf in $agentFiles) {
         $sid  = 'sub:' + $sf.FullName
@@ -5447,6 +5510,8 @@ function Build-Rows([string]$asked = '') {
           ACTIVITY = ''   # sampled after jobs are attributed, so the bar matches the final STATE
           _Done    = ($sst0 -eq 'idle')
           _Jobs    = @()
+          _Running = @()   # which of them run its open calls, and _Started: Split-Jobs
+          _Started = $false
           _SessPid = $s.pid
           'LAST ACTION' = $sact.Last
           CWD      = '-'
@@ -5469,53 +5534,26 @@ function Build-Rows([string]$asked = '') {
         }
       }
     }
-    # Give each job to the agent that launched it. Subagents run inside the session's process, so the process
-    # tree alone can't say whose job it is. A Bash job goes to the one live row with an open call of its command,
-    # made at or before its start; when there is no such row, or more than one, the Bash / PowerShell call closest
-    # in time to the job's start says, within 15 s.
-    $mine = @(); $cands = @(); $open = [hashtable]::new([StringComparer]::Ordinal)   # command -> the open calls of it
-    if ($jobs.Count) { $cands = @(@{ Row = $null; Act = $act }) + @($kids | ForEach-Object { @{ Row = $_; Act = $_._Act } }) }
-    foreach ($cd in $cands) {
-      if ($cd.Row._Done) { continue }   # finished: its transcript may still end in a call
-      foreach ($c in $cd.Act.OpenCalls) { if ($c.Tool -eq 'Bash') { $k = Get-CommandKey $c.Cmd; $open[$k] = @($open[$k]) + @{ Row = $cd.Row; At = $c.At } } }
-    }
-    foreach ($jb in $jobs) {
-      $tool = switch ($jb.Kind) { 'bash' { 'Bash' } 'ps' { 'PowerShell' } default { $null } }
-      $owner = $null; $bestGap = 15.0
-      if ($tool -and $jb.Since) {
-        $since = ([datetime]$jb.Since).ToUniversalTime()
-        $own = @()   # the rows, not the calls: one row can have the command open twice
-        if ($tool -eq 'Bash') { foreach ($c in $open[(Get-CommandKey $jb.Full)]) { if ($c.At -and $c.At -le $since -and $own -notcontains $c.Row) { $own += $c.Row } } }
-        if ($own.Count -eq 1) { $owner = $own[0] }
-        foreach ($cd in $(if ($own.Count -ne 1) { $cands })) {
-          foreach ($t in @($cd.Act.ToolLog)) {
-            if (-not $t -or $t.Tool -ne $tool) { continue }
-            # compare in UTC: a call time read live is a "…Z" string ([datetime] makes it Local), but one
-            # restored from the scan cache comes back as a Utc DateTime (ConvertFrom-Json parses ISO
-            # dates), and .NET subtracts DateTimes without looking at Kind — a 7 h "gap" in UTC-7
-            try { $gap = [math]::Abs((([datetime]$t.At).ToUniversalTime() - $since).TotalSeconds) } catch { continue }
-            if ($gap -lt $bestGap) { $bestGap = $gap; $owner = $cd.Row }
-          }
-        }
-      }
-      if ($owner) { $owner._Jobs = @(@($owner._Jobs) + @($jb)) } else { $mine += $jb }
-    }
-    $kidJobs = $jobs.Count - $mine.Count
-    $jobs = $mine
+    $own = Split-Jobs $jobs (@(@{ Id = ''; Act = $act }) + @(foreach ($k in $kids) { @{ Id = $k._SessionId; Act = $k._Act; Done = $k._Done } }))
+    $mine = $own['']
+    $kidJobs = $jobs.Count - $mine.Jobs.Count
+    $jobs = $mine.Jobs
     $jobRows = @()
     foreach ($k in $kids) {
+      $its = $own[$k._SessionId]
+      $k._Jobs = $its.Jobs; $k._Running = $its.Running; $k._Started = $its.Started
       # a stopped agent that still owns running work isn't done: like a session, it reads awaiting
-      $kj = @($k._Jobs | Where-Object { $_ }).Count
-      if ($kj -and $k.STATE -in 'stopped', 'error') {
+      $kj = $k._Jobs.Count
+      if ($kj -and $k.STATE -in 'stopped', 'error', 'orphaned') {
         $k.STATE = if ($kj -eq 1) { 'awaiting job' } else { "awaiting $kj jobs" }; $k._Done = $false
         # it has stopped, so it has no call in flight: every job it owns is a background one. With subagent
         # rows hidden (s), its jobs go under the session, their nearest visible row, and stand for it.
-        foreach ($jb in @($k._Jobs | Where-Object { $_ })) {
+        foreach ($jb in $k._Jobs) {
           $jobRows += if ($script:ShowSubagents) { New-JobRow $jb $s.sessionId $k._SessionId $k._SessionId ([int]$k._Depth + 1) }
                       else { New-JobRow $jb $s.sessionId $s.sessionId $null 1 }
         }
       }
-      if (Test-Polling $k.STATE $k._Act @($k._Jobs)) { $k.STATE = 'polling' }
+      if (Test-Polling $k.STATE $k._Act $its) { $k.STATE = 'polling' }
       if (Test-AwaitingAgent $k.STATE $k._Act $kids $k._SessionId) { $k.STATE = 'awaiting agent' }
       if ($k.STATE -in 'stopped', 'orphaned', 'error') { $k.AGE = Get-Since $k._StartedAt $k._LastWrite }   # how long it ran
       $sst = if ($k.STATE -like 'awaiting*' -or $k.STATE -eq 'polling') { 'awaiting' } elseif ($k._Done) { 'idle' } else { $k._Act.State }
@@ -5526,7 +5564,7 @@ function Build-Rows([string]$asked = '') {
     # a foreground poll is still the model's current turn (TURN keeps counting); a background poll left
     # running after the turn ended is not, so TURN stays blank for it, as for awaiting job
     $pollInTurn = $false
-    if (Test-Polling $state $act $jobs) { $pollInTurn = ($state -eq 'working'); $state = 'polling' }
+    if (Test-Polling $state $act $mine) { $pollInTurn = ($state -eq 'working'); $state = 'polling' }
     if (Test-AwaitingAgent $state $act $kids '') { $state = 'awaiting agent' }
     $active = $state -in 'working','thinking','awaiting agent' -or $pollInTurn -or $state -like 'waiting*'   # awaiting agent: still its turn
     $more = if ($run) { '+' } else { '' }   # a stream gives each reply's output tokens as they were when it began; the whole count comes with its result
@@ -5562,6 +5600,8 @@ function Build-Rows([string]$asked = '') {
       _Parent     = $null
       _Git        = $git
       _Jobs       = $jobs
+      _Running    = $mine.Running   # which of them run its open calls, and _Started: Split-Jobs
+      _Started    = $mine.Started
       _KidJobs    = $kidJobs
       _Helpers    = $(if ($jm) { $jm.Helpers } else { 0 })
       _Hooks      = @(if ($jm) { $jm.Hooks })
@@ -5885,7 +5925,7 @@ function Cell-Color([string]$col, $r) {
                  elseif ($r.STATE -eq 'working') {
                    # nothing written for 2 min: if a process has started since the call, the command is executing
                    # (a long foreground run writes nothing until it ends); if not, the call is likely waiting on you
-                   if ((Minutes $r.IDLE) -ge 2 -and -not (Test-CallStarted $r._Act $r._Jobs)) { 'red' } else { 'green' } }
+                   if ((Minutes $r.IDLE) -ge 2 -and -not $r._Started) { 'red' } else { 'green' } }
                  elseif ($r.STATE -eq 'thinking') { 'yellow' } elseif ($r.STATE -in 'idle','stopped') { 'dim' }
                  elseif ($r.STATE -eq 'orphaned') { 'yellow' }
                  elseif ($r.STATE -like 'awaiting*' -or $r.STATE -eq 'polling' -or ($r._Job -and $r.STATE -like 'running*')) { 'cyan' }   # running: a background job's row, what its owner awaits
@@ -6281,7 +6321,7 @@ function Row-Key([object[]]$cols, $r, [string]$sig) {
   if ($ctx) { $ceil = Get-RowCeiling $r; if ($ceil) { [void]$sb.Append([char]31).Append($ceil.Tokens) } }   # CTX's second line
   # with MODEL, the ids CACHE's cold cost is priced by (Get-PriceModel): two ids of one MODEL can be priced apart.
   # The tree's cost as it is: its cell can be in whole dollars, which round apart where the cents round together.
-  [void]$sb.Append([char]30).Append("$([bool]$r._Gone)|$(if ($r._Cache) { "$($r._Cache.Ttl)/$($r._Cache.RecacheTokens)" })|$($r._Act.Model)|$($r._Act.CacheModel)|$($r._Act.CacheSpeed)|$($r._Act.CacheFactor)|$($r._Act.ModelId)|$((Minutes $r.IDLE) -ge 2)|$($r._LaunchCwd)|$(Test-CompactedLately $r._Act)|$(Test-CallStarted $r._Act $r._Jobs)|$($r._LiveKids)|$($r._Focus)|$(Get-NameTail $r)|$($r._TreeLast)|$($r._Depth)|$($r._Done)|$($r._Orphaned)|$($r._Parent -ne $null)|$($r._TreeCost)$(Get-TreeMore $r)$([bool]$r._LaunchN)")
+  [void]$sb.Append([char]30).Append("$([bool]$r._Gone)|$(if ($r._Cache) { "$($r._Cache.Ttl)/$($r._Cache.RecacheTokens)" })|$($r._Act.Model)|$($r._Act.CacheModel)|$($r._Act.CacheSpeed)|$($r._Act.CacheFactor)|$($r._Act.ModelId)|$((Minutes $r.IDLE) -ge 2)|$($r._LaunchCwd)|$(Test-CompactedLately $r._Act)|$($r._Started)|$($r._LiveKids)|$($r._Focus)|$(Get-NameTail $r)|$($r._TreeLast)|$($r._Depth)|$($r._Done)|$($r._Orphaned)|$($r._Parent -ne $null)|$($r._TreeCost)$(Get-TreeMore $r)$([bool]$r._LaunchN)")
   return $sb.ToString()
 }
 function Get-RowLines([object[]]$cols, $r, [string]$sep, [int]$maxLines, [string]$sig) {
@@ -6445,7 +6485,7 @@ function Build-Peek([object]$r, [object]$owner = $null) {
   }
   $name = (Get-PlainSessionText $r.NAME).Trim(); $cwd = Get-PlainSessionText $r.CWD; $launchCwd = Get-PlainSessionText $r._LaunchCwd
   $spawner = if ($r._Parent -and $r._Spawner) { (Split-Path (Get-PlainSessionText $r._Spawner) -Leaf) -replace '^agent-|\.jsonl$', '' }
-  $running = @(Get-RunningCalls $r._Act $r._Jobs)   # goes on LAST ACTION (the newest, of several), not under JOBS
+  $running = @($r._Running | Where-Object { $_ })   # goes on LAST ACTION (the newest, of several), not under JOBS
   $jobs = @($r._Jobs | Where-Object { $_ -and $_.Pid -notin @($running | ForEach-Object { $_.Job.Pid }) })
   $lines = @(
     @{ Text = "  ctop — $name   (live)"; Inverse = $true },   # keeps the └: says "subagent" at a glance
@@ -6756,9 +6796,9 @@ function Show-Help {
     '             approval. Green. RED when nothing has been written for 2 min and',
     '             no process has started since the call: often a prompt. A long',
     '             command keeps green; peek''s LAST ACTION says how long it has run.',
-    '             A background job that started before the call does not count as',
-    '             its process. One that started after it, as the same reply''s can,',
-    '             does',
+    '             A background job does not count as its process: ctop knows a',
+    '             job by its command. (The PowerShell tool''s can''t be read: of its',
+    '             jobs, one that started since the call counts)',
     '  thinking   the model is generating: your prompt or a tool result landed and nothing has come back,',
     '             or the supervisor says busy while the transcript ends in text (mid-answer). Yellow',
     '  busy       while ctop starts: working or thinking, by Claude Code''s own record of the session; its',
@@ -6803,9 +6843,10 @@ function Show-Help {
     '             its full history; ctop shows it working again if so. Dimmed; drops off when it leaves',
     '             the keep window (+/-; 0 = at once, ∞ = never)',
     '  error      as for sessions: it stopped on a limit / API-error notice, not a result. Red, not dimmed',
-    '  awaiting job  a stopped subagent whose background job is still running: not done. A job is',
-    '             credited to the agent (session or subagent) whose Bash / PowerShell call is closest in',
-    '             time to the job''s start',
+    '  awaiting job  a stopped or orphaned subagent whose background job is still running: not done,',
+    '             and listed until the job ends. A job is that of the agent (session or subagent) that',
+    '             called its command; where none is known to (the PowerShell tool''s can''t be read), of the',
+    '             one whose call is closest in time to the job''s start',
     '  orphaned   a NESTED agent that finished AFTER its spawner had already stopped, so its result',
     '             reached no reader (typical of a background child whose parent did not wait). Yellow,',
     '             not dimmed: tokens spent for nothing unless you resume the spawner',
@@ -7620,6 +7661,7 @@ $script:ManagedSettingsPath = if ($IsLinux) { '/etc/claude-code/managed-settings
                               else { 'C:\Program Files\ClaudeCode\managed-settings.json' }
 $script:CeilingCache = [hashtable]::new([StringComparer]::Ordinal)   # settings file path -> @{ At; Write; Data } (re-read when it changes, checked every 5 s)
 $script:CeilingGen = 0       # counts changes seen in those files: part of the table's row signature
+$script:CeilingFrom = Get-Date   # when it was last emptied
 # Write: the file's write time and length ('' when there is no file), set only by a read that succeeded,
 # so a file that could not be read (locked, half written, empty or blank, no JSON object) is read again at
 # the next check; until then its last good settings stand (none, if it was never read). A file gone is read:
@@ -7657,8 +7699,10 @@ function Read-SettingsFile([string]$path) {
   return $data
 }
 # Re-checks every settings file read so far (each at most every 5 s), so a change is seen on the next frame
-# even when no row is being formatted; returns the change count.
+# even when no row is being formatted; returns the change count. Once an hour it forgets them all, those of folders
+# no listed session is in among them: what is still asked for is read again.
 function Sync-SettingsFiles {
+  if (Test-Waited $script:CeilingFrom 3600) { $script:CeilingCache.Clear(); $script:CeilingFrom = Get-Date; $script:CeilingGen++ }
   # memo entries' keys start with a NUL (compared as a char: String.StartsWith(string) is culture-aware on .NET 5+)
   foreach ($p in @($script:CeilingCache.Keys)) { if ($p[0] -ne [char]0) { [void](Read-SettingsFile $p) } }
   return $script:CeilingGen
@@ -7795,7 +7839,13 @@ function Get-HoverParts($r, [string]$name) {
   } }
   $v = ((Clean ([string]$v)) -replace '\s+', ' ').Trim(); if (-not $v) { $v = '-' }
   $who = (Clean (Get-OwnName $r)).Trim()
-  $mean = ((Clean ([string](Get-ColumnMeaning $name))) -replace '\s+', ' ').Trim()
+  $of = if ($r._Job) { switch ($name) {   # a job's cells that are not what they are of a session
+    'NAME'        { 'the shell that runs it: bash, or ps for the PowerShell tool''s' }
+    'TITLE'       { 'the command that runs in the background; the session or subagent that started it waits for it' }
+    'PID'         { 'the job''s own process (d copies its ID)' }
+    'LAST ACTION' { 'what the command runs now, and the CPU that the whole job uses' }
+  } }
+  $mean = ((Clean ([string]$(if ($of) { $of } else { Get-ColumnMeaning $name }))) -replace '\s+', ' ').Trim()
   return @{ Title = "$name · $who"; Value = $v; Meaning = $mean }
 }
 # Words of $text in lines of at most $w cells, at most $max lines (the last cut with …).

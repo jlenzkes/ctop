@@ -18,6 +18,8 @@ BeforeAll {
     Rec @{ type = 'user'; sessionId = 's'; timestamp = (At $sec); message = @{ role = 'user'; content = @(@{ type = 'tool_result'; tool_use_id = $id; content = 'ok' }) } }
   }
   function Prompt([string]$text, [int]$sec) { Rec @{ type = 'user'; sessionId = 's'; timestamp = (At $sec); message = @{ role = 'user'; content = $text } } }
+  # what a session with no subagents is given of its jobs
+  function Given($act, [object[]]$jobs) { (Split-Jobs $jobs @(@{ Id = ''; Act = $act }))[''] }
   function Act([string[]]$lines) {
     $script:ScanCache = @{}; $script:ScanVerified = @{}; $script:TailCache = @{}
     $f = Join-Path $TestDrive "$([guid]::NewGuid()).jsonl"
@@ -25,7 +27,7 @@ BeforeAll {
     Get-LastAction (Get-Item -LiteralPath $f) ([guid]::NewGuid().ToString())
   }
   function Job([string]$cmd, [int]$sec, [int]$jobPid, [string]$kind = 'bash') {
-    @{ Label = $cmd; Full = $(if ($kind -eq 'ps') { '' } else { $cmd }); Since = $t0.AddSeconds($sec).LocalDateTime; Pid = $jobPid; Now = ''; Cpu = 0.0; Via = $(if ($kind -eq 'ps') { 'PowerShell tool' } else { '' }); Kind = $kind }
+    @{ Call = $null; Label = $cmd; Full = $(if ($kind -eq 'ps') { '' } else { $cmd }); Since = $t0.AddSeconds($sec).LocalDateTime; Pid = $jobPid; Now = ''; Cpu = 0.0; Via = $(if ($kind -eq 'ps') { 'PowerShell tool' } else { '' }); Kind = $kind }
   }
 }
 
@@ -114,45 +116,46 @@ Describe 'Get-LastAction: a subagent''s records in the session''s own transcript
   }
 }
 
-Describe 'Get-RunningCalls: which process is an open call''s' {
+Describe 'Split-Jobs: which process is an open call''s' {
   It 'finds it by its command among background jobs, one of them started nearer to the call' {
     $act = Act @((Call 'sleep 900' 0 't1' 'one'), (Call 'npm test' 0 't2' 'one'), (Result 't1' 1))
-    $run = @(Get-RunningCalls $act @((Job 'sleep 900' 1 11), (Job 'npm test' 4 12)))
+    $run = @((Given $act @((Job 'sleep 900' 1 11), (Job 'npm test' 4 12))).Running)
     $run.Count | Should -Be 1
     $run[0].Job.Pid | Should -Be 12
     $run[0].Text | Should -BeExactly 'Bash npm test'
   }
   It 'does not take a background job of the same command that started before the call' {
     $act = Act @((Call 'sleep 300' 0 't1'), (Result 't1' 1), (Call 'sleep 300' 60 't2'))
-    @(Get-RunningCalls $act @(Job 'sleep 300' 1 11)).Count | Should -Be 0
-    @(Get-RunningCalls $act @((Job 'sleep 300' 1 11), (Job 'sleep 300' 61 12)))[0].Job.Pid | Should -Be 12
+    @((Given $act @(Job 'sleep 300' 1 11)).Running).Count | Should -Be 0
+    @((Given $act @((Job 'sleep 300' 1 11), (Job 'sleep 300' 61 12))).Running)[0].Job.Pid | Should -Be 12
   }
   # Sol's round 1 on 28f0f97 (H1): the job's time, CPU and PID were shown on a call that had not started
   It 'does not take a job whose command differs by punctuation alone' {
     $act = Act @((Call 'py worker.py --dir a/b' 0 't1'), (Result 't1' 1), (Call 'py worker.py --dir ab' 1 't2'))
-    @(Get-RunningCalls $act @(Job 'py worker.py --dir a/b' 1 11)).Count | Should -Be 0
+    @((Given $act @(Job 'py worker.py --dir a/b' 1 11)).Running).Count | Should -Be 0
   }
   It 'finds a command of several lines as ps prints it, its newline and tab replaced' {
     $act = Act @(Call "echo a`n`tsleep 5" 0 't1')
-    @(Get-RunningCalls $act @(Job 'echo a ?sleep 5' 1 11)).Count | Should -Be 1
+    @((Given $act @(Job 'echo a ?sleep 5' 1 11)).Running).Count | Should -Be 1
   }
   It 'finds a call that waited long for approval before it started' {
-    @(Get-RunningCalls (Act @(Call 'npm test' 0 't1')) @(Job 'npm test' 600 11)).Count | Should -Be 1
+    @((Given (Act @(Call 'npm test' 0 't1')) @(Job 'npm test' 600 11)).Running).Count | Should -Be 1
   }
   It 'takes the PowerShell tool''s newest process since the call: its script can''t be read' {
     $act = Act @((Call 'Get-Job' 0 't1' 'one' 'PowerShell'), (Result 't1' 1), (Call 'dotnet test' 60 't2' 'two' 'PowerShell'))
-    @(Get-RunningCalls $act @((Job 'pwsh.exe' 1 11 'ps'), (Job 'dotnet.exe test' 62 12 'ps'))) | ForEach-Object { $_.Job.Pid } | Should -Be 12
-    @(Get-RunningCalls $act @(Job 'pwsh.exe' 1 11 'ps')).Count | Should -Be 0
+    @((Given $act @((Job 'pwsh.exe' 1 11 'ps'), (Job 'dotnet.exe test' 62 12 'ps'))).Running) | ForEach-Object { $_.Job.Pid } | Should -Be 12
+    @((Given $act @((Job 'dotnet.exe a' 61 12 'ps'), (Job 'dotnet.exe b' 65 13 'ps'))).Running) | ForEach-Object { $_.Job.Pid } | Should -Be 13
+    @((Given $act @(Job 'pwsh.exe' 1 11 'ps')).Running).Count | Should -Be 0
   }
   It 'has none for a session whose calls all have their results, or with no calls' {
-    @(Get-RunningCalls (Act @((Call 'sleep 900' 0 't1'), (Result 't1' 1))) @(Job 'sleep 900' 1 11)).Count | Should -Be 0
-    @(Get-RunningCalls @{} @(Job 'sleep 900' 1 11)).Count | Should -Be 0
+    @((Given (Act @((Call 'sleep 900' 0 't1'), (Result 't1' 1))) @(Job 'sleep 900' 1 11)).Running).Count | Should -Be 0
+    @((Given @{} @(Job 'sleep 900' 1 11)).Running).Count | Should -Be 0
   }
 }
 
 Describe 'peek: jobs, and the command that is running' {
   BeforeAll {
-    function Peek([string]$state, $act, [object[]]$jobs, [int]$width) { Get-PeekText ([pscustomobject]@{ NAME = 'a'; STATE = $state; _Jobs = $jobs; _Act = $act }) -width $width }
+    function Peek([string]$state, $act, [object[]]$jobs, [int]$width) { Get-PeekText ([pscustomobject]@{ NAME = 'a'; STATE = $state; _Jobs = $jobs; _Running = (Given $act $jobs).Running; _Act = $act }) -width $width }
     function Ran([int]$sec) { Get-Since $t0.AddSeconds($sec).LocalDateTime }
   }
   It 'lists background jobs under one JOBS label, a branch each' {
@@ -209,7 +212,8 @@ Describe 'a call that may be waiting for your approval while a background job ru
   BeforeAll {
     $bg = Job 'sleep 900' 1 11
     $asked = Act @((Call 'sleep 900' 0 't1'), (Result 't1' 1), (Call 'rm -r build' 60 't2'))
-    function Working($act, [object[]]$jobs) { [pscustomobject]@{ NAME = 'a'; STATE = 'working'; IDLE = '5m'; _Gone = $null; _Jobs = $jobs; _Act = $act } }
+    function Working($act, [object[]]$jobs) { [pscustomobject]@{ NAME = 'a'; STATE = 'working'; IDLE = '5m'; _Gone = $null; _Jobs = $jobs; _Started = (Given $act $jobs).Started; _Act = $act } }
+    function Polls($act, [object[]]$jobs) { Test-Polling 'working' $act (Given $act $jobs) }
   }
   It 'turns STATE red: the job that runs is not that call' { Cell-Color 'STATE' (Working $asked @($bg)) | Should -Be 'red' }
   It 'keeps STATE green while the call itself runs, its command readable or not' {
@@ -225,8 +229,21 @@ Describe 'a call that may be waiting for your approval while a background job ru
   }
   It 'stays red when the same reply started the job, but before the call was written' {
     $late = Act @((Call 'py worker' 0 't1' 'one'), (Result 't1' 1), (Call 'sleep 300' 5 't2' 'one'))
-    Test-Polling 'working' $late @(Job 'py worker' 1 11) | Should -BeFalse
+    Polls $late @(Job 'py worker' 1 11) | Should -BeFalse
     Cell-Color 'STATE' (Working $late @(Job 'py worker' 1 11)) | Should -Be 'red'
+  }
+  # it kept STATE green, and a wait loop read polling, as long as the job ran
+  It 'stays red when the same reply starts a background job after the call that waits' {
+    $first = Act @((Call 'rm -r build' 0 't1' 'one'), (Call 'sleep 900' 0 't2' 'one'), (Result 't2' 1))
+    Cell-Color 'STATE' (Working $first @(Job 'sleep 900' 1 11)) | Should -Be 'red'
+    $loop = Act @((Call 'sleep 300' 0 't1' 'one'), (Call 'py worker' 0 't2' 'one'), (Result 't2' 1))
+    Polls $loop @(Job 'py worker' 1 11) | Should -BeFalse
+  }
+  It 'goes by the command that runs, where another waits its turn behind it' {
+    $act = Act @((Call 'sleep 300' 0 't1' 'one'), (Call 'npm test' 0 't2' 'one'))
+    Polls $act @(Job 'sleep 300' 1 11) | Should -BeTrue
+    Cell-Color 'STATE' (Working $act @(Job 'sleep 300' 1 11)) | Should -Be 'green' -Because 'Claude Code runs a reply''s commands one after the other'
+    Polls (Act @((Call 'npm test' 0 't1' 'one'), (Call 'sleep 300' 0 't2' 'one'))) @(Job 'npm test' 1 11) | Should -BeFalse
   }
   It 'counts from the oldest call still open, of several' {
     $two = Act @((Call 'npm test' 0 't1' 'one'), (Call 'rm x' 5 't2' 'one'))
@@ -251,7 +268,7 @@ Describe 'a call that may be waiting for your approval while a background job ru
   }
   It 'does not call it polling: a wait loop not yet approved has not started' {
     $poll = Act @((Call 'sleep 900' 0 't1'), (Result 't1' 1), (Call 'sleep 300' 60 't2'))
-    Test-Polling 'working' $poll @($bg) | Should -BeFalse
-    Test-Polling 'working' $poll @($bg, (Job 'sleep 300' 61 12)) | Should -BeTrue
+    Polls $poll @($bg) | Should -BeFalse
+    Polls $poll @($bg, (Job 'sleep 300' 61 12)) | Should -BeTrue
   }
 }

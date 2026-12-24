@@ -102,6 +102,16 @@ Describe 'Get-HoverParts' {
     $r = Row '  ├ general-purpose'; $r._Parent = 'p'
     (Get-HoverParts $r 'STATE').Title | Should -Be 'STATE · general-purpose'
   }
+  It 'says of a background job''s row what each cell is of a job, not of a session (<Column>)' -ForEach @(
+    @{ Column = 'NAME'; Says = '^the shell that runs it' }
+    @{ Column = 'TITLE'; Says = '^the command' }
+    @{ Column = 'PID'; Says = '^the job''s own process' }
+    @{ Column = 'LAST ACTION'; Says = '^what the command runs now' }
+  ) {
+    $p = Get-HoverParts (New-JobRow @{ Label = 'sleep 300'; Pid = 77; Kind = 'bash'; Now = 'sleep.exe'; Cpu = 0 } 's1' 's1' $null 1) $Column
+    $p.Meaning | Should -Match $Says
+    $p.Meaning | Should -Not -BeLike "*$(Get-ColumnMeaning $Column)*"
+  }
   It 'names a session whole whose own name starts with a tree glyph' {
     (Get-HoverParts (Row '└ notes') 'STATE').Title | Should -Be 'STATE · └ notes'
   }

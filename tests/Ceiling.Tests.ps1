@@ -219,6 +219,16 @@ Describe 'Get-CompactCeiling' {
     foreach ($e in @($script:CeilingCache.Values)) { $e.At = [datetime]::UtcNow.AddSeconds(-10) }
     (Get-CompactCeiling 'fable-5-2' '' 120).Tokens | Should -Be 450000
   }
+  # every folder a session ever ran in had its two files checked every 5 s, for as long as ctop ran
+  It 'stops checking the settings of folders that no session is in any more, within an hour, and misses no change by it' {
+    $was = Join-Path $TestDrive 'was'; Settings (Join-Path $was '.claude') '{"autoCompactWindow":600000}'
+    $script:CeilingFrom = Get-Date; (Get-CompactCeiling 'fable-5-2' $was 120).Tokens | Should -Be 600000
+    $gen = Sync-SettingsFiles; @($script:CeilingCache.Keys) -like '*was*' | Should -HaveCount 3 -Because 'two files, and the answer that rests on them'
+    $script:CeilingFrom = (Get-Date).AddMinutes(-61)
+    Sync-SettingsFiles | Should -Not -Be $gen -Because 'a file can have changed since its last check: the rows are drawn again'
+    $script:CeilingCache.Count | Should -Be 0
+    (Get-CompactCeiling 'fable-5-2' $was 120).Tokens | Should -Be 600000
+  }
   # a rejected file must not be taken as read, or a valid one of its length and write time is not
   It 'reads a settings file again after a rejected root, even when the fixed file keeps its length and write time (<Case>)' -ForEach @(
     @{ Case = 'an array of one settings object'; Body = '[{"autoCompactWindow":500000}]' }, @{ Case = 'an array of {}'; Body = '[{}]' }

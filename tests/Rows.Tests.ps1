@@ -330,6 +330,10 @@ Describe 'Build-Rows: a gone row''s cache' {
     $peek | Should -Match ([regex]::Escape('out.jsonl'))
     $peek | Should -Match '  out 3\+  ' -Because 'they are as each reply began'
     $peek | Should -Not -Match 'resume'
+    # its running command, and a background one, are known by their calls
+    $script:JobMap = @{ 2147483646 = @{ Helpers = 0; Hooks = @(); Jobs = @(foreach ($j in @('make', -249, 6), @('test', -99, 7)) { @{ Kind = 'bash'; Label = $j[0]; Full = $j[0]; Since = (Get-Date).AddSeconds($j[1]); Pid = $j[2] } }) } }
+    $peek = @(Get-PeekText (Row)) -join "`n"; $script:JobMap = @{}
+    $peek | Should -Match '(?m)^  LAST ACTION  running .*pid 7'; $peek | Should -Match '(?m)^  JOBS .*\r?\n?.*pid 6'
     # several runs in one call, their output not redirected: one file has the records of all, and a row its own run's
     [IO.File]::AppendAllText($out, (('{"type":"system","subtype":"init","cwd":"/x","session_id":"' + $sid + '"}'), (Say 'msg_8' (Tool 't8' 'theirs') 70000 80), ('{"type":"later","cwd":"/x","session_id":"' + $sid + '"}') -join "`n").Replace($sid, 'another') + "`n")
     $r = Row
@@ -670,6 +674,103 @@ Describe 'Build-Rows: a background job''s row' {
       $twice = @((Bash 'npm test' 600 't1'), (Bash 'npm test' 601 't2')) | ForEach-Object { $_.Replace('"role":"assistant"', '"id":"msg_1","role":"assistant"') }
       Owned 'twice' $twice @((Bash 'ls' 603 's1'), (Result 's1' 604)) @((Job 604 13 'npm test'), (Job 605 14 'npm test')) | Should -BeExactly 'session 13,14 / subagent '
     }
+  }
+
+  # a background call has its result as it starts, so it is not open: the call nearest in time was taken for a job's, another row's
+  # for 156 of 3,004 background jobs (an estimate from 14 days of one machine's transcripts, 24 Dec 2026)
+  Context 'whose a background job is, for as long as it runs' {
+    BeforeAll {
+      # a session with subagents a1, a2 ... ($lines: by name, the session's under s), and the jobs given
+      function Begin-Case([string]$name, [hashtable]$lines, [object[]]$jobs) {
+        foreach ($j in $jobs) { $j.Full = $j.Label }
+        $script:CaseAt = Reset-Live (Join-Path $TestDrive "own-$name") $lines.s $jobs 'idle'
+        foreach ($n in $lines.Keys) { if ($n -ne 's') { Write-Agent $n $lines[$n] } }
+      }
+      function Get-AgentPath([string]$n) { Join-Path (Split-Path $script:CaseAt) "$sid/subagents/agent-$n.jsonl" }
+      function Write-Agent([string]$n, [string[]]$lines) {
+        $f = Get-AgentPath $n; New-Item -ItemType Directory -Force -Path (Split-Path $f) | Out-Null; [IO.File]::AppendAllText($f, ($lines -join "`n") + "`n")
+      }
+      function Set-Jobs([object[]]$jobs) { $script:JobMap[[int]$PID].Jobs = @($jobs) }   # as the next poll leaves it: the same records, those that ended gone
+      # who has which job, and says what: 's idle | a1 awaiting job 11', the job rows left out
+      function Get-Owners {
+        @(Build-Rows | Where-Object { -not $_._Job } | ForEach-Object {
+          "$(if ($_._Parent) { $_._SessionId -replace '^.*agent-|\.jsonl$', '' } else { 's' }) $($_.STATE) $(@($_._Jobs | Where-Object { $_ } | ForEach-Object { $_.Pid }) -join ',')".Trim()
+        } | Sort-Object -Descending) -join ' | '
+      }
+      $bg = { param($cmd, $sec, $id) Bash $cmd $sec $id; Result $id $sec }
+    }
+    It 'is that of the row that called its command, though another made a call nearer to its start' {
+      Begin-Case 'near' @{ s = @(& $bg 'npm test' 600 't1'; Say 'started' 601); a1 = @(& $bg 'ls' 602 'a1'; Say 'done' 602) } @(Job 602 11 'npm test')
+      Get-Owners | Should -BeExactly 's awaiting job 11 | a1 stopped'
+      Begin-Case 'near2' @{ s = @(& $bg 'ls' 602 't1'; Say 'started' 603); a1 = @(& $bg 'npm test' 600 'a1'; Say 'done' 601) } @(Job 602 11 'npm test')
+      Get-Owners | Should -BeExactly 's idle | a1 awaiting job 11'
+    }
+    It 'stays so when that row makes more calls than a scan remembers' {
+      Begin-Case 'forty' @{ s = @(Say 'handed off' 0); a1 = @(& $bg 'npm test' 600 'a1'; Say 'started' 601) } @(Job 601 11 'npm test')
+      Get-Owners | Should -BeExactly 's idle | a1 awaiting job 11'
+      Write-Agent 'a1' @(1..45 | ForEach-Object { & $bg 'ls' (640 + $_) "l$_" }; Say 'done' 700)
+      Get-Owners | Should -BeExactly 's idle | a1 awaiting job 11'
+    }
+    It 'stays so when another row''s later run of the same command ends first' {
+      $one = Job 601 11 'npm test'; $two = Job 603 12 'npm test'
+      Begin-Case 'swap' @{ s = @(Say 'handed off' 0); a1 = @(& $bg 'npm test' 600 'a1'; Say 'started' 601); a2 = @(& $bg 'npm test' 602 'b1'; Say 'started' 603) } @($one, $two)
+      Get-Owners | Should -BeExactly 's idle | a2 awaiting job 12 | a1 awaiting job 11'
+      Set-Jobs @($one)
+      Get-Owners | Should -BeExactly 's idle | a2 stopped | a1 awaiting job 11'
+    }
+    It 'is that of the call before its start, not of one made just after it and still open' {
+      Begin-Case 'late' @{ s = @(& $bg 'npm test' 600 't1'; Say 'started' 601); a1 = @(Bash 'npm test' 602 'a1') } @(Job 601 11 'npm test')
+      Get-Owners | Should -BeExactly 's awaiting job 11 | a1 working'
+    }
+    It 'is that of the call still open, where another row''s of the same command is over' {
+      Begin-Case 'open' @{ s = @(Say 'handed off' 0); a1 = @(Bash 'npm test' 600 'a1'); a2 = @((Bash 'npm test' 605 'b1'), (Result 'b1' 610), (Say 'passed' 611)) } @(Job 660 11 'npm test')
+      Get-Owners | Should -BeExactly 's idle | a2 stopped | a1 working 11'
+    }
+    It 'is one of each call, where two rows called the same command before either ran' {
+      Begin-Case 'each' @{ s = @(Say 'handed off' 0); a1 = @(& $bg 'npm test' 600 'a1'; Say 'started' 601); a2 = @(& $bg 'npm test' 600.5 'b1'; Say 'started' 601) } @((Job 602 11 'npm test'), (Job 603 12 'npm test'))
+      Get-Owners | Should -Match '^s idle \| a2 awaiting job 1[12] \| a1 awaiting job 1[12]$'
+    }
+    It 'keeps its agent listed past the keep window, and lets it go with the job' {
+      Begin-Case 'keep' @{ s = @(Say 'handed off' 0); a1 = @(& $bg 'npm test' 600 'a1'; Say 'started' 601) } @(Job 601 11 'npm test')
+      Get-Owners | Should -BeExactly 's idle | a1 awaiting job 11'
+      [IO.File]::WriteAllText(((Get-AgentPath 'a1') -replace '\.jsonl$', '.meta.json'), '{"finished":true}')
+      [IO.File]::SetLastWriteTimeUtc((Get-AgentPath 'a1'), [datetime]::UtcNow.AddMinutes(-40))
+      1..2 | ForEach-Object { Get-Owners | Should -BeExactly 's idle | a1 awaiting job 11' }   # its cost is settled in the first
+      Set-Jobs @()
+      Get-Owners | Should -BeExactly 's idle'
+    }
+    It 'is listed under an agent that stopped after the one that launched it, too' {
+      Begin-Case 'orphan' @{ s = @(Say 'handed off' 0); a1 = @(Say 'done' 500); a2 = @(& $bg 'npm test' 600 'b1'; Say 'started' 601) } @(Job 601 11 'npm test')
+      [IO.File]::SetLastWriteTimeUtc((Get-AgentPath 'a1'), [datetime]::UtcNow.AddMinutes(-5))
+      [IO.File]::WriteAllText(((Get-AgentPath 'a2') -replace '\.jsonl$', '.meta.json'), '{"parentAgentId":"a1","spawnDepth":2}')
+      Get-Owners | Should -BeExactly 's idle | a2 awaiting job 11 | a1 stopped'
+      @(JobRows @(Build-Rows)).Count | Should -Be 1
+    }
+    It 'is found again from the saved scans, as ctop starts' {
+      $path = $script:ScanCachePath; $days = $script:CacheDays; $script:ScanCachePath = Join-Path $TestDrive 'own-scans.json'; $script:CacheDays = 2
+      try {
+        Begin-Case 'saved' @{ s = @(& $bg 'ls' 602 't1'; Say 'started' 603); a1 = @(& $bg 'npm test' 600 'a1'; Say 'done' 601) } @(Job 602 11 'npm test')
+        $null = Build-Rows; Save-ScanCache; $script:ScanCache = @{}; $script:ScanVerified = @{}; $script:TailCache = @{}; Load-ScanCache
+        $script:ScanCache.Count | Should -Be 2
+        $jb = Job 602 11 'npm test'; $jb.Full = $jb.Label; Set-Jobs @($jb)
+        Get-Owners | Should -BeExactly 's idle | a1 awaiting job 11'
+      } finally { $script:ScanCachePath = $path; $script:CacheDays = $days }
+    }
+  }
+
+  # Sol's round 1 on c048c2a: it came back as (untitled) at the second save after a weekend, for its transcript had not changed
+  It 'keeps the title of a session that writes nothing for days, with ctop open and the computer asleep' {
+    $path = $script:ScanCachePath; $days = $script:CacheDays; $script:ScanCachePath = Join-Path $TestDrive 'weekend.json'; $script:CacheDays = 2
+    try {
+      $null = Reset-Live (Join-Path $TestDrive 'weekend') @('{"type":"ai-title","aiTitle":"Release validation"}', (Say 'done' 0)) @()
+      @(Build-Rows)[0].TITLE | Should -Be 'Release validation'
+      $script:LastSave = (Get-Date).AddDays(-3); $script:ScanCache[$sid].Used = $script:LastSave.ToUniversalTime().Ticks   # as it fell asleep
+      Mock New-ScanState { throw 'read again from the start' }   # nor that: a weekend's idle sessions would all be read whole at once
+      foreach ($save in 'first', 'second') {   # as a frame does it: a save, then the rows
+        Save-ScanCache; $script:LastSave = Get-Date
+        @(Build-Rows)[0].TITLE | Should -Be 'Release validation' -Because "the $save save since it woke"
+      }
+    } finally { $script:ScanCachePath = $path; $script:CacheDays = $days; $script:LastSave = Get-Date }
   }
 
   It 'hides job rows with j, and keeps subagent rows' {
