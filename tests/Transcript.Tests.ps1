@@ -9,7 +9,7 @@ Describe 'a config folder with brackets in its path' {
     $script:ProjectsDir = $ProjectsDir = Join-Path $TestDrive 'work [lab]/projects'
     $dir = Join-Path $ProjectsDir '-w [x]'; $sub = Join-Path $dir 's1/subagents'; [void][IO.Directory]::CreateDirectory($sub)
     [IO.File]::WriteAllText((Join-Path $dir 's1.jsonl'), "{}`n"); [IO.File]::WriteAllText((Join-Path $sub 'agent-a1.jsonl'), "{}`n")
-    $script:SidecarCache = @{}; $script:AllAgents = @{}; $script:RosterAt = Get-Date
+    $script:SidecarCache = @{}; $script:AgentFiles = @{}; $script:RosterAt = Get-Date
     try {
       Update-TranscriptIndex
       (Find-Transcript 's1').Name | Should -Be 's1.jsonl'
@@ -21,7 +21,7 @@ Describe 'a config folder with brackets in its path' {
 Describe 'Get-AgentFiles: which folders hold a session''s subagents is looked for again at each roster' {
   It 'finds the first subagent of a session after the clock was set back, too' {
     $keep = $script:ProjectsDir; $script:ProjectsDir = $ProjectsDir = Join-Path $TestDrive 'first/projects'
-    $script:SidecarCache = @{}; $script:AllAgents = @{}; $script:RosterAt = Get-Date
+    $script:SidecarCache = @{}; $script:AgentFiles = @{}; $script:RosterAt = Get-Date
     $sub = Join-Path $ProjectsDir '-w/s1/subagents'; New-Item -ItemType Directory -Force -Path (Join-Path $ProjectsDir '-w') | Out-Null
     try {
       @(Get-AgentFiles $null 's1' | ForEach-Object { $_ }).Count | Should -Be 0
@@ -128,6 +128,17 @@ Describe 'ConvertTo-Hashtable (Windows PowerShell 5.1 has no ConvertFrom-Json -A
     $h.a.ToolCounts.Bash | Should -Be 2
     @($h.b.List) | Should -Be @(1, 2)
     $h.b.Empty | Should -BeOfType [hashtable]
+  }
+  It 'gives a list for a list, and a value for a value' { , (ConvertTo-Hashtable @(1, 'x')) | Should -BeOfType [array]; ConvertTo-Hashtable 'x' | Should -BeExactly 'x'; ConvertTo-Hashtable $null | Should -BeNullOrEmpty }
+  It 'keeps lists of each kind as they are: <Json>' -ForEach @(@{ Json = '{"l":[]}' }, @{ Json = '{"l":["one"]}' }, @{ Json = '{"l":[[1,2],[3]]}' }, @{ Json = '{"l":[null,1,"x",{"a":[{"b":null}]},[],[[]]]}' }) {
+    $h = ConvertTo-Hashtable ($Json | ConvertFrom-Json); , $h.l | Should -BeOfType [array]; $h | ConvertTo-Json -Compress -Depth 9 | Should -BeExactly $Json
+  }
+  # The saved scans hold tens of thousands of strings and numbers: a call for each was 13 s of a start on Windows PowerShell 5.1
+  It 'costs less than a call for each plain value would' {
+    $o = [pscustomobject]@{ l = [object[]](1..20000 | ForEach-Object { "$_" }) }; function One($x) { if ($x -is [hashtable]) { 1 }; if ($x -is [array]) { 2 }; return $x }
+    $its = (1..3 | ForEach-Object { (Measure-Command { ConvertTo-Hashtable $o }).TotalMilliseconds } | Measure-Object -Minimum).Minimum
+    $calls = (1..3 | ForEach-Object { (Measure-Command { foreach ($x in $o.l) { One $x } }).TotalMilliseconds } | Measure-Object -Minimum).Minimum
+    $its | Should -BeLessThan ($calls / 2)
   }
 }
 

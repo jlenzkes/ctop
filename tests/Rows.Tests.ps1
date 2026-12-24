@@ -23,7 +23,7 @@ Describe 'Build-Rows: a gone row''s cache' {
       $script:FreshIds = [Collections.Generic.HashSet[string]]::new(); $script:RefreshIds = [Collections.Generic.HashSet[string]]::new()
       [void]$script:RefreshIds.Add($sid)                  # on screen: checked every frame
       $script:GoneCheckedAt = Get-Date; $script:GoneBuildMs = 60000
-      $script:AllAgents = @{}; $script:SidecarCache = @{}; $script:RosterAt = Get-Date
+      $script:AgentFiles = @{}; $script:MetaCache = @{}; $script:MetaWrite = @{}; $script:MetaMiss = @{}; $script:SidecarCache = @{}; $script:RosterAt = Get-Date
       $script:LaunchedBy = @{}; $script:JobMap = @{}; $script:SpawnerCache = @{}
       $script:ScanCache = @{}; $script:ScanVerified = @{}; $script:TailCache = @{}; $script:PriceVer = 2; $script:ScanVer = 2
       $script:Pricing = @(@{ Match = '^m$'; In = 1000000; W5 = 0; W1h = 0; Read = 0; Out = 0 })   # $1 an input token
@@ -419,7 +419,7 @@ Describe 'Build-Rows: a gone row is built on every frame, however long the frame
       $script:Roster = @(); $script:ShowGone = $true; $script:ShowSubagents = $false
       $script:GoneRows = @{}; $script:AgentRows = @{}; $script:History = @{}; $script:HistoryAt = $script:GoneCheckedAt = $script:RosterAt = Get-Date
       $script:FreshIds = [Collections.Generic.HashSet[string]]::new(); $script:RefreshIds = [Collections.Generic.HashSet[string]]::new()
-      $script:TranscriptIndex = @{}; $script:AllAgents = @{}; $script:SidecarCache = @{}; $script:LaunchedBy = @{}; $script:JobMap = @{}; $script:SpawnerCache = @{}
+      $script:TranscriptIndex = @{}; $script:AgentFiles = @{}; $script:MetaCache = @{}; $script:MetaWrite = @{}; $script:MetaMiss = @{}; $script:SidecarCache = @{}; $script:LaunchedBy = @{}; $script:JobMap = @{}; $script:SpawnerCache = @{}
       $script:ScanCache = @{}; $script:ScanVerified = @{}; $script:TailCache = @{}; $script:Pricing = @()
       $script:ClineRows = $script:CopilotRows = $script:CopilotCliRows = @()
       $script:GoneBuildMs = 0
@@ -546,7 +546,7 @@ Describe 'Build-Rows: a background job''s row' {
       $script:GoneRows = @{}; $script:History = @{}; $script:HistoryAt = Get-Date
       $script:FreshIds = [Collections.Generic.HashSet[string]]::new(); $script:RefreshIds = [Collections.Generic.HashSet[string]]::new()
       $script:GoneCheckedAt = Get-Date; $script:GoneBuildMs = 60000
-      $script:AllAgents = @{}; $script:SidecarCache = @{}; $script:RosterAt = Get-Date; $script:SpawnerCache = @{}
+      $script:AgentFiles = @{}; $script:MetaCache = @{}; $script:MetaWrite = @{}; $script:MetaMiss = @{}; $script:SidecarCache = @{}; $script:RosterAt = Get-Date; $script:SpawnerCache = @{}
       $script:MetaCache = @{}; $script:MetaWrite = @{}; $script:MetaMiss = @{}
       $script:ScanCache = @{}; $script:ScanVerified = @{}; $script:TailCache = @{}; $script:PriceVer = 2; $script:ScanVer = 2
       $script:Pricing = @(@{ Match = '^m$'; In = 1; W5 = 0; W1h = 0; Read = 0; Out = 0 })

@@ -22,7 +22,7 @@ Describe 'a start, layer by layer' {
       $script:GoneRows = @{}; $script:AgentRows = @{}; $script:History = @{}; $script:RosterAt = $script:HistoryAt = $script:GoneCheckedAt = $script:PollAt = $script:LastSave = Get-Date
       $script:ClineAt = $script:CopilotAt = $script:CopilotCliAt = [datetime]::MinValue; $script:HistoryFrom = [datetime]::MinValue
       $script:FreshIds = [Collections.Generic.HashSet[string]]::new(); $script:RefreshIds = [Collections.Generic.HashSet[string]]::new()
-      $script:AllAgents = @{}; $script:SidecarCache = @{}; $script:SpawnerCache = @{}; $script:MetaCache = @{}; $script:MetaWrite = @{}; $script:MetaMiss = @{}
+      $script:AgentFiles = @{}; $script:SidecarCache = @{}; $script:SpawnerCache = @{}; $script:MetaCache = @{}; $script:MetaWrite = @{}; $script:MetaMiss = @{}
       $script:ScanCache = @{}; $script:ScanVerified = @{}; $script:TailCache = @{}; $script:LaunchedBy = @{}; $script:JobMap = @{}; $script:GoneBuildMs = 60000
       $script:Pricing = @(@{ Match = '^m$'; In = 1000; W5 = 0; W1h = 0; Read = 0; Out = 0 }); $script:PriceVer = 2; $script:ScanVer = 2
       $script:SortModes = @('activity', 'roster', 'start', 'cost', 'ctx', 'cache'); $script:SortMode = 0; $script:RowCache = New-RowCache; $script:AutoWidth = @{}
@@ -200,12 +200,108 @@ Describe 'a start, layer by layer' {
     $script:ProcTable = @(); if (-not $Saves) { $script:Unsaved = @{ $other = @{ Id = 'p1'; Model = 'm'; Effort = ''; Title = 'x'; Stream = $null } } }
     $view.SelectedId = 'p1'; (Invoke-Frame $view).Copy.Resume | Should -Be $(if ($Saves) { 'claude --resume p1' } else { '' })
   }
+  # while ctop starts, a row that is not in a frame is still to come: here an ended session's, as the worker stopped
+  It 'keeps the cursor and an open peek for a row still to come, and lets go of one that never does' {
+    Mock Build-Peek { 'peek of ' + $r._SessionId }
+    Reset-Start; $view = New-View; $view.PeekId = $view.SelectedId = 'g1'; $view.Rev = 1
+    foreach ($n in 1, 2) { $p = Invoke-Frame $view; $p.Ids | Should -Not -Contain 'g1'; $p.PeekId, $p.SelectedId | Should -Be @('g1', 'g1'); Title $p | Should -Match 'so far'; Sync-View $view $p }
+    $p = Invoke-Frame $view; $p.PeekId, $p.SelectedId | Should -Be @('g1', 'g1'); [string]$p.Lines[0] | Should -Be 'peek of g1'
+    Reset-Start; $view = New-View; $view.PeekId = $view.SelectedId = 'none'; $view.Rev = 1
+    foreach ($n in 1, 2) { (Invoke-Frame $view).PeekId | Should -Be 'none' }
+    $p = Invoke-Frame $view; $p.PeekId | Should -BeNullOrEmpty; $p.SelectedId | Should -Be $p.Ids[0]; Title $p | Should -Not -Match 'so far'
+  }
+  It 'keeps the peek at a job, not its launcher''s in its place, while ctop starts' {
+    Mock Build-Peek { 'peek of ' + $r._SessionId }; Reset-Start; $view = New-View; $view.PeekId = $view.SelectedId = 'job|7|l1'; $view.Rev = 1
+    (Invoke-Frame $view).PeekId | Should -Be 'job|7|l1'; (Invoke-Frame $view).PeekId | Should -Be 'l1' -Because 'the start is over, and the job is not there'
+  }
+  It 'keeps a copy waiting for a row still to come, and gives up one that never does' {
+    Mock Copy-Text { $script:Copied = $text }; $script:Copied = ''; $script:Flash = ''
+    Reset-Start; $view = New-View; $view.PendingCopies = @(@{ What = 'y'; Id = 'g1' }); $view.CopyFor = $view.SelectedId = 'g1'; $view.Rev = 1
+    foreach ($n in 1, 2) { Complete-PendingCopies (Invoke-Frame $view) $view; @($view.PendingCopies).Count | Should -Be 1; $script:Flash | Should -Be '' }
+    Complete-PendingCopies (Invoke-Frame $view) $view; @($view.PendingCopies).Count | Should -Be 0; $script:Copied | Should -Be 'claude --resume g1'
+    Reset-Start; $view = New-View; $view.PendingCopies = @(@{ What = 'y'; Id = 'none' }); $view.CopyFor = 'none'; $view.Rev = 1
+    foreach ($left in 1, 1, 0) { Complete-PendingCopies (Invoke-Frame $view) $view; @($view.PendingCopies).Count | Should -Be $left }; $script:Flash | Should -Match 'not copied'
+  }
   It 'saves no scans before it has loaded them, however long ctop has run (its worker stopped)' {
     Reset-Start; $script:LastSave = (Get-Date).AddMinutes(-5); $null = Invoke-Frame (New-View); Should -Invoke Save-ScanCache -Times 0 -Exactly
   }
   It 'shows everything at once in a snapshot' {
     Reset-Start; $script:ReadOnly = $true
     $p = Invoke-Frame (New-View); Ids $p | Should -Be @('agent-a1', 'c1', 'g1', 'l1'); $p.More | Should -BeFalse
+  }
+  # a worker's: the display process has drawn the list itself
+  It 'begins with the details where the list is drawn already, and lists first what claude adds (<Case>)' -ForEach @(
+    @{ Case = 'before the first frame'; At = 1 }, @{ Case = 'between two frames'; At = 2 }
+  ) {
+    Reset-Start; $script:RosterUnasked = $true; $script:LiveRead = @{ l1 = $false }; $view = New-View
+    foreach ($n in 1..($At + 1)) {
+      if ($n -eq $At) { $script:RosterUnasked = $false; Add-Session 'l2' }
+      $p = Invoke-Frame $view; Told 'l1' | Should -Be 'read' -Because "frame $n"
+      Told 'l2' | Should -Be $(if ($n -lt $At) { 'absent' } elseif ($n -eq $At) { 'listed' } else { 'read' }) -Because "frame $n"
+    }
+    Should -Invoke Load-ScanCache -Times 1 -Exactly
+  }
+}
+
+Describe 'the first list, which the display process draws while the worker reads' {
+  BeforeAll {
+    # the columns and the colors, as ctop.ps1 sets them
+    $names = 'Columns', 'Palette', 'DarkPalette', 'LightPalette', 'SortModes', 'Layouts', 'CeilingCache', 'RefreshIds' | ForEach-Object { "`$script:$_" }
+    foreach ($s in $ctopAst.EndBlock.Statements) { if ($s.GetType().Name -eq 'AssignmentStatementAst' -and $s.Left.Extent.Text -in $names) { . ([scriptblock]::Create($s.Extent.Text)) } }
+    foreach ($c in $script:Columns) { if ($c.Auto) { $c.Floor = $c.Fixed } }; $HighlightModel = 'fable'; $script:CtopVersion = '2026.1.1.1'; Mock Sync-SettingsFiles { '' }
+    # what only the feed's owner may do, and what takes long
+    foreach ($f in 'Open-Shared', 'Update-TranscriptIndex', 'Read-Roster', 'Start-RosterPoll', 'Start-ProcPoll', 'Load-ScanCache', 'Update-CodeFocus') { Mock $f { throw 'not here' } }
+    function Entry([string]$id, [int]$procId, [string]$kind = 'interactive', [string]$status = 'busy') { [pscustomobject]@{ sessionId = $id; pid = $procId; kind = $kind; name = "name-$id"; cwd = '/w'; startedAt = [DateTimeOffset]::Now.AddMinutes(-9).ToUnixTimeMilliseconds(); status = $status } }
+    function Text($packet) { @(foreach ($l in $packet.Lines) { Strip-Ansi $(if ($l -is [string]) { $l } else { [string]$l.Text }) }) }
+  }
+  BeforeEach {
+    $script:FixedSize = @{ W = 200; H = 40 }; $script:TranscriptIndex = $script:Start = $script:RosterAt = $script:PollAt = $script:PollFail = $script:Poll = $script:ProcTable = $null; $script:LastFrameMs = 0
+    $script:Roster = @(); $script:LiveRead = @{}; $script:LaunchedBy = @{}; $script:JobMap = @{}; $script:KeptGone = @(); $script:Launched = $null; $script:AutoWidth = @{}; $script:HighWater = @{}; $script:RowCache = New-RowCache
+    $script:Reg = @((Entry 's1' 11), (Entry 's2' 12 'interactive' 'idle')); Mock Get-RegistryRoster { $script:Reg }; Mock Get-Process { }
+  }
+  AfterEach { $script:FixedSize = $script:Start = $null; $script:TranscriptIndex = @{}; $All = $false }
+  It 'names each session, and gives … for all that only its transcript tells' {
+    $p = Get-FirstList (New-View); $p.Ids | Should -Be @('s1', 's2'); $p.SelectedId | Should -Be 's1'
+    $t = Text $p; $t[0] | Should -Match '2 sessions so far +· +1 working +· +1 idle'; ($t -join "`n") | Should -Match 'name-s1'
+    $r = New-ListedRow $script:Reg[0]; foreach ($c in 'IDLE', 'TITLE', 'COST', 'CTX', 'LAST ACTION') { $r.$c | Should -Be '…' -Because "$c is not known yet, which - would not say" }
+    $t[1] | Should -Match 'frame +… .*roster +… .*poll +…' -Because 'nothing was polled for it'
+  }
+  It 'lists the kinds of session that the worker will (all: <Every>)' -ForEach @(@{ Every = $false; Want = @('s1', 's2') }, @{ Every = $true; Want = @('s1', 'b1', 's2') }) {
+    $script:Reg += Entry 'b1' 13 'background'; $All = $Every; (Get-FirstList (New-View)).Ids | Should -Be $Want
+  }
+  It 'has one row for a process that two entries name' {
+    $script:Reg += Entry 's3' 11; $script:Reg[2].startedAt += 5; (Get-FirstList (New-View)).Ids | Should -Be @('s3', 's2')
+  }
+  It 'has each column where the details will have it (a window of <W>)' -ForEach @(100, 120, 160, 200, 250 | ForEach-Object { @{ W = $_ } }) {
+    $script:FixedSize = @{ W = $W; H = 40 }; $script:Reg | ForEach-Object { $_.cwd = 'C:/dev/src/tools/some-project' }; $view = New-View
+    function Header($packet) { Text $packet | Where-Object { $_ -match '^\s*NAME .*STATE ' } | Select-Object -First 1 }
+    $list = Header (Get-FirstList $view); $list | Should -Not -BeNullOrEmpty
+    $script:AutoWidth = @{}; $script:HighWater = @{}; $script:RowCache = New-RowCache; $script:Start = 'live'   # the worker's own
+    $rows = foreach ($s in $script:Reg) { $r = New-ListedRow $s; $r._Unread = $false; $r._Room = $null; $r.MODEL = 'fable-5-2'; $r.CWD = $s.cwd; $r.'LAST ACTION' = 'Bash: ' + ('git status and more ' * 9); $r.COST = '$12.34'; $r }
+    Header (Format-Frame $view @($rows) $null) | Should -Be $list
+  }
+  # the reviewer's case: short last actions, which leave room for columns that the guess for the list has none for
+  It 'leaves no guessed width behind: the details have the columns they would have without it (<After>)' -ForEach @(@{ After = 'the first list' }, @{ After = 'one process, whose first frame lists them' }) {
+    function Header($packet) { Text $packet | Where-Object { $_ -match '^\s*NAME .*STATE ' } | Select-Object -First 1 }
+    function Details { Format-Frame $view @(foreach ($s in $script:Reg) { $r = New-ListedRow $s; $r._Unread = $false; $r._Room = $null; $r.MODEL = 'opus-4-8'; $r.CWD = '/w'; $r.'LAST ACTION' = 'Read: README.md'; $r }) $null }
+    $view = New-View; $script:Start = 'live'; $want = Header (Details); $want | Should -Match 'PID +TURNS .*RATE'
+    $script:AutoWidth = @{}; $script:HighWater = @{}; $script:RowCache = New-RowCache
+    $null = if ($After -eq 'the first list') { Get-FirstList $view } else { Format-Frame $view @($script:Reg | ForEach-Object { New-ListedRow $_ }) $null }
+    $script:Start = 'live'; $null = Details; Header (Details) | Should -Be $want
+  }
+  # the reviewer's case; the same when the last session of a narrow window ends
+  It 'leaves no count of hidden columns to a frame that has no rows, and so no columns' {
+    $view = New-View; $script:FixedSize = @{ W = 100; H = 40 }; $null = Get-FirstList $view; $script:HiddenCols.Count | Should -BeGreaterThan 0
+    (Text (Format-Frame $view @() $null))[1] | Should -Not -Match 'hidden'
+  }
+  It 'is none where no session would have a row' { $script:Reg = @(Entry 'b1' 13 'background'); Get-FirstList (New-View) | Should -BeNullOrEmpty }
+  It 'answers nothing but where the cursor is: a copy, a peek and f wait for the worker' {
+    $view = New-View; $p = Get-FirstList $view; Sync-View $view $p; $p.Copy | Should -BeNullOrEmpty; $p.Starting, $p.Unread | Should -Be @($true, $true)
+    Mock Copy-Text { throw 'copied' }; Invoke-CopyKey 'y' $p $view; $view.CopyFor | Should -Be 's1'
+    Apply-Key $view ([ConsoleKeyInfo]::new([char]13, 'Enter', $false, $false, $false)) $p; $view.PeekId | Should -Be 's1'
+  }
+  It 'leaves the feed as it was: a worker that stops hands over to a start from the beginning' {
+    $null = Get-FirstList (New-View); @($script:Roster).Count | Should -Be 0; $script:LiveRead.Count | Should -Be 0; $script:RosterAt | Should -BeNullOrEmpty; $script:TranscriptIndex | Should -BeNullOrEmpty
   }
 }
 
@@ -217,9 +313,9 @@ Describe 'Initialize-Feed: the first list comes from the registry, before claude
     Mock Get-RegistryRoster { $script:Reg }; Mock Start-ProcPoll { }; Mock Write-ClosedLog { }
     Mock Start-RosterPoll { $script:Poll = @{ Registry = $script:Later; Started = [Diagnostics.Stopwatch]::StartNew() } }   # claude's answer
   }
-  It 'lists them at once, and asks claude too' {
-    $script:Later = $script:Reg; Initialize-Feed
-    @($script:Roster.sessionId) | Should -Be @('r1'); $script:Poll | Should -Not -BeNullOrEmpty; $script:Start | Should -Be 'roster'
+  It 'lists them at once, and asks claude too (<Case>)' -ForEach @(@{ Case = 'claude is there'; Cmd = 'claude' }, @{ Case = 'it is not: the registry again'; Cmd = $null }) {
+    $script:ClaudeCmd = $Cmd; $script:Later = $script:Reg; Initialize-Feed
+    @($script:Roster.sessionId) | Should -Be @('r1'); $script:Poll | Should -Not -BeNullOrEmpty; $script:Start | Should -Be 'roster'; $script:LiveRead.Count | Should -Be 0
   }
   It 'logs no session as closed because only the registry had it, but does once claude has listed it' {
     $script:Later = @(); Initialize-Feed; Read-Roster | Should -BeTrue
@@ -227,6 +323,7 @@ Describe 'Initialize-Feed: the first list comes from the registry, before claude
     $script:Later = $script:Reg; Start-RosterPoll; $null = Read-Roster; $script:Later = @(); Start-RosterPoll; $null = Read-Roster
     Should -Invoke Write-ClosedLog -Times 1 -Exactly
   }
+  It 'takes them for listed where the display process draws their list' { $script:Later = @(); Initialize-Feed $true; $script:LiveRead.r1 | Should -Be $false; $script:LiveRead.Count | Should -Be 1 }
   It 'keeps an ended claude -p run that has a transcript, where no session runs' {
     $script:Reg = @(); $script:Later = @(); $script:HistoryFrom = $null
     $script:ProjectsDir = $ProjectsDir = Join-Path $TestDrive 'p1'; New-Item -ItemType Directory -Force -Path "$ProjectsDir/-w" | Out-Null; [IO.File]::WriteAllText("$ProjectsDir/-w/e1.jsonl", "{}`n")
@@ -277,7 +374,7 @@ Describe 'the subagents of a live session, at a start' {
         $f = Join-Path $dir "agent-a$i.jsonl"; [IO.File]::WriteAllText($f, '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t","name":"Bash","input":{}}]}}' + "`n"); [IO.File]::SetLastWriteTimeUtc($f, $old)
         $m = Join-Path $dir "agent-a$i.meta.json"; [IO.File]::WriteAllText($m, $(if ($i -gt 1) { '{"agentType":"x","finished":true}' } else { '{"agentType":"x"}' })); [IO.File]::SetLastWriteTimeUtc($m, $old)
       }
-      $script:SidecarCache = @{}; $script:AllAgents = @{}; $script:RosterAt = Get-Date; $script:KeepMin = 15; $script:MetaCache = @{}; $script:MetaWrite = @{}; $script:MetaMiss = @{}
+      $script:SidecarCache = @{}; $script:AgentFiles = @{}; $script:RosterAt = Get-Date; $script:KeepMin = 15; $script:MetaCache = @{}; $script:MetaWrite = @{}; $script:MetaMiss = @{}
       $script:ScanCache = @{}; $script:ScanVerified = @{}; $script:TailCache = @{}; $script:Pricing = @(); $script:PriceVer = 2; $script:ScanVer = 2
     }
   }
@@ -319,5 +416,87 @@ Describe 'the subagents of a live session, at a start' {
     Reset-Agents 1; $null = Get-AgentFiles $null 's1'; $late = Join-Path $ProjectsDir '-w/s2/subagents'; New-Item -ItemType Directory -Force -Path $late | Out-Null; [IO.File]::WriteAllText((Join-Path $late 'agent-b1.jsonl'), "{}`n")
     @(Get-AgentFiles $null 's2' | ForEach-Object { $_ }).Count | Should -Be 0
     $script:RosterAt = (Get-Date).AddSeconds(2); @(Get-AgentFiles $null 's2' | ForEach-Object { $_.Name }) | Should -Be @('agent-b1.jsonl')
+  }
+}
+
+# A session can have run hundreds of subagents. One that has ended, and is past the keep window, is settled: its cost
+# counts in the session's total, and nothing else of it is shown. What ctop remembers of it is right only as long as
+# nothing has changed that a ctop just started would see: each case here compares the two.
+Describe 'the subagents of a session that are settled' {
+  BeforeAll {
+    $keepReader = $script:EntryReader
+    function Call([int]$tokens, [string]$key = 'message') { '{"type":"assistant","timestamp":"2026-12-23T12:00:00Z","' + $key + '":{"role":"assistant","model":"m","id":"' + [guid]::NewGuid() + '","content":[{"type":"tool_use","id":"t","name":"Bash","input":{}}],"usage":{"input_tokens":' + $tokens + ',"output_tokens":0}}}' }
+    function Set-Agent([string]$name, [string]$text, [double]$minutesAgo = 300) { $f = Join-Path $dir "agent-$name.jsonl"; [IO.File]::WriteAllText($f, $text); [IO.File]::SetLastWriteTimeUtc($f, $at.AddMinutes(-$minutesAgo)) }
+    function Set-Marks([string]$name, [bool]$finished = $true, [double]$minutesAgo = 300) { $m = Join-Path $dir "agent-$name.meta.json"; [IO.File]::WriteAllText($m, $(if ($finished) { '{"agentType":"x","finished":true}' } else { '{"agentType":"x"}' })); [IO.File]::SetLastWriteTimeUtc($m, $at.AddMinutes(-$minutesAgo)) }
+    function Clear-Memory { $script:SidecarCache = @{}; $script:AgentFiles = @{}; $script:MetaCache = @{}; $script:MetaWrite = @{}; $script:MetaMiss = @{}; $script:ScanCache = @{}; $script:ScanVerified = @{}; $script:TailCache = @{} }
+    # which subagents are listed, and what all of them cost
+    function Look { $l = @(Find-Subagents $null 's1' | ForEach-Object { $_.BaseName }) -join ' '; "[$l] $((Get-AgentCost 's1').ToString('0.0000', [Globalization.CultureInfo]::InvariantCulture))" }
+    function Restart { Save-ScanCache; Clear-Memory; Load-ScanCache }
+  }
+  BeforeEach {
+    $script:ProjectsDir = $ProjectsDir = Join-Path $TestDrive ([guid]::NewGuid().ToString('N')); $dir = Join-Path $ProjectsDir '-w/s1/subagents'; New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    $script:ScanCachePath = Join-Path $ProjectsDir 'scans.json'; $script:CacheDays = 2; $script:RosterAt = Get-Date; $script:KeepMin = 15
+    $script:Pricing = @(@{ Match = '^m$'; In = 1000; W5 = 0; W1h = 0; Read = 0; Out = 0 }); $script:PriceVer = 2; $script:ScanVer = 2; Clear-Memory
+    $at = [datetime]::UtcNow; $at = $at.AddTicks(-($at.Ticks % 10000000)); $script:Now = $at.ToLocalTime(); Mock Get-Date { $script:Now }; $script:Fail = 'none'; $script:Refused = 0
+    Mock Open-Shared { if ($path -like $script:Fail) { $script:Refused++; throw 'not now' }; [IO.File]::Open($path, 'Open', 'Read', [IO.FileShare]'ReadWrite, Delete') }
+    $one = (Call 1000) + "`n"; Set-Agent 'a1' $one; Set-Marks 'a1'; Set-Agent 'a2' ((Call 2000) + "`n"); Set-Marks 'a2'
+  }
+  AfterEach { $script:EntryReader = $keepReader }
+  It 'count in the total, and none of their files is opened again: not in the next frame, nor by the next ctop' {
+    Look | Should -Be '[] 3.0000'
+    $script:Fail = '*'; Look | Should -Be '[] 3.0000'; $script:Fail = 'none'
+    Restart; $script:Fail = '*'; Look | Should -Be '[] 3.0000'; $script:Refused | Should -Be 0
+  }
+  It 'are looked into again when <Case> (after a restart: <Again>)' -ForEach @(foreach ($again in $false, $true) {
+      @{ Again = $again; Case = 'nothing has changed'; Change = { }; Want = '[] 3.0000' }
+      @{ Again = $again; Case = 'one has gone on'; Change = { Set-Agent 'a1' ($one + (Call 500) + "`n") 200 }; Want = '[agent-a1] 3.5000' }
+      @{ Again = $again; Case = 'one has gone on, and ended again'; Change = { Set-Agent 'a1' ($one + (Call 500) + "`n") 200; Set-Marks 'a1' $true 200 }; Want = '[] 3.5000' }
+      @{ Again = $again; Case = 'one was written again at the same length'; Change = { Set-Agent 'a1' ($one -replace '1000', '7000') 299.99 }; Want = '[] 9.0000' }
+      @{ Again = $again; Case = 'one was cut short'; Change = { Set-Agent 'a1' '' }; Want = '[] 2.0000' }
+      @{ Again = $again; Case = 'one is gone'; Change = { Remove-Item (Join-Path $dir 'agent-a1.jsonl') }; Want = '[] 2.0000' }
+      @{ Again = $again; Case = 'there is one more'; Change = { Set-Agent 'a3' ((Call 4000) + "`n"); Set-Marks 'a3' }; Want = '[] 7.0000' }
+      @{ Again = $again; Case = 'its mark is gone'; Change = { Remove-Item (Join-Path $dir 'agent-a1.meta.json') }; Want = $(if ($again) { '[agent-a1] 3.0000' } else { '[] 3.0000' }) }   # (gone in the middle of a rewrite, for all that ctop knows: it keeps the one it had)
+      @{ Again = $again; Case = 'its mark says that it runs'; Change = { Set-Marks 'a1' $false 100 }; Want = '[agent-a1] 3.0000' }
+      @{ Again = $again; Case = 'its mark was written again'; Change = { Set-Marks 'a1' $true 100 }; Want = '[] 3.0000' }
+      @{ Again = $again; Case = 'the keep window reaches back to them'; Change = { $script:KeepMin = 300 }; Want = '[agent-a1 agent-a2] 3.0000' }
+      @{ Again = $again; Case = 'the keep window ends just after them'; Change = { $script:KeepMin = 299 }; Want = '[] 3.0000' }
+      @{ Again = $again; Case = 'all are kept'; Change = { $script:KeepMin = -1 }; Want = '[agent-a1 agent-a2] 3.0000' }
+      @{ Again = $again; Case = 'none is kept'; Change = { $script:KeepMin = 0 }; Want = '[] 3.0000' }
+      @{ Again = $again; Case = 'one''s time is still to come'; Change = { Set-Agent 'a1' $one -60 }; Want = '[agent-a1] 3.0000' }
+    }) {
+    $null = Look; if ($Again) { Restart }; . $Change; Look | Should -Be $Want; Look | Should -Be $Want -Because 'the next frame has it too'
+    if ($Again -or $Case -ne 'its mark is gone') { Clear-Memory; Look | Should -Be $Want -Because 'a ctop just started says so' }
+  }
+  It 'are read again by the other reader, where that is the one there is' {
+    if ((Get-EntryReader) -ne 'cs') { Set-ItResult -Skipped -Because 'CtopJson does not compile here'; return }
+    Set-Agent 'a1' ($one + (Call 500 'mess\u0061ge') + "`n"); Look | Should -Be '[] 3.5000'
+    Restart; $script:EntryReader = 'rx'; Look | Should -Be '[] 3.0000' -Because 'it does not read an escaped key'
+  }
+  It 'are not settled before all of them is read: <Case>' -ForEach @(
+    @{ Case = 'a line half written'; First = { Set-Agent 'a1' ($one + (Call 500).Substring(0, 60)) }; Then = { Set-Agent 'a1' ($one + (Call 500) + "`n") }; Before = '[] 3.0000'; Want = '[] 3.5000' }
+    @{ Case = 'a file that could not be opened'; First = { $script:Fail = '*.jsonl' }; Then = { $script:Fail = 'none' }; Before = '[] 0.0000'; Want = '[] 3.0000' }
+  ) { . $First; Look | Should -Be $Before; . $Then; Look | Should -Be $Want }
+  It 'cost the same to the cent whichever of them are settled' {
+    $script:Pricing[0].In = 1; $n = 750, 500, 3750; foreach ($i in 0..2) { Set-Agent "a$($i + 1)" ((Call $n[$i]) + "`n"); Set-Marks "a$($i + 1)" ($i -ne 1) }
+    $null = Get-AgentFiles $null 's1'; $first = Get-AgentCost 's1'; $null = Look; $null = Look; Get-AgentCost 's1' | Should -Be $first -Because 'half a cent is the same half however it was added up'
+  }
+  It 'are told from those listed at one moment: none is neither as the keep window''s edge reaches it' {
+    $null = Look; $script:KeepMin = 300; $script:Reads = 0; Mock Get-Date { $script:Reads++; $script:Now.AddTicks($script:Reads - 1) }
+    Look | Should -Be '[agent-a1 agent-a2] 3.0000'
+  }
+  It 'give an ended session a total no older than the key its row is kept under' {
+    $null = Look; $null = Get-AgentFiles $null 's1'; Set-Agent 'a1' ($one + (Call 500) + "`n") 200   # written to after its files were found
+    $null = Get-AgentSig 's1'; Get-AgentCost 's1' | Should -Be 3.5
+  }
+  It 'have their marks read for a live session alone: an ended one lists none of them' {
+    $script:Fail = '*.meta.json'; $null = Get-AgentFiles $null 's1'; Get-AgentCost 's1' | Should -Be 3; $script:Refused | Should -Be 0
+  }
+  It 'count in the last cost of a launched session, which no frame asks for before' { $null = Get-AgentFiles $null 's1'; Get-AgentCost 's1' | Should -Be 3; $null = Get-AgentFiles $null 's1'; Get-AgentCost 's1' | Should -Be 3 }
+  It 'are told apart where their names differ in letter case alone, and the system tells them apart' {
+    if ($IsWindows -or $env:OS -eq 'Windows_NT' -or $IsMacOS) { Set-ItResult -Skipped -Because 'they are one file here'; return }
+    Set-Agent 'A1' ((Call 4000) + "`n"); Set-Marks 'A1'; Look | Should -Be '[] 7.0000'; Look | Should -Be '[] 7.0000'
+  }
+  It 'stay in the saved scans for as long as they count' {
+    $null = Look; $old = $script:Now; $script:Now = $script:Now.AddDays(3); $null = Look; Restart; $script:Fail = '*'; Look | Should -Be '[] 3.0000'; $script:Now = $old
   }
 }

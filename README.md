@@ -409,8 +409,8 @@ Cline uses its own recorded cost without the table.
 By default ctop starts a second, hidden PowerShell process (the same script) that reads transcripts, the
 roster and the process table, so a slow read never holds up the keyboard. Use `-InProcess` to run as
 one; ctop falls back to one process by itself if the worker can't start, stops, or sends something it
-can't read. The worker costs some startup: about 0.5 s more to the first frame in the Linux container
-this was measured in. If a frame is more than 5 s late, the footer says how old the screen is.
+can't read. As ctop starts, the first process lists your sessions while the second already reads their
+details. If a frame is more than 5 s late, the footer says how old the screen is.
 
 ### Files it writes
 
