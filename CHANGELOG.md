@@ -7,8 +7,9 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
 - A peek you have scrolled stays at the text you were reading when the window gets wider, narrower, taller or shorter, in one step or in a
   long drag, and is back at the same line at the size it had. It kept the number of the line, and the lines above take more or fewer at
   another width, so other text came up. Near the end of a peek, where too little text follows to fill the window, yours is further down in it.
-- Page keys and the wheel count from there, also in the moment before the window is drawn at its new size. Those pressed before another
-  row's peek is drawn keep to its length.
+- Page keys and the wheel count from there, also in the moment before the window is drawn at its new size. Page keys pressed
+  before another row's peek is drawn keep to its length, and so does the wheel over one you just opened: it opened the next row's. (A fast
+  turn from peek to peek still passes a long one that is not drawn yet.)
 - A peek whose session is still to come, while ctop starts, keeps its place until the session is there.
 - While the window keeps its size, a line that comes or goes above still moves the text by one, as before.
 

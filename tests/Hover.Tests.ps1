@@ -452,6 +452,12 @@ Describe 'Read-Keys and Show-Packet with a hover' {
       Turn $view 1 (Drawn 0); $view.PeekId | Should -Be 'b'
     }
     It 'passes one that is not drawn yet' { Turn $view -2 (Drawn 0); $view.PeekId | Should -Be 'd' }
+    # it opened the next session's peek instead (Sol's round 1 on PR #24)
+    It 'scrolls one just opened from the table, before its first frame (<Case>)' -ForEach @(@{ Case = 'Enter'; Keys = @('Enter'); Row = 'b' }, @{ Case = 'Enter and an arrow'; Keys = @('Enter', 'DownArrow'); Row = 'c' }) {
+      $view.PeekId = $null; $table = Get-PeekFrame $view @('a', 'b', 'c', 'd') 0
+      foreach ($k in $Keys) { Apply-Key $view ([ConsoleKeyInfo]::new([char]0, $k, $false, $false, $false)) $table | Out-Null }
+      Turn $view -2 $table; $view.PeekId, (Drawn 10).PeekPlace.Top | Should -Be @($Row, 6)
+    }
     # the owner's second finding of that day: the first long peek it came to kept the wheel for good
     It 'goes on to the next row''s past the end of one, once it has stopped there a moment (<Case>)' -ForEach @(
       @{ Case = 'down'; First = -9; Next = -1; Row = 'c' }, @{ Case = 'up'; First = -1; Next = 1; Row = 'a' }

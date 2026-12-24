@@ -9,7 +9,7 @@ Flaky tests are listed in `CLAUDE.md`.
 The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 
 1. **Wrong figures, wrong states and crashes:** none
-2. **Display and help:** none
+2. **Display and help:** D109
 3. **Code that only a maintainer meets:** none
 4. **Larger, each with a design first:** D7, D12, D29, D31, D32, D38, D74
 5. **Not in the queue:** no fix is known, it waits on evidence ctop does not have, or the fix costs more than the fault.
@@ -337,9 +337,10 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 - **Where:** `Layout-Columns`, `Fit-Hints`, `Wrap-Line` and the frame's final cut.
 - **What happens:** below about 12 columns a row's `[peer ID]` is cut at the window's edge, a width at which no other column shows
   (Sol's round 1 on PR #2), and so is the key that closes: under 12 columns in a peek, 11 in help and 9 in the table. Below 21
-  columns peek's sparkline goes on in a second line. A character two cells wide does not show in a line of one; at 17 columns
-  each of them in a job's command has a line of its own. In a window under 4 lines the table shows no row, and in one of 2 a peek shows
-  its title only; in one of 4, the box over a key of the bottom line can cover the selected row. (The bottom line and the rest: Sol's rounds on PR #19.)
+  columns peek's sparkline goes on in a second line. A character two cells wide does not show in a line of one; under 19 columns
+  a job's command that has any, or wide gaps, breaks its lines in odd places (Sol, round 1 on PR #24). In a window under 4 lines the
+  table shows no row, and in one of 2 a peek shows its title only; in one of 4, the box over a key of the bottom line can cover the
+  selected row. (The bottom line and the rest: Sol's rounds on PR #19.)
 - **Possible fix:** none planned; a window that small shows nothing usable.
 
 ### D50. Help's first page leaves out the rarer states and glyphs
@@ -582,8 +583,8 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 ### D95. A fast turn of the wheel in peek can pass a long one, and its stop goes by the clock
 
 - **Where:** `Read-Keys` and `Step-Wheel` (Sol, round 1 on PR #18).
-- **What happens:** a fast turn over peeks that fit passes a long one that was not drawn yet. A terminal that reports several notches at
-  once moves one row for them. A notch in the moment between another key, or a change of the window's size, and the next frame, over a
+- **What happens:** a fast turn over peeks that fit passes a long one that was not drawn yet, and so does a notch right behind `↑` or `↓`
+  (Sol, round 1 on PR #24). A terminal that reports several notches at once moves one row for them. A notch in the moment between another key, or a change of the window's size, and the next frame, over a
   peek that fits, is used up instead of going to the next row's.
 - **Also:** the 0.4 s stop at a peek's end is told by the computer's clock: set back in those moments, it ends early or lasts
   up to 0.4 s more (Sol, round 2 on PR #18; under 0.1% of stops, his estimate).
@@ -681,6 +682,12 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   of size shows for a moment at the new one, cut at the right, as the table does (both: Sol's reviews of the design).
 - **Why kept:** a peek's lines have no names of their own to look for in a later frame, two of a job's can be the same, and scrolling
   puts it right. Leaving out that late page would leave the window empty during a drag.
+
+### D109. Help and the closed-sessions log lose their place when the window gets so tall that all of it shows
+
+- **Where:** `Show-Pager` (Sol, round 1 on PR #24; the same before it).
+- **What happens:** back at the first height, the page is at its top. A change of width keeps the place.
+- **Possible fix:** take the place from the line you scrolled to last on every change of size, not of width alone. With D31's pager step.
 
 ## Not yet checked (not bugs)
 
