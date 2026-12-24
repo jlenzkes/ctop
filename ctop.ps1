@@ -6983,12 +6983,19 @@ function Show-Help {
 # last frame took to build+draw, so you can see where the time actually goes.
 $script:Roster   = @()
 $script:ClosedLogPath = if ($ClosedLog) { $ClosedLog } else { Join-Path $ConfigDir 'ctop-closed.jsonl' }
+# An option that cannot be used: says why, and ends the worker, which was started with it. (Both are checked here, not before it starts:
+# a good start would wait for that.)
+function Exit-Refused([string]$why) {
+  [Console]::Error.WriteLine("ctop: $why")
+  if ($script:EarlyWorker) { try { $script:EarlyWorker.Proc.Kill() } catch { } }
+  exit 2
+}
 if ($PricingFile) {
   try { $pf = Import-PricingFile $PricingFile; $script:Pricing = $pf.Table; $script:PriceVer = $pf.Ver; $script:PriceFrom = "-PricingFile $PricingFile" }
-  catch { [Console]::Error.WriteLine("ctop: -PricingFile: $($_.Exception.Message)"); exit 2 }
+  catch { Exit-Refused "-PricingFile: $($_.Exception.Message)" }
 }
 try { $script:KeepMin = Resolve-Keep -Keep $Keep -SubagentWindowSeconds $(if ($PSBoundParameters.ContainsKey('SubagentWindow')) { $SubagentWindow } else { $null }) }
-catch { [Console]::Error.WriteLine("ctop: -Keep $($_.Exception.Message)"); exit 2 }
+catch { Exit-Refused "-Keep $($_.Exception.Message)" }
 $script:Departed = @{}      # filled by Import-ClosedHistory and Read-Roster, in whichever process builds frames
 $script:HistoryFrom = [datetime]::MaxValue   # how far back Import-ClosedHistory has read the log: MinValue = all of it
 $script:FeedOwner = $false
