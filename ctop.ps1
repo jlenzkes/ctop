@@ -8386,8 +8386,8 @@ function Invoke-WorkerLoop {
 }
 # The live sessions by name, drawn from Claude Code's registry alone, or $null where it has none to list: what the display
 # process shows while the worker reads. It asks and reads nothing else, and keeps nothing of it: the feed is the worker's.
-# _Room is about the cells that the details will need, a long last action among them, so that most columns stay where they
-# are when those come. It is a guess: the widths kept for later frames are those of cells that were read.
+# _Room is about the cells that the details will need, a long last action among them, so that fewer columns move when
+# those come. It is a guess: the widths kept for later frames are those of cells that were read.
 function Get-FirstList($view) {
   $s = @(Select-Sessions @(Get-RegistryRoster)); if (-not $s) { return }
   $script:Start = 'list'; Set-View $view

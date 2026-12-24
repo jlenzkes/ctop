@@ -11,8 +11,9 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
   2.8 s, their details at 4.9 to 5.5 s. With the last build, just before and after, it was 2.6 to 3.2 s and 5.4 to 6.4 s.
 - On Windows PowerShell 5.1 the details show at 6.8 to 7.7 s; it was 21 to 23 s. Loading the figures saved by the last run took 13 s
   of that, and takes about 1 s now.
-- The first list keeps room for what the details usually need, so most columns stay where they are when those come. That is a guess:
-  where the details need more room, or less, columns still move, and one can come or go. With `-InProcess` they move as before.
+- The first list keeps room for what the details usually need, so fewer columns move when those come, and by less. That is a guess:
+  some still move, and one can come or go. With nine sessions in a window 250 characters wide 8 of 16 moved, by 16 characters at
+  most, and none went; without that room 15 did, by up to 49, and four more went. With `-InProcess` they move as before.
 - While ctop starts, the cursor, an open peek and a copy you asked for wait for a row that is still to come, also when the second
   process has stopped and ctop starts over in one.
 
