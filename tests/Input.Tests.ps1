@@ -218,9 +218,15 @@ Describe 'paging help and the closed-sessions log' {
     @{ Typed = 'h q'; Want = '1 11' }
     @{ Typed = 'hhhq'; Want = '1' }     # a held key's repeats, which came while ctop was busy: not for the page
     @{ Typed = 'xxq'; Want = '1' }
+    @{ Typed = 'xm.xq'; Want = '1' }    # a pointer move (m) and a click (.) between them do nothing in the page
+    @{ Typed = 'hmhmq'; Want = '1' }
+    @{ Typed = 'hwhq'; Want = '1 4 14' }   # the wheel does: the h after it is for the page
   ) {
     $script:InQ = [Collections.Generic.Queue[object]]::new(); $script:Waiting = [Collections.Generic.Queue[object]]::new(); $script:Tops = @()
-    foreach ($c in $Typed.ToCharArray()) { $script:Waiting.Enqueue((Key $(if ($c -eq ' ') { 'Spacebar' } else { "$c".ToUpper() }) $c)) }
+    foreach ($c in $Typed.ToCharArray()) {
+      $script:Waiting.Enqueue($(switch ($c) { 'm' { [pscustomobject]@{ Kind = 2; X = 1; Y = 1; Buttons = [uint32]0; Flags = [uint32]1 } } '.' { [pscustomobject]@{ Kind = 2; X = 1; Y = 1; Buttons = [uint32]1; Flags = [uint32]0 } }
+                                             'w' { Wheel -120 } ' ' { Key Spacebar $c } default { Key "$c".ToUpper() $c } }))
+    }
     Mock Add-WaitingInput { while ($script:Waiting.Count) { $script:InQ.Enqueue($script:Waiting.Dequeue()) } }
     Mock Start-Sleep { throw 'the page is still open, and waits for a key' }
     Mock Get-WindowHeight { 13 }; Mock Get-WindowWidth { 80 }; Mock Clear-Screen { }   # 10 lines a page

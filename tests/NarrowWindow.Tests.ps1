@@ -370,6 +370,8 @@ Describe 'help and the closed log in a narrow or a short window' {
     Open-Page $Open (@(1..5 | ForEach-Object { Key DownArrow }) + { $script:H = 900 } + { $script:H = 12 } + { $script:H = 9 } + (Key Q 'q'))
     $script:Shown[6].To - $script:Shown[6].From + 1 | Should -Be $script:Shown[6].Of
     @($script:Shown | Select-Object -Skip 5 | ForEach-Object { $_.From }) | Should -Be 6, 1, 6, 6
+    $script:H = 9; Open-Page $Open (@(1..5 | ForEach-Object { Key DownArrow }) + { $script:H = 900 } + (Key DownArrow) + { $script:H = 9 } + (Key Q 'q'))
+    $script:Shown[-1].From | Should -Be 6 -Because 'a key that moved nothing is not where the reader scrolled to'
   }
   It 'stays as far into a long line as it was' {
     $script:ClosedLogPath = Join-Path $TestDrive 'long-title.jsonl'; $title = (1..60 | ForEach-Object { 'w{0:d2}' -f $_ }) -join ' '

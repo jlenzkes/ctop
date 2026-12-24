@@ -7374,11 +7374,15 @@ function Next-Input {
   if ($script:InQ.Count -gt $held) { return $script:InQ.Dequeue() }
   return $null
 }
-# A key that opens a page, held down or pressed again while ctop was busy, opens it once: its repeats are not for that page. What
-# was typed after them is.
+# A key that opens a page, held down or pressed again while ctop was busy, opens it once: its repeats are not for that page, though the
+# pointer moved between them (a page takes only the wheel). What was typed after them is.
 function Skip-Repeats([ConsoleKeyInfo]$k) {
   Add-WaitingInput
-  while ($script:InQ.Count -and $script:InQ.Peek() -is [ConsoleKeyInfo] -and $script:InQ.Peek().KeyChar -ceq $k.KeyChar) { $null = $script:InQ.Dequeue() }
+  while ($script:InQ.Count) {
+    $n = $script:InQ.Peek()
+    if ($(if ($n -is [ConsoleKeyInfo]) { $n.KeyChar -cne $k.KeyChar } else { Get-WheelNotches $n })) { return }
+    $null = $script:InQ.Dequeue()
+  }
 }
 function Add-WaitingInput {
   if ($script:Mouse) { Add-ConsoleInputEvents ([CtopCon.Con]::Read()); return }
@@ -7533,7 +7537,7 @@ function Show-Pager([scriptblock]$page) {
     $s = Step-Pager $top $per $lines.Count $inp
     if (-not $s) { continue }
     if ($s.Close) { return }
-    $top = $s.Top; $read = @{ Page = $shown; Line = $top }
+    if ($s.Top -ne $top) { $top = $s.Top; $read = @{ Page = $shown; Line = $top } }
   }
 }
 # A mouse event, as what it means here: @{ Select = <row ordinal> } or @{ Key = ConsoleKeyInfo } (the wheel: with its
