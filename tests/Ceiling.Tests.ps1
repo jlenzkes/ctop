@@ -328,5 +328,9 @@ Describe 'CTX''s second line' {
   It 'says in the hover box where the ceiling comes from' {
     $r = [pscustomobject]@{ NAME = 'a'; CTX = '806K'; VIA = 'cli'; _Act = @{ Model = 'claude-opus-5-5'; Ctx = 806; Cwd = '' } }
     (Get-HoverParts $r 'CTX').Value | Should -Match '^806K tokens in context; compacts at the latest at about 967K \(the most a 1M window allows; Claude Code''s default is sooner, at about 367K\)$'
+    $r.CTX = '-'; $r._Act.Ctx = '-'   # a run that says nothing of its context yet
+    (Get-HoverParts $r 'CTX').Value | Should -Match '^tokens in context not known; compacts at the latest at about 967K '
+    foreach ($via in 'copilot', 'cline', 'copilot-cli') { $r.VIA = $via; (Get-HoverParts $r 'CTX').Value | Should -Be 'tokens in context not known' }
+    $r.CTX = '12K'; (Get-HoverParts $r 'CTX').Value | Should -Be '12K'
   }
 }

@@ -2,6 +2,30 @@
 
 Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build number. Newest first.
 
+## 2026.12.23.5 — the wheel scrolls a long peek, and the last of the queued wrong figures
+
+**Peek**
+- The mouse wheel scrolls a peek that is longer than the window, and past its end goes on to the next row's. A turn that reaches
+  the end stops there for a moment first, so it does not run on into another session's. In a peek that fits, the wheel goes to the
+  next row's at once, as before. The bottom line says so: `↑↓/wheel other row`, and `PgUp/PgDn/wheel scroll` where there is more to read.
+- A background job's peek has its whole command, after the job's facts, however long: it scrolls. It was cut to the window.
+- Going to another row's peek and back starts at the top. A peek that was scrolled, and got shorter since, pages from what it shows.
+- TREE COST counts every session below this one: those it launched, and those they launched in their turn. Its dollars already did;
+  how many there are, and how many have no known cost, were of the first level alone. It is shown whatever they cost, $0.00 too,
+  and all of it in a narrow window.
+- The table shows a `Σ` with a `+` as soon as a session has launched one whose cost is not known, as peek does. It showed the
+  session's own cost alone, as if that were all.
+
+**Wrong figures and states**
+- A `claude -p` run started by another run is listed under that run, not at times under the session that started the first.
+- A Copilot chat that ctop has not read yet, in its first moments, is not listed; it was listed as `idle` whatever it did.
+- The keep window is right across the autumn clock change too, and in spring for a Copilot chat. A job's CPU, a message on the bottom
+  line and ctop's short waits no longer go wrong when the clock changes while they run, and rows keep their order in the hour that
+  autumn repeats.
+- On Windows, Git's `ps`, which ctop asks who started what in Git Bash, can no longer hold up the list of jobs by hanging, nor hide a
+  job by an answer that is cut short or out of date.
+- The box over CTX says that the tokens are not known where the cell shows `-`.
+
 ## 2026.12.23.4 — queued faults: wrong figures, wrong states and crashes
 
 **Claude Code**

@@ -86,6 +86,10 @@ Describe 'Get-ProcessDescendants (which processes a stopped poll takes with it)'
 # as a new one, and all the CPU it had ever used went into one window (195% to 1883% for a one-core job, 6 of 54
 # readings on Ubuntu 24.04), or its job as a new job, with no rate.
 Describe 'Update-JobMap: a job''s CPU between two polls' {
+  BeforeDiscovery {
+    $back = $null; $u = [datetime]::new(2026, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
+    for ($h = 0; $h -lt 8760 -and -not $back; $h++) { if ([TimeZoneInfo]::Local.GetUtcOffset($u.AddHours($h + 1)) -lt [TimeZoneInfo]::Local.GetUtcOffset($u.AddHours($h))) { $back = $u.AddHours($h + 1) } }
+  }
   BeforeAll {
     # (the main script's own values, which Import-Ctop does not run)
     foreach ($a in $ctopAst.FindAll({ param($n) $n.GetType().Name -eq 'AssignmentStatementAst' }, $false)) {
@@ -93,8 +97,8 @@ Describe 'Update-JobMap: a job''s CPU between two polls' {
     }
     $t0 = [datetime]'2026-10-31T12:00:00'
     # $shift: seconds a start moved since the poll before; $born: what names the process
-    function Poll([double]$at, [double]$cpu, [double]$shift, [string]$born = '900', [string]$job = '800') {
-      $script:ProcAt = $t0.AddSeconds($at)
+    function Poll($at, [double]$cpu, [double]$shift, [string]$born = '900', [string]$job = '800') {
+      $script:ProcAt = if ($at -is [datetime]) { $at } else { $t0.AddSeconds($at) }
       $script:ProcTable = @(
         [pscustomobject]@{ Pid = 10; Ppid = 1; Name = 'claude'; Cmd = 'claude'; Start = $t0.AddHours(-1); Born = '100'; Cpu = 5.0 }
         [pscustomobject]@{ Pid = 20; Ppid = 10; Name = 'bash'; Cmd = "bash -c source /x/shell-snapshots/snapshot-bash-1.sh && eval './work'"; Start = $t0.AddSeconds($shift); Born = $job; Cpu = 0.0 }
@@ -104,11 +108,15 @@ Describe 'Update-JobMap: a job''s CPU between two polls' {
       $script:JobMap[10].Jobs[0].Cpu
     }
   }
-  BeforeEach { $script:Roster = @([pscustomobject]@{ pid = 10 }); $script:JobCpuPrev = @{}; $script:ProcCpuPrev = @{}; $script:JobMap = @{} }
+  BeforeEach { $script:Roster = @([pscustomobject]@{ pid = 10 }); $script:JobCpuPrev = @{}; $script:ProcCpuPrev = @{}; $script:JobMap = @{}; $script:Unsaved = @{}; $script:LaunchedBy = @{} }
   It 'reads the same rate when a start reads a second apart from poll to poll' {
     Poll 0 60 0 | Should -BeNullOrEmpty -Because 'one poll gives no rate'
     Poll 2 62 1 | Should -Be 100
     Poll 4 64 0 | Should -Be 100
+  }
+  It 'gives the rate as the clock is set back an hour in autumn' -Skip:(-not $back) -ForEach @(@{ Back = $back }) {
+    $null = Poll $Back.AddSeconds(-1).ToLocalTime() 60 0
+    Poll $Back.AddSeconds(1).ToLocalTime() 62 0 | Should -Be 100
   }
   It 'counts all the CPU of a process born since the last poll, though it took the pid of another' {
     $null = Poll 0 60 0
@@ -270,6 +278,17 @@ Describe 'Update-JobMap: a job''s CPU between two polls' {
     { Update-JobMap } | Should -Not -Throw
     "$(@($script:JobMap[5].Jobs).Count) $($script:Unsaved[10].Title)" | Should -Be '1 Say hi'
   }
+  It 'gives a run to the nearest listed session whose job started it, in any order of the list (<Order>)' -ForEach @(
+    @{ Order = @(10, 30, 50) }, @{ Order = @(50, 30, 10) }, @{ Order = @(30, 10, 50) }
+  ) {
+    $sh = "bash -c source /x/shell-snapshots/snapshot-bash-1.sh && eval './batch'"
+    $script:Unsaved = @{}; $script:LaunchedBy = @{}
+    $script:ProcTable = @(foreach ($p in @(10, 1, 'claude', 'claude'), @(20, 10, 'bash', $sh), @(30, 20, 'claude', 'claude -p one'), @(40, 30, 'bash', $sh), @(50, 40, 'claude', 'claude -p two')) {
+      [pscustomobject]@{ Pid = $p[0]; Ppid = $p[1]; Name = $p[2]; Cmd = $p[3]; Start = $t0; Born = "$($p[0])"; Cpu = 1.0 } })
+    $script:Roster = @(foreach ($n in $Order) { [pscustomobject]@{ pid = $n; sessionId = "s-$n"; cwd = '/w' } })
+    Update-JobMap
+    @(foreach ($n in 30, 50) { "$($script:LaunchedBy[$n].SessPid)/$($script:LaunchedBy[$n].JobPid)" }) | Should -Be @('10/20', '30/40')
+  }
   It 'reads the arguments of such a run whole on Linux' -Skip:(-not $IsLinux) {
     $p = Start-Process -FilePath 'sleep' -ArgumentList '31' -PassThru
     $q = Start-Process -FilePath 'bash' -ArgumentList '-c', '"sleep 31; true"', '--no-session-persistence', '"a b"' -PassThru
@@ -291,16 +310,20 @@ Describe 'Update-JobMap: a job''s CPU between two polls' {
 # On Windows, a program that one Git Bash program starts from another has a parent id that names no process, so a
 # claude -p run started by a script (bash run.sh) hung from nothing. Git's own ps knows the parent.
 Describe 'the process table finds the parent of what a Git Bash script starts' -Skip:$script:notWindows {
+  BeforeAll {
+    function Find-GitBash {
+      $git = Get-Command git -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; $at = if ($git) { $git.Source }
+      while ($at) { $at = Split-Path $at; if ($at -and (Test-Path -LiteralPath "$at\usr\bin\bash.exe")) { return "$at\usr\bin\bash.exe" } }
+    }
+  }
   It 'leads from a program two scripts deep to the shell that started them (<Case>)' -ForEach @(
     @{ Case = 'started by a script'; Via = '' }
     @{ Case = 'started through env, which itself hangs from nothing'; Via = '/usr/bin/env X=1 ' }
   ) {
-    $git = Get-Command git -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    $bash = ''; $at = if ($git) { $git.Source }
-    while ($at -and -not $bash) { $at = Split-Path $at; if ($at -and (Test-Path -LiteralPath "$at\usr\bin\bash.exe")) { $bash = "$at\usr\bin\bash.exe" } }
+    $bash = Find-GitBash
     if (-not $bash) { Set-ItResult -Skipped -Because 'Git Bash is not installed'; return }
     foreach ($a in $ctopAst.FindAll({ param($n) $n.GetType().Name -eq 'AssignmentStatementAst' }, $false)) { if ($a.Left.Extent.Text -eq '$script:ProcScript') { . ([scriptblock]::Create($a.Extent.Text)) } }
-    $psi = [Diagnostics.ProcessStartInfo]::new($bash, ('-c "/usr/bin/bash -c ''' + $Via + '/c/Windows/System32/PING.EXE -n 41 127.0.0.1 >/dev/null; true''; true"'))
+    $psi = [Diagnostics.ProcessStartInfo]::new($bash, ('-c "/usr/bin/bash -c ''' + $Via + '/c/Windows/System32/PING.EXE -n 41 -w ' + $PID + ' 127.0.0.1 >/dev/null; true''; true"'))   # -w: this run's, where another one runs beside it
     $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
     $root = [Diagnostics.Process]::Start($psi); $ping = $null
     try {
@@ -308,13 +331,53 @@ Describe 'the process table finds the parent of what a Git Bash script starts' -
       do {
         Start-Sleep -Milliseconds 300
         $table = @(& $script:ProcScript $null)
-        $ping = $table | Where-Object { $_.Name -eq 'PING.EXE' -and $_.Cmd -match '-n 41 ' } | Select-Object -First 1
+        $ping = $table | Where-Object { $_.Name -eq 'PING.EXE' -and $_.Cmd -match "-n 41 -w $PID " } | Select-Object -First 1
       } while (-not $ping -and $sw.Elapsed.TotalSeconds -lt 15)
       $ping | Should -Not -BeNullOrEmpty
       $by = @{}; foreach ($p in $table) { $by[$p.Pid] = $p }
       $up = @(); $p = $ping; while ($p -and $up.Count -lt 10) { $up += $p.Pid; $p = $by[$p.Ppid] }
       $up | Should -Contain $root.Id
     } finally { foreach ($id in @($ping.Pid) + @($root.Id)) { if ($id) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue } } }
+  }
+  Context 'where that ps misleads' {
+    BeforeAll {
+      foreach ($a in $ctopAst.FindAll({ param($n) $n.GetType().Name -eq 'AssignmentStatementAst' }, $false)) { if ($a.Left.Extent.Text -eq '$script:ProcScript') { . ([scriptblock]::Create($a.Extent.Text)) } }
+      $ps = $script:ProcScript.Ast.Find({ param($n) $n.GetType().Name -eq 'AssignmentStatementAst' -and $n.Left.Extent.Text -eq '$ps' }, $true)
+      $run = [scriptblock]::Create("param(`$box, `$exe, `$argv, `$ms)`n$($ps.Extent.Text)`n& `$ps `$exe `$argv `$ms")
+    }
+    It 'keeps the parent Windows gives, unless ps names one that Windows lists too' {
+      $bin = Join-Path $TestDrive 'usr\bin'; New-Item -ItemType Directory -Force -Path $bin | Out-Null; [IO.File]::WriteAllText("$bin\ps.exe", '')
+      Mock Get-CimInstance { foreach ($p in @(10, 1), @(20, 10), @(30, 20), @(40, 999)) { [pscustomobject]@{ ProcessId = $p[0]; ParentProcessId = $p[1]; Name = 'bash.exe'; ExecutablePath = "$bin\bash.exe" } } }
+      $text = $script:ProcScript.ToString() -replace '\(& \$ps \$gitPs ''-e''[^)]*\)', '$script:PsSays'; $text | Should -Match 'PsSays'
+      # its ids are its own (1xx); 300's parent, 77, has ended; 400's is one Windows lists
+      $script:PsSays = "      PID    PPID    PGID     WINPID   TTY`n      200     100     100         20  ?`n      300     177     100         30  ?`n      177       1     177         77  ?`n      400     200     100         40  ?`n      100       1     100         10  ?`n"
+      $by = @{}; foreach ($p in @(& ([scriptblock]::Create($text)) $null)) { $by[$p.Pid] = $p.Ppid }
+      "$($by[20]) $($by[30]) $($by[40])" | Should -Be '10 20 20'
+    }
+    It 'gives up in time on one that closes its output and does not end' {
+      $bash = Find-GitBash
+      if (-not $bash) { Set-ItResult -Skipped -Because 'Git Bash is not installed'; return }
+      $box = @{}; $sw = [Diagnostics.Stopwatch]::StartNew()
+      "$(& $run $box $bash '-c "echo part; exec /usr/bin/sleep 20 >&-"' 2000)" | Should -BeNullOrEmpty
+      $sw.Elapsed.TotalSeconds | Should -BeLessThan 12
+    }
+    It 'counts the time until ctop waits for it too' {   # Sol's round 3 on PR #18: only the wait for the output did
+      $bash = Find-GitBash
+      if (-not $bash) { Set-ItResult -Skipped -Because 'Git Bash is not installed'; return }
+      $box = [pscustomobject]@{ Cancel = $false } | Add-Member -PassThru -MemberType ScriptProperty -Name Proc -Value { $script:Kept } -SecondValue { $script:Kept = $args[0]; Start-Sleep -Seconds 2 }
+      "$(& $run $box $bash '-c "echo part; exec /usr/bin/sleep 4 >&-"' 3300)" | Should -BeNullOrEmpty -Because 'it ends after some 4 s'
+    }
+    It 'says nothing for a program that <Case>' -ForEach @(
+      @{ Case = 'does not end in time'; Exe = "$env:SystemRoot\System32\PING.EXE"; Argv = '-n 20 127.0.0.1'; Ms = 700; Want = '' }
+      @{ Case = 'ends in time, its output later'; Exe = "$env:SystemRoot\System32\cmd.exe"; Argv = '/c start /b ping -n 5 127.0.0.1 & ping -n 3 127.0.0.1 >nul'; Ms = 3000; Want = '' }   # at 2 s and at 4 s
+      @{ Case = 'fails after a part of it'; Exe = "$env:SystemRoot\System32\cmd.exe"; Argv = '/c echo part& exit 3'; Ms = 9000; Want = '' }
+      @{ Case = 'ends well'; Exe = "$env:SystemRoot\System32\cmd.exe"; Argv = '/c echo whole'; Ms = 9000; Want = 'whole' }
+    ) {
+      $box = @{}; $sw = [Diagnostics.Stopwatch]::StartNew()
+      "$(& $run $box $Exe $Argv $Ms)".Trim() | Should -Be $Want
+      $sw.Elapsed.TotalSeconds | Should -BeLessThan 8
+      $box.Proc.HasExited | Should -BeTrue
+    }
   }
 }
 

@@ -418,6 +418,58 @@ Describe 'Read-Keys and Show-Packet with a hover' {
     Read-Keys $view @{ Ids = @('a'); PageRows = 1 } | Out-Null
     $view.Hover | Should -BeNullOrEmpty
   }
+  # the owner's finding of 23 Dec 2026: the wheel went to the next row's peek where there was more of this one to read
+  Context 'the wheel in a peek' {
+    BeforeAll {
+      function Turn($view, [int]$notches, $packet) {
+        foreach ($n in 1..[math]::Abs($notches)) { $script:InQ.Enqueue([pscustomobject]@{ Kind = 2; X = 5; Y = 5; Buttons = [uint32]([long]((120 * [math]::Sign($notches)) -band 0xFFFF) -shl 16); Flags = [uint32]4 }) }
+        Read-Keys $view $packet | Out-Null
+      }
+      function Drawn([string]$id, [int]$max) { @{ Ids = @('a', 'b', 'c', 'd'); PageRows = 2; PeekId = $id; PeekMax = $max } }
+    }
+    BeforeEach {
+      $script:WheelLines = 3; $script:ShownItems = ''; $script:Clock = [datetime]'2026-10-31T12:00:00'; Mock Get-Date { $script:Clock }
+      Mock Next-Input { if ($script:InQ.Count) { $script:InQ.Dequeue() } else { $null } }
+      $view = New-View; $view.SelectedId = 'b'; $view.PeekId = 'b'
+    }
+    It 'scrolls one longer than the window, three lines a notch, to both its ends' {
+      Turn $view -2 (Drawn 'b' 10); $view.PeekId, $view.PeekTop | Should -Be @('b', 6)
+      Turn $view -3 (Drawn 'b' 10); $view.PeekId, $view.PeekTop | Should -Be @('b', 10)
+      $rev = $view.Rev; Turn $view -1 (Drawn 'b' 10); $view.PeekId, $view.Rev | Should -Be @('b', $rev) -Because 'at the end: nothing to draw, and no other row'
+      Turn $view 9 (Drawn 'b' 10); $view.PeekId, $view.PeekTop | Should -Be @('b', 0)
+    }
+    It 'goes to the next row''s from one that fits' {
+      Turn $view -1 (Drawn 'b' 0); $view.PeekId, $view.SelectedId | Should -Be @('c', 'c')
+      Turn $view 1 (Drawn 'c' 0); $view.PeekId | Should -Be 'b'
+    }
+    It 'passes one that is not drawn yet' { Turn $view -2 (Drawn 'b' 0); $view.PeekId | Should -Be 'd' }
+    # the owner's second finding of that day: the first long peek it came to kept the wheel for good
+    It 'goes on to the next row''s past the end of one, once it has stopped there a moment (<Case>)' -ForEach @(
+      @{ Case = 'down'; First = -9; Next = -1; Row = 'c' }, @{ Case = 'up'; First = -1; Next = 1; Row = 'a' }
+    ) {
+      Turn $view $First (Drawn 'b' 10); Turn $view (3 * $Next) (Drawn 'b' 10)
+      $view.PeekId | Should -Be 'b' -Because 'the rest of a turn must not run on into another session''s'
+      $script:Clock = $script:Clock.AddSeconds(1); Turn $view $Next (Drawn 'b' 10)
+      $view.PeekId, $view.SelectedId, $view.PeekTop | Should -Be @($Row, $Row, 0)
+    }
+    It 'goes up at once from the top of one it has not scrolled' { Turn $view 1 (Drawn 'b' 10); $view.PeekId | Should -Be 'a' }
+    # the stop belonged to the peek before it (Sol's round 2 on PR #18)
+    It 'goes on at once from one that fits, opened after another was scrolled (<Case>)' -ForEach @(
+      @{ Case = 'by an arrow'; Row = 'd'; Open = { Apply-Key $view ([ConsoleKeyInfo]::new([char]0, 'DownArrow', $false, $false, $false)) (Drawn 'b' 10) } }
+      @{ Case = 'closed and opened again'; Row = 'c'; Open = { foreach ($k in 'Escape', 'Enter') { Apply-Key $view ([ConsoleKeyInfo]::new([char]0, $k, $false, $false, $false)) (Drawn 'b' 10) } } }
+      @{ Case = 'a job''s, which became its owner''s as the job ended'; Row = 'd'; Open = { Sync-View $view @{ SelectedId = 'c'; PeekId = 'c'; PeekTop = 0 } } }
+    ) {
+      Turn $view -1 (Drawn 'b' 10); & $Open | Out-Null; Turn $view -1 (Drawn $view.PeekId 0); $view.PeekId | Should -Be $Row
+    }
+    It 'keeps the stop through a frame of the same peek' {
+      Turn $view -9 (Drawn 'b' 10); Sync-View $view @{ SelectedId = 'b'; PeekId = 'b'; PeekTop = 10 }; Turn $view -1 (Drawn 'b' 10); $view.PeekId | Should -Be 'b'
+    }
+    It 'stays a moment with one that gets shorter as it scrolls' {   # a live peek does, by itself
+      Turn $view -1 (Drawn 'b' 4)
+      Turn $view -1 (Drawn 'b' 0); $view.PeekId | Should -Be 'b'
+      $script:Clock = $script:Clock.AddSeconds(1); Turn $view -1 (Drawn 'b' 0); $view.PeekId | Should -Be 'c'
+    }
+  }
   # leaving the window by its lower edge crosses the bottom line, and nothing reports that the pointer left (D17)
   It 'closes the box over the bottom line after 10 s with no pointer move, and never one over a cell (line <Y>, <After> s)' -ForEach @(
     @{ Y = 39; After = 9; Stays = $true }, @{ Y = 39; After = 11; Stays = $false }, @{ Y = 20; After = 60; Stays = $true }
@@ -469,8 +521,14 @@ Describe 'Read-Keys and Show-Packet with a hover' {
     Mock Write-Frame { }
     $e = [char]27; $text = "two windows show a${e}[49mb${e}[mc${e}[1md"
     $p = [pscustomobject]@{ Lines = @('x'); Footer = '  q quit'; Ids = @(); BodyMap = @(); BodyY0 = 0 }
-    $script:Flash = $text; $script:FlashUntil = (Get-Date).AddMinutes(1); Show-Packet $p
+    Set-Flash $text; Show-Packet $p
     $script:ShownFooter | Should -BeExactly '  ► two windows show abcd'
+  }
+  It 'takes a message off the bottom line on time after the clock was set back an hour, as it is each autumn' {
+    Mock Write-Frame { }; $p = [pscustomobject]@{ Lines = @('x'); Footer = '  q quit'; Ids = @(); BodyMap = @(); BodyY0 = 0 }
+    Set-Flash 'copied' 0.05; Show-Packet $p; $script:ShownFooter | Should -Be '  ► copied'
+    Start-Sleep -Milliseconds 80; $real = Get-Date; Mock Get-Date { $real.AddHours(-1) }
+    Show-Packet $p; $script:ShownFooter | Should -Be '  q quit'
   }
   It 'closes the box over the bottom line while that line shows a message in place of the keys' {
     Mock Write-Frame { }; Mock Get-WindowHeight { 40 }; Mock Next-Input { $null }

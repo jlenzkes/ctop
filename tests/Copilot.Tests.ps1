@@ -23,7 +23,8 @@ BeforeAll {
     $text = (@($entries | ForEach-Object { J $_ }) -join "`n") + "`n"
     if ($Append) { [IO.File]::AppendAllText($path, $text) } else { [IO.File]::WriteAllText($path, $text) }
   }
-  function Reset-Copilot { $script:CopilotFiles = @{}; $script:CopilotFolders = @{}; $script:History = @{}; $script:BranchCache = @{}; $script:FreshIds = [Collections.Generic.HashSet[string]]::new(); $script:KeepMin = 15 }
+  function Reset-Copilot { $script:CopilotFiles = @{}; $script:CopilotFolders = @{}; $script:History = @{}; $script:BranchCache = @{}; $script:FreshIds = [Collections.Generic.HashSet[string]]::new(); $script:KeepMin = 15
+    $script:CopilotBuildMs = 60000 }   # the first read in a process takes most of the 120 ms a real frame gives it: a test that wants little time says so
   function Read-Chat([string]$path) { Read-CopilotChat ([IO.FileInfo]::new($path)) }
   # Build-Rows with no Claude Code sessions: only the Cline and Copilot rows
   function Reset-BuildRows {
@@ -455,7 +456,11 @@ Describe 'Update-CopilotRoster and New-CopilotRow' {
   It 'reads a little at a time when there is no time to spare, and catches up' {
     Update-CopilotRoster $up 0
     $script:CopilotPending | Should -BeGreaterThan 0
-    for ($n = 0; $n -lt 10 -and $script:CopilotPending; $n++) { Update-CopilotRoster $up 0 }
+    # a chat not read yet was listed as idle, with no cost, whatever it was doing
+    for ($n = 0; $n -lt 10 -and $script:CopilotPending; $n++) {
+      @($script:CopilotRows | Where-Object { $null -eq $_.Act.ChatState }).Count | Should -Be 0
+      Update-CopilotRoster $up 0
+    }
     $script:CopilotPending | Should -Be 0
     @($script:CopilotRows).Count | Should -Be 4
   }

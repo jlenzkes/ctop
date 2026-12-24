@@ -8,13 +8,13 @@ Flaky tests are listed in `CLAUDE.md`.
 
 The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 
-1. **Wrong figures, wrong states and crashes:** D80, D92, D93
-2. **Display and help:** D13, D20, D40, D41, D42, D44, D45, D46, D47, D49, D53, D56, D61, D62, D67, D69, D78, D82, D90
-3. **Code that only a maintainer meets:** D24, D34, D36, D37, D48, D94
+1. **Wrong figures, wrong states and crashes:** none
+2. **Display and help:** D13, D20, D40, D41, D42, D44, D45, D46, D47, D49, D53, D56, D61, D62, D67, D78, D82, D97
+3. **Code that only a maintainer meets:** D24, D34, D36, D37, D48
 4. **Larger, each with a design first:** D7, D12, D29, D31, D32, D38, D74, D88
 5. **Not in the queue:** no fix is known, it waits on evidence ctop does not have, or the fix costs more than the fault.
    Each entry keeps what would change that: D4, D5, D6, D8, D11, D14, D15, D17, D18, D22, D23, D26, D30, D39, D43,
-   D50, D51, D52, D55, D57, D58, D59, D65, D66, D75, D76, D77, D79, D83, D84, D87, D89, D91
+   D50, D51, D52, D55, D57, D58, D59, D65, D66, D75, D76, D77, D79, D83, D84, D87, D89, D91, D95, D96
 
 ## Behaviour
 
@@ -587,19 +587,13 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   that machine).
 - **Possible fix:** read the entry's own mark of where it came from (`origin`, `promptSource`), once it is documented.
 
-### D67. Peek keys typed faster than frames come can scroll past the end, or back to an old place
+### D67. Page keys pressed before another row's peek is drawn can scroll past its end
 
-- **Where:** `Apply-Key`, `Get-PeekTop`.
-- **What happens:** `PgDn` pressed twice and `PgUp` once before the next frame can leave the peek at its end; `↓` then `↑`
-  as fast show the first session's peek where it was scrolled to. In a window of two lines only the title and the footer
-  show. The next key puts it right.
-- **Possible fix:** hold the offset to the last frame's peek length in `Apply-Key`, and clear it on every change of row.
-
-### D69. A long job's command is cut in peek though peek scrolls
-
-- **Where:** `Build-Peek`'s job part, which cuts the command to the window's height and says how many lines are left.
-- **What happens:** `PgDn` cannot reach the rest; a taller window shows it, as before 2026.12.21.3.
-- **Possible fix:** give peek the whole command, now that it scrolls.
+- **Where:** `Step-Peek`, which has a peek's length only from the last frame that drew it.
+- **What happens:** `↓`, `PgDn`, `PgDn` and `PgUp`, all before the next frame, leave a peek that has 30 lines to scroll at line
+  22 rather than 8 (Sol, round 2 on PR #18). The next key puts it right. Once a peek is drawn, its keys and the wheel keep to its length.
+- **Also:** in a window of two lines a peek has room for its title and the bottom line only.
+- **Possible fix:** none that is small: the length is known only once the peek is built.
 
 ### D74. The running command: what telling it apart from the background jobs leaves out
 
@@ -668,16 +662,6 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   nothing for over 15 minutes goes at `keep 0` too, though it does not read stopped; that rule is meant (it is a transcript
   ctop misreads), and the boxes do not say it (Sol's round 2 on PR #12).
 - **Possible fix:** none planned.
-
-### D80. A clock change makes a few short waits longer or shorter, and the keep window longer
-
-- **Where:** the waits still counted on the wall clock: a message on the bottom line, the 10 s of a key's box, a few retries of
-  2 to 5 s, and the 30 s after which a session whose registry entry cannot be read takes its STATE from its transcript.
-- **What happens:** set back while one of them runs, the clock makes it longer by as much. A job's CPU is wrong or blank for one
-  poll. In spring, a Copilot chat last written in the half hour before the change reads as ended. In
-  autumn, the hour the clocks repeat counts once: a session that ended 65 minutes ago can stay listed at `keep 15m`.
-- **Possible fix:** ask `Test-Waited` for the waits, as the polls and the samples do, and `Get-KeepCut` for the half hour;
-  and have `Get-KeepCut`, with everything compared to it, go by UTC.
 
 ### D82. At 80 columns, over half of help's reference lines lose their end
 
@@ -750,7 +734,7 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   length can leave out the cost.
 - **Also (PR #15's round 1), each estimated under 1% of batches of runs:** two results for one session ID, in two files or
   in two runs, can give the older one's cost; a cost that is no number stops that poll's reading; a cost of $0 is in the
-  total and not in `x`; one under half a cent is in the total and draws no `Σ`; a run that takes another's pid in the
+  total and not in `x`; a run that takes another's pid in the
   poll its registry entry is missing is given the other's kind and peer ID.
 - **Also (its round 2), each estimated under 1%:** ctop reads a file's first 64 KB and last MB, so a result in the middle of a
   longer file that several runs add to is missed; a file read while its last figure is half written gives that half; one
@@ -776,43 +760,38 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 - **What happens:** with none, what the present run cost reads as nothing. None of 129 transcripts was so (23 Dec 2026).
 - **Why kept:** nothing else in the transcript says where one run ends and the next begins.
 
-### D90. At 80 columns, Copilot CLI's peek cuts the thinking level
-
-- **Where:** the CTX line of `Build-CopilotCliPeek`, which carries the model and its level.
-- **What happens:** `(high effort)` shows as `high ef` when the context's size and limit and the model fill the line.
-- **Possible fix:** a THINKING line of its own, as the other peeks have.
-
 ### D91. A million dollars is cut in its cell
 
 - **Where:** `Format-Dollars`, for COST, RATE and `Σ`, 7 cells wide.
 - **What happens:** `$1,000k+` ends in an ellipsis. The highest COST seen is $552 (23 Dec 2026).
 - **Why kept:** no session comes near it.
 
-### D92. A run that itself starts runs can be shown under the wrong one, and its unknown costs are not told further up
+### D95. A turn of the wheel in peek goes by the last frame drawn, and its stop by the clock
 
-- **Where:** `Update-JobMap`, which gives a process to the last listed session whose job holds it; `Sort-Rows`, where
-  `Sum-Launched` goes down every level and the count of unknown costs beside it does not.
-- **What happens:** when a launched session launches another, the order of the list decides which of the two it is drawn
-  under. The first launcher's TREE COST adds up the dollars of both levels, but counts only its own runs with no known
-  cost. Estimated under 1% of batches (PR #15's round 1).
-- **Possible fix:** the nearest listed session up the process tree owns the run, and one walk gives both the dollars and
-  the count.
+- **Where:** `Read-Keys` and `Step-Wheel`, which take a peek's length from that frame (Sol, round 1 on PR #18).
+- **What happens:** a notch in the moment after the window or the peek changed size, and before the next frame, goes by the size
+  before: it can go to the next row's where there was more to read. A fast turn over peeks that fit passes a long one that was
+  not drawn yet. A terminal that reports several notches at once moves one row for them. A peek closed and opened again within a
+  frame scrolls by its old length, and then stops for a moment where it could go on (under 1% of peeks, his estimate, round 3).
+- **Also:** the 0.4 s stop at a peek's end is told by the computer's clock: set back in those moments, it ends early or lasts
+  up to 0.4 s more (Sol, round 2 on PR #18; under 0.1% of stops, his estimate).
+- **Why kept:** turning back undoes it, or one more notch does, and the length is known only once a peek is built.
 
-### D93. On Windows, Git's own ps can disturb or hold up the process table
+### D96. A run whose starter has ended hangs from nothing
 
-- **Where:** `$script:ProcScript`, which asks Git's `ps.exe -e` for the parents Windows does not know.
-- **What happens:** a `ps` that prints a parent Windows no longer lists, or part of its table, replaces a parent id that was
-  good, and a job or a hook goes unseen for that poll. One that never ends would stop the table from being read again, and
-  on Windows PowerShell 5.1 the whole poll. Neither has been seen; estimated well under 1% of polls (PR #15's round 1).
-- **Possible fix:** a deadline for `ps`, and Windows' parent kept unless `ps` ended well and names a listed one.
+- **Where:** `Update-JobMap`, which follows parent ids through the process table; the same before 2026.12.23.5 (Sol, round 1 on PR #18).
+- **What happens:** when a process between a session and a run it started ends first, the run is no longer in that session's job.
+  From then on it is not drawn under it, unless ctop saw the launch before; then its cost stays in the launcher's `Σ`.
+- **Why kept:** the process table has no trace of who started the one that ended.
 
-### D94. Three places where the code says less than it could
+### D97. At 80 columns peek cuts the ends of its longest lines
 
-- **Where and what:** `Update-JobMap` finds runs, jobs, their CPU and their names in one scope of over 100 lines, where one
-  name stood for two things and stopped ctop (23 Dec 2026, repaired). `Read-Roster` uses `$x` for a session, then for a launch.
-  `Cell-Color` and `Row-Key` each decide whether a compaction is under 10 minutes old.
-- **Possible fix:** a function for each of the things `Update-JobMap` finds, with D92; a name of its own for the launch; one
-  function that says whether a compaction is recent.
+- **Where:** the lines of the `Build-…Peek` functions that do not go through `Peek-Block`, which wraps.
+- **What happens:** over the 39 live rows of one computer (23 Dec 2026), at 80 columns COST loses its cache figures, and CACHE,
+  CACHE USE and ACTIVITY their ends, in all of them; PEER ID, HELPERS, POLLING, PARENT and TRANSCRIPT theirs where a row has
+  them. At 120 columns COST still does in 9, and a long path; at 208 nothing is cut. In Copilot CLI's peek the thinking level goes
+  (`high ef`). The wheel cannot reach what is cut. The bottom line of a peek scrolled past line 100 ends in `esc clos`.
+- **Possible fix:** wrap peek's lines to the window when they are drawn, colors kept, and help's with them (D82).
 
 ## Not yet checked (not bugs)
 

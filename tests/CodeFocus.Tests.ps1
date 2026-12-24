@@ -179,7 +179,7 @@ Describe 'Update-CodeFocus' {
 
 Describe 'f and the follow, in the display' {
   BeforeAll {
-    function View { [pscustomobject]@{ Rev = 0; SelectedId = 'a'; PeekId = $null; FrontFor = $null; FollowSeen = $null } }
+    function View { $v = New-View; $v.SelectedId = 'a'; $v.PeekTop = 7; $v }
     function F { [ConsoleKeyInfo]::new('f', [ConsoleKey]::F, $false, $false, $false) }
   }
   BeforeEach { $script:Flash = $null; $script:FlashUntil = [datetime]::MinValue }
@@ -199,7 +199,7 @@ Describe 'f and the follow, in the display' {
     $v = View; $v.PeekId = 'a'
     Apply-Key $v (F) @{ Ids = @('a', 'b') } | Out-Null
     Complete-Front @{ Ids = @('a', 'b'); Front = 'b'; Rev = 1 } $v
-    $v.PeekId | Should -Be 'b'
+    $v.PeekId, $v.PeekTop | Should -Be @('b', 0)
   }
   It 'f says why and stays when nothing matches' {
     $v = View

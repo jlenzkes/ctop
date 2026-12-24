@@ -132,8 +132,8 @@ Describe 'Sort-Rows: a session''s tree cost keeps what the sessions it launched 
   }
   It 'keeps what a launched session launched in its turn' {
     $null = Tree @((Live 'P' 1 1.0), (Live 'C' 2 1.0 1), (Live 'G' 3 4.0 2))
-    Tree @((Live 'P' 1 1.0), (Live 'C' 2 1.0 1)) | Should -Be @(6.0, 5.0, 1)
-    Tree @(Live 'P' 1 1.0) | Should -Be @(6.0, 5.0, 1)
+    Tree @((Live 'P' 1 1.0), (Live 'C' 2 1.0 1)) | Should -Be @(6.0, 5.0, 2)
+    Tree @(Live 'P' 1 1.0) | Should -Be @(6.0, 5.0, 2)
   }
   It 'counts each once when two sessions launched each other' {
     $null = Tree @((Live 'P' 1 1.0), (Live 'C' 2 2.0 1))
@@ -150,6 +150,11 @@ Describe 'Sort-Rows: a session''s tree cost keeps what the sessions it launched 
     Unknown @((Live 'P' 1 1.0), (NoFile (Gone 'D' 3 0))) | Should -Be 0
     Tree @((Live 'P' 1 1.0), (NoFile (Gone 'D' 3 0))) | Should -Be @(4.5, 3.5, 2)
   }
+  It 'counts those that a launched session launched in its turn, whose cost is not known' {
+    function NoFile($r) { $r | Add-Member -NotePropertyName _Transcript -NotePropertyValue '-' -PassThru }
+    $p = @(Sort-Rows @((Live 'P' 1 1.0), (Live 'C' 2 2.0 1), (NoFile (Live 'G' 3 0 2)), (Live 'H' 4 4.0 2))) | Where-Object { $_._SessionId -eq 'P' }
+    $p._LaunchN, $p._LaunchCost, $p._LaunchUnk, $p._LaunchMore | Should -Be @(3, 6.0, 1, '+')
+  }
   It 'keeps the cost last seen of one whose transcript was <Case>' -ForEach @(
     @{ Case = 'deleted while it runs'; Now = { NoFile (Live 'C' 2 0 1) } }
     @{ Case = 'emptied while it runs'; Now = { Live 'C' 2 0 1 } }
@@ -163,6 +168,8 @@ Describe 'Sort-Rows: a session''s tree cost keeps what the sessions it launched 
     @{ N = 2; Unknown = 0; Cost = 3.0; Want = '2 launched sessions $3.00 (with their agents; ended ones count too)' }
     @{ N = 2; Unknown = 1; Cost = 3.0; Want = '2 launched sessions $3.00 (with their agents; ended ones count too; the cost of 1 is not known)' }
     @{ N = 1; Unknown = 1; Cost = 0.0; Want = '1 launched session, cost not known' }
+    @{ N = 2; Unknown = 1; Cost = 0.0; Want = '2 launched sessions $0.00 (with their agents; ended ones count too; the cost of 1 is not known)' }
+    @{ N = 1; Unknown = 0; Cost = 0.0; Want = '1 launched session $0.00 (with their agents; ended ones count too)' }
   ) {
     Mock Get-WindowWidth { 200 }
     $r = Live 'P' 1 1.0; $r._Act = [pscustomobject]@{ Cost = 1.0 }
@@ -191,6 +198,35 @@ Describe 'Sort-Rows: a session''s tree cost keeps what the sessions it launched 
     Shown (Tree-Row 1.0 1.5 $true) | Should -Match '\+'; $p = @(Sort-Rows @(Live 'P' 1 1.0))[0]; $p._LaunchMore | Should -Be '+' -Because 'one that was killed gave no result'
     $script:Launched['C'].Cost = $null; $script:Launched['C'].Least = $false; (@(Sort-Rows @(Live 'P' 1 1.0))[0])._LaunchMore | Should -Be '+' -Because 'a cost not known is in no total'
     $script:Launched['C'].Cost = 2.0; (@(Sort-Rows @(Live 'P' 1 1.0))[0])._LaunchMore | Should -Be ''
+  }
+  # peek said $1.00+, and the table a plain $1.00, as if that were all
+  It 'shows a total beside a launched session whose cost is not known, or is $0.00, in the cell, peek and hover (<Want>)' -ForEach @(
+    @{ File = '-'; Want = '$1.00+' }, @{ File = 'c.jsonl'; Want = '$1.00' }
+  ) {
+    Mock Get-WindowWidth { 200 }; $col = @([pscustomobject]@{ Name = 'COST'; Fixed = 7; Width = 7; Align = 'R' })
+    $script:Launched = $null; $p = Live 'P' 1 1.0; $p._Act = [pscustomobject]@{ Cost = 1.0 }; $c = Live 'C' 2 0 1; $c | Add-Member -NotePropertyName _Transcript -NotePropertyValue $File
+    $p | Add-Member -NotePropertyName COST -NotePropertyValue '$1.00'; $p | Add-Member -NotePropertyName _AgentN -NotePropertyValue 0
+    $null = Sort-Rows @($p); $alone = Row-Key $col $p ''; (Strip-Ansi (Format-Row $col $p '  ' 2)[1]).Trim() | Should -Be ''
+    $null = Sort-Rows @($p, $c); Row-Key $col $p '' | Should -Not -Be $alone -Because 'else the row keeps the lines it had'
+    (Strip-Ansi (Format-Row $col $p '  ' 2)[1]).Trim() | Should -BeExactly "Σ$Want"
+    (Get-HoverParts $p 'COST').Value | Should -BeExactly "`$1.00 · whole tree Σ$Want"
+    (Strip-Ansi $(foreach ($l in (Build-Peek $p)) { if ($l -is [string] -and $l -match 'TREE COST') { $l } })) | Should -Match "TREE COST\s+$([regex]::Escape($Want)) at list price"
+  }
+  It 'draws a total that grew past the next whole dollar anew, though both round to one cent' {   # Sol's round 3 on PR #18
+    $col = @([pscustomobject]@{ Name = 'COST'; Fixed = 7; Width = 7; Align = 'R' }); $script:RowCache = New-RowCache
+    foreach ($step in @(0.001, 'Σ$10+'), @(0.003, 'Σ$11+')) {
+      $script:Launched = $null; $p = Live 'P' 1 10.498; $p._Act = [pscustomobject]@{ Cost = 10.498 }; $p | Add-Member -NotePropertyName COST -NotePropertyValue '$10.50'
+      $c = Live 'C' 2 $step[0] 1; $u = Live 'U' 3 0 1; $u | Add-Member -NotePropertyName _Transcript -NotePropertyValue '-'
+      $null = Sort-Rows @($p, $c, $u); (Strip-Ansi (Get-RowLines $col $p '  ' 2 '')[1]).Trim() | Should -BeExactly $step[1]
+    }
+  }
+  It 'has room for all of TREE COST in an 80-column window' {
+    Mock Get-WindowWidth { 80 }; $script:Launched = $null; $p = Live 'P' 1 1.0; $p._Act = [pscustomobject]@{ Cost = 1.0 }; $p | Add-Member -NotePropertyName _AgentN -NotePropertyValue 0
+    $c = Live 'C' 2 0 1; $d = Live 'D' 3 0 1; $c | Add-Member -NotePropertyName _Transcript -NotePropertyValue '-'; $d | Add-Member -NotePropertyName _Transcript -NotePropertyValue 'd.jsonl'
+    $null = Sort-Rows @($p, $c, $d); $in = $false
+    $tree = @(foreach ($l in (Build-Peek $p)) { if ($l -is [string]) { if ($l -match '^  \S') { $in = $l -match '^  TREE COST' }; if ($in) { $l } } })
+    foreach ($l in $tree) { Get-CellWidth $l | Should -BeLessThan 80 }
+    ($tree -join ' ') -replace '\s+', ' ' | Should -Match '2 launched sessions \$0\.00\+ \(with their agents; ended ones count too; the cost of 1 is not known\)'
   }
   # its amount stayed, its + did not: a least amount was shown as the whole (Sol's round 1 on bc4973e)
   It 'keeps the + when the output of a running one is deleted' {

@@ -164,7 +164,7 @@ Describe 'the keep window across the spring change to daylight time' {
     Test-KeepWindow -At $out -Now $now -KeepMinutes 60 | Should -BeFalse
     $d = @{ in = @{ Session = [pscustomobject]@{ sessionId = 'in' }; GoneAt = $in }; out = @{ Session = [pscustomobject]@{ sessionId = 'out' }; GoneAt = $out } }
     @(Get-KeptDeparted -Departed $d -Now $now -KeepMinutes 60 | ForEach-Object { $_.Session.sessionId }) | Should -Be @('in')
-    Get-KeepCut $now 60 | Should -Be $now.ToUniversalTime().AddMinutes(-60).ToLocalTime() -Because 'what the Copilot readers go by'
+    Get-KeepCut $now 60 | Should -Be $now.ToUniversalTime().AddMinutes(-60) -Because 'what the Copilot readers go by'
   }
   # The start was worked out apart from the window's, an hour later: what ended before it was never read (Sol's round 1 on bc4973e)
   It 'reads the closed-sessions log again when a wider window reaches back over the change' -Skip:(-not $jump) -ForEach @(@{ Jump = $jump }) {
@@ -180,7 +180,46 @@ Describe 'the keep window across the spring change to daylight time' {
   }
   It 'starts the window the plain way when no clock change falls in it' {
     $now = [datetime]'2026-07-01T12:00:00'
-    Get-KeepCut $now 60 | Should -Be $now.AddMinutes(-60)
+    Get-KeepCut $now 60 | Should -Be $now.AddMinutes(-60).ToUniversalTime()
+  }
+}
+
+# In autumn they repeat an hour: at the second 1:35, what ended at the first 1:30, 65 minutes ago, read as 5 minutes ago
+# (Sol's round 2 on 7e0cca5).
+Describe 'the keep window across the autumn change from daylight time' {
+  BeforeDiscovery {
+    $back = $null; $u = [datetime]::new(2026, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
+    for ($h = 0; $h -lt 8760 -and -not $back; $h++) { if ([TimeZoneInfo]::Local.GetUtcOffset($u.AddHours($h + 1)) -lt [TimeZoneInfo]::Local.GetUtcOffset($u.AddHours($h))) { $back = $u.AddHours($h + 1) } }
+  }
+  BeforeEach {
+    $now = $Back.AddMinutes(35).ToLocalTime(); $new = $now.ToUniversalTime().AddMinutes(-5).ToLocalTime(); $old = $now.ToUniversalTime().AddMinutes(-65).ToLocalTime()
+  }
+  It 'keeps what ended 5 minutes ago at 15 minutes, and not what ended an hour before that' -Skip:(-not $back) -ForEach @(@{ Back = $back }) {
+    Test-KeepWindow -At $new -Now $now -KeepMinutes 15 | Should -BeTrue
+    Test-KeepWindow -At $old -Now $now -KeepMinutes 15 | Should -BeFalse
+    $d = @{ new = @{ Session = [pscustomobject]@{ sessionId = 'new' }; GoneAt = $new }; old = @{ Session = [pscustomobject]@{ sessionId = 'old' }; GoneAt = $old } }
+    @(Get-KeptDeparted -Departed $d -Now $now -KeepMinutes 15 | ForEach-Object { $_.Session.sessionId }) | Should -Be @('new')
+    @(Get-KeptDeparted -Departed $d -Now $now -KeepMinutes 90 | ForEach-Object { $_.Session.sessionId }) | Should -Be @('new', 'old') -Because 'the most recently ended comes first'
+    Test-SubagentListed -LastWrite $old -Now $now -KeepMinutes 15 -State 'idle' -Finished $true | Should -BeFalse
+  }
+  # the hour the clocks repeat: 01:05 the second time is later than 01:50 the first
+  It 'takes the later of two in the hour that repeats, for the list''s order and for one session''s two records' -Skip:(-not $back) -ForEach @(@{ Back = $back }) {
+    $early = $Back.AddMinutes(-10).ToLocalTime(); $late = $Back.AddMinutes(5).ToLocalTime(); $late | Should -BeLessThan $early
+    $script:SortModes = @('activity', 'roster', 'start', 'cost', 'ctx'); $script:SortMode = 0; $script:Launched = $null
+    $rows = foreach ($x in @('early', $early), @('late', $late)) {
+      [pscustomobject]@{ _SessionId = $x[0]; _Gone = $x[1]; _StartedAt = $early; STATE = 'gone 1m'; NAME = $x[0]; PID = 1; _Parent = $null; _LaunchedBy = $null; _Spawner = ''; _Order = 0; _Depth = 0; _Act = @{ Cost = 0.0; Ctx = '-' }; _AgentCost = 0.0 } }
+    @(Sort-Rows $rows)._SessionId | Should -Be @('late', 'early')
+    $log = Join-Path $TestDrive 'twice.jsonl'
+    [IO.File]::WriteAllLines($log, [string[]]@(foreach ($x in @('late', $late), @('early', $early)) { '{"closedAt":"' + ([DateTimeOffset]$x[1]).ToString('o') + '","sessionId":"s1","name":"' + $x[0] + '"}' }))
+    Mock Get-Date { $Back.AddMinutes(6).ToLocalTime() }
+    (Read-ClosedHistory -Path $log)['s1'].Session.name | Should -Be 'late'
+  }
+  It 'reads just the new one from the closed-sessions log' -Skip:(-not $back) -ForEach @(@{ Back = $back }) {
+    $script:ClosedLogPath = Join-Path $TestDrive 'autumn.jsonl'
+    [IO.File]::WriteAllText($script:ClosedLogPath, (@(foreach ($x in @('old', $old), @('new', $new)) { '{"closedAt":"' + $x[1].ToString('o') + '","why":"closed","sessionId":"' + $x[0] + '"}' }) -join "`n") + "`n")
+    $script:Departed = @{}; $script:Roster = @(); $script:HistoryFrom = [datetime]::MaxValue; $All = $false; $script:Clock = $now
+    Mock Get-Date { $script:Clock }
+    Import-ClosedHistory 15; @($script:Departed.Keys) | Should -Be @('new')
   }
 }
 

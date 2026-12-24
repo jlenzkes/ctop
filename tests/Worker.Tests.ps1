@@ -7,7 +7,7 @@ Describe 'Apply-Key' {
     $script:SortModes = @('activity', 'roster', 'start', 'cost', 'ctx'); $script:Layouts = @('wrap', 'truncate')
     function Key([string]$name, [char]$ch = [char]0) { [ConsoleKeyInfo]::new($ch, [ConsoleKey]$name, $false, $false, $false) }
     function Char([char]$ch) { [ConsoleKeyInfo]::new($ch, [ConsoleKey]::A, $false, $false, $false) }
-    function View { [pscustomobject]@{ Rev = 0; SelectedId = 'b'; PeekId = $null; PeekTop = 0; PeekTopId = $null; Tick = 250; KeepMin = 15; ShowSubagents = $true; ShowJobs = $true; Compact = $false
+    function View { [pscustomobject]@{ Rev = 0; SelectedId = 'b'; PeekId = $null; PeekTop = 0; WheelAt = $null; Tick = 250; KeepMin = 15; ShowSubagents = $true; ShowJobs = $true; Compact = $false
                                         SortMode = 0; LayoutMode = 0; ShowGone = $true; Actions = @(); PendingCopy = $null } }
     $packet = @{ Ids = @('a', 'b', 'c', 'd', 'e'); PageRows = 2 }
   }
@@ -34,25 +34,42 @@ Describe 'Apply-Key' {
     Mock Get-WindowHeight { 24 }   # 22 lines a page: the footer and the title stay
     $v = View; $v.PeekId = 'b'
     Apply-Key $v (Key 'PageDown') $packet | Should -BeNullOrEmpty
-    $v.PeekId, $v.SelectedId, (Get-PeekTop $v), $v.Rev | Should -Be @('b', 'b', 22, 1)
+    $v.PeekId, $v.SelectedId, $v.PeekTop, $v.Rev | Should -Be @('b', 'b', 22, 1)
     Apply-Key $v (Key 'PageDown') $packet | Out-Null
-    Get-PeekTop $v | Should -Be 44
+    $v.PeekTop | Should -Be 44
     Apply-Key $v (Key 'PageUp') $packet | Out-Null
     Apply-Key $v (Key 'PageUp') $packet | Out-Null
     Apply-Key $v (Key 'PageUp') $packet | Out-Null
-    Get-PeekTop $v | Should -Be 0
+    $v.PeekTop | Should -Be 0
   }
   It 'starts another session''s peek, and a peek opened again, at the top' {
     Mock Get-WindowHeight { 24 }
     $v = View; $v.PeekId = 'b'
     Apply-Key $v (Key 'PageDown') $packet | Out-Null
     Apply-Key $v (Key 'DownArrow') $packet | Out-Null
-    $v.PeekId, (Get-PeekTop $v) | Should -Be @('c', 0)
+    $v.PeekId, $v.PeekTop | Should -Be @('c', 0)
+    Apply-Key $v (Key 'UpArrow') $packet | Out-Null
+    $v.PeekId, $v.PeekTop | Should -Be @('b', 0) -Because 'the one it came back to starts at the top too'
+    Apply-Key $v (Key 'DownArrow') $packet | Out-Null
     Apply-Key $v (Key 'PageDown') $packet | Out-Null
-    Get-PeekTop $v | Should -Be 22
+    $v.PeekTop | Should -Be 22
     Apply-Key $v (Key 'Escape') $packet | Out-Null
     Apply-Key $v (Key 'Enter' "`r") $packet | Out-Null
-    $v.PeekId, (Get-PeekTop $v) | Should -Be @('c', 0)
+    $v.PeekId, $v.PeekTop | Should -Be @('c', 0)
+  }
+  It 'does nothing at PgDn or PgUp in a peek that fits its window, or is at its end' {
+    Mock Get-WindowHeight { 24 }
+    $v = View; $v.PeekId = 'b'
+    foreach ($k in 'PageDown', 'PageUp') { Apply-Key $v (Key $k) @{ Ids = @('a', 'b'); PageRows = 2; PeekId = 'b'; PeekMax = 0 } | Out-Null }
+    $v.PeekTop, $v.Rev | Should -Be @(0, 0)
+    foreach ($n in 1..3) { Apply-Key $v (Key 'PageDown') @{ Ids = @('a', 'b'); PageRows = 2; PeekId = 'b'; PeekMax = 30 } | Out-Null }
+    $v.PeekTop, $v.Rev | Should -Be @(30, 2)
+  }
+  It 'pages from what a peek shows that got shorter, not from where it was scrolled to' {
+    Mock Get-WindowHeight { 24 }
+    $v = View; $v.PeekId = 'b'; $v.PeekTop = 60
+    Apply-Key $v (Key 'PageUp') @{ Ids = @('a', 'b'); PageRows = 2; PeekId = 'b'; PeekMax = 30 } | Out-Null
+    $v.PeekTop | Should -Be 8
   }
   It 'changes the view for <Ch>' -ForEach @(
     @{ Ch = '+'; Prop = 'KeepMin'; Want = 30 }, @{ Ch = '-'; Prop = 'KeepMin'; Want = 0 }, @{ Ch = 's'; Prop = 'ShowSubagents'; Want = $false }, @{ Ch = 'j'; Prop = 'ShowJobs'; Want = $false }
