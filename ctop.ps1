@@ -4510,7 +4510,7 @@ function Start-RosterPoll {
 # A session that launched shell work in the background and went idle still has that work running
 # as OS processes under its claude process. The process table is read on a background thread at
 # the roster cadence (Windows: CIM; elsewhere: ps), so the display never waits on it.
-$script:ProcJob = $null; $script:ProcTable = @(); $script:JobMap = @{}
+$script:ProcJob = $null; $script:ProcTable = $null; $script:JobMap = @{}   # ProcTable: $null until the processes are read once
 # pid -> @{ SessPid; JobPid; Label } for every process inside some session's job: a roster session
 # whose own process is in there was launched by that session (e.g. a script that runs claude -p)
 $script:LaunchedBy = @{}
@@ -5026,7 +5026,7 @@ function Read-Roster {
     }
   }
   $script:Roster = $live
-  Start-ProcPoll ([bool]$p.First)   # after the roster: with no Start-ThreadJob (Windows PowerShell 5.1) it reads and maps the jobs here
+  Start-ProcPoll ($script:Start -eq 'roster')   # after the roster: with no Start-ThreadJob (Windows PowerShell 5.1) it reads and maps the jobs here
   return $true
 }
 
@@ -5506,6 +5506,7 @@ function Build-Rows([string]$asked = '') {
       _Hooks      = @(if ($jm) { $jm.Hooks })
       _LaunchCwd  = Normalize-Path ([string]$s.cwd)
       _NoSave     = [bool]$run
+      _Unread     = -not $file -and -not $run -and -not $gone -and [string]$s.entrypoint -eq 'sdk-cli' -and $null -eq $script:ProcTable   # whether it saves a transcript is in its command line
       _Order      = $s._order
       _Gone       = $gone
       _Cleared    = $cleared
@@ -6447,7 +6448,7 @@ function Build-Peek([object]$r, [object]$owner = $null) {
     $(if (-not $r._NoSave) { "  TRANSCRIPT   $(Get-PlainSessionText $r._Transcript)" }
       else { Peek-Block 'TRANSCRIPT' ('none: the run was started with --no-session-persistence, so nothing is saved' + $(if ($r._Transcript -ne '-') { ". Read from its output, $($r._Transcript): a + is for output tokens it counts only as it ends" })) $pw }),
     '',
-    $(if ($r._NoSave) { $null }
+    $(if ($r._NoSave -or $r._Unread) { $null }
       elseif ($r._Parent) { "  (subagents run inside the parent session; resume the parent:  $(Get-PlainSessionText (Get-ResumeCommand $r)))" }
       elseif ($r._Gone -and -not ($r._Transcript -and $r._Transcript -ne '-')) { $null }
       else { "  resume in a terminal:   $(Get-PlainSessionText (Get-ResumeCommand $r))" })
@@ -7857,7 +7858,7 @@ function Invoke-Frame($view) {
   $script:KeptGone = @(Get-KeptDeparted $script:Departed (Get-Date) $script:KeepMin)   # once per frame: rows and the strip's count
   $rows = @(Build-Rows "$($view.PeekId) $($view.CopyFor)")
   Complete-Start
-  Update-CodeFocus $rows   # ◆ / ◇ on the sessions VS Code's windows show; what f goes to
+  if (Test-AllRead) { Update-CodeFocus $rows }   # ◆ / ◇ on the sessions VS Code's windows show; what f goes to
   $sorted = @(Sort-Rows $rows)   # before the counts: it drops the older copy of a chat two VS Codes have open
   # one pass (five Where-Object pipelines over a long history cost more than the rest of the header)
   $topL = [System.Collections.Generic.List[object]]::new(); $goneN = 0; $subs = 0; $subsDone = 0; $subsOrph = 0
@@ -8011,7 +8012,7 @@ function Invoke-Frame($view) {
   Write-SwallowedErrors
   return @{ Lines = @($lines); Footer = $footer; Ids = @(foreach ($r in $sorted) { [string]$r._SessionId }); SelectedId = $selectedId
             PeekId = $script:PeekId; PeekTop = $peekTop; PeekMax = $peekMax; PageRows = [int]$script:PageRows; BodyMap = @($script:BodyMap); BodyY0 = [int]$script:BodyY0; Copy = $copy
-            More = (Test-LiveOnly) -or [bool]$script:LivePending; Unread = [bool]$script:LivePending; PollBusy = [bool]$script:Poll; Rev = $view.Rev; Front = [string]$script:CodeFront; FrontWhy = [string]$script:CodeWhy; Follow = $script:Follow }
+            More = (Test-LiveOnly) -or [bool]$script:LivePending; Unread = -not (Test-AllRead); PollBusy = [bool]$script:Poll; Rev = $view.Rev; Front = [string]$script:CodeFront; FrontWhy = [string]$script:CodeWhy; Follow = $script:Follow }
 }
 
 # ---- views, keys and drawing (shared by both modes) -------------------------------------
@@ -8133,7 +8134,9 @@ function Complete-PendingCopies($packet, $view) {
 # for the view the key made (FrontFor), so a tab switched to just before f counts; or a flash saying why not.
 function Complete-Front($packet, $view) {
   if ($null -eq $view.FrontFor -or [int]$packet.Rev -lt [int]$view.FrontFor) { return }
-  if ($packet.Unread) { Set-Flash 'f waits: not every session is read yet'; return }   # one of those can be the one that fits
+  $waits = 'f waits: not every session is read yet'
+  if ($packet.Unread) { Set-Flash $waits; return }   # one of those can be the one that fits
+  if ($script:Flash -ceq $waits) { Set-Flash '' 0 }
   $view.FrontFor = $null
   $front = [string]$packet.Front
   if (-not $front -or @($packet.Ids) -notcontains $front) {
@@ -8234,11 +8237,11 @@ function Initialize-Feed {
   # sessionId -> @{ Session; GoneAt; Cleared; Successor }: every session that left, this run or an earlier
   # one (closed log); the keep window picks which are drawn
   $script:Departed = @{}; $script:HistoryFrom = [datetime]::MaxValue
+  $script:Start = 'roster'
   $listed = @(if ($script:ClaudeCmd) { Get-RegistryRoster })
   if ($listed.Count) { $script:Poll = @{ Registry = $listed; First = $true; Started = [Diagnostics.Stopwatch]::StartNew() }; $null = Read-Roster }
   else { Update-TranscriptIndex }   # (the history asks it what is left of a session)
   Start-RosterPoll
-  $script:Start = 'roster'
   Write-Trace "feed: ready ($($listed.Count) sessions in the registry, roster poll started)"
 }
 # A start is drawn in layers, so that what is known shows before what takes longer to read:
@@ -8261,10 +8264,12 @@ function Step-Start([bool]$asked = $false) {   # before a frame's rows: the laye
   $script:Start = if ($script:ReadOnly) { $null } elseif (-not $unread) { 'rest' } elseif ($script:Start -eq 'roster' -and -not $asked) { 'list' } else { 'live' }
   if ($script:Start -ne 'list' -and -not $script:FeedOwner) { Load-ScanCache; $script:LastSave = Get-Date; $script:FeedOwner = -not $script:ReadOnly }   # (its owner saves it: not before it is loaded)
 }
+# Whether every live session is in this frame's rows, and read: claude has answered, or failed to. Until then another can fit f better.
+function Test-AllRead { -not $script:LivePending -and [bool]($script:PollFail -or ($script:RosterAt -and -not $script:RosterUnasked)) }
 function Complete-Start {   # after a frame's rows: whether they were the last to come
-  if ($script:Start -ne 'rest' -or $script:LivePending -or $script:GonePending -or $script:AgentPending) { return }
+  if ($script:Start -ne 'rest' -or -not (Test-AllRead) -or $script:GonePending -or $script:AgentPending) { return }
   foreach ($feed in (Get-Feeds)) { if (Get-Variable -Scope Script -ValueOnly -Name $feed.Pending -ErrorAction Ignore) { return } }
-  if ($script:PollFail -or ($script:RosterAt -and -not $script:RosterUnasked)) { $script:Start = $null }
+  $script:Start = $null
 }
 
 # ---- one process -------------------------------------------------------------------------

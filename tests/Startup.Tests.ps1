@@ -26,7 +26,7 @@ Describe 'a start, layer by layer' {
       $script:ScanCache = @{}; $script:ScanVerified = @{}; $script:TailCache = @{}; $script:LaunchedBy = @{}; $script:JobMap = @{}; $script:GoneBuildMs = 60000
       $script:Pricing = @(@{ Match = '^m$'; In = 1000; W5 = 0; W1h = 0; Read = 0; Out = 0 }); $script:PriceVer = 2; $script:ScanVer = 2
       $script:SortModes = @('activity', 'roster', 'start', 'cost', 'ctx', 'cache'); $script:SortMode = 0; $script:RowCache = New-RowCache; $script:AutoWidth = @{}
-      $script:ClinePending = $script:CopilotPending = $script:CopilotCliPending = 0; $script:RosterUnasked = $false; $script:Unsaved = @{}
+      $script:ClinePending = $script:CopilotPending = $script:CopilotCliPending = 0; $script:RosterUnasked = $false; $script:Unsaved = @{}; $script:ProcTable = @()
       $script:Poll = $script:PollFail = $null; $script:ReadOnly = $script:FeedOwner = $false; $script:Start = 'roster'; $script:LiveRead = @{}; $script:LiveBuildMs = 2000; $script:Launched = $null
     }
     Mock New-CopilotRow { [pscustomobject]@{ _SessionId = 'c1'; _Agent = 'copilot'; NAME = 'chat'; STATE = 'idle'; _Gone = $null; _Parent = $null } }
@@ -146,11 +146,11 @@ Describe 'a start, layer by layer' {
     @{ Case = 'opened from the list'; First = $true; Peek = { 'l3' } }, @{ Case = 'the worker stopped'; First = $false; Peek = { 'l3' } }
     @{ Case = 'the worker stopped, a subagent''s'; First = $false; Peek = { 'sub:' + (Join-Path $ProjectsDir '-w/l3/subagents/agent-b1.jsonl') } }
   ) {
-    Mock Build-Peek { "peek $($r._Unread)" }
+    Mock Build-Peek { "peek, unread: $([bool]$r._Unread)" }
     Reset-Start; Add-Session 'l2'; Add-Session 'l3'; $script:LiveBuildMs = 0; $view = New-View; if ($First) { $null = Invoke-Frame $view }
     $sub = Join-Path $ProjectsDir '-w/l3/subagents/agent-b1.jsonl'; New-Item -ItemType Directory -Force -Path (Split-Path $sub) | Out-Null; [IO.File]::WriteAllText($sub, (Entry 'assistant' @(@{ type = 'tool_use'; id = 'c1'; name = 'Read'; input = @{ file_path = '/x' } })) + "`n")
     $view.PeekId = $view.SelectedId = & $Peek; $view.Rev = 1
-    $p = Invoke-Frame $view; $p.PeekId | Should -Be $view.PeekId; [string]$p.Lines[0] | Should -Be 'peek '; Told 'l3' | Should -Be 'read'; Told 'l1' | Should -Be 'listed'; Told 'l2' | Should -Be 'listed'
+    $p = Invoke-Frame $view; $p.PeekId | Should -Be $view.PeekId; [string]$p.Lines[0] | Should -Be 'peek, unread: False'; Told 'l3' | Should -Be 'read'; Told 'l1' | Should -Be 'listed'; Told 'l2' | Should -Be 'listed'
     Should -Invoke Load-ScanCache -Times 1 -Exactly
   }
   It 'says over a cell that it is not read yet, and nothing of what it would hold' {
@@ -174,6 +174,31 @@ Describe 'a start, layer by layer' {
     Reset-Start; Add-Session 'l2'; $script:LiveBuildMs = 0; $script:CodeFront = ''; $script:CodeWhy = 'none fits'; $view = New-View; $p = Invoke-Frame $view; $view.SelectedId = 'l1'; $view.Rev = 1; $view.FrontFor = 1
     $p = Invoke-Frame $view; Complete-Front $p $view; $view.FrontFor | Should -Be 1; $script:Flash | Should -Match 'f waits'
     $script:CodeFront = 'l2'; $p = Invoke-Frame $view; Complete-Front $p $view; $view.FrontFor | Should -BeNullOrEmpty; $view.SelectedId | Should -Be 'l2'
+  }
+  It 'has f wait for claude''s first answer, which can name the one that fits (<Case>)' -ForEach @(
+    @{ Case = 'none did'; Before = ''; After = 'l2' }, @{ Case = 'one did, and now two do'; Before = 'l1'; After = '' }
+  ) {
+    Mock Update-CodeFocus { $script:CodeFront = $script:Fits; $script:CodeWhy = 'neither is taken' }
+    Reset-Start; $script:RosterUnasked = $true; $script:CodeFront = ''; $script:Fits = $Before; $view = New-View; foreach ($n in 1..4) { $p = Invoke-Frame $view }
+    $view.FrontFor = 0; Complete-Front $p $view; $view.FrontFor | Should -Be 0; $p.Front | Should -BeNullOrEmpty -Because 'no row is marked as the one VS Code shows till then'
+    $script:RosterUnasked = $false; Add-Session 'l2'; $script:Fits = $After; $p = Invoke-Frame $view; Complete-Front $p $view; $view.FrontFor | Should -Be 0 -Because 'l2 is listed, not read'
+    $p = Invoke-Frame $view; Complete-Front $p $view; $view.FrontFor | Should -BeNullOrEmpty; [string]$view.SelectedId | Should -Be $After
+    $script:Flash | Should -Be $(if ($After) { '' } else { 'neither is taken' }) -Because 'it no longer waits'
+  }
+  It 'has f answer once claude has failed, and leaves another message alone' {
+    Reset-Start; $script:RosterUnasked = $true; $script:PollFail = 'exit 1'; $view = New-View; foreach ($n in 1..3) { $p = Invoke-Frame $view }
+    $script:CodeFront = 'l1'; $p = Invoke-Frame $view; $view.FrontFor = 0; Set-Flash 'copied'; Complete-Front $p $view; $view.SelectedId | Should -Be 'l1'; $script:Flash | Should -Be 'copied'
+  }
+  # whether a claude -p run saves a transcript, and so can be resumed, is in its command line
+  It 'gives no resume command of a claude -p run without a transcript before the processes are read (<Case>)' -ForEach @(@{ Case = 'it saves none'; Saves = $false }, @{ Case = 'it has none yet'; Saves = $true }) {
+    Reset-Start; $script:ProcTable = $null
+    $script:Roster += [pscustomobject]@{ sessionId = 'p1'; pid = $other; cwd = '/w'; kind = 'interactive'; entrypoint = 'sdk-cli'; name = 'run'; startedAt = [DateTimeOffset]::Now.AddMinutes(-9).ToUnixTimeMilliseconds(); status = 'busy' }
+    $view = New-View; $view.SelectedId = 'p1'; $view.Rev = 1; foreach ($n in 1..4) { $p = Invoke-Frame $view; $p.Copy | Should -BeNullOrEmpty -Because "frame $n" }
+    Title $p | Should -Not -Match 'so far'; $p.More | Should -BeFalse
+    $view.PeekId = 'p1'; ((Invoke-Frame $view).Lines -join "`n") | Should -Not -Match 'claude --resume'; $view.PeekId = $null
+    $view.SelectedId = 'l1'; (Invoke-Frame $view).Copy.Resume | Should -Be 'claude --resume l1' -Because 'it has a transcript'
+    $script:ProcTable = @(); if (-not $Saves) { $script:Unsaved = @{ $other = @{ Id = 'p1'; Model = 'm'; Effort = ''; Title = 'x'; Stream = $null } } }
+    $view.SelectedId = 'p1'; (Invoke-Frame $view).Copy.Resume | Should -Be $(if ($Saves) { 'claude --resume p1' } else { '' })
   }
   It 'saves no scans before it has loaded them, however long ctop has run (its worker stopped)' {
     Reset-Start; $script:LastSave = (Get-Date).AddMinutes(-5); $null = Invoke-Frame (New-View); Should -Invoke Save-ScanCache -Times 0 -Exactly
@@ -238,7 +263,8 @@ Describe 'the process table, where it is read on the spot (no Start-ThreadJob: W
     Mock Get-RegistryRoster { [pscustomobject]@{ sessionId = 'r1'; pid = 11; kind = 'interactive'; name = 'one' } }; Mock Update-JobMap { }; Mock Get-Command { } -ParameterFilter { $Name -eq 'Start-ThreadJob' }
     Mock Start-RosterPoll { $script:Poll = @{ Registry = @(Get-RegistryRoster); Started = [Diagnostics.Stopwatch]::StartNew() } }   # claude's answer
     Initialize-Feed; @($script:Roster).Count | Should -Be 1; $script:Scans | Should -Be 0
-    $null = Read-Roster; $script:Scans | Should -Be 1
+    $null = Read-Roster; $script:Scans | Should -Be 0 -Because 'claude has answered before the first frame'
+    Start-RosterPoll; $script:Start = 'list'; $null = Read-Roster; $script:Scans | Should -Be 1
   }
 }
 
