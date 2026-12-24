@@ -3645,7 +3645,8 @@ function Format-CopilotCost($act) {
   if ($act.TokenCost -gt 0) { return (Get-PlainSessionText ('${0:N2}' -f $act.TokenCost)) + " (tokens at the model's API price, $basis)" }
   return 'none recorded'
 }
-# The catch-up in progress, for the strip: bytes read so far and in all, and when it began; $null when idle
+# The catch-up in progress, for the strip: Read (path -> how much of that file is read), Done and Total in bytes, and when
+# it began; $null when idle
 $script:CopilotScan = $null
 function Format-CopilotScan {
   $s = $script:CopilotScan
@@ -3707,7 +3708,8 @@ function Update-CopilotRoster([scriptblock]$running = ${function:Test-VSCodeRunn
   $keepCut = if ($keepMin) { Get-KeepCut $now $keepMin }
   $activeCut = Get-KeepCut $now $activeMin
   $scanCut = $now.ToUniversalTime().AddDays(-$(if ($script:CopilotScanDays) { $script:CopilotScanDays } else { 7 }))
-  $sw = [Diagnostics.Stopwatch]::StartNew(); $readOne = $false; $pending = 0; $pendingBytes = 0L; $readBytes = 0L
+  $sw = [Diagnostics.Stopwatch]::StartNew(); $readOne = $false; $pending = 0
+  $read = @{}; $left = 0L   # for the strip, in bytes: what is read of each file that was not up to date, and what is still to read
   $list = [Collections.Generic.List[object]]::new()
   $seen = @{}
   foreach ($ud in @(Get-VSCodeUserDirs)) {
@@ -3729,15 +3731,18 @@ function Update-CopilotRoster([scriptblock]$running = ${function:Test-VSCodeRunn
       $cached = $script:CopilotFiles[$f.FullName]
       $fresh = Test-ClineFresh $cached $f
       $old = -not ($up -and $recent) -and -not $inKeep
-      if ($old) {
-        if (-not $up -or $at -lt $scanCut) { continue }   # older than the 7 days looked through
-        if ($fresh -and -not ($cached.Result -and $cached.Result.ChatState -in 0, 4)) { continue }
-      }
+      if ($old -and (-not $up -or $at -lt $scanCut)) { continue }   # older than the 7 days looked through
+      if ($fresh -and $cached.RetryAt) { $left += $f.Length }   # it could not be opened, and will be tried again
+      if ($old -and $fresh -and -not ($cached.Result -and $cached.Result.ChatState -in 0, 4)) { continue }
       if ($fresh -or -not $readOne -or $sw.ElapsedMilliseconds -lt $budgetMs) {
         $act = Read-CopilotChat $f
-        if (-not $fresh) { $readOne = $true; $readBytes += $f.Length }
+        if (-not $fresh) {
+          $readOne = $true; $c = $script:CopilotFiles[$f.FullName]
+          $read[$f.FullName] = if ($c.Failed) { 0L } else { $f.Length }
+          if ($c.RetryAt) { $left += $f.Length }
+        }
       } else {
-        $pending++; $pendingBytes += $f.Length
+        $pending++; $left += $f.Length; $read[$f.FullName] = 0L
         if (-not $cached) { continue }   # not read yet: nothing to show (it read as idle, whatever it was doing)
         $act = $cached.Result   # what Read-CopilotChat -CachedOnly gives, without a call per file
       }
@@ -3764,14 +3769,16 @@ function Update-CopilotRoster([scriptblock]$running = ${function:Test-VSCodeRunn
   foreach ($k in @($script:CopilotFiles.Keys)) { if (-not $seen.ContainsKey($k)) { $script:CopilotFiles.Remove($k) } }
   $script:CopilotRows = $list.ToArray()
   $script:CopilotPending = $pending
-  # the strip's progress: a catch-up starts when files are left for later, and its total grows if more
-  # turn up; it ends when nothing is left
+  # the strip's progress: a catch-up starts when files are left for later, and ends when none is (one that cannot be
+  # opened does not keep it up). Each file counts once, at its size now, however often it changes; one that is gone, no more
   if (-not $pending) { $script:CopilotScan = $null }
   else {
     $s = $script:CopilotScan
-    if (-not $s) { $s = @{ Done = 0L; Total = 0L; Started = $now }; $script:CopilotScan = $s }
-    $s.Done += $readBytes
-    if ($s.Done + $pendingBytes -gt $s.Total) { $s.Total = $s.Done + $pendingBytes }
+    if (-not $s) { $s = @{ Read = @{}; Started = $now }; $script:CopilotScan = $s }
+    foreach ($k in $read.Keys) { $s.Read[$k] = $read[$k] }
+    foreach ($k in @($s.Read.Keys)) { if (-not $seen.ContainsKey($k)) { $s.Read.Remove($k) } }
+    $s.Done = 0L; foreach ($n in $s.Read.Values) { $s.Done += $n }
+    $s.Total = $s.Done + $left
   }
 }
 # A Copilot chat as a ctop row: the same fields as a Claude Code row (Build-Rows), _Agent = 'copilot'.

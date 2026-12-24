@@ -611,6 +611,47 @@ Describe 'Update-CopilotRoster: unanswered chats are looked for back 7 days, and
     $script:CopilotScan | Should -BeNullOrEmpty
     Format-CopilotScan | Should -Be ''
   }
+  Context 'four chats of 1 MB, one read a call, the newest first' {
+    BeforeAll { function Cell { (Format-CopilotScan) -replace ' .*' } }   # without the time left
+    BeforeEach {
+      $root4 = Join-Path $TestDrive ([guid]::NewGuid()); $user = Join-Path $root4 'Code/User'; $env:VSCODE_APPDATA = $root4; $script:CopilotScan = $null
+      foreach ($i in 0..3) { Put "dddddddd-mb$i" 1 (1 + $i / 10) 1MB }
+      $chat = @(foreach ($i in 0..3) { Join-Path $user "globalStorage/emptyWindowChatSessions/dddddddd-mb$i.jsonl" })
+    }
+    It 'counts a chat written again once (<Count> of the 2 read so far)' -ForEach @(@{ Count = 1; Want = '2/4MB' }, @{ Count = 2; Want = '1/4MB' }) {
+      Update-CopilotRoster $up 0; Cell | Should -Be '1/4MB'
+      Update-CopilotRoster $up 0; Cell | Should -Be '2/4MB'
+      foreach ($i in 1..$Count) { Put "dddddddd-mb$($i - 1)" 1 (0.5 + $i / 10) 1MB }
+      Update-CopilotRoster $up 0; Cell | Should -Be $Want
+      for ($n = 0; $n -lt 9 -and $script:CopilotPending; $n++) { Update-CopilotRoster $up 0 }
+      Cell | Should -Be ''
+    }
+    It 'does not count a chat it could not open as read' {
+      # whether this platform keeps a shared reader out of a file held with FileShare.None
+      $held = [IO.File]::Open($chat[0], 'Open', 'ReadWrite', 'None')
+      try {
+        $enforced = $false; try { (Open-Shared $chat[0]).Dispose() } catch { $enforced = $true }
+        if (-not $enforced) { Set-ItResult -Skipped -Because 'this platform does not keep a reader out of a file held with FileShare.None'; return }
+        Update-CopilotRoster $up 0; Cell | Should -Be '0/4MB'
+      } finally { $held.Dispose() }
+      Update-CopilotRoster $up 0; Cell | Should -Be '1/4MB'
+    }
+    It 'counts a file no longer once reading it showed that it is no chat' {
+      $at = [IO.File]::GetLastWriteTime($chat[0]); [IO.File]::WriteAllText($chat[0], 'x' * 1MB); [IO.File]::SetLastWriteTime($chat[0], $at)
+      Update-CopilotRoster $up 0; Cell | Should -Be '0/3MB'
+    }
+    It 'counts a chat that <Case> meanwhile at its size now' -ForEach @(
+      @{ Case = 'went before it was read'; Change = { Remove-Item -LiteralPath $chat[3] }; Want = '2/3MB' }
+      @{ Case = 'went after it was read'; Change = { Remove-Item -LiteralPath $chat[0] }; Want = '1/3MB' }
+      @{ Case = 'shrank to nearly nothing'; Change = { Put 'dddddddd-mb3' 1 1.3 }; Want = '2/3MB' }
+    ) {
+      Update-CopilotRoster $up 0; Cell | Should -Be '1/4MB'
+      . $Change
+      Update-CopilotRoster $up 0; Cell | Should -Be $Want
+      for ($n = 0; $n -lt 9 -and $script:CopilotPending; $n++) { Update-CopilotRoster $up 0 }
+      Cell | Should -Be ''
+    }
+  }
 }
 
 Describe 'Format-CopilotScan (the strip''s copilot cell)' {
