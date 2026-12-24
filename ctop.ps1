@@ -6066,14 +6066,15 @@ function Style-Line([string]$text, $r, [string]$selectedId, [bool]$dim) {
 $script:Layouts = @('wrap', 'truncate')
 $script:LayoutMode = [array]::IndexOf($script:Layouts, $Layout.ToLowerInvariant())
 
-function Render-Table([object[]]$rows, [string]$selectedId) {
+# The table's lines: its header, then its rows, none of more lines than the $room there is for them, so that a row can always show whole.
+function Render-Table([object[]]$rows, [string]$selectedId, [int]$room) {
   $sep = '  '
   $avail = (Get-WindowWidth) - 2
   if ($MaxWidth -gt 0) { $avail = [math]::Min($avail, $MaxWidth) }
   $script:HiddenCols = @()
   $cands = @($script:Columns)
   if ($script:Compact) { $cands = @($cands | Where-Object { $_.Priority -ge 60 }) }
-  $maxLines = if ($script:Layouts[$script:LayoutMode] -eq 'wrap') { [math]::Max(1, $WrapLines) } else { 1 }
+  $maxLines = if ($script:Layouts[$script:LayoutMode] -eq 'wrap') { [math]::Max(1, [math]::Min($WrapLines, $room)) } else { 1 }
   $cols = Layout-Columns $cands $rows $avail $sep
   $script:ShownCols = @(foreach ($c in $cols) { @{ Name = $c.Name; Width = [int]$c.Width } }); $script:ShownSep = $sep.Length   # hover
   $out = [System.Collections.Generic.List[object]]::new()   # a List: += on an array copies it every time
@@ -7719,14 +7720,13 @@ function Invoke-Frame($view) {
     # Render, then see which rows are on screen. A gone row that scrolled into view since the last frame
     # was not refreshed by Build-Rows (only last frame's visible rows are): refresh it and render once
     # more (only changed rows are re-formatted), so a visible age is never stale, even for one frame.
+    # rows left for the body: the footer takes the last line, the title/strip/blank and the column header's two take the rest
+    $room = [math]::Max(1, (Get-WindowHeight) - 1 - $frame.Count - 2)
     for ($pass = 0; $pass -lt 2; $pass++) {
-      $tbl  = @(Render-Table $sorted $selectedId)
+      $tbl  = @(Render-Table $sorted $selectedId $room)
       # @(if …): an if's output unrolls, and a one-line body would come back as a bare string that the
       # styling loop below would then index character by character (a lone one-line row would draw nothing)
       $head = @($tbl[0..1]); $body = @(if ($tbl.Count -gt 2) { $tbl[2..($tbl.Count - 1)] })
-      # rows left for the body: the footer takes the last line, the title/strip/blank and the column
-      # header take the rest
-      $room = [math]::Max(3, (Get-WindowHeight) - 1 - $frame.Count - $head.Count)
       $script:BodyY0 = $frame.Count + $head.Count   # screen line of the first body line (for mouse clicks)
       $vis = @(); $where = ''
       if ($body.Count -le $room) {
