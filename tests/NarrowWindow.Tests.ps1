@@ -74,6 +74,159 @@ BeforeAll {
 }
 AfterAll { $script:FixedSize = $null; $script:Color = $false }
 
+Describe 'a peek in a narrow window' {
+  BeforeEach { Initialize-Frame; $script:Color = $false }
+  AfterEach { $script:Color = $false }
+  It 'loses nothing at <W> columns (<Agent>)' -ForEach @(foreach ($a in '', 'cline', 'copilot', 'copilot-cli', 'job') { foreach ($w in 40, 80, 120) { @{ Agent = $a; W = $w } } }) {
+    $r = if ($Agent -eq 'job') { New-Job } else { New-Session $Agent }
+    $rows = @((New-Session ''), $r); if ($Agent -ne 'job') { $rows = @($r) }
+    $whole = Show-In (Draw $rows (Peek-View $r) 3000 900).Lines 3000 900
+    $whole.Count | Should -BeGreaterThan 7
+    $lines = Show-In (Draw $rows (Peek-View $r) $W 900).Lines $W 900
+    Squash $lines | Should -BeExactly (Squash $whole)
+  }
+  It 'goes on under the value, and breaks no word that fits in a line' {
+    $r = New-Session ''; $at = { param([int]$w) Show-In (Draw @($r) (Peek-View $r) $w 900).Lines $w 900 }
+    $lines = & $at 80
+    $labels = @($lines | Where-Object { $_ -match '^  [A-Z][A-Z ]{1,10}  ' }).Count; $labels | Should -BeGreaterThan 20
+    foreach ($l in @($lines | Select-Object -Skip 2 | Where-Object { $_ -and $_ -notmatch '^  [A-Z][A-Z ]{1,10}  |^  resume' })) { $l | Should -Match '^ {15}(\S|[├└│ ] \S)' -Because "'$l' goes on from a line above it" }
+    $words = ' ' + (Get-Words $lines) + ' '
+    foreach ($word in @((Get-Words (& $at 3000)) -split ' ' | Where-Object { $_ -and (Get-CellWidth $_) -le 62 })) { $words.Contains(" $word ") | Should -BeTrue -Because "'$word' fits in a line" }
+  }
+  It 'keeps the sparkline in one piece, blank samples too, and each sign beside its word (<W> columns)' -ForEach @(@{ W = 30 }, @{ W = 40 }, @{ W = 50 }, @{ W = 66 }, @{ W = 80 }) {
+    $r = New-Session ''
+    $lines = @(Show-In (Draw @($r) (Peek-View $r) $W 900).Lines $W 900 | ForEach-Object { $_.Replace([string][char]0xA0, ' ') })
+    @($lines | Where-Object { $_.Contains($r.ACTIVITY.TrimStart()) }).Count | Should -Be 1
+    foreach ($s in '█ working', '▒ thinking', '· idle', '▁ waiting on you', '▼ compaction') { @($lines | Where-Object { $_.Contains($s) }).Count | Should -Be 1 -Because $s }
+  }
+  It 'keeps the colors of what goes on in the next line' {
+    $script:Color = $true; $r = New-Session ''; $r.CACHE = '3m'; $r._Cache.MsLeft = 180000
+    $cells = { param([int]$w) @((Draw @($r) (Peek-View $r) $w 900).Lines | Select-Object -Skip 1 | ForEach-Object { Read-Cells (Format-Line $_ ($w - 1)) } | Where-Object { $_.Ch -notmatch '[\s│]' } | ForEach-Object { "$($_.Ch)$($_.Sgr)" }) -join '|' }
+    $narrow = & $cells 60
+    $narrow | Should -BeExactly (& $cells 3000)
+    $narrow | Should -Match '\|t33\|o33\|k33\|e33\|n33\|s33\|\)33\|' -Because 'the CACHE line is yellow to its end'
+  }
+  It 'shows a job''s command as it is written, every space of it' {
+    $lines = Show-In (Draw @((New-Session ''), ($j = New-Job)) (Peek-View $j) 80 900).Lines 80 900
+    $from = [array]::FindIndex([string[]]$lines, [Predicate[string]] { param($l) $l -match '^  COMMAND' })
+    ($lines[$from..($lines.Count - 1)] | ForEach-Object { $_.Substring(15).PadRight(63) }) -join '' | Should -Match ([regex]::Escape($j._JobRec.Full))
+  }
+  It 'counts the lines it draws: PgDn and the wheel reach the last, and the packet gives its length' {
+    $r = New-Session ''; $r._Act.Effort = $null   # (no THINKING line: it goes onto the line above where the window is short)
+    $all = @((Draw @($r) (Peek-View $r) 80 900).Lines)
+    $v = Peek-View $r; $p = Draw @($r) $v 80 24; $seen = [Collections.Generic.List[string]]::new(); foreach ($l in (Show-In $p.Lines 80 24)) { $seen.Add($l) }
+    $p.PeekMax | Should -Be ($all.Count - 23)
+    $script:W = 80; $script:H = 24; Mock Get-WindowHeight { $(if ($script:FixedSize) { $script:FixedSize.H } else { 24 }) }
+    for ($n = 0; $n -lt 9; $n++) { $null = Apply-Key $v (Key PageDown) $p; $p = Draw @($r) $v 80 24; foreach ($l in (Show-In $p.Lines 80 24)) { $seen.Add($l) } }
+    $p.Footer | Should -Match "lines \d+–$($all.Count) of $($all.Count) "
+    foreach ($l in (Show-In $all 80 900)) { $seen.Contains($l) | Should -BeTrue -Because "'$l' can be scrolled to" }
+  }
+  It 'looks as it did in a window as wide as its text' {
+    $r = New-Session 'cline'
+    $lines = Show-In (Draw @($r) (Peek-View $r) 240 900).Lines 240 900
+    $script:FixedSize = @{ W = 240; H = 900 }
+    $want = @(foreach ($l in (Build-Peek $r)) { (Strip-Ansi $(if ($l -is [string]) { $l } else { $l.Text })).TrimEnd() })
+    $script:FixedSize = $null; $lines | Should -Be $want
+  }
+}
+
+Describe 'a line that cannot be wrapped' {
+  It 'is drawn cut, and the frame goes on' {   # no text is known to do it: the failure is put in
+    Initialize-Frame; $script:Color = $false; $r = New-Session 'cline'; Mock Get-LineBreak { throw 'no' }
+    $lines = Show-In (Draw @($r) (Peek-View $r) 40 900).Lines 40 900
+    $lines | Should -Be (Show-In (Draw @($r) (Peek-View $r) 3000 900).Lines 40 900)
+  }
+}
+
+Describe 'help and the closed log in a narrow or a short window' {
+  BeforeAll {
+    $log = Join-Path $TestDrive 'a-folder-with-a-long-name-for-the-log-of-closed-sessions/ctop-closed.jsonl'; New-Item -ItemType Directory -Force (Split-Path $log) | Out-Null
+    [IO.File]::WriteAllLines($log, [string[]]@(1..4 | ForEach-Object {
+      @{ closedAt = $script:Clock.AddMinutes($_ - 60).ToString('o'); why = 'cleared'; name = "session-$_"; title = "Fix the login page, take $_, 漢字の題名, and then everything that turned up while the first of it was being read"
+         sessionId = "$_" * 8 + '-2222-4333-8444-555555555555'; cwd = 'C:\work\the login page\a-folder-with-a-name-of-its-own\and-another-one-below-it' } | ConvertTo-Json -Compress }))
+  }
+  BeforeEach { $script:ClosedLogPath = $log; $script:Color = $false; $script:Mouse = $false; $script:ThemeNow = 'dark'; Mock Update-TranscriptIndex { }; Mock Find-Transcript { 'on disk' } }
+  AfterEach { $script:Color = $false; $script:Palette = $script:DarkPalette; $script:ThemeNow = 'dark' }
+  It 'loses nothing of <Name> at <W> columns, and breaks no word of help' -ForEach @(
+    foreach ($w in 50, 80, 120) { @{ Name = 'help'; W = $w; Open = { Show-Help } }; @{ Name = 'the closed log'; W = $w; Open = { Show-Closed } } }
+  ) {
+    $whole = Read-Page $Open 900 900; $lines = Read-Page $Open $W 24
+    Squash $lines | Should -BeExactly (Squash $whole)
+    if ($Name -eq 'help') { (Get-Words $lines).Trim() | Should -BeExactly (Get-Words $whole).Trim() }
+  }
+  It 'goes on under a line''s own text, past its label' {
+    $lines = Read-Page { Show-Help } 80 24
+    $under = { param([string]$start) $i = [array]::FindIndex([string[]]$lines, [Predicate[string]] { param($l) $l.StartsWith($start) }); $i | Should -BeGreaterThan 0; ($lines[$i + 1] -replace '\S.*').Length }
+    & $under '  CWD         T  where' | Should -Be 17
+    & $under '  thinking   the model is generating' | Should -Be 13
+    & $under '  TURN yellow at 10m' | Should -Be 2 -Because 'it has no label'
+  }
+  It 'names in the bottom line the lines it draws, and PgDn skips none, in a window of <H> lines' -ForEach @(2..9 | ForEach-Object { @{ H = $_ } }) {
+    $null = Read-Page { Show-Help } 200 $H
+    $next = 1
+    foreach ($p in $script:Shown) {
+      $p.Lines.Count | Should -Be ($p.To - $p.From + 1) -Because $p.Foot
+      $p.From | Should -BeLessOrEqual $next; $next = $p.To + 1
+    }
+    $next | Should -Be ($script:Shown[0].Of + 1)
+  }
+  It 'names only keys that close a page as closing it (<Case>)' -ForEach @(@{ Case = 'on a page that fits'; H = 40; Before = 0 }, @{ Case = 'on the last of several'; H = 8; Before = 5 }) {
+    $keys = @{ 'q' = { Key Q 'q' }; 'space' = { Key Spacebar ' ' } }
+    $scroll = @((Key UpArrow), (Key DownArrow), (Key PageUp), (Key PageDown), [pscustomobject]@{ Kind = 2; X = 5; Y = 5; Buttons = [uint32]([long](-120 -band 0xFFFF) -shl 16); Flags = [uint32]4 })
+    $script:W = 200; $script:H = $H; $first = @(for ($i = 0; $i -lt $Before; $i++) { Key PageDown })
+    Open-Page { Show-Closed } ($first + $scroll + (Key PageDown) + (Key Q 'q'))   # throws if one of them closed it, or q did not
+    $script:Typed.Count | Should -Be 0
+    $said = [regex]::Match($script:Shown[-1].Foot, '(\S+(?: or \S+)*)(?::| to) close').Groups[1].Value -split ' or '
+    $said.Count | Should -BeGreaterThan 0
+    foreach ($k in $said) {
+      $keys.ContainsKey($k) | Should -BeTrue -Because "the bottom line says '$k' closes it: $($script:Shown[-1].Foot)"
+      Open-Page { Show-Closed } ($first + (& $keys[$k])); $script:Typed.Count | Should -Be 0
+    }
+  }
+  It 'cuts no hint in the bottom line, and always gives a way out (<W> columns)' -ForEach @(20, 40, 60, 70, 80, 90 | ForEach-Object { @{ W = $_ } }) {
+    $hints = { foreach ($p in $script:Shown) { $p.Foot.Trim() -split ' {3}' -replace '^lines \d+-\d+ of \d+$', 'lines' } }
+    $null = Read-Page { Show-Help } 400 24; $all = @(& $hints | Select-Object -Unique); $all | Should -Contain 'q: close'
+    $null = Read-Page { Show-Help } $W 24
+    @(& $hints | Where-Object { $all -cnotcontains $_ } | Select-Object -Unique) | Should -BeNullOrEmpty
+    foreach ($p in $script:Shown) { $p.Foot | Should -Match 'close$' }
+  }
+  It 'shows a new width at once, and stays at the text it was at' {
+    $script:W = 200; $script:H = 24
+    Open-Page { Show-Help } ((1..4 | ForEach-Object { Key PageDown }) + { $script:W = 80 } + { $script:W = 60 } + { $script:W = 200 } + (Key Q 'q'))
+    $was = $script:Shown[4]; $shown = @($script:Shown | Select-Object -Last 3)
+    @($shown | ForEach-Object { $_.W }) | Should -Be @(80, 60, 200)
+    $was.Lines[0].Length | Should -BeGreaterThan 20
+    foreach ($p in $shown) {
+      $p.Lines[0].Trim() | Should -Not -BeNullOrEmpty
+      $was.Lines[0].StartsWith($p.Lines[0]) | Should -BeTrue -Because "'$($p.Lines[0])' is where the reader was"
+      foreach ($l in $p.Raw) { Get-CellWidth (Strip-Ansi $(if ($l -is [string]) { $l } else { $l.Text })) | Should -BeLessThan $p.W }
+    }
+  }
+  It 'stays as far into a long line as it was' {
+    $script:ClosedLogPath = Join-Path $TestDrive 'long-title.jsonl'; $title = (1..60 | ForEach-Object { 'w{0:d2}' -f $_ }) -join ' '
+    [IO.File]::WriteAllLines($script:ClosedLogPath, [string[]]@(1..9 | ForEach-Object {
+      @{ closedAt = $script:Clock.AddMinutes($_ - 60).ToString('o'); why = 'cleared'; name = "session-$_"; title = $title; sessionId = "$_" * 8 + '-2222-4333-8444-555555555555'; cwd = 'C:\work' } | ConvertTo-Json -Compress }))
+    $script:W = 41; $script:H = 9; $down = 1..60 | ForEach-Object { Key DownArrow }
+    Open-Page { Show-Closed } ($down + (Key Q 'q'))
+    $n = [array]::FindIndex([object[]]$script:Shown.ToArray(), [Predicate[object]] { param($p) $p.Lines[0] -match '^ +w4' }); $n | Should -BeGreaterThan 0 -Because 'the end of a long title can be scrolled to'
+    $word = $script:Shown[$n].Lines[0].Trim().Substring(0, 3)
+    foreach ($w in 81, 66, 121, 51) {
+      $script:W = 41; $script:To = $w; Open-Page { Show-Closed } (@($down | Select-Object -First $n) + { $script:W = $script:To } + (Key Q 'q'))
+      $script:Shown[-1].W | Should -Be $w; $script:Shown[-1].Lines[0] | Should -Match $word -Because "at $w columns"
+    }
+  }
+  It 'takes the light colors at once when the terminal''s answer comes while it is open' {
+    $script:Color = $true; $script:Palette = $script:DarkPalette; $script:BoundParams = @{}; $script:W = 100; $script:H = 24
+    Open-Page { Show-Help } @((Key DownArrow), { Set-Theme 'light' }, (Key Q 'q'))
+    $page = { param($p) @($p.Raw | ForEach-Object { if ($_ -is [string]) { $_ } else { $_.Text } }) -join "`n" }
+    $dark = & $page $script:Shown[1]; $light = & $page $script:Shown[-1]
+    $dark.Contains("$([char]27)[31mwaiting") | Should -BeTrue
+    $light.Contains("$($script:LightPalette.red)waiting") | Should -BeTrue
+    $light.Contains("$([char]27)[31mwaiting") | Should -BeFalse
+    Strip-Ansi $light | Should -BeExactly (Strip-Ansi $dark) -Because 'the reader stays where they were'
+  }
+}
+
 Describe 'the bottom line in a narrow window' {
   BeforeEach { Initialize-Frame; $script:Color = $false }
   It 'drops whole hints from the table''s, the copying keys before what the arrows do, and q quit last' {

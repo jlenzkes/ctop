@@ -826,7 +826,7 @@ Describe 'newest live Copilot copy' {
       ($frame.Lines -join "`n") | Should -Match '│ newer copy'
       $view.PeekId = $view.SelectedId
       $peek = Invoke-Frame $view
-      ($peek.Lines -join "`n") | Should -Match ([regex]::Escape("CHAT FILE    $($newer.File.FullName)"))
+      ($peek.Lines -join '') -replace '\s' | Should -Match ([regex]::Escape(("CHAT FILE$($newer.File.FullName)" -replace '\s')))   # (a long path goes on in the next line)
     } finally { $script:FixedSize = $null }
   }
   # the clock set back by an hour, as it is each autumn: every wait then lasted an hour longer, and no session came or went

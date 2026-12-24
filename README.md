@@ -225,7 +225,7 @@ once, with the script line it happened on, so a column stuck at `-` can be trace
 | `s`                  | Toggle subagent rows |
 | `j`                  | Toggle background job rows |
 | `g`                  | Toggle gone / cleared rows |
-| `x`                  | Closed-sessions log, newest first, with a resume command where the transcript is still on disk. Here and in help: any key pages on, `↑` `↓` `PgUp` `PgDn` and the wheel scroll, `q` closes |
+| `x`                  | Closed-sessions log, newest first, with a resume command where the transcript is still on disk. Here and in help: `Space` pages on, and closes on the last page; `↑` `↓` `PgUp` `PgDn` and the wheel scroll; `q` closes |
 | `f`                  | Windows: go to the session the VS Code window you used last shows (see [VS Code's session](#vs-codes-session)) |
 | `r`                  | Poll the roster now |
 | `+` / `-`            | Widen / narrow the keep window |

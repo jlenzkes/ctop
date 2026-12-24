@@ -82,13 +82,17 @@ Describe 'the thinking level in peek and the MODEL hover box' {
   }
   It 'moves THINKING onto the MODEL line in a short window, or leaves its line, for peek to scroll to, where it does not fit' {
     $lines = @('  title', '  CTX          5K tokens in context      MODEL opus-5-5      BRANCH main', '  THINKING     high', '  EVENTS       x')
-    $same = Fit-PeekThinking $lines 4 80
+    $same = Fit-Peek $lines 4 80
     $same | Should -Be $lines
     # as Copilot CLI's peek on main showed it: "(high effort)" after the model, before BRANCH (86 cells)
-    $fit = Fit-PeekThinking $lines 3 90
+    $fit = Fit-Peek $lines 3 90
     $fit | Should -Be @('  title', '  CTX          5K tokens in context      MODEL opus-5-5 (high effort)      BRANCH main', '  EVENTS       x')
-    $narrow = Fit-PeekThinking $lines 3 80
-    $narrow | Should -Be $lines
+    $narrow = Fit-Peek $lines 3 80
+    $narrow | Should -Be $lines -Because 'the CTX line would go on in a second one: no line is won'
+    # a CTX line that goes on in a second line has room for the level there
+    $two = Fit-Peek $lines 4 60
+    $two.Count | Should -Be 4
+    ($two -join ' ') -replace '\s+', ' ' | Should -Match 'MODEL opus-5-5 \(high effort\) BRANCH main EVENTS'
   }
   It 'shows the level in the MODEL box' {
     $r = [pscustomobject]@{ NAME = 'a'; MODEL = 'opus-5-5'; _Act = @{ Effort = 'high' } }

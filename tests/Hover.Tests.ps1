@@ -53,7 +53,7 @@ Describe 'Column help and hover' {
       $script:HelpLines = $lines
       throw 'help frame captured'
     }
-    Mock Get-WindowHeight { 300 }
+    Mock Get-WindowHeight { 900 }; Mock Get-WindowWidth { 80 }
   }
   AfterEach { $script:PriceFrom = $savedPriceFrom }
 
