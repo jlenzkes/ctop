@@ -7939,7 +7939,7 @@ function Format-Frame($view, [object[]]$rows, $selectedId) {
                   (Cell 'roster' "$rosterAge$pollFlag" 12) + '│ ' +
                   $(if ($script:PollFail) { Cell 'poll' "FAILED×$($script:PollFails)" 16 } else { Cell 'poll' $(if ($script:PollAt) { "$($script:PollMs)ms" } else { '…' }) 16 }) +
            $(if ($script:Compact) { '│ compact ' }) +
-           $(if ($script:HiddenCols.Count) { '│ ' + (Cell 'hidden' "$($script:HiddenCols.Count) cols" 15) }) +
+           $(if ($rows.Count -and $script:HiddenCols.Count) { '│ ' + (Cell 'hidden' "$($script:HiddenCols.Count) cols" 15) }) +
            '│ ' + (Cell 'keep' (Format-Keep $script:KeepMin) 12) +
            $(if ($script:CopilotScan) { '│ ' + (Cell 'copilot' (Format-CopilotScan) 22) }) +
            $(if ($keptGone) { '│ ' + (Cell 'gone' $(if ($script:GonePending -and $script:ShowGone) { "$($keptGone - $script:GonePending)/$keptGone" } else { "$keptGone$(if (-not $script:ShowGone) { ' hidden' })" }) 14) }) +

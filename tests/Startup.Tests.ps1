@@ -289,6 +289,11 @@ Describe 'the first list, which the display process draws while the worker reads
     $null = if ($After -eq 'the first list') { Get-FirstList $view } else { Format-Frame $view @($script:Reg | ForEach-Object { New-ListedRow $_ }) $null }
     $script:Start = 'live'; $null = Details; Header (Details) | Should -Be $want
   }
+  # the reviewer's case; the same when the last session of a narrow window ends
+  It 'leaves no count of hidden columns to a frame that has no rows, and so no columns' {
+    $view = New-View; $script:FixedSize = @{ W = 100; H = 40 }; $null = Get-FirstList $view; $script:HiddenCols.Count | Should -BeGreaterThan 0
+    (Text (Format-Frame $view @() $null))[1] | Should -Not -Match 'hidden'
+  }
   It 'is none where no session would have a row' { $script:Reg = @(Entry 'b1' 13 'background'); Get-FirstList (New-View) | Should -BeNullOrEmpty }
   It 'answers nothing but where the cursor is: a copy, a peek and f wait for the worker' {
     $view = New-View; $p = Get-FirstList $view; Sync-View $view $p; $p.Copy | Should -BeNullOrEmpty; $p.Starting, $p.Unread | Should -Be @($true, $true)
