@@ -5254,6 +5254,8 @@ function New-ListedRow($s) {
     _Order      = $s._order
     _Gone       = $null
     _Unread     = $true
+    # about the cells that these will need once read: the columns stay where they are when the details come
+    _Room       = @{ 'LAST ACTION' = 120; CWD = ([string]$s.cwd).Length; MODEL = 9 }
     _LaunchedBy = $(if ($s.pid) { $script:LaunchedBy[[int]$s.pid] })
     _AgentCost  = 0.0
     _AgentN     = 0
@@ -5953,7 +5955,7 @@ function Auto-Width([string]$name, [int]$floor, [object[]]$rows, [int]$max = 0) 
       # Only controls or adjacent whitespace may change in Clean.
       $text = [string]$r.$name
       if ([regex]::IsMatch($text, '\p{Cc}|\s\s')) { $text = Clean $text }
-      $l = Get-CellWidth $text
+      $l = Get-CellWidth $text; if ($r._Room) { $l = [math]::Max($l, [int]$r._Room[$name]) }
       if ($null -ne $widths) { $widths[$name] = $l }
     }
     if ($showBadge -and ($r._LiveKids -gt 0 -or $r._Focus)) { $l += (Get-StateTail $r).Length }   # rollup badge, VS Code's mark
@@ -5981,7 +5983,7 @@ function Layout-Columns([object[]]$candidates, [object[]]$rows, [int]$avail, [st
       if ($null -eq $l) {
         $text = Get-ShownText $c.Name $r
         if ([regex]::IsMatch($text, '\p{Cc}|\s\s')) { $text = Clean $text }
-        $l = Get-CellWidth $text
+        $l = Get-CellWidth $text; if ($r._Room) { $l = [math]::Max($l, [int]$r._Room[$c.Name]) }
         if ($c.Name -eq 'NAME') { $l += (Get-NameTail $r).Length }
         $r._Widths[$c.Name] = $l
       }

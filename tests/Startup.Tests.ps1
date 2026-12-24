@@ -272,6 +272,14 @@ Describe 'the first list, which the display process draws while the worker reads
   It 'has one row for a process that two entries name' {
     $script:Reg += Entry 's3' 11; $script:Reg[2].startedAt += 5; (Get-FirstList (New-View)).Ids | Should -Be @('s3', 's2')
   }
+  It 'has each column where the details will have it (a window of <W>)' -ForEach @(100, 120, 160, 200, 250 | ForEach-Object { @{ W = $_ } }) {
+    $script:FixedSize = @{ W = $W; H = 40 }; $script:Reg | ForEach-Object { $_.cwd = 'C:/dev/src/tools/some-project' }; $view = New-View
+    function Header($packet) { Text $packet | Where-Object { $_ -match '^\s*NAME .*STATE ' } | Select-Object -First 1 }
+    $list = Header (Get-FirstList $view); $list | Should -Not -BeNullOrEmpty
+    $script:AutoWidth = @{}; $script:HighWater = @{}; $script:RowCache = New-RowCache; $script:Start = 'live'   # the worker's own
+    $rows = foreach ($s in $script:Reg) { $r = New-ListedRow $s; $r._Unread = $false; $r._Room = $null; $r.MODEL = 'fable-5-2'; $r.CWD = $s.cwd; $r.'LAST ACTION' = 'Bash: ' + ('git status and more ' * 9); $r.COST = '$12.34'; $r }
+    Header (Format-Frame $view @($rows) $null) | Should -Be $list
+  }
   It 'is none where no session would have a row' { $script:Reg = @(Entry 'b1' 13 'background'); Get-FirstList (New-View) | Should -BeNullOrEmpty }
   It 'answers nothing but where the cursor is: a copy, a peek and f wait for the worker' {
     $view = New-View; $p = Get-FirstList $view; Sync-View $view $p; $p.Copy | Should -BeNullOrEmpty; $p.Starting, $p.Unread | Should -Be @($true, $true)
