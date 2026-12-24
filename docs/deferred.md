@@ -8,7 +8,7 @@ Flaky tests are listed in `CLAUDE.md`.
 
 The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 
-1. **Wrong figures, wrong states and crashes:** none
+1. **Wrong figures, wrong states and crashes:** D105
 2. **Display and help:** D98
 3. **Code that only a maintainer meets:** D24, D34, D36, D37, D48
 4. **Larger, each with a design first:** D7, D12, D29, D31, D32, D38, D74
@@ -270,7 +270,7 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 ### D37. A feed's tag and state names are also spelled outside the feed list
 
 - **Where:** `Get-Feeds` (2026.11.30.1). Each row builder writes its own `_Agent` literal (`New-ClineRow`,
-  `New-CopilotRow`, `New-CopilotCliRow`); `Get-RowCeiling` decides "is this a feed row?" by listing the three VIA
+  `New-CopilotRow`, `New-CopilotCliRow`); `Test-Ceiling` decides "is this a feed row?" by listing the three VIA
   tags; the list names each feed's state (`Pending`, `At`, `Rows`, `Budget`) by variable name, read with
   `Get-Variable -ErrorAction Ignore`.
 - **What happens:** nothing a user sees today: the names and tags are correct (read in Claude's round-1 review of
@@ -279,7 +279,7 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   from its entry gives its rows Claude's peek and no resume command; a new feed gets Claude's compact ceiling.
 - **Why kept:** none of these is among the consumers refactor step 5 names, and no user is worse off than before
   it; the review weighed them NOTEs.
-- **Possible fix:** let `Build-Rows` stamp `_Agent` from the feed, make `Get-RowCeiling` test `[bool]$r._Agent`,
+- **Possible fix:** let `Build-Rows` stamp `_Agent` from the feed, make `Test-Ceiling` test `[bool]$r._Agent`,
   and add a test that every name in every feed entry is assigned at ctop's top level.
 
 ### D38. Job rows: what a hidden owner, a wrong match and a narrow window leave out
@@ -735,8 +735,19 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 - **The line between sessions, too:** it is always there, so a window with 20 sessions and 44 lines shows 13 of them, and 19 before,
   while no row is drawn under another; one with four lines for the table shows one, and two before. At the edge of such a window it can
   stand beside a row that is left out because it does not fit. Drawn only where all fits, it would come and go with a session.
+- **The line under CTX, too:** it is kept wherever a compaction point can come, and stays empty where none does: under an ended session
+  without a reply, or one of a model ctop does not know. A window of 44 lines with 20 of those, and short details, shows 13; it showed 20.
 - **Why kept:** the widths and the rest are in the transcripts, which the list is there not to wait for. Scrolling, or `v`,
   shows the other sessions.
+
+### D105. With automatic compaction off, CTX still names a point at which the session is compacted
+
+- **Where:** `Find-CompactCeiling` (seen by Sol, round 2 on PR #22; in every build that shows the point).
+- **What happens:** Claude Code compacts nothing by itself when a settings file has `"autoCompactEnabled": false` (the Auto-compact row
+  of `/config` writes that), or with `DISABLE_AUTO_COMPACT=1` or `DISABLE_COMPACT=1`. ctop reads none of the three: it still shows
+  `/967K` under CTX, and its hover box says "compacts at ...". Read in Claude Code's documentation (settings-reference and env-vars,
+  24 Dec 2026), not run.
+- **Possible fix:** read the three where the window is read. Off: nothing under CTX, and the hover box says so, and by what.
 
 ## Not yet checked (not bugs)
 
