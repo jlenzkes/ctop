@@ -1014,7 +1014,6 @@ Describe 'help: the first page' {
     function First-Page([int]$w, [int]$h) {
       Mock Get-WindowWidth { $w }.GetNewClosure()
       Mock Get-WindowHeight { $h }.GetNewClosure()
-      Mock Clear-PendingInput { }
       Mock Write-Frame { $script:Page = @($lines); throw 'first page captured' }
       { Show-Help } | Should -Throw 'first page captured'
       $script:Page

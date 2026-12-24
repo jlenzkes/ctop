@@ -212,21 +212,29 @@ Describe 'paging help and the closed-sessions log' {
     (Step-Pager 0 10 4 (Key Spacebar ' ')).Close | Should -BeTrue
     (Step-Pager 0 10 4 (Wheel -120)).Close | Should -BeFalse
   }
-  It 'drops input queued before the page opened (a held key''s repeats)' {
-    $script:InQ = [System.Collections.Generic.Queue[object]]::new()
-    $script:InQ.Enqueue((Key X 'x')); $script:InQ.Enqueue((Key X 'x'))
-    $script:Console = [Collections.Generic.Queue[object]]::new(); $script:Console.Enqueue((Key Spacebar ' '))
-    Mock Next-Input { if ($script:InQ.Count) { $script:InQ.Dequeue() } elseif ($script:Console.Count) { $script:Console.Dequeue() } else { $null } }
-    Clear-PendingInput
-    $script:InQ.Count | Should -Be 0
-    $script:Console.Count | Should -Be 0 -Because 'what the console still held is drained too'
+  It 'opens one page for <Typed>, typed in one go, and shows line <Want> of it' -ForEach @(
+    @{ Typed = 'hq'; Want = '1' }       # its q was dropped, and took a second press
+    @{ Typed = 'xq'; Want = '1' }
+    @{ Typed = 'h q'; Want = '1 11' }
+    @{ Typed = 'hhhq'; Want = '1' }     # a held key's repeats, which came while ctop was busy: not for the page
+    @{ Typed = 'xxq'; Want = '1' }
+  ) {
+    $script:InQ = [Collections.Generic.Queue[object]]::new(); $script:Waiting = [Collections.Generic.Queue[object]]::new(); $script:Tops = @()
+    foreach ($c in $Typed.ToCharArray()) { $script:Waiting.Enqueue((Key $(if ($c -eq ' ') { 'Spacebar' } else { "$c".ToUpper() }) $c)) }
+    Mock Add-WaitingInput { while ($script:Waiting.Count) { $script:InQ.Enqueue($script:Waiting.Dequeue()) } }
+    Mock Start-Sleep { throw 'the page is still open, and waits for a key' }
+    Mock Get-WindowHeight { 13 }; Mock Get-WindowWidth { 80 }; Mock Clear-Screen { }   # 10 lines a page
+    Mock Write-Frame { $script:Tops += [regex]::Match($Footer, 'lines (\d+)-').Groups[1].Value }
+    Mock Get-HelpCheatSheet { 1..60 | ForEach-Object { "line $_" } }; Mock Update-TranscriptIndex { }; Mock Read-ClosedLog { }; Mock Get-ClosedLines { 1..60 | ForEach-Object { "line $_" } }
+    Read-Keys (New-View) @{ Ids = @(); PageRows = 1 } | Should -Be 'keys' -Because 'the q was the page''s'
+    $script:Tops -join ' ' | Should -Be $Want
+    $script:InQ.Count + $script:Waiting.Count | Should -Be 0
   }
   It 'redraws the page at the new height after a resize' {
     $script:Frames = [Collections.Generic.List[object]]::new()
     $script:H = 13; $script:Polls = 0
     Mock Get-WindowHeight { $script:H }
     Mock Get-WindowWidth { 80 }
-    Mock Clear-PendingInput { }
     Mock Clear-Screen { }
     Mock Start-Sleep { }
     Mock Next-Input { $script:Polls++; if ($script:Polls -eq 1) { $script:H = 23; $null } else { Key Q 'q' } }
@@ -240,7 +248,6 @@ Describe 'paging help and the closed-sessions log' {
     $script:Feed = [Collections.Generic.Queue[object]]::new()
     foreach ($e in @((Wheel -120), (Wheel -120), ([pscustomobject]@{ Kind = 2; X = 1; Y = 1; Buttons = [uint32]1; Flags = [uint32]0 }), (Wheel 120), (Key Q 'q'))) { $script:Feed.Enqueue($e) }
     Mock Get-WindowHeight { 13 }   # 10 lines a page
-    Mock Clear-PendingInput { }
     Mock Next-Input { if ($script:Feed.Count) { $script:Feed.Dequeue() } else { throw 'the pager read past its input' } }
     Mock Write-Frame { $script:Frames.Add(@{ Lines = @($lines); Footer = $Footer }) }
     Mock Get-WindowWidth { 80 }

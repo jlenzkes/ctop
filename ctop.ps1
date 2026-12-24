@@ -7374,6 +7374,12 @@ function Next-Input {
   if ($script:InQ.Count -gt $held) { return $script:InQ.Dequeue() }
   return $null
 }
+# A key that opens a page, held down or pressed again while ctop was busy, opens it once: its repeats are not for that page. What
+# was typed after them is.
+function Skip-Repeats([ConsoleKeyInfo]$k) {
+  Add-WaitingInput
+  while ($script:InQ.Count -and $script:InQ.Peek() -is [ConsoleKeyInfo] -and $script:InQ.Peek().KeyChar -ceq $k.KeyChar) { $null = $script:InQ.Dequeue() }
+}
 function Add-WaitingInput {
   if ($script:Mouse) { Add-ConsoleInputEvents ([CtopCon.Con]::Read()); return }
   while ([Console]::KeyAvailable) { $script:InQ.Enqueue([Console]::ReadKey($true)) }
@@ -7492,15 +7498,13 @@ function Step-Pager([int]$top, [int]$per, [int]$count, $inp) {
   if ($top -ge $last) { return @{ Top = $top; Close = $true } }
   return & $to ($top + $per)
 }
-# Whatever was typed or scrolled before the page opened (a held key's repeats) is not for the page.
-# Read, not cleared: the start of a terminal's answer (Read-TerminalReply) must stay in the queue for its end.
-function Clear-PendingInput { try { while ($null -ne (Next-Input)) { } } catch { } }
 # Shows the lines $page gives, a window at a time (three rows kept for the footer and a margin, while there are rows enough), until
-# closed. A new theme makes them anew, a new width wraps them anew, and what was at the top of the window stays there.
+# closed. A new theme makes them anew, a new width wraps them anew, and at every size the window is where the reader scrolled to.
 function Show-Pager([scriptblock]$page) {
-  Clear-PendingInput
   $top = 0; $drawn = $null; $size = $null; $made = $null; $cells = $null
-  $read = $null   # where the reader scrolled to last, as the page was then: sought from the last width instead, it would creep up in a drag
+  # where the reader scrolled to last, as the page was then: sought from the last size instead, it would creep up in a drag, and be lost
+  # in a window tall enough for all of it
+  $read = $null
   while ($true) {
     $w = try { Get-WindowWidth } catch { 0 }; $h = Get-WindowHeight
     if ($size -and "${w}x$h" -ne $size) { Clear-Screen; $drawn = $null }   # the terminal reflowed the old lines
@@ -7509,8 +7513,8 @@ function Show-Pager([scriptblock]$page) {
       if ($made -cne "$script:ThemeNow") { $made = "$script:ThemeNow"; $text = @(& $page) }
       $cells = $w - 1; $drawn = $null
       $shown = Wrap-Page $text $cells; $lines = $shown.Lines
-      if ($read) { $top = Find-SameText $read.Page $read.Line $shown }
     }
+    if ($read -and -not $drawn) { $top = Find-SameText $read.Page $read.Line $shown }
     $per = [math]::Max(1, [math]::Min($h - 1, [math]::Max(4, $h - 3)))   # never more than Write-Frame draws
     $top = [math]::Min($top, [math]::Max(0, $lines.Count - $per))   # the window grew
     if ($drawn -ne "$top/$per") {
@@ -8301,8 +8305,8 @@ function Read-Keys($view, $packet) {
     $what = Apply-Key $view $k $packet
     switch -Wildcard ($what) {
       'quit'   { return 'quit' }
-      'help'   { Show-Help; $view.Rev++ }
-      'closed' { Show-Closed; $view.Rev++ }
+      'help'   { Skip-Repeats $k; Show-Help; $view.Rev++ }
+      'closed' { Skip-Repeats $k; Show-Closed; $view.Rev++ }
       'copy-*' { Invoke-CopyKey $what.Substring(5) $packet $view }
     }
   }

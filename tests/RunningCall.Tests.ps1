@@ -233,7 +233,7 @@ Describe 'a call that may be waiting for your approval while a background job ru
     Cell-Color 'STATE' (Working $two @(Job 'npm test' 1 11)) | Should -Be 'green'
   }
   It 'says when STATE turns red the same way everywhere in help, whole at 80 columns' {
-    Mock Get-WindowWidth { 80 }; Mock Get-WindowHeight { 900 }; Mock Clear-PendingInput { }
+    Mock Get-WindowWidth { 80 }; Mock Get-WindowHeight { 900 }
     Mock Write-Frame { $script:Page = @($lines); throw 'help captured' }
     { Show-Help } | Should -Throw 'help captured'
     $help = @($script:Page | ForEach-Object { Strip-Ansi $(if ($_ -is [string]) { $_ } else { $_.Text }) })
