@@ -214,7 +214,7 @@ Describe 'paging help and the closed-sessions log' {
     Mock Start-Sleep { }
     Mock Next-Input { $script:Polls++; if ($script:Polls -eq 1) { $script:H = 23; $null } else { Key Q 'q' } }
     Mock Write-Frame { $script:Frames.Add(@{ Lines = @($lines); Footer = $Footer }) }
-    Show-Pager @(1..30 | ForEach-Object { "line $_" })
+    Show-Pager { 1..30 | ForEach-Object { "line $_" } }
     @($script:Frames | ForEach-Object { $_.Lines.Count }) | Should -Be @(10, 20)
     Should -Invoke Clear-Screen -Times 1 -Exactly
   }
@@ -227,7 +227,7 @@ Describe 'paging help and the closed-sessions log' {
     Mock Next-Input { if ($script:Feed.Count) { $script:Feed.Dequeue() } else { throw 'the pager read past its input' } }
     Mock Write-Frame { $script:Frames.Add(@{ Lines = @($lines); Footer = $Footer }) }
     Mock Get-WindowWidth { 80 }
-    Show-Pager @(1..30 | ForEach-Object { "line $_" })
+    Show-Pager { 1..30 | ForEach-Object { "line $_" } }
     @($script:Frames | ForEach-Object { $_.Lines[0] }) | Should -Be @('line 1', 'line 4', 'line 7', 'line 4')
     $script:Frames[0].Lines.Count | Should -Be 10
     $script:Frames[1].Footer | Should -Match 'lines 4-13 of 30'
