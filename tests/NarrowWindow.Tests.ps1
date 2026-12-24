@@ -88,6 +88,12 @@ Describe 'a peek in a narrow window' {
     $lines = Show-In (Draw $rows (Peek-View $r) $W 900).Lines $W 900
     Squash $lines | Should -BeExactly (Squash $whole)
   }
+  # a click can come while the frame of a peek just closed is still on the screen
+  It 'has none of the table''s keys to click in its bottom line' {
+    $r = New-Session ''; $view = Peek-View $r
+    (Draw @($r) $view 120 40).Clicks.Count | Should -Be 0
+    $view.PeekId = $null; (Draw @($r) $view 120 40).Clicks.Press | Should -Contain 'q'
+  }
   It 'goes on under the value, and breaks no word that fits in a line' {
     $r = New-Session ''; $at = { param([int]$w) Show-In (Draw @($r) (Peek-View $r) $w 900).Lines $w 900 }
     $lines = & $at 80
