@@ -176,6 +176,39 @@ Describe 'Invoke-InProcessLoop (one process)' {
     $median = @($gaps | Sort-Object)[[math]::Floor($gaps.Count / 2)]
     $median | Should -BeLessThan 330 -Because 'a tick from frame start to frame start, not tick + frame'
   }
+  Context 'the pointer over the window' {
+    BeforeEach {
+      $script:starts = [Collections.Generic.List[double]]::new(); $script:over = [Collections.Generic.List[int]]::new(); $script:clock = [Diagnostics.Stopwatch]::StartNew()
+      Mock Invoke-Frame { $script:starts.Add($script:clock.Elapsed.TotalMilliseconds); $script:over.Add($(if ($view.Hover) { $view.Hover.X } else { 0 })); @{ Ids = @('a', 'b'); SelectedId = 'a'; PeekId = $null } }
+      Mock Show-Packet { }; Mock Complete-PendingCopies { }; Mock Get-WindowWidth { 120 }; Mock Get-WindowHeight { 40 }
+      $script:Poll = $null; $script:Mouse = $false; $script:ThemeNow = ''; $script:ShownItems = ''; $script:BodyY0 = 5; $script:BodyMap = @(0, 1)
+      $q = [ConsoleKeyInfo]::new('q', [ConsoleKey]::Q, $false, $false, $false)
+      $view = New-View
+    }
+    It 'starts no frame before the tick for a move, and the one drawn then has where it is' {
+      # it moves at every look for keys, until the third frame
+      $script:x = 0
+      Mock Next-Input {
+        if ($script:starts.Count -ge 3) { return $q }
+        $script:x++; if ($script:x % 2) { [pscustomobject]@{ Kind = 2; X = $script:x; Y = 9; Buttons = [uint32]0; Flags = [uint32]1 } }
+      }
+      $view.Tick = 600; Invoke-InProcessLoop $view
+      for ($i = 1; $i -lt 3; $i++) { $script:starts[$i] - $script:starts[$i - 1] | Should -BeGreaterThan 250 -Because 'the tick is 600 ms' }
+      $script:over[1] | Should -BeGreaterThan 0
+      $script:over[2] | Should -BeGreaterThan $script:over[1]
+    }
+    It 'starts one at once for <Name>' -ForEach @(
+      @{ Name = 'a key'; Makes = { [ConsoleKeyInfo]::new([char]0, [ConsoleKey]::DownArrow, $false, $false, $false) } }
+      @{ Name = 'a click on a row'; Makes = { [pscustomobject]@{ Kind = 2; X = 3; Y = 6 + $top; Buttons = [uint32]1; Flags = [uint32]0 } } }
+      @{ Name = 'the wheel'; Makes = { [pscustomobject]@{ Kind = 2; X = 3; Y = 6; Buttons = [uint32]([long]0xFF88 -shl 16); Flags = [uint32]4 } } }
+    ) {
+      $top = try { [Console]::WindowTop } catch { 0 }
+      $script:InQ = [System.Collections.Generic.Queue[object]]::new(); $script:InQ.Enqueue((& $Makes))
+      Mock Next-Input { if ($script:starts.Count -ge 2) { $q } elseif ($script:InQ.Count) { $script:InQ.Dequeue() } }
+      $view.Tick = 5000; Invoke-InProcessLoop $view
+      $script:starts[1] - $script:starts[0] | Should -BeLessThan 2500 -Because 'the tick is 5 s'
+    }
+  }
 }
 
 Describe 'Read-WorkerFrame: what the display accepts from the worker' {

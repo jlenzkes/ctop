@@ -7987,7 +7987,7 @@ function Test-HoverOnKeys($view) { $view.Hover -and [int]$view.Hover.Y -eq $(try
 function Read-Keys($view, $packet) {
   $any = $false
   while ($null -ne ($inp = Next-Input)) {
-    $any = $true
+    if (-not ($inp.Flags -band 1)) { $any = $true }   # the pointer moved: with one process too, the hover box waits for the tick
     $k = $inp
     if ($inp -isnot [ConsoleKeyInfo] -and ($inp.Flags -band 1) -and -not ($inp.Buttons -band 0xFFFF)) {
       # a pointer move: the next frame (at most a tick away) shows the hover line; no Rev++, or every move
