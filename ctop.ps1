@@ -113,7 +113,7 @@
   sees. Width: -MaxWidth, else the window's, else 200 columns.
 
 .NOTES
-  VERSION 2026.12.24.1 — calendar versioning: YYYY.MM.DD of the build, then that day's build
+  VERSION 2026.12.24.2 — calendar versioning: YYYY.MM.DD of the build, then that day's build
   number. Shown as "build …" at the end of the instrument strip (line 2), on the help screen and
   on any crash message; -Version prints it.
   Release notes: CHANGELOG.md, beside this script.
@@ -153,7 +153,7 @@ param(
   [switch]$Version,
   [Parameter(DontShow)][switch]$Worker
 )
-$script:CtopVersion = '2026.12.24.1'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
+$script:CtopVersion = '2026.12.24.2'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
 if ($Version) { "ctop $script:CtopVersion"; return }
 # CTOP_TRACE=<file>: each process appends when it reaches a startup phase (Unix ms, ms since its own start,
 # role, phase), to see where startup time goes. Off unless set; failures to write are ignored.
@@ -6110,11 +6110,13 @@ function Get-NameParts($r) {
 }
 function Get-OwnName($r) { (Get-NameParts $r).Own }
 # NAME and TITLE merge into one cell, as a spreadsheet merges cells, while TITLE only repeats NAME; they split
-# again when the two differ. Only when TITLE is drawn right after NAME, and the name needs the room. Where NAME is in
-# $cols (the columns drawn) when they merge on this row, else -1.
+# again when the two differ. Only when TITLE is drawn right after NAME, and the name needs the room. A title not read yet
+# counts as one that repeats it, or the name would move as the title comes: 143 of 154 did in one closed-sessions log. None of
+# 648 repeated a name that Claude Code makes up while a session has no title, of its folder's and two hex digits.
+# Where NAME is in $cols (the columns drawn) when they merge on this row, else -1.
 function Find-MergedName([object[]]$cols, $r) {
   $ni = -1; for ($k = 0; $k -lt $cols.Count; $k++) { if ($cols[$k].Name -eq 'NAME') { $ni = $k } }
-  if ($ni -ge 0 -and $ni + 1 -lt $cols.Count -and $cols[$ni + 1].Name -eq 'TITLE' -and (Test-SameTitle $r) -and
+  if ($ni -ge 0 -and $ni + 1 -lt $cols.Count -and $cols[$ni + 1].Name -eq 'TITLE' -and ((Test-SameTitle $r) -or ($r._Unread -and $r.TITLE -ceq '…' -and $r.NAME -cnotmatch '-[0-9a-f]{2}$')) -and
     (Get-CellWidth (Clean ([string]$r.NAME))) + (Get-NameTail $r).Length -gt $cols[$ni].Width) { $ni } else { -1 }
 }
 # + after a tree's cost that is a least amount: a claude -p run in it has not given its whole cost, or gave none.
@@ -6179,8 +6181,10 @@ function Format-Row([object[]]$cols, $r, [string]$sep, [int]$maxLines) {
       $sig = Format-Dollars $r._TreeCost 'Σ$' (Get-TreeMore $r) $c.Width
       $pieces = @(((Fit $v $c.Width $c.Align)).TrimEnd(), ((Fit $sig $c.Width $c.Align)).TrimEnd())
     }
-    elseif ($c.Name -eq 'CTX' -and $maxLines -gt 1 -and ($ceil = Get-RowCeiling $r)) {
-      $pieces = @(((Fit $v $c.Width $c.Align)).TrimEnd(), ((Fit (Format-Ceiling $ceil.Tokens) $c.Width $c.Align)).TrimEnd())
+    elseif ($c.Name -eq 'CTX' -and $maxLines -gt 1 -and (Test-Ceiling $r)) {
+      # its line is there before the point is known (not read yet, or no reply yet), or the row would grow as it comes
+      $ceil = Get-RowCeiling $r
+      $pieces = @(((Fit $v $c.Width $c.Align)).TrimEnd(), $(if ($ceil) { ((Fit (Format-Ceiling $ceil.Tokens) $c.Width $c.Align)).TrimEnd() } else { '' }))
     }
     elseif ($c.Name -eq 'ACTIVITY' -and $v -match '^[█▒·▁░▼ ]+$') {
       # samples, not text: each blank is a 2 s sample, so none is collapsed (Fit's Clean would), and a history
@@ -6302,8 +6306,9 @@ function Render-Table([object[]]$rows, [string]$selectedId, [int]$room) {
     }
     $r._TreeLast = $last
   }
-  # a faint rule between session groups, only while child rows are on screen
-  $grouped = @($rows | Where-Object { $_._Parent -or $_._Depth }).Count -gt 0
+  # a faint rule between sessions: always where a row has two lines, or the table would change its look, and every session
+  # its place, as the first subagent is listed (as ctop starts, say). Where a row is one line, only while child rows are listed
+  $ruled = $maxLines -gt 1 -or @($rows | Where-Object { $_._Parent -or $_._Depth }).Count -gt 0
   $ruleW = ($cols | ForEach-Object Width | Measure-Object -Sum).Sum + $sep.Length * ($cols.Count - 1)
   $first = $true
   $sig = ((@(foreach ($c in $cols) { "$($c.Name)=$($c.Width)" })) -join ',') + "|$maxLines|$($script:Color)|$($script:ThemeNow)"
@@ -6312,7 +6317,7 @@ function Render-Table([object[]]$rows, [string]$selectedId, [int]$room) {
   # for scrolling: which body lines belong to the selected row, and which row each line belongs to
   $script:SelSpan = $null; $script:LineRow = [System.Collections.Generic.List[int]]::new(); $ord = 0
   foreach ($r in $rows) {
-    if ($grouped -and -not $r._Parent -and -not $r._Depth -and -not $first) { $out.Add(@{ Text = ('╌' * $ruleW); Fg = 'DarkGray' }); $script:LineRow.Add(-1) }
+    if ($ruled -and -not $r._Parent -and -not $r._Depth -and -not $first) { $out.Add(@{ Text = ('╌' * $ruleW); Fg = 'DarkGray' }); $script:LineRow.Add(-1) }
     $first = $false
     $start = $out.Count
     # an unchanged row (a gone row off screen, say) reuses its lines without even building its cache key
@@ -6811,8 +6816,9 @@ function Show-Help {
     '  A whole session drawn under another was launched by it: its process runs inside one of that',
     '  session''s jobs (a script running claude -p, say). Peek shows LAUNCHED BY / LAUNCHED.',
     '  A claude -p run that saves no transcript leaves the table as it ends; x lists it.',
-    '  A faint ╌╌╌ rule separates session groups while subagent rows are shown. Dimmed rows are history',
-    '  (gone / cleared sessions, stopped subagents). The tinted row is the cursor (↑/↓, Enter to peek).',
+    '  A faint ╌╌╌ rule separates the sessions; with one line for each row (v), only while a row is drawn',
+    '  under another. Dimmed rows are history (gone / cleared sessions, stopped subagents). The tinted row',
+    '  is the cursor (↑/↓, Enter to peek).',
     '',
     (Paint 'SUBAGENT NAMES' 'bold'),
     '  "└ <type> (<id>)": what kind of agent it is, and which transcript is its.',
@@ -7728,8 +7734,10 @@ function Format-Ceiling([long]$tokens) {
   return '/' + $k + 'K'   # 999,500 rounds to 1000K: shown as /1M above, not six characters in CTX's five
 }
 # The ceiling for a row, or $null: Claude Code rows only (Copilot and Cline compact by their own rules).
+# Whether a row has such a point, known or not: a job has no context, and the other agents' is not known.
+function Test-Ceiling($r) { $r._Act -and -not $r._Job -and [string]$r.VIA -notin 'copilot', 'cline', 'copilot-cli' }
 function Get-RowCeiling($r) {
-  if (-not $r._Act -or $r._Job -or [string]$r.VIA -in 'copilot', 'cline', 'copilot-cli') { return $null }   # a job has no context
+  if (-not (Test-Ceiling $r)) { return $null }
   $k = 0.0; [void][double]::TryParse([string]$r._Act.Ctx, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$k)
   # the row's CWD: the transcript's cwd normalized (Git Bash writes /c/dev/x), or the registry's before the
   # transcript has one; '-' on a row that shows none

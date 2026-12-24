@@ -443,9 +443,9 @@ Describe 'a table whose body is one line' -Tag Integration -Skip:$script:noTmux 
   It 'draws a lone session whose row fits on one line' {
     $fx = New-Fixture (Join-Path $TestDrive 'one') @()
     $start = [DateTimeOffset]::UtcNow.AddMinutes(-30).ToUnixTimeMilliseconds()
-    # no transcript: an empty title, so the row does not wrap
+    # no transcript, so an empty title; and one line for each row
     Set-Content -LiteralPath $fx.RosterFile -Value ('[{"pid":' + $PID + ',"cwd":"/tmp","kind":"interactive","startedAt":' + $start + ',"sessionId":"solo-1","name":"solo-one","status":"idle"}]')
-    $s = Start-Ctop $fx ''
+    $s = Start-Ctop $fx '-Layout truncate'
     try { Wait-Screen $s '(?m)^solo-one ' 20 | Should -Not -BeNullOrEmpty } finally { Stop-Ctop $s }
   }
 }

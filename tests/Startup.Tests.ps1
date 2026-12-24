@@ -267,7 +267,7 @@ Describe 'the first list, which the display process draws while the worker reads
     $t[1] | Should -Match 'frame +… .*roster +… .*poll +…' -Because 'nothing was polled for it'
   }
   It 'lists the kinds of session that the worker will (all: <Every>)' -ForEach @(@{ Every = $false; Want = @('s1', 's2') }, @{ Every = $true; Want = @('s1', 'b1', 's2') }) {
-    $script:Reg += Entry 'b1' 13 'background'; $All = $Every; (Get-FirstList (New-View)).Ids | Should -Be $Want
+    $script:Reg += Entry 'b1' 13 'background'; $script:Reg[2].startedAt += 5; $All = $Every; (Get-FirstList (New-View)).Ids | Should -Be $Want
   }
   It 'has one row for a process that two entries name' {
     $script:Reg += Entry 's3' 11; $script:Reg[2].startedAt += 5; (Get-FirstList (New-View)).Ids | Should -Be @('s3', 's2')
@@ -294,6 +294,37 @@ Describe 'the first list, which the display process draws while the worker reads
     $view = New-View; $script:FixedSize = @{ W = 100; H = 40 }; $null = Get-FirstList $view; $script:HiddenCols.Count | Should -BeGreaterThan 0
     (Text (Format-Frame $view @() $null))[1] | Should -Not -Match 'hidden'
   }
+  # the owner: the change from one look to the other as ctop starts is jarring
+  It 'has each session on the lines where its details will have it (a window of <W>, <Name>)' -ForEach @(
+    foreach ($w in 120, 160, 208, 250) { foreach ($n in 'short', 'a name that is too long for its own column', 'a name too long even for the two columns that it runs over, NAME and TITLE', 'some-long-project-3f') { @{ W = $w; Name = $n } } }
+  ) {
+    # Claude Code makes a name up of the folder's and two digits till a session has a title, which never is that name
+    $title = if ($Name -eq 'some-long-project-3f') { 'Fix the parser' } else { $Name }
+    $WrapLines = 2; $script:FixedSize = @{ W = $W; H = 40 }; $script:Reg[0].name = $Name; $view = New-View
+    Mock Get-RowCeiling { if ($r.CTX -ne '…') { @{ Tokens = 967000 } } }
+    # which session each line belongs to (-1: the line between two), and what it says up to STATE (up to TITLE for a title of its own)
+    function Look($packet) {
+      $t = Text $packet; $at = ($t | Where-Object { $_ -match '^\s*NAME .*STATE ' } | Select-Object -First 1).IndexOf($(if ($title -eq $Name) { 'STATE' } else { 'TITLE' }))
+      for ($i = 0; $i -lt $packet.BodyMap.Count; $i++) { "$($packet.BodyMap[$i])|" + ($t[$packet.BodyY0 + $i].PadRight($at).Substring(0, $at) -replace '…\s*$|= NAME', '').TrimEnd() }
+    }
+    $list = Look (Get-FirstList $view); $list -replace '\|.*' | Should -Be @(0, 0, -1, 1, 1)
+    $script:RowCache = New-RowCache; $script:Start = 'live'
+    $rows = foreach ($s in $script:Reg) { $r = New-ListedRow $s; $r._Unread = $false; $r._Room = $null; $r.TITLE = $(if ($s.name -eq $Name) { $title } else { $s.name }); $r.CTX = '120K'; $r.MODEL = 'fable-5-2'; $r.CWD = $s.cwd; $r.'LAST ACTION' = 'Bash: ' + ('git status and more ' * 9); $r }
+    Look (Format-Frame $view @($rows) $null) | Should -Be $list
+  }
+  # the reviewer's cases (round 1 on PR #22)
+  It 'has two lines for a session with no reply yet, whose compaction point is not known, and still has with its details' {
+    $WrapLines = 2; $view = New-View; (Get-FirstList $view).BodyMap | Should -Be @(0, 0, -1, 1, 1); $script:Start = 'live'
+    $rows = foreach ($s in $script:Reg) { $r = New-ListedRow $s; $r._Unread = $false; $r._Room = $null; $r.TITLE = $s.name; $r.CTX = $r.'LAST ACTION' = $r.MODEL = '-'; $r.CWD = $s.cwd; $r }
+    (Format-Frame $view @($rows) $null).BodyMap | Should -Be @(0, 0, -1, 1, 1)
+  }
+  It 'takes a title for the name again only till it is read (a title that is an ellipsis: <Unread>)' -ForEach @(@{ Unread = $true; Want = 0 }, @{ Unread = $false; Want = -1 }) {
+    $r = New-ListedRow $script:Reg[0]; $r.NAME = 'a name longer than its column'; $r._Unread = $Unread
+    Find-MergedName @(@{ Name = 'NAME'; Width = 16 }, @{ Name = 'TITLE'; Width = 12 }) $r | Should -Be $Want
+  }
+  It 'is one line for each session where a row is one line' {
+    $WrapLines = 2; $view = New-View; $view.LayoutMode = 1; Mock Get-RowCeiling { }; (Get-FirstList $view).BodyMap | Should -Be @(0, 1)
+  }
   It 'is none where no session would have a row' { $script:Reg = @(Entry 'b1' 13 'background'); Get-FirstList (New-View) | Should -BeNullOrEmpty }
   It 'answers nothing but where the cursor is: a copy, a peek and f wait for the worker' {
     $view = New-View; $p = Get-FirstList $view; Sync-View $view $p; $p.Copy | Should -BeNullOrEmpty; $p.Starting, $p.Unread | Should -Be @($true, $true)
@@ -302,6 +333,40 @@ Describe 'the first list, which the display process draws while the worker reads
   }
   It 'leaves the feed as it was: a worker that stops hands over to a start from the beginning' {
     $null = Get-FirstList (New-View); @($script:Roster).Count | Should -Be 0; $script:LiveRead.Count | Should -Be 0; $script:RosterAt | Should -BeNullOrEmpty; $script:TranscriptIndex | Should -BeNullOrEmpty
+  }
+}
+
+Describe 'the line between two sessions' {
+  BeforeAll {
+    $names = 'Columns', 'Palette', 'DarkPalette', 'LightPalette', 'Layouts', 'CeilingCache' | ForEach-Object { "`$script:$_" }
+    foreach ($s in $ctopAst.EndBlock.Statements) { if ($s.GetType().Name -eq 'AssignmentStatementAst' -and $s.Left.Extent.Text -in $names) { . ([scriptblock]::Create($s.Extent.Text)) } }
+    foreach ($c in $script:Columns) { if ($c.Auto) { $c.Floor = $c.Fixed } }; $HighlightModel = 'fable'; Mock Sync-SettingsFiles { '' }; Mock Get-RowCeiling { }; Mock Get-Process { }
+  }
+  BeforeEach { $script:FixedSize = @{ W = 200; H = 40 }; $script:LaunchedBy = @{}; $script:TranscriptIndex = @{}; $script:AutoWidth = @{}; $script:HighWater = @{}; $script:RowCache = New-RowCache }
+  AfterEach { $script:FixedSize = $null; $script:LayoutMode = 0 }
+  # it came with the first subagent and went with the last, and every session moved
+  It 'is there with a subagent listed and without, but where a row is one line (<Case>)' -ForEach @(
+    @{ Case = 'two lines, alone'; Lines = 2; Mode = 0; Child = $false; Want = 1 }, @{ Case = 'two lines, with one'; Lines = 2; Mode = 0; Child = $true; Want = 1 }
+    @{ Case = 'truncated, alone'; Lines = 2; Mode = 1; Child = $false; Want = 0 }, @{ Case = 'truncated, with one'; Lines = 2; Mode = 1; Child = $true; Want = 1 }
+    @{ Case = 'truncated, with a job'; Lines = 2; Mode = 1; Child = $true; Job = $true; Want = 1 }
+    @{ Case = '-WrapLines 1, alone'; Lines = 1; Mode = 0; Child = $false; Want = 0 }, @{ Case = 'room for one line, alone'; Lines = 2; Mode = 0; Child = $false; Room = 1; Want = 0 }
+  ) {
+    $WrapLines = $Lines; $script:LayoutMode = $Mode
+    $rows = @(foreach ($id in 'a', 'b') { New-ListedRow ([pscustomobject]@{ sessionId = $id; kind = 'interactive'; name = $id; status = 'idle' }) })
+    if ($Child) { $k = New-ListedRow ([pscustomobject]@{ sessionId = 'k'; kind = 'subagent'; name = '  └ k'; status = 'idle' }); $k._Parent = 'a'; if ($Job) { $k | Add-Member _Job $true }; $rows = @($rows[0], $k, $rows[1]) }
+    $null = Render-Table $rows 'a' $(if ($Room) { $Room } else { 30 })
+    @($script:LineRow | Where-Object { $_ -eq -1 }).Count | Should -Be $Want; $script:LineRow[0] | Should -Be 0; $script:LineRow[-1] | Should -Be ($rows.Count - 1)
+  }
+}
+
+Describe 'Test-Ceiling: whether a row has a compaction point, known or not' {
+  It 'is <Want> for <Case>, and Get-RowCeiling gives none where it is not' -ForEach @(
+    @{ Case = 'a session'; Row = @{ VIA = 'vscode' }; Want = $true }, @{ Case = 'a subagent'; Row = @{ VIA = ''; _Parent = 's' }; Want = $true }
+    @{ Case = 'a job'; Row = @{ VIA = ''; _Job = $true }; Want = $false }, @{ Case = 'a Cline session'; Row = @{ VIA = 'cline' }; Want = $false }
+    @{ Case = 'a Copilot chat'; Row = @{ VIA = 'copilot' }; Want = $false }, @{ Case = 'a Copilot CLI session'; Row = @{ VIA = 'copilot-cli' }; Want = $false }
+  ) {
+    Mock Get-CompactCeiling { @{ Tokens = 1 } }; $r = [pscustomobject](@{ CWD = '/w'; _Act = @{ Model = 'opus-5-6'; Ctx = 10 } } + $Row)
+    Test-Ceiling $r | Should -Be $Want; [bool](Get-RowCeiling $r) | Should -Be $Want
   }
 }
 
