@@ -452,9 +452,11 @@ function Protect-TerminalText([string]$text) {
   if (-not $text) { return $text }
   [regex]::Replace([regex]::Replace($text, '\x1b(?!\[[0-9;]*m)', ''), '[\x00-\x1A\x1C-\x1F\x7F-\x9F]', ' ')
 }
-# Make session values plain before layout or painting. An unterminated OSC stops at the next ESC or end.
+# Make session values plain before layout or painting. An OSC with no end loses only its start: what follows it can be
+# the words around a name. (The next U+009D ends the look for its end: a long text full of them took seconds.) Clean a
+# name before it goes into a message: a sequence cut short takes the next letters too.
 function Get-PlainSessionText([string]$text) {
-  $text = [regex]::Replace($text, '(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|(?:\x1b\]|\x9d)[^\x07\x1b\x9c]*(?:[\x07\x9c]|\x1b\\)?|\x1b', '')
+  $text = [regex]::Replace($text, '(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|(?:\x1b\]|\x9d)[^\x07\x1b\x9c\x9d]*(?:[\x07\x9c]|\x1b\\)|\x1b', '')
   [regex]::Replace($text, '[\x00-\x1F\x7F-\x9F]', ' ')
 }
 # Move the cursor, never past the console buffer's last row. The window can shrink between reading its
@@ -7075,7 +7077,7 @@ function Find-CodeSessions($titles, [object[]]$rows) {
     }
     # two folders of the window's folder name with sessions listed: the title can't say which one it is
     if ($dirs.Count -gt 1) {
-      if ($w -eq 0) { $why = "sessions in two folders named $($t.Folder) are listed here: ctop can't tell which the VS Code window used last shows" }
+      if ($w -eq 0) { $why = "sessions in two folders named $(Get-PlainSessionText $t.Folder) are listed here: ctop can't tell which the VS Code window used last shows" }
       continue
     }
     if ($hits.Count -eq 1) {
@@ -8218,7 +8220,7 @@ function Read-WorkerFrame([string]$line) {
 function Invoke-Fallback($view, [string]$why, $w = $null) {
   Stop-Worker $w
   $script:Mode = 'InProcess'
-  Set-Flash "$why; running in one process" 10
+  Set-Flash "$(Get-PlainSessionText $why); running in one process" 10
   Initialize-Feed
   Invoke-InProcessLoop $view
 }

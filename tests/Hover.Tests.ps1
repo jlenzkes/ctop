@@ -133,6 +133,10 @@ Describe 'Get-HoverParts' {
     $p.Value | Should -Be 'ab c d'
     $p.Title | Should -Be 'LAST ACTION · n x'
   }
+  It 'keeps the words after a name that starts a title sequence it does not end' {
+    $r = Row 'a'; $r | Add-Member -NotePropertyName MODEL -NotePropertyValue "m$([char]0x9D)0;t"; $r._Act.Effort = 'high'
+    (Get-HoverParts $r 'MODEL').Value | Should -BeExactly 'm 0;t · thinking high'
+  }
   It 'says what RECACHE prices' {
     (Get-HoverParts (Row 'a') 'RECACHE').Value | Should -Match '^\$2\.20 to write 220K tokens back into the cache \(1h\)'
   }

@@ -211,6 +211,16 @@ Describe 'Invoke-InProcessLoop (one process)' {
   }
 }
 
+Describe 'Invoke-Fallback (no worker)' {
+  It 'says all of why, whatever the worker said last' {
+    Mock Stop-Worker { }; Mock Initialize-Feed { }; Mock Invoke-InProcessLoop { }; Mock Write-Frame { }
+    Invoke-Fallback (New-View) "worker did not start: bad$([char]27)[3"
+    Show-Packet ([pscustomobject]@{ Lines = @('x'); Footer = '  q quit'; Ids = @(); BodyMap = @(); BodyY0 = 0 })
+    $script:FlashUntil = [datetime]::MinValue
+    $script:ShownFooter | Should -BeExactly '  ► worker did not start: bad[3; running in one process'
+  }
+}
+
 Describe 'Read-WorkerFrame: what the display accepts from the worker' {
   It 'takes a frame' {
     $p = Read-WorkerFrame '{"Lines":["a",{"Text":"b","Inverse":true}],"Footer":"f","Ids":["x"],"Rev":3,"BodyMap":[],"BodyY0":1}'

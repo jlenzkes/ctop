@@ -843,6 +843,12 @@ Describe 'session text cannot paint the terminal' {
     $text | Should -Match '(?m)^ +resume marker +/w$'
     $text | Should -Not -Match '(claude|copilot) --resume'
   }
+  It 'cleans a long text full of starts of title sequences that have no end, without a wait' {
+    $text = ([string][char]0x9D + ('a' * 20)) * 5000
+    $sw = [Diagnostics.Stopwatch]::StartNew(); $got = Get-PlainSessionText $text; $sw.Stop()
+    $got | Should -BeExactly $text.Replace([string][char]0x9D, ' ')
+    $sw.ElapsedMilliseconds | Should -BeLessThan 2000 -Because 'looking for each one''s end to the end of the text took 12 s'
+  }
   Context 'one rule for session text' -Tag 'SessionTextWitness' {
     BeforeAll {
       $hostile = 'a{0}[31mred{0}[0m{0}]52;c;AAAA/QUJD{1}{2}31mc{3}0;t{4}d{5}e{6}{0}tail' -f
