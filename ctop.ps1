@@ -2609,11 +2609,14 @@ function Format-Contact($r, [string]$machine = [Environment]::MachineName) {
 # folder ctop itself reads, under CLAUDE_CONFIG_DIR when that is set. Home is written ~, slashes forward.
 function Get-RegistryFile([string]$pidNo) {
   $dir = if ($ConfigDir) { Join-Path $ConfigDir 'sessions' } else { Join-Path (Join-Path $HOME '.claude') 'sessions' }
+  ((Format-HomePath $dir) -replace '\\', '/') + "/$pidNo.json"
+}
+# A path with the home folder at its start written ~. Its letter case is ignored on Windows alone: elsewhere two folders can
+# differ by nothing else.
+function Format-HomePath([string]$path) {
   $h = ([string]$HOME).TrimEnd('/', '\')
-  if ($h -and $dir.StartsWith($h, [StringComparison]::OrdinalIgnoreCase) -and ($dir.Length -eq $h.Length -or $dir[$h.Length] -in '/', '\')) {
-    $dir = '~' + $dir.Substring($h.Length)
-  }
-  ($dir -replace '\\', '/') + "/$pidNo.json"
+  $case = if ($IsWindows -or $env:OS -eq 'Windows_NT') { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+  if ($h -and $path.StartsWith($h, $case) -and ($path.Length -eq $h.Length -or $path[$h.Length] -in '/', '\')) { '~' + $path.Substring($h.Length) } else { $path }
 }
 # d: the id to copy: a session's full id, or a subagent's agent id
 function Get-CopyId($r) {
@@ -5851,7 +5854,7 @@ function Layout-Columns([object[]]$candidates, [object[]]$rows, [int]$avail, [st
 # anything was left over.
 function Wrap-Cell([string]$text, [int]$width, [int]$maxLines, [bool]$isPath) {
   $text = Clean $text
-  if ($isPath -and $HOME -and $text.StartsWith($HOME, [StringComparison]::OrdinalIgnoreCase)) { $text = '~' + $text.Substring($HOME.Length) }
+  if ($isPath) { $text = Format-HomePath $text }
   if ((Get-CellWidth $text) -le $width) { return ,@($text) }
   if ($maxLines -le 1) { return ,@((Limit-Cells $text ($width - 1)) + '…') }
   if ($isPath) {

@@ -157,6 +157,25 @@ Describe 'Get-RegistryFile: where the contact says the current name is' {
     $script:ConfigDir = ([string]$HOME).TrimEnd('/', '\') + 'x'
     Get-RegistryFile '1' | Should -Not -Match '^~'
   }
+  # Windows PowerShell has no $IsWindows, and goes by the OS variable alone: without it, it stands in for another system
+  It 'does not take a folder that differs from home by letter case for home, off Windows' -Skip:([bool]$IsWindows) {
+    $script:ConfigDir = ([string]$HOME).ToUpperInvariant() + '/x'
+    $os = $env:OS; $env:OS = $null
+    try { Get-RegistryFile '1' | Should -BeExactly ((($script:ConfigDir -replace '\\', '/') + '/sessions/1.json')) } finally { $env:OS = $os }
+  }
+  It 'takes it for home on Windows, where it is' -Skip:(-not ($IsWindows -or $env:OS -eq 'Windows_NT')) {
+    $script:ConfigDir = ([string]$HOME).ToUpperInvariant() + '\x'
+    Get-RegistryFile '1' | Should -BeExactly '~/x/sessions/1.json'
+  }
+}
+
+Describe 'CWD with home written ~' {
+  It 'is <Want> for home<Rest>' -ForEach @(
+    @{ Rest = ''; Want = '~' }, @{ Rest = '/dev/ctop'; Want = '~/dev/ctop' }, @{ Rest = '2/dev'; Want = 'home2/dev' }
+  ) {
+    $cwd = $HOME + $Rest; if ($Rest -eq '2/dev') { $Want = $cwd }
+    (Format-Row @([pscustomobject]@{ Name = 'CWD'; Width = 90; Align = 'L'; Fixed = 0 }) (Session @{ CWD = $cwd }) '  ' 1)[0].TrimEnd() | Should -Be $Want
+  }
 }
 
 Describe 'NAME and TITLE merged where TITLE repeats NAME and the name needs the room' {
