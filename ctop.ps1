@@ -6526,14 +6526,24 @@ function Mode([string]$key, [string]$value) {
   Hint $key "$E[39m$value$E[0m"
 }
 # A bottom line, at most $cells wide, of the hints that fit: one that does not goes whole, the highest Drop first (0: never).
-# Each hint's Text has a blank at both ends.
+# Each hint's Text has a blank at both ends; X and W, set here, are the cells its words take in the line.
 function Fit-Hints([object[]]$items, [int]$cells) {
   $keep = $items
   while ($true) {
     $line = ' ' + (($keep | ForEach-Object { $_.Text }) -join ' ')
     $drop = if ((Strip-Ansi $line).TrimEnd().Length -gt $cells) { $keep | Where-Object { $_.Drop -gt 0 } | Sort-Object { $_.Drop } -Descending | Select-Object -First 1 }
-    if (-not $drop) { return @{ Line = $line; Items = $keep } }
+    if (-not $drop) { break }
     $keep = @($keep | Where-Object { -not [object]::ReferenceEquals($_, $drop) })
+  }
+  $x = 2; foreach ($hint in $keep) { $hint.X = $x; $hint.W = (Strip-Ansi $hint.Text).Length - 2; $x += $hint.W + 3 }
+  return @{ Line = $line; Items = $keep }
+}
+# Where a click on the bottom line presses which key (Key-Of): @{ X; W; Press }. A hint begins with its key, and all of it presses
+# that; one that begins with several (t/y/n/d, ↑↓) has each on its own cells.
+function Get-ClickCells([object[]]$items) {
+  foreach ($hint in $items) {
+    $keys = [regex]::Matches(((Strip-Ansi $hint.Text).Trim() -split ' ')[0], '[↑↓]|[^/↑↓]+')
+    foreach ($k in $keys) { if ($keys.Count -eq 1) { @{ X = $hint.X; W = $hint.W; Press = $k.Value } } else { @{ X = $hint.X + $k.Index; W = $k.Length; Press = $k.Value } } }
   }
 }
 # The keys of the bottom line, for Fit-Hints: q goes last. Tip and More are its hover box: what it shows now and what a press
@@ -6548,9 +6558,9 @@ function Get-FooterItems {
   $steps = @(if ($up -ne $keep) { "+ $(if ($keep) { 'for' } else { 'to keep them for' }) $(Format-Keep $up)" }
              if ($down -ne $keep) { "- $(if ($down) { "for $(Format-Keep $down)" } else { 'to hide them' })" }) -join ', '
   if ($down) { $steps += '; - until keep 0 hides them' }
-  @{ Text = (Hint '↑↓' 'select'); Drop = 10; Tip = 'Moves the cursor from row to row.'; More = 'Home and End go to the first and the last row. Mouse: click a row, or turn the wheel.' }
+  @{ Text = (Hint '↑↓' 'select'); Drop = 10; Tip = 'Moves the cursor from row to row.'; More = 'Home and End go to the first and the last row. Mouse: click a row or an arrow, or turn the wheel.' }
   @{ Text = (Hint 'enter' 'peek'); Drop = 9; Tip = 'Opens peek: everything about the row under the cursor, live.'; More = 'Enter or Esc closes it. Mouse: double-click a row.' }
-  @{ Text = (Hint 'PgUp/PgDn'); Drop = 16; Tip = 'Moves the cursor a screenful of rows at a time.' }
+  @{ Text = (Hint 'PgUp/PgDn'); Drop = 16; Tip = 'Moves the cursor a screenful of rows at a time.'; More = 'Mouse: click PgUp or PgDn.' }
   @{ Text = (Mode 'o' "sort:$sort"); Drop = 8; Tip = "Sorted by $($sort): $($order[$sort]). Press for $next."; More = "Ended sessions come last. The orders, in turn: $($script:SortModes -join ', ')." }
   @{ Text = (Mode 'v' $script:Layouts[$script:LayoutMode]); Drop = 11
      Tip = if ($wrap) { 'Long cells go on in the line below. Press to cut them with … instead.' } else { 'Long cells are cut with …. Press to wrap them onto the line below.' } }
@@ -6577,11 +6587,7 @@ function Get-FooterItems {
   @{ Text = (Hint 'h' 'help'); Drop = 1; Tip = 'Opens help: one screen first, then every column, state and key.' }
   @{ Text = (Hint 'q' 'quit'); Drop = 0; Tip = 'Closes ctop. Your sessions go on running.' }
 }
-function Build-Footer {
-  $fit = Fit-Hints @(Get-FooterItems) ((Get-WindowWidth) - 1)
-  $script:ShownKeys = $fit.Items   # for the hover box
-  return $fit.Line
-}
+function Build-Footer { Fit-Hints @(Get-FooterItems) ((Get-WindowWidth) - 1) }
 # Peek's bottom line. $range: which of its lines show, when it is longer than the window. The way out stays, then the range, what
 # scrolls and what the arrows do; the copying keys go first.
 function Build-PeekFooter([string]$range, [bool]$job, [bool]$mouse) {
@@ -7448,8 +7454,10 @@ function Find-Theme {
 }
 function Key-Of([string]$what) {
   switch ($what) {
-    'Up'     { [ConsoleKeyInfo]::new([char]0,  [ConsoleKey]::UpArrow,   $false, $false, $false) }
-    'Down'   { [ConsoleKeyInfo]::new([char]0,  [ConsoleKey]::DownArrow, $false, $false, $false) }
+    '↑'      { [ConsoleKeyInfo]::new([char]0,  [ConsoleKey]::UpArrow,   $false, $false, $false) }
+    '↓'      { [ConsoleKeyInfo]::new([char]0,  [ConsoleKey]::DownArrow, $false, $false, $false) }
+    'PgUp'   { [ConsoleKeyInfo]::new([char]0,  [ConsoleKey]::PageUp,    $false, $false, $false) }
+    'PgDn'   { [ConsoleKeyInfo]::new([char]0,  [ConsoleKey]::PageDown,  $false, $false, $false) }
     'Enter'  { [ConsoleKeyInfo]::new([char]13, [ConsoleKey]::Enter,     $false, $false, $false) }
     'Escape' { [ConsoleKeyInfo]::new([char]27, [ConsoleKey]::Escape,    $false, $false, $false) }
     default  { [ConsoleKeyInfo]::new([char]$what, [ConsoleKey]([int][char]$what.ToUpper()), $false, $false, $false) }
@@ -7532,28 +7540,19 @@ function Show-Pager([scriptblock]$page) {
 # A mouse event, as what it means here: @{ Select = <row ordinal> } or @{ Key = ConsoleKeyInfo } (the wheel: with its
 # Notches, which scroll an open peek first: Step-Wheel) or $null.
 #   left click on a row: select it (on the already selected row: open its peek); double-click: peek
-#   wheel: one row per notch; click a footer item: that item's key; in peek, a click closes it
-function Resolve-Mouse($e, [string]$footer, [bool]$inPeek, [int]$selOrd) {
+#   wheel: one row per notch; click a key of the bottom line ($clicks: Get-ClickCells): that key; in peek, a click closes it
+function Resolve-Mouse($e, [object[]]$clicks, [bool]$inPeek, [int]$selOrd) {
   $y = $e.Y - $(try { [Console]::WindowTop } catch { 0 })
   $n = Get-WheelNotches $e
-  if ($n) { return @{ Notches = $n; Key = (Key-Of $(if ($n -gt 0) { 'Up' } else { 'Down' })) } }
+  if ($n) { return @{ Notches = $n; Key = (Key-Of $(if ($n -gt 0) { '↑' } else { '↓' })) } }
   if ($e.Flags -band 4) { return $null }   # a wheel event with no delta
   $left = ($e.Buttons -band 1) -ne 0
   $dbl  = ($e.Flags -band 2) -ne 0
   if (-not $left -or ($e.Flags -band 1)) { return $null }   # release, other buttons, plain moves
   if ($inPeek) { if ($dbl) { return $null }; return @{ Key = (Key-Of 'Escape') } }
   $h = try { (Get-WindowHeight) } catch { 0 }
-  if ($y -eq $h - 1) {   # footer: "<key> <label>" items
-    $plain = Strip-Ansi $footer
-    # any "<key> <label>": the key, wherever in the item; "t/y/n/d copy", "+/- keep": the key clicked
-    foreach ($m in [regex]::Matches($plain, '(?<![\w/])([a-z])\s+[\w:]+(?: ID)?')) {
-      if ($e.X -ge $m.Index -and $e.X -lt $m.Index + $m.Length) { return @{ Key = (Key-Of $m.Groups[1].Value) } }
-    }
-    foreach ($m in [regex]::Matches($plain, '(?<![\w/])[a-z+-](?:/[a-z+-])+(?=\s)')) {
-      $k = if ($e.X -ge $m.Index -and $e.X -lt $m.Index + $m.Length) { [string]$plain[$e.X] }
-      if ($k -and $k -ne '/') { return @{ Key = (Key-Of $k) } }
-    }
-    if ($plain -match 'enter peek' -and $e.X -ge $plain.IndexOf('enter peek') -and $e.X -lt $plain.IndexOf('enter peek') + 10) { return @{ Key = (Key-Of 'Enter') } }
+  if ($y -eq $h - 1) {
+    foreach ($k in $clicks) { if ($e.X -ge $k.X -and $e.X -lt $k.X + $k.W) { return @{ Key = (Key-Of $k.Press) } } }
     return $null
   }
   # by Count: PowerShell reads a one-element map, [0] (one row of one line), as false
@@ -7819,20 +7818,20 @@ function Split-Words([string]$text, [int]$w, [int]$max) {
 # The hover box for this frame, or $null: with the pointer over a cell of a row (not the header, a line
 # between rows, a gap between columns, or peek), a framed box under that row (above it when there is no
 # room below), lined up with the column: @{ X; Y; Lines } in screen cells, lines already painted.
-# Over a key of the bottom line (Get-FooterItems), the box is above that line, lined up with the key.
+# Over a key of the bottom line ($keys: Build-Footer's Items), the box is above that line, lined up with the key.
 # The box holds the cell's whole value and the column's whole meaning. It never covers the hovered row's
 # own lines, the footer, or anything outside the window: when neither side has room for all of it, it takes
 # the side with more room and is cut to fit, the meaning first, then the value (its last line ends in …).
 # With no room for even one line of it on either side, there is no box.
-function Get-HoverBox($view, [object[]]$sorted, [int]$width, [int]$height) {
+function Get-HoverBox($view, [object[]]$sorted, [int]$width, [int]$height, [object[]]$keys) {
   if ($view.PeekId -or -not $view.Hover) { return $null }
   $inner = [math]::Min(56, $width - 5)   # the box and its frame in the first $width - 1 cells, all Write-Frame draws of a line
   if ($inner -lt 4) { return $null }
   $hx = [int]$view.Hover.X
   if ([int]$view.Hover.Y -eq $height - 1) {
-    $x = 2; $key = $null   # as Build-Footer joins them: a blank on each side of a key's text, one more between two keys
-    foreach ($k in $script:ShownKeys) { $w = (Strip-Ansi $k.Text).Trim().Length; if ($hx -ge $x -and $hx -lt $x + $w) { $key = $k; break }; $x += $w + 3 }
+    $key = $keys | Where-Object { $hx -ge $_.X -and $hx -lt $_.X + $_.W } | Select-Object -First 1
     if (-not $key) { return $null }
+    $x = $key.X
     $parts = @{ Title = (Strip-Ansi $key.Text).Trim(); Value = $key.Tip; Meaning = $key.More }
     $top = $height - 1; $below = $height
   } else {
@@ -8058,7 +8057,7 @@ function Format-Frame($view, [object[]]$rows, $selectedId) {
   }
   $foot = Build-Footer
   # the hover box: drawn over the table, under the cell the pointer rests on (Windows, mouse on)
-  $lines = Add-HoverBox $frame (Get-HoverBox $view $sorted (Get-WindowWidth) (Get-WindowHeight)) ((Get-WindowWidth) - 1); $footer = $foot
+  $lines = Add-HoverBox $frame (Get-HoverBox $view $sorted (Get-WindowWidth) (Get-WindowHeight) $foot.Items) ((Get-WindowWidth) - 1); $footer = $foot.Line; $clicks = @(Get-ClickCells $foot.Items)
   $w = Get-WindowWidth; $h = Get-WindowHeight; $peekMax = 0
   # the open peek's place: as it came, where its row is still to come; none, where the frame closed the peek or gave it to a job's owner
   $place = $steps = $null; if ($script:PeekId -and [string]$script:PeekId -ceq [string]$view.PeekId) { $place = $view.PeekPlace; $steps = $view.PeekSteps }
@@ -8073,7 +8072,7 @@ function Format-Frame($view, [object[]]$rows, $selectedId) {
         $range = "lines $(if ($top) { $top + 2 } else { 1 })–$($last + 1) of $($lines.Count)"
         $lines = @($lines[0]) + @($lines[($top + 1)..$last])
       }
-      $footer = Build-PeekFooter $range ([bool]$pr._Job) ([bool]$view.Mouse)
+      $footer = Build-PeekFooter $range ([bool]$pr._Job) ([bool]$view.Mouse); $clicks = @()   # (a click in peek closes it)
     }
     elseif (-not $script:Start) { $script:PeekId = $null }
   }
@@ -8090,7 +8089,7 @@ function Format-Frame($view, [object[]]$rows, $selectedId) {
     $copy = @{ Id = [string]$copyId; Transcript = $(if ($sel._Transcript -and $sel._Transcript -ne '-') { [string]$sel._Transcript } else { '' })
                Resume = (Get-ResumeCommand $sel); Contact = (Format-Contact $sel); PeerId = (Get-RowPeerId $sel); IdText = $cid.Text; IdWhat = $cid.What }
   }
-  return @{ Lines = @($lines); Footer = $footer; Ids = @(foreach ($r in $sorted) { [string]$r._SessionId }); SelectedId = $selectedId
+  return @{ Lines = @($lines); Footer = $footer; Clicks = $clicks; Ids = @(foreach ($r in $sorted) { [string]$r._SessionId }); SelectedId = $selectedId
             PeekId = $script:PeekId; PeekPlace = $place; PeekSteps = $steps; PeekMax = $peekMax; W = $w; H = $h; PageRows = [int]$script:PageRows; BodyMap = @($script:BodyMap); BodyY0 = [int]$script:BodyY0; Copy = $copy
             More = (Test-LiveOnly) -or [bool]$script:LivePending; Unread = -not (Test-AllRead); Starting = [bool]$script:Start; PollBusy = [bool]$script:Poll; Rev = $view.Rev; Front = [string]$script:CodeFront; FrontWhy = [string]$script:CodeWhy; Follow = $script:Follow }
 }
@@ -8275,7 +8274,7 @@ function Show-Packet($packet, [string]$note = '') {
   if (-not $script:TracedRows -and @($packet.Ids).Count) { $script:TracedRows = $true; Write-Trace 'first frame with sessions drawn' }
   $foot = if (Test-Flash) { "  ► $(Get-PlainSessionText $script:Flash)" } elseif ($note) { $note } else { [string]$packet.Footer }
   $script:ShownFooter = $foot
-  $script:ShownItems = if ($foot -ceq [string]$packet.Footer) { $foot } else { '' }   # a click presses a key only on these
+  $script:ShownClicks = @(if ($foot -ceq [string]$packet.Footer) { $packet.Clicks })   # a click presses a key only on these
   $script:BodyMap = @($packet.BodyMap); $script:BodyY0 = [int]$packet.BodyY0
   Write-Frame @($packet.Lines) $foot
 }
@@ -8297,7 +8296,7 @@ function Read-Keys($view, $packet) {
     if ($inp -is [ConsoleKeyInfo]) { $view.Hover = $null }   # typing: the footer's key hints come back
     if ($inp -isnot [ConsoleKeyInfo]) {   # a mouse event
       $ids = @($packet.Ids)
-      $act = Resolve-Mouse $inp $script:ShownItems ([bool]$view.PeekId) ([array]::IndexOf($ids, [string]$view.SelectedId))
+      $act = Resolve-Mouse $inp $script:ShownClicks ([bool]$view.PeekId) ([array]::IndexOf($ids, [string]$view.SelectedId))
       if (-not $act) { continue }
       if ($act.Notches -and $view.PeekId -and [string]$packet.PeekId -ceq [string]$view.PeekId -and (Step-Wheel $view $act.Notches $packet)) { continue }
       if ($null -ne $act.Select -and $act.Select -lt $ids.Count) { $view.SelectedId = $ids[$act.Select]; $view.Rev++ }
@@ -8317,7 +8316,7 @@ function Read-Keys($view, $packet) {
   if ($view.Hover -and $script:Mouse -and (Get-PointerOver) -eq 0) { $view.Hover = $null }
   # a key's box closes after 10 s too: where Windows cannot tell, the pointer still leaves the window by this line. And
   # it closes while the line shows a message in place of the keys
-  if ((Test-HoverOnKeys $view) -and (-not $script:ShownItems -or ([datetime]::UtcNow - $script:HoverAt).TotalSeconds -gt 10)) { $view.Hover = $null }
+  if ((Test-HoverOnKeys $view) -and (-not $script:ShownClicks.Count -or ([datetime]::UtcNow - $script:HoverAt).TotalSeconds -gt 10)) { $view.Hover = $null }
   if ($script:ThemeNow -and $view.Theme -ne $script:ThemeNow) { $view.Theme = $script:ThemeNow; $view.Rev++; $any = $true }   # a late answer
   if ($any) { return 'keys' }
   return $null
@@ -8449,7 +8448,8 @@ function Get-FirstList($view) {
 # The display process: keys, requests, replies, drawing. Falls back to one process if the worker fails.
 function Invoke-FrontendLoop {
   $view = New-View
-  $packet = @{ Lines = @(@{ Text = "  ctop  $(Get-Date -Format 'HH:mm:ss')   starting…"; Inverse = $true }); Footer = '  h help   q quit'; Ids = @(); PageRows = 10; BodyMap = @(); BodyY0 = 0; Rev = -1 }
+  $foot = Fit-Hints @(@{ Text = (Hint 'h' 'help'); Drop = 1 }, @{ Text = (Hint 'q' 'quit'); Drop = 0 }) ((Get-WindowWidth) - 1)
+  $packet = @{ Lines = @(@{ Text = "  ctop  $(Get-Date -Format 'HH:mm:ss')   starting…"; Inverse = $true }); Footer = $foot.Line; Clicks = @(Get-ClickCells $foot.Items); Ids = @(); PageRows = 10; BodyMap = @(); BodyY0 = 0; Rev = -1 }
   $w = $script:EarlyWorker   # started at the top of the script
   if (-not $w) { return (Invoke-Fallback $view "worker did not start: $($script:EarlyFault)") }
   $sent = -1; $tickSw = [Diagnostics.Stopwatch]::StartNew(); $dirty = $true; $listed = $false
@@ -8537,7 +8537,7 @@ function Read-WorkerFrame([string]$line) {
   if ($p.Lines -isnot [array] -or -not (& $isInt $p.Rev)) { return $null }
   foreach ($l in $p.Lines) { if ($null -ne $l -and $l -isnot [string] -and $l.GetType().FullName -ne 'System.Management.Automation.PSCustomObject') { return $null } }   # a null line draws as blank
   if ($null -ne $p.Footer -and $p.Footer -isnot [string]) { return $null }
-  if ($null -ne $p.Ids -and $p.Ids -isnot [array]) { return $null }
+  foreach ($list in $p.Ids, $p.Clicks) { if ($null -ne $list -and $list -isnot [array]) { return $null } }
   return $p
 }
 # No worker: carry on in this process, and say why on the footer for a while.

@@ -183,7 +183,7 @@ Describe 'Invoke-InProcessLoop (one process)' {
       $script:starts = [Collections.Generic.List[double]]::new(); $script:over = [Collections.Generic.List[int]]::new(); $script:clock = [Diagnostics.Stopwatch]::StartNew()
       Mock Invoke-Frame { $script:starts.Add($script:clock.Elapsed.TotalMilliseconds); $script:over.Add($(if ($view.Hover) { $view.Hover.X } else { 0 })); @{ Ids = @('a', 'b'); SelectedId = 'a'; PeekId = $null } }
       Mock Show-Packet { }; Mock Complete-PendingCopies { }; Mock Get-WindowWidth { 120 }; Mock Get-WindowHeight { 40 }
-      $script:Poll = $null; $script:Mouse = $false; $script:ThemeNow = ''; $script:ShownItems = ''; $script:BodyY0 = 5; $script:BodyMap = @(0, 1)
+      $script:Poll = $null; $script:Mouse = $false; $script:ThemeNow = ''; $script:ShownClicks = @(); $script:BodyY0 = 5; $script:BodyMap = @(0, 1)
       $q = [ConsoleKeyInfo]::new('q', [ConsoleKey]::Q, $false, $false, $false)
       $view = New-View
     }
@@ -238,6 +238,7 @@ Describe 'Read-WorkerFrame: what the display accepts from the worker' {
     @{ Name = 'a line that is a number'; Line = '{"Lines":[1],"Rev":1}' }
     @{ Name = 'no Rev';                 Line = '{"Lines":["a"]}' }
     @{ Name = 'a Rev that is text';     Line = '{"Lines":["a"],"Rev":"1"}' }
+    @{ Name = 'Clicks that are no list'; Line = '{"Lines":["a"],"Rev":1,"Clicks":"q"}' }
     @{ Name = 'a Footer that is a list'; Line = '{"Lines":["a"],"Rev":1,"Footer":[1]}' }
     @{ Name = 'Ids that are text';      Line = '{"Lines":["a"],"Rev":1,"Ids":"x"}' }
   ) {

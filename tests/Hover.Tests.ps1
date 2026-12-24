@@ -279,9 +279,9 @@ Describe 'Get-HoverBox over the bottom line' {
   BeforeAll {
     function Tip([string]$text, [int]$width = 260, [int]$at = 0) {   # the box with the pointer $at cells into the item that reads $text
       Mock Get-WindowWidth { $width }.GetNewClosure()
-      $plain = Strip-Ansi (Build-Footer); $x = $plain.IndexOf($text)
+      $foot = Build-Footer; $plain = Strip-Ansi $foot.Line; $x = $plain.IndexOf($text)
       if ($x -lt 0) { throw "no '$text' in: $plain" }
-      Get-HoverBox ([pscustomobject]@{ Hover = [pscustomobject]@{ X = $x + $at; Y = 39 }; PeekId = $null }) @() $width 40
+      Get-HoverBox ([pscustomobject]@{ Hover = [pscustomobject]@{ X = $x + $at; Y = 39 }; PeekId = $null }) @() $width 40 $foot.Items
     }
     function Words($box) { ((@($box.Lines | Select-Object -Skip 1 -First ($box.Lines.Count - 2)) | ForEach-Object { (Strip-Ansi $_).Trim('│', ' ') }) -join ' ') }
   }
@@ -293,7 +293,7 @@ Describe 'Get-HoverBox over the bottom line' {
   }
   It 'explains every key, from its first cell to its last, and is titled as the key reads' {
     Mock Get-WindowWidth { 260 }
-    $items = @((Strip-Ansi (Build-Footer)).Trim() -split '\s{2,}')
+    $items = @((Strip-Ansi (Build-Footer).Line).Trim() -split '\s{2,}')
     $items.Count | Should -BeGreaterOrEqual 16
     foreach ($i in $items) {
       foreach ($at in 0, ($i.Length - 1)) {
@@ -307,7 +307,7 @@ Describe 'Get-HoverBox over the bottom line' {
   It 'sits on the line above the keys, at the key''s left edge, inside the window' {
     $b = Tip 'x closed'
     ($b.Y + $b.Lines.Count) | Should -Be 39
-    $b.X | Should -Be (Strip-Ansi (Build-Footer)).IndexOf('x closed')
+    $b.X | Should -Be (Strip-Ansi (Build-Footer).Line).IndexOf('x closed')
     $b = Tip 'q quit' 200
     ($b.X + (Get-CellWidth (Strip-Ansi $b.Lines[0]))) | Should -BeLessOrEqual 199
   }
@@ -344,9 +344,9 @@ Describe 'Get-HoverBox over the bottom line' {
   }
   It 'is none past the last key, or in peek' {
     Mock Get-WindowWidth { 260 }
-    $end = (Strip-Ansi (Build-Footer)).Length
-    Get-HoverBox ([pscustomobject]@{ Hover = [pscustomobject]@{ X = $end + 3; Y = 39 }; PeekId = $null }) @() 260 40 | Should -BeNullOrEmpty
-    Get-HoverBox ([pscustomobject]@{ Hover = [pscustomobject]@{ X = 5; Y = 39 }; PeekId = 'x' }) @() 260 40 | Should -BeNullOrEmpty
+    $foot = Build-Footer; $end = (Strip-Ansi $foot.Line).Length
+    Get-HoverBox ([pscustomobject]@{ Hover = [pscustomobject]@{ X = $end + 3; Y = 39 }; PeekId = $null }) @() 260 40 $foot.Items | Should -BeNullOrEmpty
+    Get-HoverBox ([pscustomobject]@{ Hover = [pscustomobject]@{ X = 5; Y = 39 }; PeekId = 'x' }) @() 260 40 $foot.Items | Should -BeNullOrEmpty
   }
 }
 
@@ -437,7 +437,7 @@ Describe 'Read-Keys and Show-Packet with a hover' {
       function Drawn([int]$max) { Get-PeekFrame $view @('a', 'b', 'c', 'd') $max }
     }
     BeforeEach {
-      Mock Get-WindowWidth { 80 }; Mock Get-WindowHeight { 24 }; $script:WheelLines = 3; $script:ShownItems = ''; $script:Clock = [datetime]'2026-10-31T12:00:00'; Mock Get-Date { $script:Clock }
+      Mock Get-WindowWidth { 80 }; Mock Get-WindowHeight { 24 }; $script:WheelLines = 3; $script:ShownClicks = @(); $script:Clock = [datetime]'2026-10-31T12:00:00'; Mock Get-Date { $script:Clock }
       Mock Next-Input { if ($script:InQ.Count) { $script:InQ.Dequeue() } else { $null } }
       $view = New-View; $view.SelectedId = 'b'; $view.PeekId = 'b'
     }
@@ -487,7 +487,7 @@ Describe 'Read-Keys and Show-Packet with a hover' {
     $top = try { [Console]::WindowTop } catch { 0 }
     $script:InQ.Enqueue([pscustomobject]@{ Kind = 2; X = 4; Y = $Y + $top; Buttons = [uint32]0; Flags = [uint32]1 })
     Mock Next-Input { if ($script:InQ.Count) { $script:InQ.Dequeue() } else { $null } }
-    $view = New-View; $packet = @{ Ids = @('a'); PageRows = 1 }; $script:ShownItems = ' h help '
+    $view = New-View; $packet = @{ Ids = @('a'); PageRows = 1 }; $script:ShownClicks = @(@{ X = 2; W = 6; Press = 'h' })
     Read-Keys $view $packet | Out-Null
     $script:HoverAt = $script:HoverAt.AddSeconds(-$After)
     Read-Keys $view $packet | Out-Null
@@ -496,7 +496,7 @@ Describe 'Read-Keys and Show-Packet with a hover' {
   # the console reports no pointer that left the window, so Windows is asked what it is over (D17)
   It 'closes a box once the pointer is over another window, over a cell and over a key (line <Y>)' -ForEach @(@{ Y = 20 }, @{ Y = 39 }) {
     Mock Get-WindowHeight { 40 }; Mock Next-Input { $null }; Mock Get-PointerOver { $script:Over }
-    $script:Mouse = $true; $script:HoverAt = [datetime]::UtcNow; $script:ShownItems = ' h help '
+    $script:Mouse = $true; $script:HoverAt = [datetime]::UtcNow; $script:ShownClicks = @(@{ X = 2; W = 6; Press = 'h' })
     $view = New-View; $view.Hover = [pscustomobject]@{ X = 4; Y = $Y }; $packet = @{ Ids = @('a'); PageRows = 1 }
     try {
       foreach ($script:Over in -1, 1, -1) {   # cannot tell, over it, cannot tell
@@ -515,7 +515,7 @@ Describe 'Read-Keys and Show-Packet with a hover' {
   }
   # Sol's round 1 on acf5b10: the box stayed over the table after a click, and over a line that showed no keys
   It 'closes the box over the bottom line at a click on a key (<Key>)' -ForEach @(@{ Key = 'c compact' }, @{ Key = 'h help' }) {
-    $script:ShownItems = "  $Key "; $script:HoverAt = [datetime]::UtcNow
+    $script:ShownClicks = @(@{ X = 2; W = $Key.Length; Press = $Key.Substring(0, 1) }); $script:HoverAt = [datetime]::UtcNow
     Mock Show-Help { }; Mock Get-WindowHeight { 40 }
     $view = New-View; $view.Hover = [pscustomobject]@{ X = 2; Y = 39 }; $was = $view.Compact
     $top = try { [Console]::WindowTop } catch { 0 }
@@ -541,7 +541,7 @@ Describe 'Read-Keys and Show-Packet with a hover' {
   }
   It 'closes the box over the bottom line while that line shows a message in place of the keys' {
     Mock Write-Frame { }; Mock Get-WindowHeight { 40 }; Mock Next-Input { $null }
-    $packet = [pscustomobject]@{ Lines = @('x'); Footer = '  q quit'; Ids = @(); BodyMap = @(); BodyY0 = 0; PageRows = 1 }
+    $packet = [pscustomobject]@{ Lines = @('x'); Footer = '  q quit'; Clicks = @(@{ X = 2; W = 6; Press = 'q' }); Ids = @(); BodyMap = @(); BodyY0 = 0; PageRows = 1 }
     $view = New-View; $view.Hover = [pscustomobject]@{ X = 3; Y = 39 }; $script:HoverAt = [datetime]::UtcNow
     Show-Packet $packet; Read-Keys $view $packet | Out-Null
     $view.Hover | Should -Not -BeNullOrEmpty
@@ -563,7 +563,7 @@ Describe 'a lone row of one line' {
     $script:BodyY0 = 5; $script:BodyMap = @(0)
     Mock Get-WindowHeight { 40 }
     $top = try { [Console]::WindowTop } catch { 0 }
-    $act = Resolve-Mouse ([pscustomobject]@{ X = 3; Y = 5 + $top; Buttons = [uint32]1; Flags = [uint32]0 }) '  q quit' $false -1
+    $act = Resolve-Mouse ([pscustomobject]@{ X = 3; Y = 5 + $top; Buttons = [uint32]1; Flags = [uint32]0 }) @() $false -1
     $act | Should -Not -BeNullOrEmpty
     $act.Select | Should -Be 0
   }

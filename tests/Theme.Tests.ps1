@@ -132,7 +132,7 @@ Describe 'the bottom line' {
   BeforeEach { Reset-Theme }
   It 'has its background from the first cell to the last, the lit toggles aside (<Theme>)' -ForEach @(@{ Theme = 'dark' }, @{ Theme = 'light' }) {
     Set-Theme $Theme
-    $cells = @(Read-Cells (Format-Footer (Build-Footer) 259))
+    $cells = @(Read-Cells (Format-Footer (Build-Footer).Line 259))
     $cells.Count | Should -Be 259
     $bar = Get-Codes 'bar'; $bar | Should -Match '48;5;\d+'
     -join @($cells | Where-Object { -not $_.Sgr.StartsWith($bar) } | ForEach-Object { $_.Ch }) | Should -BeExactly ' s subagents  g gone '
@@ -144,7 +144,7 @@ Describe 'the bottom line' {
     @{ Key = 'c'; Label = 'compact' }, @{ Key = 'j'; Label = 'jobs' }, @{ Key = 'p'; Label = 'peer ID' }, @{ Key = 'x'; Label = 'closed' }, @{ Key = 't/y/n/d'; Label = 'copy' }
     @{ Key = 'r'; Label = 'poll' }, @{ Key = '+/-'; Label = 'keep 15m' }, @{ Key = 'h'; Label = 'help' }, @{ Key = 'q'; Label = 'quit' }
   ) {
-    $cells = @(Read-Cells (Format-Footer (Build-Footer) 259)); $white = Get-Codes 'white'
+    $cells = @(Read-Cells (Format-Footer (Build-Footer).Line 259)); $white = Get-Codes 'white'
     $at = (-join $cells.Ch).IndexOf(" $Key$(if ($Label) { " $Label" }) ") + 1; $at | Should -BeGreaterThan 0
     foreach ($c in $cells[$at..($at + $Key.Length - 1)]) { $c.Sgr | Should -BeLike "*;$white" }
     if ($Label) { foreach ($c in $cells[($at + $Key.Length)..($at + $Key.Length + $Label.Length)]) { $c.Sgr | Should -Not -BeLike "*$white*" } }
@@ -161,14 +161,14 @@ Describe 'the bottom line' {
   }
   # the worker builds the line, the display paints it, and learns the terminal's theme first
   It 'draws the keys in the colors of the theme in force when it is painted (built <Built>, painted <Painted>)' -ForEach @(@{ Built = 'dark'; Painted = 'light' }, @{ Built = 'light'; Painted = 'dark' }) {
-    Set-Theme $Built; $f = Build-Footer; $other = Get-Codes 'white'
+    Set-Theme $Built; $f = (Build-Footer).Line; $other = Get-Codes 'white'
     Set-Theme $Painted; $cells = @(Read-Cells (Format-Footer $f 259))
     @($cells | Where-Object { $_.Sgr -like "*;$other" }).Count | Should -Be 0
     -join @($cells | Where-Object { $_.Sgr -like "*;$(Get-Codes 'white')" } | ForEach-Object { $_.Ch }) | Should -Match '^↑↓enterPgUp/PgDnovcjpxt/y/n/df?r\+/-hq$'
   }
   It 'is plain text without color' {
     $script:Color = $false
-    $f = Format-Footer (Build-Footer) 259
+    $f = Format-Footer (Build-Footer).Line 259
     $f.Length | Should -Be 259
     $f | Should -Match '^  ↑↓ select   enter peek   PgUp/PgDn   o sort:activity   v wrap   c compact   s subagents   j jobs   g gone   p peer ID   x closed   t/y/n/d copy   .*h help   q quit +$'
   }

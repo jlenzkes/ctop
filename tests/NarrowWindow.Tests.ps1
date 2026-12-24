@@ -179,7 +179,7 @@ Describe 'a peek you have scrolled, as the window changes its size' {
       try { $null = Read-Keys $v $p } finally { $script:FixedSize = $null }
     }
   }
-  BeforeEach { Initialize-Frame; $script:Color = $false; $script:ShownItems = '' }
+  BeforeEach { Initialize-Frame; $script:Color = $false; $script:ShownClicks = @() }
 
   It 'keeps the text at every width, and is back at its line at the first (<Kind>)' -ForEach @('', 'cline', 'copilot', 'copilot-cli', 'question', 'job' | ForEach-Object { @{ Kind = $_ } }) {
     $r = New-Peeked $Kind; $page = @{}; foreach ($w in 34, 80, 120) { $page[$w] = Get-Page $r $w }
@@ -387,7 +387,7 @@ Describe 'help and the closed log in a narrow or a short window' {
 Describe 'the bottom line in a narrow window' {
   BeforeEach { Initialize-Frame; $script:Color = $false }
   It 'drops whole hints from the table''s, the arrows before the peer ID key and the keep window, and q quit last' {
-    $line = { param([int]$w) $script:FixedSize = @{ W = $w; H = 40 }; $f = Build-Footer; $script:FixedSize = $null; (Limit-Cells (Strip-Ansi $f) ($w - 1)).TrimEnd() }
+    $line = { param([int]$w) $script:FixedSize = @{ W = $w; H = 40 }; $f = (Build-Footer).Line; $script:FixedSize = $null; (Limit-Cells (Strip-Ansi $f) ($w - 1)).TrimEnd() }
     $of = { param([int]$w) (& $line $w).Trim() -split ' {3}' }
     $all = & $of 400; $all.Count | Should -BeGreaterOrEqual 16
     $long = (& $line 400).Length; @(& $of ($long + 1)).Count | Should -Be $all.Count -Because 'they all fit'; @(& $of $long).Count | Should -Be ($all.Count - 1)

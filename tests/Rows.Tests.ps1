@@ -461,7 +461,7 @@ Describe 'the feed list' {
   It 'polls, builds rows and peeks, and supplies a resume command from one added entry' -Tag 'Step5Witness' {
     $feeds = Get-Feeds -ErrorAction Stop
     @($feeds | ForEach-Object { $_.Agent }) | Should -Be @('cline', 'copilot', 'copilot-cli')
-    Mock Start-RosterPoll { }; Mock Read-Roster { }; Mock Read-ProcPoll { }; Mock Write-SwallowedErrors { }; Mock Build-Footer { '' }
+    Mock Start-RosterPoll { }; Mock Read-Roster { }; Mock Read-ProcPoll { }; Mock Write-SwallowedErrors { }; Mock Build-Footer { @{ Line = ''; Items = @() } }
     Mock Update-ClineRoster { }; Mock Update-CopilotRoster { }; Mock Update-CopilotCliRoster { }
     $now = Get-Date; $RosterInterval = 30
     $script:RosterAt = $script:Poll = $script:PollAt = $script:PollFail = $null
@@ -852,7 +852,7 @@ Describe 'a job row in the title bar and under the keys' {
   BeforeAll {
     function Frame-With([object[]]$rows, $view, [object[]]$PeekLines = $null) {
       $script:PeekLines = $PeekLines
-      Mock Start-RosterPoll { }; Mock Read-Roster { }; Mock Read-ProcPoll { }; Mock Write-SwallowedErrors { }; Mock Build-Footer { '' }
+      Mock Start-RosterPoll { }; Mock Read-Roster { }; Mock Read-ProcPoll { }; Mock Write-SwallowedErrors { }; Mock Build-Footer { @{ Line = ''; Items = @() } }
       Mock Update-ClineRoster { }; Mock Update-CopilotRoster { }; Mock Update-CopilotCliRoster { }
       Mock Get-GitInfo { @{} }
       $script:BuiltRows = $rows
