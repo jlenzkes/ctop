@@ -129,6 +129,17 @@ Describe 'ConvertTo-Hashtable (Windows PowerShell 5.1 has no ConvertFrom-Json -A
     @($h.b.List) | Should -Be @(1, 2)
     $h.b.Empty | Should -BeOfType [hashtable]
   }
+  It 'gives a list for a list, and a value for a value' { , (ConvertTo-Hashtable @(1, 'x')) | Should -BeOfType [array]; ConvertTo-Hashtable 'x' | Should -BeExactly 'x'; ConvertTo-Hashtable $null | Should -BeNullOrEmpty }
+  It 'keeps lists of each kind as they are: <Json>' -ForEach @(@{ Json = '{"l":[]}' }, @{ Json = '{"l":["one"]}' }, @{ Json = '{"l":[[1,2],[3]]}' }, @{ Json = '{"l":[null,1,"x",{"a":[{"b":null}]},[],[[]]]}' }) {
+    $h = ConvertTo-Hashtable ($Json | ConvertFrom-Json); , $h.l | Should -BeOfType [array]; $h | ConvertTo-Json -Compress -Depth 9 | Should -BeExactly $Json
+  }
+  # The saved scans hold tens of thousands of strings and numbers: a call for each was 13 s of a start on Windows PowerShell 5.1
+  It 'costs less than a call for each plain value would' {
+    $o = [pscustomobject]@{ l = [object[]](1..20000 | ForEach-Object { "$_" }) }; function One($x) { if ($x -is [hashtable]) { 1 }; if ($x -is [array]) { 2 }; return $x }
+    $its = (1..3 | ForEach-Object { (Measure-Command { ConvertTo-Hashtable $o }).TotalMilliseconds } | Measure-Object -Minimum).Minimum
+    $calls = (1..3 | ForEach-Object { (Measure-Command { foreach ($x in $o.l) { One $x } }).TotalMilliseconds } | Measure-Object -Minimum).Minimum
+    $its | Should -BeLessThan ($calls / 2)
+  }
 }
 
 Describe 'Update-Scan: what counts as a human prompt' {

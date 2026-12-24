@@ -1565,15 +1565,23 @@ $script:ScanCachePath = Join-Path $ConfigDir 'ctop-scancache.json'
 $script:ScanVerified = @{}   # keys whose file was checked this run (never saved)
 $script:CacheDays = 2
 # ConvertFrom-Json -AsHashtable for Windows PowerShell 5.1, which lacks it: parsed objects become
-# hashtables, nested ones too; arrays and plain values are kept.
+# hashtables, nested ones too; arrays and plain values are kept. One loop over what is still to be
+# looked into ($todo), and no call for each value: on 5.1 those for the saved scans took 13 s of a start.
 function ConvertTo-Hashtable($o) {
-  if ($o -is [System.Management.Automation.PSCustomObject]) {
-    $h = @{}
-    foreach ($p in $o.PSObject.Properties) { $h[$p.Name] = ConvertTo-Hashtable $p.Value }
-    return $h
+  $top = [object[]]::new(1); $top[0] = $o
+  $todo = [Collections.Generic.Queue[object]]::new(); $todo.Enqueue($top)
+  while ($todo.Count) {
+    $in = $todo.Dequeue()
+    foreach ($k in $(if ($in -is [hashtable]) { @($in.Keys) } else { [Linq.Enumerable]::Range(0, $in.Length) })) {
+      $v = $in[$k]
+      if ($null -eq $v -or $v -is [string] -or $v -is [ValueType]) { continue }
+      if ($v.GetType().Name -ceq 'PSCustomObject') { $new = @{}; foreach ($p in $v.PSObject.Properties) { $new[$p.Name] = $p.Value } }
+      elseif ($v -is [System.Collections.IList]) { $new = [object[]]::new($v.Count); $v.CopyTo($new, 0) }
+      else { continue }
+      $in[$k] = $new; $todo.Enqueue($new)
+    }
   }
-  if ($o -is [System.Collections.IList]) { return ,@(foreach ($x in $o) { ConvertTo-Hashtable $x }) }
-  return $o
+  return , $top[0]
 }
 # What a killed save leaves beside the cache: ctop-scancache.json.<pid>.tmp (a whole new cache never moved into
 # place), and ctop-scancache.json~RF*.TMP, which a save through File.Replace leaves. A .tmp whose
