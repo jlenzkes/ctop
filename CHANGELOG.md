@@ -2,6 +2,20 @@
 
 Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build number. Newest first.
 
+## 2026.12.24.5 — the arrows and the page keys of the bottom line can be clicked
+
+- A click on `↑` or `↓` in the bottom line moves the cursor a row, and one on `PgUp` or `PgDn` a screenful (Windows, with the mouse on).
+  Every other key there could be clicked already.
+- `q` typed right behind `h` or `x` closes the page it opened. It was dropped, and took a second press.
+- Help and the closed-sessions log keep their place when the window gets so tall that all of the page shows, and shorter again. They
+  went back to the top.
+- `hidden N cols` counts the columns hidden in the table under it. After a change of size it was the count of the frame before.
+- `-Snapshot` builds its frame once, where it took two to get that count right: 0.5 to 0.6 s less with 12 to 14 rows on a busy Windows
+  machine, 2.2 s less with 194. Its strip says `frame …`, since no frame came before it.
+- ctop ends at once when it refuses a `-Keep` or a `-PricingFile`. Its second process went on for about 3 s, and a program that read ctop's
+  output waited for it.
+- Peek names the main repository of a worktree also where that is a bare repository or a submodule: it read the name off the folder's path.
+
 ## 2026.12.24.4 — a scrolled peek keeps its place when the window changes its size
 
 - A peek you have scrolled stays at the text you were reading when the window gets wider, narrower, taller or shorter, in one step or in a
