@@ -644,6 +644,27 @@ Describe 'a session waiting on a question for you' -Tag Integration -Skip:$scrip
       Wait-Screen $s 'lines 1.23 of ' 5 | Should -Not -BeNullOrEmpty
     } finally { Stop-Ctop $s }
   }
+  It 'keeps the text on top when the window gets narrower, a few columns at a time, and wider again' {
+    $fx = New-Fixture (Join-Path $TestDrive 'ask3') @() -Turns 2
+    $sid = '11111111-1111-4111-8111-111111111111'
+    $ask = @{ type = 'assistant'; sessionId = $sid; timestamp = [DateTime]::UtcNow.ToString('o'); cwd = '/w'
+              message = @{ role = 'assistant'; model = 'claude-sonnet-5-5'; content = @(@{ type = 'tool_use'; id = 'toolu_ask3'; name = 'AskUserQuestion'
+                input = @{ questions = @(@{ question = 'Which one?'; header = 'One'; multiSelect = $false; options = @(1..12 | ForEach-Object { @{ label = "choice $_"; description = 'which takes two lines of a narrow window, or three ' * 2 } }) }) } }) } }
+    [IO.File]::AppendAllText((Join-Path $fx.Cfg "projects/-w/$sid.jsonl"), ($ask | ConvertTo-Json -Compress -Depth 12) + "`n")
+    $s = Start-Ctop $fx '' 14
+    try {
+      Wait-Screen $s '(?m)^live-one ' 30 | Should -Not -BeNullOrEmpty
+      & tmux send-keys -t $s Home Enter
+      Wait-Screen $s 'lines 1.13 of \d+ +PgUp/PgDn scroll' 5 | Should -Not -BeNullOrEmpty
+      & tmux send-keys -t $s PageDown PageDown
+      Wait-Screen $s 'lines 26.37 of \d+ ' 5 | Should -Not -BeNullOrEmpty
+      $top = (Get-Screen $s).Split("`n")[1]; $top | Should -Match '^ +\d+\. choice \d+: which' -Because 'the lines above it are of both kinds: those that take more at 60 columns, and those that do not'
+      foreach ($w in 150, 120, 90, 75, 60) { & tmux resize-window -t $s -x $w -y 14; Start-Sleep -Milliseconds 150 }
+      Wait-Screen $s ('^[^\n]*\n' + [regex]::Escape($top.Substring(0, 30)) + '[^\n]*\n(?!' + [regex]::Escape($top.Substring(0, 20)) + ')') 5 | Should -Not -BeNullOrEmpty
+      & tmux resize-window -t $s -x 200 -y 14
+      Wait-Screen $s ('^[^\n]*\n' + [regex]::Escape($top) + '\n[\s\S]*lines 26.37 of ') 5 | Should -Not -BeNullOrEmpty
+    } finally { Stop-Ctop $s }
+  }
 }
 
 Describe 'the thinking level in a terminal' -Tag Integration -Skip:$script:noTmux {

@@ -11,6 +11,18 @@ foreach ($def in $ctopAst.FindAll({ param($n) $n -is [System.Management.Automati
 }
 # What Add-Sample adds to: a sample falls due 2 s after the last, so on a slow machine in the middle of any test that builds rows
 $script:History = @{}; $script:CompactSeen = @{}; $script:SparkLen = 20
+# A row's peek as text: each line of it, or, with a width, each line that a window so wide draws of it
+function Get-PeekText($row, $owner = $null, [int]$width = 0) {
+  $lines = Build-Peek $row $owner; if ($width) { $lines = (Fit-Peek $lines $width 9999).Lines }
+  foreach ($l in $lines) { Strip-Ansi $(if ($l -is [string]) { $l } else { $l.Text }) }
+}
+# What a frame of the view as it is now settles, where its open peek can be scrolled $max lines: the packet, taken over by the view
+function Get-PeekFrame($view, [string[]]$ids, [int]$max) {
+  $w = Get-WindowWidth; $h = Get-WindowHeight
+  $p = @{ Ids = $ids; PageRows = 2; SelectedId = $view.SelectedId; PeekId = $view.PeekId; PeekMax = $max; W = $w; H = $h; Rev = $view.Rev
+          PeekPlace = (Step-Place $view.PeekPlace $view.PeekSteps @() @{ Max = $max } $w $h) }
+  Sync-View $view $p; $p
+}
 # For the tests of what is painted:
 # a painted line as cells: each character with the codes in force there since the last reset
 function Read-Cells([string]$line) {

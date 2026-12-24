@@ -152,8 +152,7 @@ Describe 'Get-RunningCalls: which process is an open call''s' {
 
 Describe 'peek: jobs, and the command that is running' {
   BeforeAll {
-    Mock Get-WindowWidth { 82 }
-    function Peek([string]$state, $act, [object[]]$jobs) { foreach ($l in (Build-Peek ([pscustomobject]@{ NAME = 'a'; STATE = $state; _Jobs = $jobs; _Act = $act }))) { Strip-Ansi $(if ($l -is [hashtable]) { $l.Text } else { $l }) } }
+    function Peek([string]$state, $act, [object[]]$jobs, [int]$width) { Get-PeekText ([pscustomobject]@{ NAME = 'a'; STATE = $state; _Jobs = $jobs; _Act = $act }) -width $width }
     function Ran([int]$sec) { Get-Since $t0.AddSeconds($sec).LocalDateTime }
   }
   It 'lists background jobs under one JOBS label, a branch each' {
@@ -168,7 +167,7 @@ Describe 'peek: jobs, and the command that is running' {
   }
   It 'carries a branch down beside a command that wraps' {
     $long = 'python ' + (('word ' * 20).Trim())
-    $lines = @(Peek 'awaiting 2 jobs' @{} @((Job $long 0 11), (Job $long 300 12)))
+    $lines = @(Peek 'awaiting 2 jobs' @{} @((Job $long 0 11), (Job $long 300 12)) 82)
     $at = 0..($lines.Count - 1) | Where-Object { $lines[$_] -like '  JOBS *' } | Select-Object -First 1
     $lines[$at] | Should -Match '^  JOBS         ├ running '
     $lines[$at + 1] | Should -Match '^               │ word'

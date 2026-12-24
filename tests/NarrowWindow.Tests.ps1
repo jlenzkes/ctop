@@ -42,7 +42,8 @@ BeforeAll {
     foreach ($r in $rows) { $r._Dirty = $true }
     try { Invoke-Frame $view } finally { $script:FixedSize = $null }
   }
-  function Peek-View($r, [int]$top = 0, [bool]$mouse = $true) { $v = New-View; $v.SelectedId = $v.PeekId = $r._SessionId; $v.PeekTop = $top; $v.Mouse = $mouse; $v }
+  # $down: scrolled that many lines down before its first frame
+  function Peek-View($r, [int]$down = 0, [bool]$mouse = $true) { $v = New-View; $v.SelectedId = $v.PeekId = $r._SessionId; $v.PeekSteps = @($down); $v.Mouse = $mouse; $v }
   function Initialize-Frame {   # what a frame reads from outside: nothing
     Mock Read-Roster { }; Mock Read-ProcPoll { }; Mock Start-RosterPoll { }; Mock Update-ClineRoster { }; Mock Update-CopilotRoster { }; Mock Update-CopilotCliRoster { }; Mock Update-CodeFocus { }
     Mock Write-SwallowedErrors { }; Mock Import-ClosedHistory { }; Mock Build-Rows { $script:Rows }; Mock Sort-Rows { $rows }; Mock Get-RowCeiling { }; Mock Sync-SettingsFiles { '' }; Mock Get-Date { $script:Clock }
@@ -126,17 +127,152 @@ Describe 'a peek in a narrow window' {
     $all = @((Draw @($r) (Peek-View $r) 80 900).Lines)
     $v = Peek-View $r; $p = Draw @($r) $v 80 24; $seen = [Collections.Generic.List[string]]::new(); foreach ($l in (Show-In $p.Lines 80 24)) { $seen.Add($l) }
     $p.PeekMax | Should -Be ($all.Count - 23)
-    $script:W = 80; $script:H = 24; Mock Get-WindowHeight { $(if ($script:FixedSize) { $script:FixedSize.H } else { 24 }) }
+    $script:W = 80; $script:H = 24; Mock Get-WindowHeight { $(if ($script:FixedSize) { $script:FixedSize.H } else { 24 }) }; Mock Get-WindowWidth { $(if ($script:FixedSize) { $script:FixedSize.W } else { 80 }) }
     for ($n = 0; $n -lt 9; $n++) { $null = Apply-Key $v (Key PageDown) $p; $p = Draw @($r) $v 80 24; foreach ($l in (Show-In $p.Lines 80 24)) { $seen.Add($l) } }
     $p.Footer | Should -Match "lines \d+–$($all.Count) of $($all.Count) "
     foreach ($l in (Show-In $all 80 900)) { $seen.Contains($l) | Should -BeTrue -Because "'$l' can be scrolled to" }
   }
+  It 'shows every character of a job''s command, two cells wide or one, down to 17 columns' {
+    $j = New-Job; $j._JobRec.Full = '漢字のab フォルダー'
+    foreach ($w in 17, 18, 19, 40) {
+      $lines = @(Get-PeekText $j -width $w); $at = [array]::FindIndex([string[]]$lines, [Predicate[string]] { param($l) $l -match '^  COMMAND' })
+      Squash (-join $lines[$at..($lines.Count - 1)]) | Should -BeLike '*漢字のabフォルダー' -Because "at $w columns"
+      foreach ($l in $lines) { Get-CellWidth $l | Should -BeLessThan $w }
+    }
+  }
   It 'looks as it did in a window as wide as its text' {
     $r = New-Session 'cline'
     $lines = Show-In (Draw @($r) (Peek-View $r) 240 900).Lines 240 900
-    $script:FixedSize = @{ W = 240; H = 900 }
-    $want = @(foreach ($l in (Build-Peek $r)) { (Strip-Ansi $(if ($l -is [string]) { $l } else { $l.Text })).TrimEnd() })
-    $script:FixedSize = $null; $lines | Should -Be $want
+    $lines | Should -Be @(foreach ($l in (Get-PeekText $r)) { $l.TrimEnd() })
+  }
+}
+
+# Where a reader was: the count of characters, blanks and rails aside, before the first line under the title. It is the same at every
+# width, so what these tests ask does not go by how ctop finds the place.
+Describe 'a peek you have scrolled, as the window changes its size' {
+  BeforeAll {
+    function New-Peeked([string]$kind) {
+      $r = New-Session $(if ($kind -in 'cline', 'copilot', 'copilot-cli') { $kind }); $r._Act.Effort = $null   # (no THINKING line to fold: it has a test of its own)
+      if ($kind -eq 'question') {   # two that offer the same
+        $r._Act.Questions = @(foreach ($q in 'Which color should the button have, now that the page is dark?', 'And the link under it?') { @{ Header = 'Color'; Text = $q; Options = @('The same as before', 'The same as before'); Multi = $true } })
+      }
+      if ($kind -eq 'job') { $r = New-Job; $r._JobRec.Full = (1..60 | ForEach-Object { 'word{0:d2}' -f $_ }) -join ' ' }
+      $r
+    }
+    function Get-Rows($r) { if ($r._Job) { New-Session '' }; $r }   # a job's under its session
+    # a window dragged through these sizes, a frame drawn at each: the view and the frame cross to the worker and back as they do in ctop
+    function Send($what) { ConvertFrom-Json (ConvertTo-AsciiJson $what) }
+    function Drag($r, $v, [object[]]$sizes) { foreach ($s in $sizes) { $p = Draw @(Get-Rows $r) (Send $v) $s[0] $s[1]; Sync-View $v (Send $p) }; $p }
+    # the whole page at that width: its lines, and how many characters come before each
+    function Get-Page($r, [int]$w) {
+      $lines = Show-In (Draw @(Get-Rows $r) (Peek-View $r) $w 900).Lines $w 900; $n = 0
+      @{ Lines = $lines; Before = @(foreach ($l in $lines) { $n; $n += (Squash $l).Length }) + $n }
+    }
+    # keys and turns of the wheel (a number: that many notches, down below 0), read together in a window of that size
+    function Enter-Keys($v, $p, [object[]]$inputs, [object[]]$size) {
+      $script:InQ = [Collections.Generic.Queue[object]]::new(); $script:FixedSize = @{ W = $size[0]; H = $size[1] }
+      foreach ($i in $inputs) {
+        if ($i -isnot [int]) { $script:InQ.Enqueue((Key $i)); continue }
+        foreach ($n in 1..[math]::Abs($i)) { $script:InQ.Enqueue([pscustomobject]@{ Kind = 2; X = 5; Y = 5; Buttons = [uint32]([long]((120 * [math]::Sign($i)) -band 0xFFFF) -shl 16); Flags = [uint32]4 }) }
+      }
+      Mock Next-Input { if ($script:InQ.Count) { $script:InQ.Dequeue() } else { $null } }
+      try { $null = Read-Keys $v $p } finally { $script:FixedSize = $null }
+    }
+  }
+  BeforeEach { Initialize-Frame; $script:Color = $false; $script:ShownItems = '' }
+
+  It 'keeps the text at every width, and is back at its line at the first (<Kind>)' -ForEach @('', 'cline', 'copilot', 'copilot-cli', 'question', 'job' | ForEach-Object { @{ Kind = $_ } }) {
+    $r = New-Peeked $Kind; $page = @{}; foreach ($w in 34, 80, 120) { $page[$w] = Get-Page $r $w }
+    $v = Peek-View $r; $max = (Drag $r $v @(, (80, 9))).PeekMax; $max | Should -BeGreaterThan 2
+    for ($top = 1; $top -le $max; $top += 3) {   # (every line takes a minute)
+      $v = Peek-View $r $top; $first = Drag $r $v @(, (80, 9)); $first.PeekPlace.Top | Should -Be $top
+      $at = $page[80].Before[$top + 1]; $blank = -not $page[80].Lines[$top + 1]
+      foreach ($w in 34, 120) {
+        $p = Drag $r $v @(, ($w, 9)); $to = $p.PeekPlace.Top + 1; $before = $page[$w].Before; $why = "line $top of 80 columns, at ${w}: '$($page[80].Lines[$top + 1])' is not in '$($page[$w].Lines[$to])'"
+        $before[$to] | Should -BeLessOrEqual $at -Because $why
+        if ($p.PeekPlace.Top -lt $p.PeekMax) { if ($blank) { $page[$w].Lines[$to] | Should -BeNullOrEmpty -Because $why } else { $before[$to + 1] | Should -BeGreaterThan $at -Because $why } }
+      }
+      $p = Drag $r $v @(, (80, 9)); $p.PeekPlace.Top | Should -Be $top; Show-In $p.Lines 80 9 | Should -Be (Show-In $first.Lines 80 9)
+    }
+  }
+  It 'stays where it is in a drag, a column at a time' {
+    $r = New-Peeked ''; $v = Peek-View $r 14; $was = Drag $r $v @(, (80, 9)); $page = Get-Page $r 60; $at = (Get-Page $r 80).Before[15]
+    $p = Drag $r $v @(foreach ($w in 79..60) { , ($w, 9) }); $page.Before[$p.PeekPlace.Top + 1] | Should -BeLessOrEqual $at; $page.Before[$p.PeekPlace.Top + 2] | Should -BeGreaterThan $at
+    $p = Drag $r $v @(for ($w = 63; $w -lt 120; $w += 3) { , ($w, 9) }; for ($w = 119; $w -ge 80; $w -= 3) { , ($w, 9) }); Show-In $p.Lines 80 9 | Should -Be (Show-In $was.Lines 80 9)
+  }
+  It 'is back at its line after a size that all of it fits in' {
+    $r = New-Peeked 'job'; $v = Peek-View $r 3; $was = Drag $r $v @(, (34, 14)); $was.PeekPlace.Top | Should -Be 3
+    $p = Drag $r $v @(, (200, 14)); $p.PeekMax | Should -Be 0
+    $p = Drag $r $v @(, (34, 14)); Show-In $p.Lines 34 14 | Should -Be (Show-In $was.Lines 34 14)
+  }
+  # In a short window THINKING goes onto the line above where that saves one (at 61 to 88 columns here, not at 90, 58 or 44): that page has
+  # its text in another order
+  It 'keeps the text where THINKING goes onto the MODEL line or comes off it (from <From> columns: <Text>)' -ForEach @(
+    @{ From = 64; Text = '^ +\(xhigh effort\)'; To = @{ 58 = '^  THINKING +xhigh'; 90 = '^  THINKING +xhigh'; 80 = 'MODEL mythos-5 \(xhigh effort\)' } }
+    @{ From = 58; Text = '^  THINKING +xhigh'; To = @{ 64 = '^ +\(xhigh effort\)'; 80 = 'MODEL mythos-5 \(xhigh effort\)'; 71 = 'MODEL mythos-5 \(xhigh$'; 44 = '^  THINKING +xhigh' } }
+    @{ From = 58; Text = '^ +BRANCH fix'; To = @{ 64 = '\)      BRANCH fix'; 80 = '^ +BRANCH fix'; 44 = 'mythos-5      BRANCH$' } }
+    @{ From = 80; Text = '^ +BRANCH fix'; To = @{ 58 = '^ +BRANCH fix'; 64 = '\)      BRANCH fix'; 90 = 'MODEL mythos-5      BRANCH fix' } }
+    @{ From = 50; Text = '^ +mythos-5 \(xhigh effort\)'; To = @{ 58 = 'MODEL mythos-5$'; 44 = '^ +MODEL mythos-5'; 80 = 'MODEL mythos-5 \(' } }
+  ) {
+    $script:Color = $true; $r = New-Session ''; $r.MODEL = 'mythos-5'   # (painted: the colors are not text)
+    $top = 0; do { $top++; $top | Should -BeLessThan 60; $v = Peek-View $r $top; $p = Drag $r $v @(, ($From, 9)) } until ((Show-In $p.Lines $From 9)[1] -match $Text)
+    foreach ($w in $To.Keys) {
+      (Show-In (Drag $r $v @(, ($w, 9))).Lines $w 9)[1] | Should -Match $To[$w] -Because "at $w columns"
+      (Drag $r $v @(, ($From, 9))).PeekPlace.Top | Should -Be $top
+    }
+  }
+  It 'shows a cut value''s last line for text past its cut, and that text again where there is room for it' {
+    $r = New-Session 'cline'; $r._Act.LastFull = (1..200 | ForEach-Object { 'w{0:d3}' -f $_ }) -join ' '   # 12 lines: 144 words at 80 columns, 48 at 40
+    $top = [array]::FindIndex([string[]](Get-Page $r 80).Lines, [Predicate[string]] { param($l) $l -match 'w100' }) - 1
+    $v = Peek-View $r $top; $was = Drag $r $v @(, (80, 9)); $word = [regex]::Match((Show-In $was.Lines 80 9)[1], 'w\d+').Value; $word | Should -BeGreaterThan 'w080'
+    $p = Drag $r $v @(, (40, 9)); (Show-In $p.Lines 40 9)[1] | Should -Match '^ {2,15}w0.*…$'
+    $p = Drag $r $v @(, (200, 9)); (Show-In $p.Lines 200 9) -join ' ' | Should -Match $word
+    $p = Drag $r $v @(, (80, 9)); Show-In $p.Lines 80 9 | Should -Be (Show-In $was.Lines 80 9)
+  }
+  It 'keeps its line in a job''s command of blanks and empty lines' {
+    $r = New-Job; $r._JobRec.Full = (@(foreach ($n in 1..12) { "a$n" + ' ' * 70 + "b$n"; ''; '    ' }) -join "`n")
+    foreach ($down in 9, 10, 11, 13, 16, 19, 22, 26, 30) {
+      $v = Peek-View $r $down; $was = Drag $r $v @(, (60, 9))
+      foreach ($w in 34, 100, 60) { $p = Drag $r $v @(, ($w, 9)) }; $p.PeekPlace.Top | Should -Be $down
+    }
+    $v = Peek-View $r 17; $p = Drag $r $v @(, (60, 9)); $n = [regex]::Match(((Show-In $p.Lines 60 9) -join ' '), 'b\d+').Value
+    $p = Drag $r $v @(, (100, 9)); (Show-In $p.Lines 100 9) -join ' ' | Should -Match "$n\b"
+  }
+  It 'takes keys and the wheel pressed before the frame of the new size from there (<Case>)' -ForEach @(
+    @{ Case = 'down a page'; Keys = @('PageDown') }, @{ Case = 'a notch'; Keys = @(-1) }, @{ Case = 'up, then two notches down'; Keys = @('PageUp', -1, -1) }, @{ Case = 'past the end and back'; Keys = @('PageDown') * 9 + @('PageUp') }
+  ) {
+    $r = New-Peeked ''; $v = Peek-View $r 99; $old = Drag $r $v @(, (120, 9)); $old.PeekPlace.Top | Should -Be $old.PeekMax   # its end there; at 34 there is more below
+    $w = Peek-View $r 99; $q = Drag $r $w @((120, 9), (34, 9)); Enter-Keys $w $q $Keys (34, 9); $want = Drag $r $w @(, (34, 9))
+    Enter-Keys $v $old $Keys (34, 9); $v.PeekId | Should -Be $r._SessionId -Because 'the wheel stays with a peek that has more to read'
+    $late = Draw @($r) $v 120 9; $late.Rev = $v.Rev - 1   # one of the size before: shown, but not taken over
+    $p = Drag $r $v @(, (34, 9)); $p.PeekPlace.Top | Should -Be $want.PeekPlace.Top; $p.PeekPlace.Top | Should -Not -Be $q.PeekPlace.Top
+  }
+  It 'takes a page key before another row''s peek is drawn within its length' {   # Sol, round 2 on PR #18
+    $a = New-Session ''; $b = New-Peeked 'cline'; $b._SessionId = 'b'; $v = Peek-View $a; $p = Draw @($a, $b) $v 80 14; Sync-View $v $p
+    Enter-Keys $v $p @('DownArrow', 'PageDown', 'PageDown', 'PageDown', 'PageUp') (80, 14); $q = Draw @($a, $b) $v 80 14
+    $q.PeekId | Should -Be 'b'; $q.PeekMax | Should -BeGreaterThan 0; $q.PeekPlace.Top | Should -Be ([math]::Max(0, $q.PeekMax - 12))
+  }
+  It 'stays at its top where it was not scrolled, and starts there when it is opened again' {
+    $r = New-Peeked ''; $v = Peek-View $r; $p = Drag $r $v @((120, 9), (34, 9), (80, 9)); $p.PeekPlace.Top | Should -Be 0
+    Enter-Keys $v $p @('PageDown') (80, 9); $p = Drag $r $v @((80, 9), (34, 9)); $p.PeekPlace.Top | Should -BeGreaterThan 0
+    Enter-Keys $v $p @('Escape', 'Enter') (34, 9); $p = Drag $r $v @((34, 9), (80, 9)); $p.PeekPlace.Top | Should -Be 0
+  }
+  It 'keeps the number of its line at one size, where the text gets shorter and longer again' {   # as a live peek does by itself
+    $r = New-Peeked 'job'; $long = $r._JobRec.Full; $v = Peek-View $r 99; $p = Drag $r $v @(, (34, 9)); $end = $p.PeekMax; $p.PeekPlace.Top | Should -Be $end
+    $r._JobRec.Full = $long.Substring(0, 200); $p = Drag $r $v @(, (34, 9)); $p.PeekMax | Should -BeLessThan $end; $p.PeekPlace.Top | Should -Be ($short = $p.PeekMax)
+    $r._JobRec.Full = $long; foreach ($n in 1, 2) { (Drag $r $v @(, (34, 9))).PeekPlace.Top | Should -Be $short }
+    (Drag $r $v @((80, 9), (34, 9))).PeekPlace.Top | Should -Be $short -Because 'that is what was on the screen before the window changed'
+  }
+  It 'starts at the top of the owner''s peek when a job''s becomes that' {
+    $j = New-Peeked 'job'; $v = Peek-View $j 3; (Drag $j $v @(, (34, 9))).PeekPlace.Top | Should -Be 3
+    $s = New-Session ''; $p = Draw @($s) (Send $v) 34 9; $p.PeekId | Should -Be $s._SessionId; $p.PeekPlace.Top | Should -Be 0
+  }
+  It 'keeps its place through frames without its row, while ctop starts' {
+    $r = New-Peeked ''; $v = Peek-View $r 5; $p = Drag $r $v @(, (80, 9)); Enter-Keys $v $p @(-1) (80, 9)
+    $other = New-Session ''; $other._SessionId = 'other'; $script:Start = 'live'
+    $script:FixedSize = @{ W = 80; H = 9 }; Set-View $v
+    try { $p = Format-Frame $v @($other) $r._SessionId; $p.PeekId | Should -Be $r._SessionId; Sync-View $v $p } finally { $script:Start = $script:FixedSize = $null }
+    (Drag $r $v @(, (80, 9))).PeekPlace.Top | Should -Be 8
   }
 }
 

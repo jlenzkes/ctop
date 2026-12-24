@@ -113,7 +113,7 @@
   sees. Width: -MaxWidth, else the window's, else 200 columns.
 
 .NOTES
-  VERSION 2026.12.24.3 — calendar versioning: YYYY.MM.DD of the build, then that day's build
+  VERSION 2026.12.24.4 — calendar versioning: YYYY.MM.DD of the build, then that day's build
   number. Shown as "build …" at the end of the instrument strip (line 2), on the help screen and
   on any crash message; -Version prints it.
   Release notes: CHANGELOG.md, beside this script.
@@ -153,7 +153,7 @@ param(
   [switch]$Version,
   [Parameter(DontShow)][switch]$Worker
 )
-$script:CtopVersion = '2026.12.24.3'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
+$script:CtopVersion = '2026.12.24.4'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
 if ($Version) { "ctop $script:CtopVersion"; return }
 # CTOP_TRACE=<file>: each process appends when it reaches a startup phase (Unix ms, ms since its own start,
 # role, phase), to see where startup time goes. Off unless set; failures to write are ignored.
@@ -462,13 +462,18 @@ function Get-PlainSessionText([string]$text) {
 # A line of a page (help, the closed log, a peek) as the lines a window draws it in, $cells wide each. Every page asks here,
 # so no line loses its end at the window's edge. What does not fit goes on below, under the line's own text: after its label,
 # which two blanks end (help's one-letter source counts as label), or, where that leaves less than half the line or 20 cells,
-# at the line's indent. $cont, if given, starts those lines instead (a tree's rail). Colors go on. $max: the most lines, the last
-# of them cut with an ellipsis (0: as many as it takes). A line that cannot be wrapped comes back whole, to be cut when drawn.
-function Wrap-Line($line, [int]$cells, [string]$cont = '', [int]$max = 0) {
+# at the line's indent. Colors go on. A peek's long value (Peek-Block) goes on under itself, its rail before it, one cell narrower and
+# in at most Max lines, the last of them cut with an ellipsis. Returns each line drawn, and which character of the text, its colors
+# aside, it starts with (At). A line that cannot be wrapped comes back whole, to be cut when drawn.
+function Wrap-Line($line, [int]$cells) {
+  $cont = ''; $max = 0; $text = $line
+  if ($line -isnot [string]) {
+    $text = [string]$line.Text
+    if ($line.Max) { $cont = ' ' * 15 + $line.Rail; $max = $line.Max; $cells--; $line = $text }
+  }
   try {
-    $text = if ($line -is [string]) { $line } else { [string]$line.Text }
     $plain = (Strip-Ansi $text).TrimEnd(' '); $first = Limit-Cells $plain $cells
-    if ($cells -lt 1 -or $first.Length -eq $plain.Length) { return $line }
+    if ($cells -lt 1 -or $first.Length -eq $plain.Length) { return @{ Line = $line; At = 0 } }
     $start = [regex]::Match($first, '^( *)(?:[^ ]+(?: [^ ]+)*  +(?:[A-Z]  )?(?=[^ ]))?')
     if (-not $cont) { $cont = ' ' * (Get-CellWidth $start.Value) }
     $least = [math]::Max(20, [math]::Ceiling($cells / 2))
@@ -489,12 +494,26 @@ function Wrap-Line($line, [int]$cells, [string]$cont = '', [int]$max = 0) {
         if ($c.At -lt $to) { $within += $c.Code.Length }
       }
       $piece = $(if ($out.Count) { $cont }) + $on + $text.Substring($i + $before, [math]::Max(0, $to + $within - $i - $before)) + $(if ($cut) { [char]0x2026 }) + $(if ($codes.Count) { $off })
-      if ($line -is [string]) { $out.Add($piece) } else { $l = $line.Clone(); $l.Text = $piece; $out.Add($l) }
+      if ($line -isnot [string]) { $l = $line.Clone(); $l.Text = $piece; $piece = $l }
+      $out.Add(@{ Line = $piece; At = $i })
       if ($cut) { break }
       $i += $n; while ($i -lt $plain.Length -and $plain[$i] -eq ' ') { $i++ }
     }
     $out.ToArray()
-  } catch { $line }
+  } catch { @{ Line = $line; At = 0 } }
+}
+# A line of a job's command (Build-JobPeek), as Wrap-Line returns one: as it is written, every blank of it, cut where the cells end.
+function Split-Written([string]$text, [int]$cells) {
+  $cells = [math]::Max([math]::Min(16, $cells), $cells - 1); $under = ' ' * [math]::Max(0, [math]::Min(15, $cells - 1))
+  $i = 0; $cont = ''
+  do {
+    $rest = $text.Substring($i); $n = (Limit-Cells $rest ($cells - $cont.Length)).Length
+    if (-not $n) {   # one character, wider than what is left of the line
+      $n = [Globalization.StringInfo]::GetNextTextElement($rest, 0).Length; $cont = ' ' * [math]::Max(0, $cells - (Get-CellWidth $rest.Substring(0, $n)))
+    }
+    @{ Line = $cont + $rest.Substring(0, $n); At = $i }
+    $i += $n; $cont = $under
+  } while ($i -lt $text.Length)
 }
 # How much of $rest goes on a line of $room cells, when the lines below it have $below: up to a blank, so that a word is cut only
 # where it is longer than a line, or alone on this one. A no-break space is not a blank.
@@ -507,19 +526,22 @@ function Get-LineBreak([string]$rest, [int]$room, [int]$below) {
   if ($rest.Substring(0, $at).Trim($blank) -and (Limit-Cells $word $below).Length -eq $word.Length) { return $at }
   $n
 }
-# A page's text as a window draws it, $cells wide: its lines, and which line of $text each is of.
+# A page's text as a window draws it, $cells wide: its lines, which line of $text each is of, and which character it starts with.
 function Wrap-Page([object[]]$text, [int]$cells) {
-  $lines = [System.Collections.Generic.List[object]]::new(); $of = [System.Collections.Generic.List[int]]::new()
-  for ($k = 0; $k -lt $text.Count; $k++) { foreach ($l in (Wrap-Line $text[$k] $cells)) { $lines.Add($l); $of.Add($k) } }
-  @{ Lines = $lines; Of = $of }
+  $lines = [System.Collections.Generic.List[object]]::new(); $of = [System.Collections.Generic.List[int]]::new(); $at = [System.Collections.Generic.List[int]]::new()
+  for ($k = 0; $k -lt $text.Count; $k++) {
+    foreach ($l in $(if ($text[$k].Written) { Split-Written $text[$k].Text $cells } else { Wrap-Line $text[$k] $cells })) { $lines.Add($l.Line); $of.Add($k); $at.Add($l.At) }
+  }
+  @{ Lines = $lines; Of = $of; At = $at }
 }
-# The same page at another width (both from Wrap-Page): which line of $now has the character that line $at of $was starts with, so
-# that a reader stays where they were. Blanks do not count: how many there are differs by width.
-function Find-SameText($was, [int]$at, $now) {
-  $length = { param($l) ((Strip-Ansi $(if ($l -is [string]) { $l } else { $l.Text })) -replace ' ').Length }
-  $k = $was.Of[$at]; $before = 0; for ($i = $was.Of.IndexOf($k); $i -lt $at; $i++) { $before += & $length $was.Lines[$i] }
-  $to = $now.Of.IndexOf($k); $end = $now.Of.LastIndexOf($k)
-  while ($to -lt $end -and ($before -= & $length $now.Lines[$to]) -ge 0) { $to++ }
+# The same text at another width (two pages of it, from Wrap-Page): which line of $now has the character that line $line of $was starts
+# with, so that a reader stays where they were.
+function Find-SameText($was, [int]$line, $now) {
+  $k = $was.Of[$line]; $c = $was.At[$line]
+  # where one of the two has THINKING within the line above it (Fit-Peek)
+  if (($f = $was.Fold) -and -not $now.Fold -and $k -eq $f.Of -and $c -ge $f.At) { $c -= $f.Length; if ($c -lt $f.At) { $k++; $c = 0 } }
+  if (($f = $now.Fold) -and -not $was.Fold) { if ($k -eq $f.Of + 1) { $k--; $c = $f.At + 1 } elseif ($k -eq $f.Of -and $c -ge $f.At) { $c += $f.Length } }
+  $to = $now.Of.IndexOf($k); while ($to + 1 -lt $now.Of.Count -and $now.Of[$to + 1] -eq $k -and $now.At[$to + 1] -le $c) { $to++ }
   $to
 }
 # Move the cursor, never past the console buffer's last row. The window can shrink between reading its
@@ -2180,24 +2202,29 @@ function Get-PeekTimeLines($r, [string]$more = '') {
   "  TURN         $(if ($turn) { "$(Paint $turn (Cell-Color 'TURN' $r)) so far" } else { '-' })"
   if (-not $r._Parent) { "  TURNS        $((Get-PlainSessionText $r.TURNS).PadRight(7)) prompts and slash commands you sent$more" }
 }
-# Peek's lines as a window $width cells wide draws them, with $rows lines for them (the footer's below). Where they are too many,
-# the THINKING line goes onto the CTX / MODEL line above it, after the model, if the two take fewer lines so; else it stays, and
-# peek scrolls.
-function Fit-Peek([object[]]$lines, [int]$rows, [int]$width) {
-  $cells = $width - 1   # what Write-Frame draws of a line
-  $page = Wrap-Page $lines $cells; $drawn = $page.Lines
-  if ($drawn.Count -le $rows) { return ,$drawn.ToArray() }
+# Peek's page (Wrap-Page) in a window of $width by $height, the bottom line aside. Max: how many lines it can be scrolled.
+function Fit-Peek([object[]]$lines, [int]$width, [int]$height) {
+  $page = Wrap-Page $lines ($width - 1)   # what Write-Frame draws of a line
+  $rows = [math]::Max(2, $height - 1)
+  if ($page.Lines.Count -gt $rows) { Join-Thinking $page $lines ($width - 1) }
+  $page.Max = [math]::Max(0, $page.Lines.Count - $rows)
+  $page
+}
+# In a page too long for its window, the THINKING line goes onto the CTX / MODEL line above it, after the model, if the two take fewer
+# lines so (Fold: which line, and what of it is THINKING's); else it stays, and peek scrolls.
+function Join-Thinking($page, [object[]]$lines, [int]$cells) {
   $t = -1
   for ($k = 0; $k -lt $lines.Count; $k++) { if ($lines[$k] -is [string] -and $lines[$k].StartsWith('  THINKING     ')) { $t = $k; break } }
-  if ($t -lt 1 -or $lines[$t - 1] -isnot [string]) { return ,$drawn.ToArray() }
+  if ($t -lt 1 -or $lines[$t - 1] -isnot [string]) { return }
   # (as Copilot CLI's peek shows it: "(high effort)" after the model, before BRANCH)
   $add = ' (' + ($lines[$t].Trim() -replace '^THINKING\s+', '') + ' effort)'
-  $m = $lines[$t - 1]; $at = $m.IndexOf('      BRANCH ')
-  $folded = if ($at -ge 0) { $m.Substring(0, $at) + $add + $m.Substring($at) } else { $m + $add }
-  $one = [object[]]@(Wrap-Line $folded $cells)
-  $at = $page.Of.IndexOf($t - 1); $n = $page.Of.LastIndexOf($t) - $at + 1   # the two lines, as drawn
-  if ($one.Count -lt $n) { $drawn.RemoveRange($at, $n); $drawn.InsertRange($at, $one) }
-  return ,$drawn.ToArray()
+  $m = $lines[$t - 1]; $at = $m.IndexOf('      BRANCH '); if ($at -lt 0) { $at = $m.Length }
+  $one = @(Wrap-Line $m.Insert($at, $add) $cells)
+  $from = $page.Of.IndexOf($t - 1); $n = $page.Of.LastIndexOf($t) - $from + 1   # the two lines, as drawn
+  if ($one.Count -ge $n) { return }
+  foreach ($l in 'Lines', 'Of', 'At') { $page[$l].RemoveRange($from, $n) }
+  foreach ($l in $one) { $page.Lines.Insert($from, $l.Line); $page.Of.Insert($from, $t - 1); $page.At.Insert($from, $l.At); $from++ }
+  $page.Fold = @{ Of = $t - 1; At = (Strip-Ansi $m.Substring(0, $at)).Length; Length = $add.Length }
 }
 # Peek's ACTIVITY line, with what each of $signs means. No-break spaces keep the samples together (a blank is one too), and each
 # sign beside its words, where the line is wrapped.
@@ -3416,7 +3443,6 @@ function New-ClineRow($e, [bool]$sample) {
   }
 }
 function Build-ClinePeek([object]$r) {
-  $pw = (Get-WindowWidth) - 2
   $m = $r._Cline.M; $e = $r._Cline
   $name = (Get-PlainSessionText $r.NAME).Trim(); $source = Get-PlainSessionText $m.source
   $where = switch -Regex ($source) { '^vscode$' { 'in VS Code' } '^cli$' { 'in the cline command' } default { if ($source) { "from $source" } else { '' } } }
@@ -3425,7 +3451,7 @@ function Build-ClinePeek([object]$r) {
     @{ Text = "  ctop — $name   (live)"; Inverse = $true },
     '',
     "  NAME         $name      a Cline session $where",
-    $(if ($r.TITLE) { Peek-Block 'TITLE' $r.TITLE $pw } else { $null }),
+    $(if ($r.TITLE) { Peek-Block 'TITLE' $r.TITLE } else { $null }),
     $(if ($r._Gone) { "  GONE         $(Get-Since $r._Gone) ago" } else { $null }),
     $ended,
     $(if ($r._Gone -and $e.Open) { "  NOTE         Cline still lists it as $(Get-PlainSessionText $e.Status), but its process (pid $(Get-PlainSessionText $m.pid)) has gone: its window or command was closed" } else { $null }),
@@ -3434,11 +3460,11 @@ function Build-ClinePeek([object]$r) {
     "  PID          $(Get-PlainSessionText $r.PID)      $(if ($source -eq 'vscode') { "the VS Code window's extension host: it lives as long as the window, and runs every other extension too" } else { '' })",
     "  STARTED      $(if ($r._StartedAt) { $r._StartedAt.ToString('yyyy-MM-dd HH:mm:ss') } else { '-' })   (age $(Get-PlainSessionText $r.AGE))",
     $(Get-PeekTimeLines $r),
-    $(Peek-Block 'TOOLS' "$($r.TOOLS) calls$(if ($r._Act.ToolMix) { ':  ' + $r._Act.ToolMix })" $pw),
+    $(Peek-Block 'TOOLS' "$($r.TOOLS) calls$(if ($r._Act.ToolMix) { ':  ' + $r._Act.ToolMix })"),
     "  CTX          $(Get-PlainSessionText $r.CTX) tokens in context      MODEL $(Paint (Get-PlainSessionText $r.MODEL) (Cell-Color 'MODEL' $r))$(if ($m.provider) { " ($(Get-PlainSessionText $m.provider))" })      BRANCH $(Get-PlainSessionText $r.BRANCH)",
     "  COST         $(Get-PlainSessionText $r.COST) as Cline reports it$(if ($r.RATE -and $r.RATE -ne '-') { "   ($(Get-PlainSessionText $r.RATE)/h)" })     tokens: in $(Get-PlainSessionText $r._Act.InTok)  out $(Get-PlainSessionText $r._Act.OutTok)  cache read $(Get-PlainSessionText $r._Act.CacheR)  cache write $(Get-PlainSessionText $r._Act.CacheW)",
     $(Get-PeekActivityLine $r '█ working', '▒ thinking', '· idle'),
-    $(Peek-Block 'LAST ACTION' $(if ($r._Act.LastFull) { $r._Act.LastFull } else { $r.'LAST ACTION' }) $pw),
+    $(Peek-Block 'LAST ACTION' $(if ($r._Act.LastFull) { $r._Act.LastFull } else { $r.'LAST ACTION' })),
     "  CWD          $(Get-PlainSessionText $r.CWD)",
     "  SESSION ID   $(Get-PlainSessionText $r._SessionId)",
     "  MESSAGES     $(Get-PlainSessionText $r._Transcript)"
@@ -3970,7 +3996,6 @@ function New-CopilotRow($e, [bool]$sample) {
   }
 }
 function Build-CopilotPeek([object]$r) {
-  $pw = (Get-WindowWidth) - 2
   $e = $r._Copilot; $act = $r._Act; $name = (Get-PlainSessionText $r.NAME).Trim()
   $names = @('Pending', 'Complete', 'Cancelled', 'Failed', 'NeedsInput')
   $said = if ($null -ne $act.ChatState -and $act.ChatState -ge 0 -and $act.ChatState -lt $names.Count) { $names[$act.ChatState] } else { 'no request yet' }
@@ -3978,19 +4003,19 @@ function Build-CopilotPeek([object]$r) {
     @{ Text = "  ctop — $name   (live)"; Inverse = $true },
     '',
     "  NAME         $name      a GitHub Copilot chat in VS Code$(if ($e.Product -ne 'Code') { " ($(Get-PlainSessionText $e.Product))" })",
-    $(if ($r.TITLE) { Peek-Block 'TITLE' $r.TITLE $pw } else { $null }),
+    $(if ($r.TITLE) { Peek-Block 'TITLE' $r.TITLE } else { $null }),
     $(if ($r._Gone) { "  GONE         $(Get-Since $r._Gone) ago   ($(if ($e.Running) { "not written for over $($script:CopilotActiveMin) min" } else { 'VS Code is not running' }))" } else { $null }),
     "  STATE        $(Paint (Get-PlainSessionText $r.STATE) (Cell-Color 'STATE' $r))      the chat file says: $said$(if ($r.STATE -eq 'stalled') { " (no write for over $($script:CopilotStallMin) min)" })",
     "  LAG          VS Code saves a chat about once a minute: a reply that has finished can still read Pending until then",
     "  PID          none: the chat runs inside VS Code",
     "  STARTED      $(if ($r._StartedAt) { ([datetime]$r._StartedAt).ToString('yyyy-MM-dd HH:mm:ss') } else { '-' })   (age $(Get-PlainSessionText $r.AGE))",
     $(Get-PeekTimeLines $r),
-    $(Peek-Block 'TOOLS' "$($r.TOOLS) calls$(if ($act.ToolMix) { ':  ' + $act.ToolMix })" $pw),
+    $(Peek-Block 'TOOLS' "$($r.TOOLS) calls$(if ($act.ToolMix) { ':  ' + $act.ToolMix })"),
     "  CTX          $(Get-PlainSessionText $r.CTX) tokens in context$(if ($act.CtxLimit) { " of $([math]::Round($act.CtxLimit / 1000))K" })      MODEL $(Paint (Get-PlainSessionText $r.MODEL) (Cell-Color 'MODEL' $r))$(if ($act.ModelId) { " ($(Get-PlainSessionText $act.ModelId))" })      BRANCH $(Get-PlainSessionText $r.BRANCH)",
     $(Get-PeekThinkingLine $act),
     "  COST         $(Format-CopilotCost $act)     tokens: prompt $(Get-PlainSessionText $act.InTok)  completion $(Get-PlainSessionText $act.OutTok)",
     $(Get-PeekActivityLine $r '█ working', '· idle', '▁ waiting on you'),
-    $(Peek-Block 'LAST ACTION' $(if ($act.LastFull) { $act.LastFull } else { $r.'LAST ACTION' }) $pw),
+    $(Peek-Block 'LAST ACTION' $(if ($act.LastFull) { $act.LastFull } else { $r.'LAST ACTION' })),
     "  CWD          $(Get-PlainSessionText $r.CWD)",
     "  SESSION ID   $(Get-PlainSessionText $r._SessionId)",
     "  CHAT FILE    $(Get-PlainSessionText $r._Transcript)"
@@ -4461,7 +4486,6 @@ function Format-CopilotCliCost($act) {
   return $head
 }
 function Build-CopilotCliPeek([object]$r) {
-  $pw = (Get-WindowWidth) - 2
   $e = $r._CopilotCli; $act = $r._Act; $y = $e.Y
   $name = (Get-PlainSessionText $r.NAME).Trim(); $client = Get-PlainSessionText $y.client_name
   $where = switch -Regex ($client) { '^github/cli$' { 'run by the copilot command' } '^vscode-agent-host$' { 'run by VS Code''s Copilot CLI agent' } default { if ($client) { "run by $client" } else { '' } } }
@@ -4471,7 +4495,7 @@ function Build-CopilotCliPeek([object]$r) {
     @{ Text = "  ctop — $name   (live)"; Inverse = $true },
     '',
     "  NAME         $name      a GitHub Copilot CLI session $where",
-    $(if ($r.TITLE) { Peek-Block 'TITLE' $r.TITLE $pw } else { $null }),
+    $(if ($r.TITLE) { Peek-Block 'TITLE' $r.TITLE } else { $null }),
     $(if ($r._Gone) { "  GONE         $(Get-Since $r._Gone) ago" } else { $null }),
     $ended,
     "  KIND         $(Get-PlainSessionText $r.KIND)$(if ($act.Headless) { '   (copilot -p: it runs one prompt, then exits)' })",
@@ -4479,15 +4503,15 @@ function Build-CopilotCliPeek([object]$r) {
     "  PID          $(Get-PlainSessionText $r.PID)      $(if ($client -eq 'vscode-agent-host') { 'VS Code''s Copilot runtime: it holds every session of that window' } elseif ($null -ne $e.Pid) { 'the process holding the session (its inuse lock)' } else { '' })",
     "  STARTED      $(if ($r._StartedAt) { ([datetime]$r._StartedAt).ToString('yyyy-MM-dd HH:mm:ss') } else { '-' })   (age $(Get-PlainSessionText $r.AGE))",
     $(Get-PeekTimeLines $r "      MODEL CALLS $(Get-PlainSessionText $act.Calls)"),
-    $(Peek-Block 'TOOLS' "$($r.TOOLS) calls$(if ($act.ToolMix) { ':  ' + $act.ToolMix })" $pw),
+    $(Peek-Block 'TOOLS' "$($r.TOOLS) calls$(if ($act.ToolMix) { ':  ' + $act.ToolMix })"),
     "  CTX          $(Get-PlainSessionText $r.CTX) tokens in context$(if ($act.CtxLimit) { " of $([math]::Round($act.CtxLimit / 1000))K" })      MODEL $(Paint (Get-PlainSessionText $r.MODEL) (Cell-Color 'MODEL' $r))$(if (Get-ThinkingLevel $act) { " ($(Get-ThinkingLevel $act) effort)" })      BRANCH $(Get-PlainSessionText $r.BRANCH)",
     $(if ($act.Compacts) { "  COMPACTIONS  $(Get-PlainSessionText $act.Compacts), the last $(Get-Since $act.LastCompactAt) ago at $([math]::Round($act.LastCompactPreTokens / 1000))K tokens" } else { $null }),
     "  COST         $(Format-CopilotCliCost $act)$(if ($r.RATE -and $r.RATE -ne '-') { "   ($(Get-PlainSessionText $r.RATE)/h)" })",
     "               tokens: prompt $(Get-PlainSessionText $act.InTok) (cache read $(Get-PlainSessionText $act.CacheR), cache write $(Get-PlainSessionText $act.CacheW))  output $(Get-PlainSessionText $act.OutTok)",
     "  PRICES       $(Get-PlainSessionText $script:PriceFrom)",
-    $(if ($act.Error) { Peek-Block 'ERROR' $act.Error $pw } else { $null }),
+    $(if ($act.Error) { Peek-Block 'ERROR' $act.Error } else { $null }),
     $(Get-PeekActivityLine $r '█ working', '▒ thinking', '· idle', '▁ waiting on you'),
-    $(Peek-Block 'LAST ACTION' $(if ($act.LastFull) { $act.LastFull } else { $r.'LAST ACTION' }) $pw),
+    $(Peek-Block 'LAST ACTION' $(if ($act.LastFull) { $act.LastFull } else { $r.'LAST ACTION' })),
     "  CWD          $(Get-PlainSessionText $r.CWD)",
     "  SESSION ID   $(Get-PlainSessionText $r._SessionId)$(if ($act.Headless -or $r._Gone) { "      resume: $(Get-PlainSessionText (Get-ResumeCommand $r))" })",
     "  EVENTS       $(Get-PlainSessionText $r._Transcript)"
@@ -6332,10 +6356,10 @@ function Render-Table([object[]]$rows, [string]$selectedId, [int]$room) {
 }
 
 # ---- peek view ------------------------------------------------------------------
-# Full values for one session. A long text, a reply or a command line, in at most 12 lines; $mark is before it, and $rail before
-# each line it goes on in.
-function Peek-Block([string]$label, [string]$text, [int]$width, [string]$mark = '', [string]$rail = '') {
-  return ,@(Wrap-Line ('  ' + $label.PadRight(13) + $mark + (Clean $text)) $width ((' ' * 15) + $rail) 12)
+# Full values for one session. A long text, a reply or a command line, in at most 12 lines (Wrap-Line); $mark is before it, and $rail
+# before each line it goes on in.
+function Peek-Block([string]$label, [string]$text, [string]$mark = '', [string]$rail = '') {
+  @{ Text = '  ' + $label.PadRight(13) + $mark + (Clean $text); Rail = $rail; Max = 12 }
 }
 # How long a job, or the call that is running, has run, and what it does right now. Before the command in peek, so
 # it is never the part cut off.
@@ -6347,34 +6371,34 @@ function Format-JobStatus($jb) {
 }
 # Background jobs in peek, with the table's tree lines; one alone is drawn the same way, so its text stays in place
 # when the others end.
-function Get-JobLines([object[]]$jobs, [int]$width) {
+function Get-JobLines([object[]]$jobs) {
   $out = @(); $label = 'JOBS'
   for ($i = 0; $i -lt $jobs.Count; $i++) {
     $last = $i -eq $jobs.Count - 1
-    $out += Peek-Block $label "$(Format-JobStatus $jobs[$i]) $($jobs[$i].Label)" $width $(if ($last) { '└ ' } else { '├ ' }) $(if ($last) { '  ' } else { '│ ' })
+    $out += Peek-Block $label "$(Format-JobStatus $jobs[$i]) $($jobs[$i].Label)" $(if ($last) { '└ ' } else { '├ ' }) $(if ($last) { '  ' } else { '│ ' })
     $label = ''
   }
   return ,$out
 }
 # A question the session is waiting on you to answer (AskUserQuestion): each question with its header and
 # choices. Answer it in that session; ctop only shows it.
-function Get-QuestionLines([object[]]$qs, [int]$width) {
+function Get-QuestionLines([object[]]$qs) {
   if (-not $qs -or -not $qs.Count) { return }   # nothing: no line in peek
   $out = @()
   for ($i = 0; $i -lt $qs.Count; $i++) {
     $q = $qs[$i]
     $label = if ($i -eq 0) { 'QUESTION' } else { '' }
-    $out += (Peek-Block $label $(if ($q.Header) { "[$($q.Header)] $($q.Text)" } else { $q.Text }) $width)   # (Peek-Block returns one array: add its lines, not the array)
+    $out += Peek-Block $label $(if ($q.Header) { "[$($q.Header)] $($q.Text)" } else { $q.Text })
     $n = 0
-    foreach ($op in @($q.Options)) { $n++; $out += (Peek-Block '' "  $n. $op" $width) }
-    if ($q.Multi) { $out += (Peek-Block '' '  (choose any)' $width) }
+    foreach ($op in @($q.Options)) { $n++; $out += Peek-Block '' "  $n. $op" }
+    if ($q.Multi) { $out += Peek-Block '' '  (choose any)' }
   }
-  $out += (Peek-Block '' 'waiting for your answer in that session (ctop only shows it)' $width)
+  $out += Peek-Block '' 'waiting for your answer in that session (ctop only shows it)'
   return ,$out
 }
 # A job row's peek: the job itself, with the command whole and as written (Get-JobCommand), and its owner as the frame lists it ($owner: the row the job is drawn under; $null when not listed).
 function Build-JobPeek([object]$r, [object]$owner) {
-  $jb = $r._JobRec; $pw = (Get-WindowWidth) - 2
+  $jb = $r._JobRec
   $kind = (Get-OwnName $r).Trim()
   $bits = @("PID          $(Get-PlainSessionText $r.PID)")
   if ($jb.Now) { $bits += "now in $(Get-PlainSessionText $jb.Now)" }
@@ -6393,18 +6417,9 @@ function Build-JobPeek([object]$r, [object]$owner) {
   if ($jb.Full) { $cmd = [string]$jb.Full; $note = $null }
   else { $cmd = [string]$jb.Label; $note = $(if ($jb.Via -eq 'PowerShell tool') { "               (the PowerShell tool's script can't be read from outside: this is the program it runs)" }) }
   $head = @(@{ Text = "  ctop — job: $kind   (live)"; Inverse = $true }, '')
-  # as written: its own lines, and every space (Wrap-Cell would join lines and squeeze runs of spaces)
-  $w = [math]::Max(1, $pw - 15)
-  $all = @(foreach ($ln in ($cmd -split '\r?\n')) {
-    $ln = Get-PlainSessionText $ln   # a tab shows as one space: a terminal page has no tab
-    while ((Get-CellWidth $ln) -gt $w) {
-      $h = Limit-Cells $ln $w; if (-not $h) { $h = [Globalization.StringInfo]::GetNextTextElement($ln, 0) }
-      $h; $ln = $ln.Substring($h.Length)
-    }
-    $ln
-  })
-  $block = @(); $first = $true
-  foreach ($piece in $all) { $block += ('  ' + $(if ($first) { 'COMMAND'.PadRight(13) } else { ''.PadRight(13) }) + $piece); $first = $false }
+  # as written: its own lines, and every space (Split-Written)
+  $label = 'COMMAND'
+  $block = @(foreach ($ln in ($cmd -split '\r?\n')) { @{ Text = '  ' + $label.PadRight(13) + (Get-PlainSessionText $ln); Written = $true }; $label = '' })   # a tab shows as one space: a terminal page has no tab
   return ,@($head + $rest + $block + @($note | Where-Object { $_ }))   # the command last: it can be long, and the rest stays in view
 }
 # How many compactions, and the last one: when, which kind (Set-CompactKind), its size before and after, and for
@@ -6429,7 +6444,6 @@ function Build-Peek([object]$r, [object]$owner = $null) {
   foreach ($feed in (Get-Feeds)) {
     if ($feed.Agent -eq $r._Agent) { return ,(& $feed.Peek $r) }
   }
-  $pw = (Get-WindowWidth) - 2
   $name = (Get-PlainSessionText $r.NAME).Trim(); $cwd = Get-PlainSessionText $r.CWD; $launchCwd = Get-PlainSessionText $r._LaunchCwd
   $spawner = if ($r._Parent -and $r._Spawner) { (Split-Path (Get-PlainSessionText $r._Spawner) -Leaf) -replace '^agent-|\.jsonl$', '' }
   $running = @(Get-RunningCalls $r._Act $r._Jobs)   # goes on LAST ACTION (the newest, of several), not under JOBS
@@ -6439,15 +6453,15 @@ function Build-Peek([object]$r, [object]$owner = $null) {
     '',
     "  NAME         $name",
     $(if ($peer = Get-RowPeerId $r) { "  PEER ID      $(Paint $peer 'white')      what other Claude sessions see after its name when they list their peers" } else { $null }),
-    $(if ($r.TITLE) { Peek-Block 'TITLE' $r.TITLE $pw } else { $null }),
+    $(if ($r.TITLE) { Peek-Block 'TITLE' $r.TITLE } else { $null }),
     $(if ($r._Gone) { Format-GoneNote -Ago (Get-Since $r._Gone) -Cleared ([bool]$r._Cleared) -Successor (Get-PlainSessionText $r._Successor) -HasTranscript ($r._Transcript -and $r._Transcript -ne '-') } else { $null }),
     "  KIND         $(Get-PlainSessionText $r.KIND)",
     $(if ($r.VIA -and $r.VIA -ne '-') { "  VIA          $(Get-PlainSessionText $r.VIA)" } else { $null }),
     "  STATE        $(Paint (Get-PlainSessionText $r.STATE) (Cell-Color 'STATE' $r))$(if ($r._SupStatus) { "      supervisor says: $(Get-PlainSessionText $r._SupStatus)" })",
     $(if ($r._Focus) { "  VS CODE      $($r._Focus) open in $(Get-FocusWords $r._Focus)" } else { $null }),
     $(if ($r.STATE -eq 'polling') { "  POLLING      a wait loop: idle until something external changes (a file, a log marker, another process)" } else { $null }),
-    $(if ($jobs.Count) { Get-JobLines $jobs $pw } else { $null }),
-    $(if (@($r._Hooks | Where-Object { $_ }).Count) { @(@($r._Hooks | Where-Object { $_ }) | ForEach-Object { Peek-Block 'HOOK' "running $(Get-Since $_.Since)   (pid $($_.Pid); a hook, not work the session is waiting on)   $($_.Label)" $pw }) } else { $null }),
+    $(if ($jobs.Count) { Get-JobLines $jobs } else { $null }),
+    $(if (@($r._Hooks | Where-Object { $_ }).Count) { @(@($r._Hooks | Where-Object { $_ }) | ForEach-Object { Peek-Block 'HOOK' "running $(Get-Since $_.Since)   (pid $($_.Pid); a hook, not work the session is waiting on)   $($_.Label)" }) } else { $null }),
     $(if ($r._KidJobs) { "  AGENT JOBS   $(Get-PlainSessionText $r._KidJobs) running under its subagents (peek them to see)" } else { $null }),
     $(if ($r._Helpers) { "  HELPERS      $(Get-PlainSessionText $r._Helpers) long-lived child process(es) not counted as jobs (MCP / language servers / console hosts)" } else { $null }),
     $(if ($r._Act.Synthetic) { "  SYSTEM MSG   the newest message was written by Claude Code itself (model <synthetic>, no API call," } else { $null }),
@@ -6456,11 +6470,11 @@ function Build-Peek([object]$r, [object]$owner = $null) {
     "  STARTED      $(if ($r._StartedAt) { $r._StartedAt.ToString('yyyy-MM-dd HH:mm:ss') } else { '-' })   (age $(Get-PlainSessionText $r.AGE))",
     $(Get-PeekTimeLines $r),
     "  CACHE        $(Paint (Get-PlainSessionText (Format-CachePeek $r._Cache (Get-PriceModel $r._Act))) (Cell-Color 'CACHE' $r))",
-    $(Peek-Block 'TOOLS' "$($r.TOOLS) calls$(if ($r._Act.ToolMix) { ':  ' + $r._Act.ToolMix })" $pw),
+    $(Peek-Block 'TOOLS' "$($r.TOOLS) calls$(if ($r._Act.ToolMix) { ':  ' + $r._Act.ToolMix })"),
     "  CTX          $(Get-PlainSessionText $r.CTX) tokens in context      MODEL $(Paint (Get-PlainSessionText $r.MODEL) (Cell-Color 'MODEL' $r))      BRANCH $(Get-PlainSessionText $r.BRANCH)",
     $(Get-PeekThinkingLine $r._Act),
-    $(Peek-Block 'COMPACTIONS' $(if ($r._Act.Compacts) { "$(Format-Compactions $r._Act). The context now holds a summary, not the full history" } else { 'none' }) $pw),
-    $(if ($r._NoSave -and ($r._Transcript -eq '-' -or -not $r._Act.OutTok)) { Peek-Block 'COST' $(if ($r._Parent) { 'not known: it is in its run''s' } elseif ($r._Transcript -ne '-') { 'not known yet' } else { 'not known while it runs: its output gives it as it ends, if that is json or stream-json' }) $pw }
+    $(Peek-Block 'COMPACTIONS' $(if ($r._Act.Compacts) { "$(Format-Compactions $r._Act). The context now holds a summary, not the full history" } else { 'none' })),
+    $(if ($r._NoSave -and ($r._Transcript -eq '-' -or -not $r._Act.OutTok)) { Peek-Block 'COST' $(if ($r._Parent) { 'not known: it is in its run''s' } elseif ($r._Transcript -ne '-') { 'not known yet' } else { 'not known while it runs: its output gives it as it ends, if that is json or stream-json' }) }
       else { "  COST         $(Get-PlainSessionText $r.COST) at list price$(if ($r.RATE -and $r.RATE -ne '-') { "   ($(Get-PlainSessionText $r.RATE)/h)" })     tokens: in $(Get-PlainSessionText $r._Act.InTok)  out $(Get-PlainSessionText $r._Act.OutTok)$(if ($r._NoSave) { '+' })  cache read $(Get-PlainSessionText $r._Act.CacheR)  cache write $(Get-PlainSessionText $r._Act.CacheW)" }),
     $(Get-PeekCacheUseLine $r._Act),
     "  PRICES       $(Get-PlainSessionText $script:PriceFrom)",
@@ -6469,8 +6483,8 @@ function Build-Peek([object]$r, [object]$owner = $null) {
     $(if ($r._Orphaned) { "  ORPHANED     it finished after its spawner had already stopped: its result reached no reader." } else { $null }),
     $(if ($r._Orphaned -and $r._Spawner) { "               to have it read, resume the spawner (peek it for the command) or the session" } else { $null }),
     $(if ($r._Shape) { "  SHAPE        $(Get-PlainSessionText $r._Shape)" + $(if ($r._Shape -eq 'background') { '   (its spawner keeps working while this runs)' } else { '   (its spawner is blocked until this returns)' }) } else { $null }),
-    $(Peek-Block 'LAST ACTION' $(if ($running.Count) { "$(Format-JobStatus $running[0].Job) $($running[0].Text)" } elseif ($r._Act.LastFull) { $r._Act.LastFull } else { $r.'LAST ACTION' }) $pw),
-    $(Get-QuestionLines @($r._Act.Questions) $pw),
+    $(Peek-Block 'LAST ACTION' $(if ($running.Count) { "$(Format-JobStatus $running[0].Job) $($running[0].Text)" } elseif ($r._Act.LastFull) { $r._Act.LastFull } else { $r.'LAST ACTION' })),
+    $(Get-QuestionLines @($r._Act.Questions)),
     "  CWD          $cwd",
     $(if ($r._Git.Worktree) { "  WORKTREE     yes — branch $(Get-PlainSessionText $r._Git.Branch); main repo $(Get-PlainSessionText $r._Git.Main)" } else { $null }),
     $(if ($launchCwd -and -not [string]::Equals($launchCwd, $cwd, [StringComparison]::OrdinalIgnoreCase)) { "  LAUNCHED IN  $launchCwd   (session has since moved)" } else { $null }),
@@ -6481,11 +6495,11 @@ function Build-Peek([object]$r, [object]$owner = $null) {
         $(if ($r._LaunchN) {
             " · $(Get-PlainSessionText $r._LaunchN) launched session$(if ($r._LaunchN -ne 1) { 's' })" +
             $(if ($r._LaunchUnk -eq $r._LaunchN) { ', cost not known' }
-              else { ' ${0:N2}{2} (with their agents; ended ones count too{1})' -f [double]$r._LaunchCost, $(if ($r._LaunchUnk) { "; the cost of $($r._LaunchUnk) is not known" }), $r._LaunchMore }) })) $pw } else { $null }),
-    $(if ($r._Launcher) { Peek-Block 'LAUNCHED BY' "$($r._Launcher), from its job (pid $($r._LaunchedBy.JobPid)): $($r._LaunchedBy.Label)" $pw } else { $null }),
-    $(if ($r._LaunchedNames) { Peek-Block 'LAUNCHED' $r._LaunchedNames $pw } else { $null }),
+              else { ' ${0:N2}{2} (with their agents; ended ones count too{1})' -f [double]$r._LaunchCost, $(if ($r._LaunchUnk) { "; the cost of $($r._LaunchUnk) is not known" }), $r._LaunchMore }) })) } else { $null }),
+    $(if ($r._Launcher) { Peek-Block 'LAUNCHED BY' "$($r._Launcher), from its job (pid $($r._LaunchedBy.JobPid)): $($r._LaunchedBy.Label)" } else { $null }),
+    $(if ($r._LaunchedNames) { Peek-Block 'LAUNCHED' $r._LaunchedNames } else { $null }),
     $(if (-not $r._NoSave) { "  TRANSCRIPT   $(Get-PlainSessionText $r._Transcript)" }
-      else { Peek-Block 'TRANSCRIPT' ('none: the run was started with --no-session-persistence, so nothing is saved' + $(if ($r._Transcript -ne '-') { ". Read from its output, $($r._Transcript): a + is for output tokens it counts only as it ends" })) $pw }),
+      else { Peek-Block 'TRANSCRIPT' ('none: the run was started with --no-session-persistence, so nothing is saved' + $(if ($r._Transcript -ne '-') { ". Read from its output, $($r._Transcript): a + is for output tokens it counts only as it ends" })) }),
     '',
     $(if ($r._NoSave -or $r._Unread) { $null }
       elseif ($r._Parent) { "  (subagents run inside the parent session; resume the parent:  $(Get-PlainSessionText (Get-ResumeCommand $r)))" }
@@ -8035,18 +8049,19 @@ function Format-Frame($view, [object[]]$rows, $selectedId) {
   $foot = Build-Footer
   # the hover box: drawn over the table, under the cell the pointer rests on (Windows, mouse on)
   $lines = Add-HoverBox $frame (Get-HoverBox $view $sorted (Get-WindowWidth) (Get-WindowHeight)) ((Get-WindowWidth) - 1); $footer = $foot
-  $peekTop = $peekMax = 0
+  $w = Get-WindowWidth; $h = Get-WindowHeight; $peekMax = $null   # how far the open peek can be scrolled: not known till its row is there
+  # the open peek's place: as it came, where its row is still to come; none, where the frame closed the peek or gave it to a job's owner
+  $place = $steps = $null; if ($script:PeekId -and [string]$script:PeekId -ceq [string]$view.PeekId) { $place = $view.PeekPlace; $steps = $view.PeekSteps }
   if ($script:PeekId) {
     $pr = $sorted | Where-Object _SessionId -eq $script:PeekId | Select-Object -First 1
     if ($pr) {
       $owner = if ($pr._Job) { $sorted | Where-Object _SessionId -eq (Get-JobOwnerId $pr._SessionId) | Select-Object -First 1 }
-      $room = [math]::Max(2, (Get-WindowHeight) - 1); $range = ''
-      $lines = Fit-Peek (Build-Peek $pr $owner) $room (Get-WindowWidth)
-      $peekMax = [math]::Max(0, $lines.Count - $room)
+      $text = Build-Peek $pr $owner; $page = Fit-Peek $text $w $h; $lines = $page.Lines.ToArray(); $peekMax = $page.Max; $range = ''
+      $place = Step-Place $place $steps $text $page $w $h; $steps = $null
       if ($peekMax) {   # longer than the window: it shows from the line it is scrolled to, under its title
-        $peekTop = if ([string]$script:PeekId -ceq [string]$view.PeekId) { [math]::Min([int]$view.PeekTop, $peekMax) } else { 0 }   # a job's peek can have become its owner's
-        $range = "lines $(if ($peekTop) { $peekTop + 2 } else { 1 })–$($peekTop + $room) of $($lines.Count)"
-        $lines = @($lines[0]) + @($lines[($peekTop + 1)..($peekTop + $room - 1)])
+        $top = $place.Top; $last = $lines.Count - 1 - $peekMax + $top
+        $range = "lines $(if ($top) { $top + 2 } else { 1 })–$($last + 1) of $($lines.Count)"
+        $lines = @($lines[0]) + @($lines[($top + 1)..$last])
       }
       $footer = Build-PeekFooter $range ([bool]$pr._Job) ([bool]$view.Mouse)
     }
@@ -8066,7 +8081,7 @@ function Format-Frame($view, [object[]]$rows, $selectedId) {
                Resume = (Get-ResumeCommand $sel); Contact = (Format-Contact $sel); PeerId = (Get-RowPeerId $sel); IdText = $cid.Text; IdWhat = $cid.What }
   }
   return @{ Lines = @($lines); Footer = $footer; Ids = @(foreach ($r in $sorted) { [string]$r._SessionId }); SelectedId = $selectedId
-            PeekId = $script:PeekId; PeekTop = $peekTop; PeekMax = $peekMax; PageRows = [int]$script:PageRows; BodyMap = @($script:BodyMap); BodyY0 = [int]$script:BodyY0; Copy = $copy
+            PeekId = $script:PeekId; PeekPlace = $place; PeekSteps = $steps; PeekMax = $peekMax; W = $w; H = $h; PageRows = [int]$script:PageRows; BodyMap = @($script:BodyMap); BodyY0 = [int]$script:BodyY0; Copy = $copy
             More = (Test-LiveOnly) -or [bool]$script:LivePending; Unread = -not (Test-AllRead); Starting = [bool]$script:Start; PollBusy = [bool]$script:Poll; Rev = $view.Rev; Front = [string]$script:CodeFront; FrontWhy = [string]$script:CodeWhy; Follow = $script:Follow }
 }
 
@@ -8074,30 +8089,46 @@ function Format-Frame($view, [object[]]$rows, $selectedId) {
 # A view is what the user controls: selection, peek, toggles, keep window, tick. Keys change it;
 # Invoke-Frame draws it. Rev counts changes, so a worker's frame can be matched to the view it drew.
 function New-View {
-  [pscustomobject]@{ Rev = 0; Theme = $script:ThemeNow; SelectedId = $null; PeekId = $null; PeekTop = 0; WheelAt = $null; Tick = [math]::Max(50, $Tick); KeepMin = $script:KeepMin
+  [pscustomobject]@{ Rev = 0; Theme = $script:ThemeNow; SelectedId = $null; PeekId = $null; WheelAt = $null; Tick = [math]::Max(50, $Tick); KeepMin = $script:KeepMin
                      ShowSubagents = [bool]$script:ShowSubagents; ShowJobs = [bool]$script:ShowJobs; Compact = [bool]$script:Compact; SortMode = [int]$script:SortMode
                      LayoutMode = [int]$script:LayoutMode; ShowGone = [bool]$script:ShowGone; Actions = @(); PendingCopies = @(); CopyFor = $null
                      FrontFor = $null     # f pressed: the Rev of the frame that answers it (Complete-Front)
                      FollowSeen = $null   # the worker's last move to VS Code's session (Follow.Seq) taken, so each is taken once
+                     PeekPlace = $null; PeekSteps = @()   # where the open peek stands, and how far it was scrolled since, a step at a time (Step-Place)
                      Mouse = [bool]$script:Mouse   # the bottom line names the wheel only where there is one
                      Hover = $null }   # the pointer, in window cells (the hover line); not a reason to redraw at once
 }
 # Which peek is open ($null: none), from its top. Every key that changes it asks here, so that how far one was scrolled
 # is never taken for another's, nor for its own when it is opened again.
-function Open-Peek($view, $id) { $view.PeekId = $id; $view.PeekTop = 0; $view.WheelAt = $null; $view.Rev++ }
-# Takes over what the last frame settled: the cursor, when its row went; the peek, when a job's became its owner's; and how
-# far the peek can be scrolled.
+function Open-Peek($view, $id) { $view.PeekId = $id; $view.PeekPlace = $null; $view.PeekSteps = @(); $view.WheelAt = $null; $view.Rev++ }
+# Takes over what the last frame settled: the cursor, when its row went; the peek, when a job's became its owner's; and its place.
 function Sync-View($view, $packet) {
   if ([string]$packet.PeekId -cne [string]$view.PeekId) { $view.WheelAt = $null }
-  $view.SelectedId = $packet.SelectedId; $view.PeekId = $packet.PeekId; $view.PeekTop = [int]$packet.PeekTop
+  $view.SelectedId = $packet.SelectedId; $view.PeekId = $packet.PeekId; $view.PeekPlace = $packet.PeekPlace; $view.PeekSteps = @(foreach ($by in $packet.PeekSteps) { $by })
 }
-# Scrolls the open peek by $by lines, as far as the last frame drew it; whether it moved.
+# Scrolls the open peek by $by lines, in the next frame; $false where the last one shows that it is at that end already: one of the view
+# as it is now, in a window of this size, with the peek in it.
 function Step-Peek($view, [int]$by, $packet) {
-  $max = if ($null -ne $packet.PeekMax -and [string]$packet.PeekId -ceq [string]$view.PeekId) { [int]$packet.PeekMax } else { [int]::MaxValue }   # not drawn yet: the frame holds it to its length
-  $was = [math]::Min([int]$view.PeekTop, $max); $top = [math]::Min($max, [math]::Max(0, $was + $by))
-  if ($top -eq $was) { return $false }
-  $view.PeekTop = $top; $view.Rev++
+  if ($null -ne $packet.PeekMax -and [int]$packet.Rev -eq [int]$view.Rev -and [int]$packet.W -eq (Get-WindowWidth) -and [int]$packet.H -eq (Get-WindowHeight) -and
+      [int]$packet.PeekPlace.Top -eq $(if ($by -lt 0) { 0 } else { [int]$packet.PeekMax })) { return $false }
+  $view.PeekSteps = @($view.PeekSteps) + $by; $view.Rev++
   return $true
+}
+# Where the open peek's $page (Fit-Peek), its $text in a window of $w by $h, now stands: Top, how many lines are above the window. In the
+# size of the last frame ($place) that is its number, and else the text its reader scrolled to last (Read: a place too), which that size's
+# page of the $text tells. Then come the $steps taken since, each held to the page. Read stays till one moves it: taken anew at each
+# size, it would creep up in a drag.
+function Step-Place($place, $steps, [object[]]$text, $page, [int]$w, [int]$h) {
+  $same = { param($p) [int]$p.W -eq $w -and [int]$p.H -eq $h }; $read = $place.Read; $from = 0
+  if (& $same $place) { $from = [math]::Min([int]$place.Top, $page.Max) }
+  elseif ($read) {
+    $was = Fit-Peek $text $read.W $read.H; $from = [math]::Min([int]$read.Top, $was.Max)   # (it can have got shorter)
+    if ($from) { $from = [math]::Max(0, [math]::Min($page.Max, (Find-SameText $was ($from + 1) $page) - 1)) }
+  }
+  $top = $from; foreach ($by in $steps) { $top = [math]::Max(0, [math]::Min($page.Max, $top + $by)) }
+  $now = @{ Top = $top; W = $w; H = $h }
+  if (-not $read -or $top -ne $from -or (& $same $read)) { $read = $now }
+  $now + @{ Read = $read }
 }
 # The wheel over the open peek: whether it used up the notches. Past the peek's end they go to the next row's, as ↑/↓
 # do; but a turn that has just reached the end stops there, or the rest of it would run on into another session's.
@@ -8258,7 +8289,8 @@ function Read-Keys($view, $packet) {
       $ids = @($packet.Ids)
       $act = Resolve-Mouse $inp $script:ShownItems ([bool]$view.PeekId) ([array]::IndexOf($ids, [string]$view.SelectedId))
       if (-not $act) { continue }
-      if ($act.Notches -and $view.PeekId -and [string]$packet.PeekId -ceq [string]$view.PeekId -and (Step-Wheel $view $act.Notches $packet)) { continue }
+      # (one just opened over the table, not drawn yet: it is the peek's; from peek to peek a fast turn goes on through the rows)
+      if ($act.Notches -and $view.PeekId -and (-not $packet.PeekId -or [string]$packet.PeekId -ceq [string]$view.PeekId) -and (Step-Wheel $view $act.Notches $packet)) { continue }
       if ($null -ne $act.Select -and $act.Select -lt $ids.Count) { $view.SelectedId = $ids[$act.Select]; $view.Rev++ }
       if (-not $act.Key) { continue }
       $k = $act.Key
