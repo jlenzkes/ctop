@@ -80,7 +80,8 @@ try {
     $ask = @{ type = 'assistant'; sessionId = $sid; timestamp = [DateTime]::UtcNow.ToString('o'); message = @{ role = 'assistant'; model = 'claude-sonnet-5-5'; content = @(@{ type = 'tool_use'; id = 'toolu_q'; name = 'AskUserQuestion'; input = @{ questions = @(@{ question = 'Which database?'; header = 'DB'; multiSelect = $false; options = @(@{ label = 'SQLite'; description = 'fast' }) }) } }) } }
     [IO.File]::AppendAllText($fx.Transcript, ($ask | ConvertTo-Json -Compress -Depth 12) + "`n")
     $s = Start-In $v.Path $fx
-    $row = if (Wait-For $s '(?m)^live-one ' 30) { ((Screen $s) -split "`n" | Where-Object { $_ -match '^live-one ' } | Select-Object -First 1) } else { '' }
+    $null = Wait-For $s '(?m)^live-one .*asks: ' 30   # (the first screen can list the session with nothing of it read)
+    $row = if (Wait-For $s '(?m)^live-one ' 1) { ((Screen $s) -split "`n" | Where-Object { $_ -match '^live-one ' } | Select-Object -First 1) } else { '' }
     Record 'C. the table shows the question waiting on you' $v.Name $ver ($row -match 'asks: Which database\?') ([regex]::Match($row, '(idle|working)\s+.*?\s{2,}(\S.{0,40})').Groups[2].Value.Trim())
     tmux kill-session -t $s
 
