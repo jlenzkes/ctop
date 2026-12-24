@@ -10,7 +10,8 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
 - Measured on a busy Windows machine, nine sessions that had run 536 subagents: the sessions show 2.2 to 2.6 s after the start, their
   details by 5.5 s, everything by 6 s. It was 10.6 to 11.7 s before anything showed.
 - A cell that is not read yet shows `…`, never a figure from the last run. STATE says `busy` until ctop knows whether the session is
-  working or thinking, and the title bar says `so far` until every row is in.
+  working or thinking, and the title bar says `so far` until every row is in and claude has answered.
+- Peek at a session that is not read yet, or copy from it, and ctop reads that one first. `f` waits until all are read.
 - A first start, or one after an update that reads transcripts differently, fills the sessions in one after another. With 1.4 GB of
   transcripts to read, the sessions show at 2.7 s, the first one's details at 9 s, everything at 26 s. It was 69 s before anything showed.
 - PowerShell 7 on Windows reads those 1.4 GB in 24 s and not 70. It hands the text of every call to the virus scanner, and ctop made a

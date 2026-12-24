@@ -14,7 +14,8 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 4. **Larger, each with a design first:** D7, D12, D29, D31, D32, D38, D74
 5. **Not in the queue:** no fix is known, it waits on evidence ctop does not have, or the fix costs more than the fault.
    Each entry keeps what would change that: D4, D5, D6, D8, D11, D13, D14, D15, D17, D18, D22, D23, D26, D30, D39, D43,
-   D50, D51, D52, D55, D57, D58, D59, D65, D66, D67, D75, D76, D77, D78, D79, D83, D84, D87, D89, D91, D95, D96
+   D50, D51, D52, D55, D57, D58, D59, D65, D66, D67, D75, D76, D77, D78, D79, D83, D84, D87, D89, D91, D95, D96,
+   D99, D100
 
 ## Behaviour
 
@@ -33,6 +34,9 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 
 - **Where:** `Test-ClineFresh`. This also applies to the transcript caches that key on length and write time, and to Copilot chats: their SHA-256 prefix check runs only once the file's length or write time has changed.
 - **What happens:** a file version is identified by its length and last write time. A writer that changes the content but keeps both is not noticed, and the old state still shows.
+- **Transcripts too:** since 2026.12.23.7 a saved scan of the same length and write time is taken without a look at the file's
+  start, so a transcript replaced by another with both the same keeps the old one's figures (under 1 in 1,000 starts, Sol's
+  estimate on PR #20). One that is longer and begins the same is read on from the old length, whatever was rewritten before it.
 - **Why kept:** ordinary writes change one or the other. A same-length write racing a read on Windows (Node's `fs.writeFileSync`) recovers on the next read.
 - **Possible fix:** none planned.
 
@@ -676,6 +680,22 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 - **Possible fix:** the view keeps the place as a point in the peek's own text, from the last time it was scrolled, as help and the
   closed log do (`Show-Pager`). For that `Build-Peek` has to give its lines whole, each with what it is: `Peek-Block` wraps and caps
   some itself. A design first; the same state could close D67.
+
+### D99. Until claude answers, the first list is the registry's word alone
+
+- **Where:** `Initialize-Feed` and `Read-Roster` (Sol, round 1 on PR #20).
+- **What happens:** a session that ends, or is cleared, between the first list and claude's first answer is not in the
+  closed-sessions log. While claude keeps failing, one that has ended stays listed, under `poll FAILED`.
+- **Why kept:** under 1% of starts each, his estimate. Before 2026.12.23.7 ctop did not know of a session that ended before
+  claude's first answer either, and a failing claude has always left the last list standing.
+
+### D100. A killed subagent that Claude Code did not mark finished looks at work
+
+- **Where:** `Test-Finished` and the state read from the end of its transcript; the same in every version so far.
+- **What happens:** if its transcript ends in a call that never got a result, that reads as a call that is running: the row says
+  `working` while its session runs, however old it is. A stop that Claude Code records in the transcript reads as stopped.
+- **What would change that:** another sign that a subagent has ended. 529 of 536 had the mark on the owner's machine
+  (23 Dec 2026), and none of the other 7 was listed as working.
 
 ## Not yet checked (not bugs)
 

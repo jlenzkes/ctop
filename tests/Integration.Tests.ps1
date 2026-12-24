@@ -843,9 +843,9 @@ Describe 'the worker process' -Tag Integration -Skip:$script:noTmux {
     Remove-Item -LiteralPath $t; & mkfifo $t
     $s = Start-Ctop $fx $CtopArgs
     try {
-      Start-Sleep -Seconds 3                                         # well into the stuck read
+      Wait-Screen $s '(?m)^live-one ' 30 | Should -Not -BeNullOrEmpty -Because 'the session is listed before its transcript is read'
+      Start-Sleep -Seconds 2                                         # well into the stuck read, which the next frame begins
       if ($Mode -eq 'worker') {
-        Wait-Screen $s '(?m)^live-one ' 5 | Should -Not -BeNullOrEmpty -Because 'the session is listed before its transcript is read, where the worker is stuck'
         (Get-Screen $s) | Should -Not -Match 'updating' -Because 'no key yet: nothing to acknowledge (the negative control)'
         & tmux send-keys -t $s '+'
         Wait-Screen $s 'updating…' 3 | Should -Not -BeNullOrEmpty -Because 'a key, taken while the worker is stuck'
