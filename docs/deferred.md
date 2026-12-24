@@ -9,7 +9,7 @@ Flaky tests are listed in `CLAUDE.md`.
 The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 
 1. **Wrong figures, wrong states and crashes:** none
-2. **Display and help:** none
+2. **Display and help:** D98
 3. **Code that only a maintainer meets:** D24, D34, D36, D37, D48
 4. **Larger, each with a design first:** D7, D12, D29, D31, D32, D38, D74, D88
 5. **Not in the queue:** no fix is known, it waits on evidence ctop does not have, or the fix costs more than the fault.
@@ -385,8 +385,9 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 - **Where:** `Layout-Columns`, `Fit-Hints`, `Wrap-Line` and the frame's final cut.
 - **What happens:** below about 12 columns a row's `[peer ID]` is cut at the window's edge, a width at which no other column shows
   (Sol's round 1 on PR #2), and so is the key that closes: under 12 columns in a peek, 11 in help and 9 in the table. Below 21
-  columns peek's sparkline goes on in a second line. A character two cells wide does not show in a line of one. In a window under
-  4 lines the table shows no row. (The bottom line and the rest: Sol's round 1 on PR #19.)
+  columns peek's sparkline goes on in a second line. A character two cells wide does not show in a line of one; at 17 columns one
+  in a job's command goes to the next line's edge, after an empty line. In a window under 4 lines the table shows no row; in one of
+  4, the box over a key of the bottom line can cover the selected row. (The bottom line and the rest: Sol's rounds on PR #19.)
 - **Possible fix:** none planned; a window that small shows nothing usable.
 
 ### D48. An ACTIVITY value ending in a line feed takes the sparkline path
@@ -669,6 +670,19 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 - **What happens:** when a process between a session and a run it started ends first, the run is no longer in that session's job.
   From then on it is not drawn under it, unless ctop saw the launch before; then its cost stays in the launcher's `Σ`.
 - **Why kept:** the process table has no trace of who started the one that ended.
+
+### D98. A peek you have scrolled shows other text when the window changes its width
+
+- **Where:** `Invoke-Frame` and the view's `PeekTop`, which is the number of a line as the last frame drew it.
+- **What happens:** at another width the lines above are laid out anew, so that number is another text's: from 80 columns to 60, a
+  peek went from its SYSTEM MSG line to one about JOBS. Scrolling finds the text again, and so does the old width. Before 2026.12.23.6
+  the place held, for a line was cut there, not wrapped. Sol's estimate: 1 to 5% of the times a peek is read (round 1 on PR #19).
+- **Tried in that PR, and taken out:** each frame sought the text of the line that was on top at the last width. In a drag that is
+  the start of a line each time, so the peek crept up by pages. It also lost its place where THINKING goes onto the MODEL
+  line, at 34 columns, where a job above ended, and where a key came before the frame for the new size (Sol, round 2).
+- **Possible fix:** the view keeps the place as a point in the peek's own text, from the last time it was scrolled, as help and the
+  closed log do (`Show-Pager`). For that `Build-Peek` has to give its lines whole, each with what it is: `Peek-Block` wraps and caps
+  some itself. A design first; the same state could close D67.
 
 ## Not yet checked (not bugs)
 

@@ -113,25 +113,13 @@ Describe 'a peek in a narrow window' {
     $from = [array]::FindIndex([string[]]$lines, [Predicate[string]] { param($l) $l -match '^  COMMAND' }); $value = [math]::Max(1, $W - 17)
     ($lines[$from..($lines.Count - 1)] | ForEach-Object { $_.PadRight(15).Substring(15).PadRight($value) }) -join '' | Should -Match ([regex]::Escape($j._JobRec.Full))
   }
-  # Sol's round 1 on PR #19: it kept the number of the line, which was other text once the lines above it were wrapped anew
-  It 'stays at the text it was at when the window goes from <From> to <To> (<Case>)' -ForEach @(foreach ($c in 'a session''s', 'a long job''s') {
-    foreach ($s in @(80, 24, 60, 24), @(60, 24, 80, 24), @(120, 16, 45, 16), @(60, 24, 60, 14), @(60, 14, 60, 24)) { @{ Case = $c; From = $s[0..1]; To = $s[2..3] } }
-  }) {
-    $r = New-Session ''; $rows = @($r)
-    if ($Case -match 'job') { $r = New-Job; $r._JobRec.Full = (1..300 | ForEach-Object { 'w{0:d3}' -f $_ }) -join ' '; $rows = @($rows[0], $r) }
-    $max = (Draw $rows (Peek-View $r) $From[0] $From[1]).PeekMax; $max | Should -BeGreaterThan 5; $tried = 0
-    $whole = (Show-In (Draw $rows (Peek-View $r) $To[0] 900).Lines $To[0] 900) -join "`n"
-    foreach ($top in @(1..$max) | Sort-Object { ($_ * 7) % $max }) {   # in no order, till four of them have a word to tell the place by
-      if ($tried -eq 4) { break }
-      $v = Peek-View $r $top; $p = Draw $rows $v $From[0] $From[1]; Sync-View $v $p
-      $first = Show-In $p.Lines[1] $From[0] 900; $word = [regex]::Match($first, '[A-Za-z0-9][\w.:-]{3,}').Value
-      if (-not $word -or [regex]::Matches($whole, "(?<![\w.:-])$([regex]::Escape($word))(?![\w.:-])").Count -ne 1) { continue }   # one word tells the place
-      $tried++; $p = Draw $rows $v $To[0] $To[1]; $lines = Show-In $p.Lines $To[0] $To[1]
-      $at = [array]::FindIndex([string[]]$lines, [Predicate[string]] { param($l) $l.Contains($word) })
-      $at | Should -BeGreaterThan 0 -Because "'$first' was first in view, and now '$($lines[1])' is"
-      if ($p.PeekTop -lt $p.PeekMax) { $at | Should -BeLessOrEqual 2 -Because "'$first' was first in view, and now '$($lines[1])' is" }   # its first character's line, or the word is cut there
-    }
-    $tried | Should -Be 4
+  # Sol's round 2 on PR #19: with the place found again at each width, the start of the line it was in, it crept up by lines
+  It 'is back at its text when the window has been dragged narrower and back' {
+    $j = New-Job; $j._JobRec.Full = (1..230 | ForEach-Object { 'cmd{0:d3}' -f $_ }) -join ' '; $rows = @((New-Session ''), $j)
+    $v = Peek-View $j 9999; $p = Draw $rows $v 80 7; Sync-View $v $p; $was = Show-In $p.Lines 80 7
+    foreach ($w in @(79..60) + @(61..80)) { $p = Draw $rows $v $w 7; Sync-View $v $p }
+    $was[1] | Should -Match 'cmd190'
+    Show-In $p.Lines 80 7 | Should -Be $was
   }
   It 'counts the lines it draws: PgDn and the wheel reach the last, and the packet gives its length' {
     $r = New-Session ''; $r._Act.Effort = $null   # (no THINKING line: it goes onto the line above where the window is short)
@@ -223,6 +211,17 @@ Describe 'help and the closed log in a narrow or a short window' {
       $was.Lines[0].StartsWith($p.Lines[0]) | Should -BeTrue -Because "'$($p.Lines[0])' is where the reader was"
       foreach ($l in $p.Raw) { Get-CellWidth (Strip-Ansi $(if ($l -is [string]) { $l } else { $l.Text })) | Should -BeLessThan $p.W }
     }
+  }
+  It 'is back at its text when the window has been dragged narrower and back, a column at a time (<Name>, <Down> lines down)' -ForEach @(
+    @{ Name = 'help'; Down = 90 }, @{ Name = 'the closed log'; Down = 6 }, @{ Name = 'the closed log'; Down = 10 }, @{ Name = 'the closed log'; Down = 30 }) {
+    $script:ClosedLogPath = Join-Path $TestDrive 'long-titles.jsonl'
+    [IO.File]::WriteAllLines($script:ClosedLogPath, [string[]]@(1..9 | ForEach-Object { $n = $_; $title = (1..60 | ForEach-Object { 's{0}w{1:d2}' -f $n, $_ }) -join ' '
+      @{ closedAt = $script:Clock.AddMinutes($n - 60).ToString('o'); why = 'cleared'; name = "session-$n"; title = $title; sessionId = "$n" * 8 + '-2222-4333-8444-555555555555'; cwd = 'C:\work' } | ConvertTo-Json -Compress }))
+    $script:W = 80; $script:H = 9
+    Open-Page $(if ($Name -eq 'help') { { Show-Help } } else { { Show-Closed } }) (@(1..$Down | ForEach-Object { Key DownArrow }) + @(1..20 | ForEach-Object { { $script:W-- } }) + @(1..20 | ForEach-Object { { $script:W++ } }) + (Key Q 'q'))
+    $script:Shown.Count | Should -Be ($Down + 41)
+    $script:Shown[$Down + 20].W | Should -Be 60
+    $script:Shown[-1].Lines | Should -Be $script:Shown[$Down].Lines
   }
   It 'stays as far into a long line as it was' {
     $script:ClosedLogPath = Join-Path $TestDrive 'long-title.jsonl'; $title = (1..60 | ForEach-Object { 'w{0:d2}' -f $_ }) -join ' '
