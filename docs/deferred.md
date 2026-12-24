@@ -9,12 +9,12 @@ Flaky tests are listed in `CLAUDE.md`.
 The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 
 1. **Wrong figures, wrong states and crashes:** none
-2. **Display and help:** D13, D20, D40, D41, D42, D44, D45, D46, D47, D49, D53, D56, D61, D62, D67, D78, D82, D97
+2. **Display and help:** none
 3. **Code that only a maintainer meets:** D24, D34, D36, D37, D48
 4. **Larger, each with a design first:** D7, D12, D29, D31, D32, D38, D74, D88
 5. **Not in the queue:** no fix is known, it waits on evidence ctop does not have, or the fix costs more than the fault.
    Each entry keeps what would change that: D4, D5, D6, D8, D11, D14, D15, D17, D18, D22, D23, D26, D30, D39, D43,
-   D50, D51, D52, D55, D57, D58, D59, D65, D66, D75, D76, D77, D79, D83, D84, D87, D89, D91, D95, D96
+   D50, D51, D52, D55, D57, D58, D59, D65, D66, D67, D75, D76, D77, D78, D79, D83, D84, D87, D89, D91, D95, D96
 
 ## Behaviour
 
@@ -74,16 +74,6 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 - **Why kept:** the 7-day horizon and the strip's progress cell stand in for a background reader.
 - **Possible fix:** read Copilot chats on a background thread (a runspace, since `Start-ThreadJob` may be missing on 5.1), and remember finished chats between runs.
 
-### D13. The `copilot` progress cell counts attempted reads, not unique bytes
-
-- **Where:** `Update-CopilotRoster` (the end, where `$script:CopilotScan` is kept) and `Format-CopilotScan`.
-- **What happens:**
-  - A file read again counts again, and can grow the total.
-  - A read that failed on a lock still counts as done. The cell can go before that file's retry is due.
-  - A file that shrank or was deleted keeps the total at its high point, so the cell can go before 100%.
-  - No overflow, no total that drops during a catch-up, and no cell that stays after the reading is done has been found.
-- **Possible fix:** count each file version once, by path, length and write time, and leave failed reads out of the done count.
-
 ### D14. The CACHE countdown can differ from the extension's by about a second
 
 - **Where:** `Update-Scan` (compact boundary, user and assistant lines) and `Get-CacheState`.
@@ -120,13 +110,6 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   written anew that is longer, starts with the same bytes and has a line end exactly where ctop had stopped reads as an append.
 - **Why kept:** neither has been seen. Every writer seen holds the lock (inference), and a look at every old log on each
   poll is the cost the roster avoids.
-
-### D20. With `-InProcess`, every pointer move builds a frame at once
-
-- **Where:** `Read-Keys` sets `$any` for every input record, a pointer move included, so `Invoke-InProcessLoop` leaves its tick and builds the next frame straight away.
-- **What happens:** with `-InProcess` (not the default, which builds frames in the worker), moving the pointer keeps ctop building frames back to back, one per pass of the 20 ms wait, instead of one per tick. One pointer move makes `Read-Keys` return `keys` (checked with `Next-Input` replaced in a test script; not timed in a real console). The worker mode is not affected: a move asks the worker for nothing (`Rev` is not raised).
-- **Why kept:** not measured as a cost.
-- **Possible fix:** set `$any` only for input that is not a plain pointer move, so the hover box waits for the tick, as the comment in `Read-Keys` already says it does.
 
 ### D22. CACHE reads one shape of time; the extension's Date.parse reads many more
 
@@ -331,10 +314,8 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
     happens live is not known.
   - A `d` pressed as a job row goes can say the wrong thing: with its owner gone too, the session's "no ID"
     flash; when its owner merely took a new turn, "that job has ended" though the process still runs.
-  - At 80 columns a long owner name pushes the owner's STATE off the job page's OWNER line.
   - The job page shows a tab in a command as one space (a terminal page has no tab), so a `<<-` heredoc's
-    indentation reads as spaces. In a window of 8 or 9 lines the page's own KEYS line is cut; the footer still
-    names the keys.
+    indentation reads as spaces.
   - A job's TITLE drops a backslash before a double quote on a POSIX `ps` line (`printf "a\"b"` shows as
     `printf "a"b"`): the label's clean-up turns `\"` into `"` whatever the line's source. Its peek keeps it.
   - The command is rebuilt by undoing Claude Code's quoting of the process line (`Get-JobCommand`), read against
@@ -391,30 +372,6 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 - **Possible fix:** read the window title's shape from VS Code's `window.title` setting; ask the Claude Code
   extension which session its active tab holds, if it ever says.
 
-### D40. Merged NAME and TITLE: hover still sees two columns
-
-- **Where:** `Format-Row`'s merge (2026.12.15.2) and `Get-ColumnAt`.
-- **What happens:** where TITLE repeats a name too long for NAME, the name runs on across both cells. Hovering
-  the right half of that merged cell opens TITLE's box (showing the same name), and the two cells between them,
-  which now hold name text, open no box. No box shows a wrong value. (A Q3 review of PR #2's prototype, 15 Dec 2026.)
-- **Possible fix:** let `Get-ColumnAt` take the row and answer NAME across a merged row's whole span.
-
-### D41. A session name that starts with a tree glyph
-
-- **Where:** `Test-SameTitle` and `Format-Row` (2026.12.15.2).
-- **What happens:** a top-level session whose name itself begins with `└ ` or `├ ` is compared with its TITLE as
-  if the glyph were a launched session's tree prefix: a TITLE equal to the whole name stays split, and one equal
-  to the rest shows `= NAME`. Peek shows both whole. (Sol's round 1 of PR #2, `C:/work/jobs/ctop-pr2-round1/final.md`.)
-- **Possible fix:** strip the prefix only from a row that has one (a launched session shown under its launcher).
-
-### D42. The registry path under a home-like folder on a case-sensitive file system
-
-- **Where:** `Get-RegistryFile` (2026.12.15.2).
-- **What happens:** a `CLAUDE_CONFIG_DIR` that differs from the home folder's path only in letter case is written
-  with `~`, which on a case-sensitive file system names a different folder. Measured on Windows (where it is the
-  same folder); the Linux and macOS consequence is inference. (Sol's round 1 of PR #2.)
-- **Possible fix:** compare case-sensitively where the file system is, or write the full path.
-
 ### D43. A window narrower than NAME's minimum clips a peer ID
 
 - **Where:** `Layout-Columns` and the frame's final cut (2026.12.15.2).
@@ -422,56 +379,12 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   it. Seen in a snapshot at 11 columns (Sol's round 1 of PR #2), a width at which no other column shows.
 - **Possible fix:** none planned; a window that narrow shows nothing usable.
 
-### D44. The contact's name collapses repeated spaces
-
-- **Where:** `Format-Contact`, its `Clean` of the registry's name; `main` before 2026.12.15.2 did the same.
-- **What happens:** a session named with two spaces in a row (`team  alpha`) is given in the contact as
-  `team alpha`. Whether Claude Code's messaging tool then finds it is untested. The PID and registry file in the
-  same contact lead to the exact name. (Sol's round 1 of PR #2.)
-- **Possible fix:** give the address from the registry's name as written, after removing control characters only.
-
-### D45. A tight NAME cell drops a launched session's tree rail
-
-- **Where:** `Add-NameTail`'s cut (2026.12.15.2).
-- **What happens:** a launched session shown under its launcher, in a 12-cell NAME, has its
-  indent and rail fill the cells left beside the peer ID, so the cut shows the bare `[9ace4c]` without the rail (a
-  15-cell NAME shows `  ├ f  [9ace4c]`). The whole ID stays; peek shows the name. (Sol's round 2 of PR #2,
-  `C:/work/jobs/ctop-pr2-round1/final2.md`.)
-- **Possible fix:** keep the rail with the ID where there is no room for a letter of the name beyond it.
-
-### D46. The pager's range and page step assume more rows than a tiny window has
-
-- **Where:** `Show-Pager` (`$per` is the window's height less 3); `Write-Frame` draws at most height less 1 lines.
-- **What happens:** in a window of four rows or fewer, the footer names more lines than show (`lines 11-14` with
-  three drawn) and PgDn skips the hidden one. Found by Sol's round 1 on PR #3, measured at a simulated height
-  of 4 (`C:/work/jobs/ctop-pr3-round1/final.md`). `main` clips the body at that size too; the range text is new. Enlarging the window recovers.
-- **Possible fix:** take the page size from the rows `Write-Frame` will draw.
-
-### D47. A page that fits in one screen says "any key to close", but the scroll keys keep it open
-
-- **Where:** `Show-Pager`'s footer, and `Step-Pager`, where the wheel, the arrows and PgUp/PgDn never close.
-- **What happens:** with everything on one page (an empty closed log, say), the footer says `any key to close`;
-  ↓, PgDn and the wheel do nothing, and space, `q` or Esc closes it. Sol's round 1 on PR #3 (`C:/work/jobs/ctop-pr3-round1/final.md`).
-- **Possible fix:** name a closing key the page accepts (`q or space to close`).
-
 ### D48. An ACTIVITY value ending in a line feed takes the sparkline path
 
 - **Where:** `Format-Row`'s ACTIVITY branch: the regex `^[...]+$` accepts a value that ends in one line feed.
 - **What happens:** nothing today: every producer gives `Add-Sample`'s glyphs or an empty value. A future
   producer that appends a line feed would skip `Fit`'s cleanup. Sol's round 1 on PR #3 (`C:/work/jobs/ctop-pr3-round1/final.md`).
 - **Possible fix:** anchor with `\z` so every character must be a sample.
-
-### D49. Help's reference lines run past 79 cells
-
-- **Where:** `Show-Help`, below the first page: most of the reference's lines are 80 to 130 cells wide (a Q3
-  reviewer's count on 17 Dec 2026: 180 of 243 lines over 79), and `Write-Frame` cuts a line at the window's width with no mark.
-- **What happens:** in a window under about 130 columns some reference lines lose their ends. The first page
-  fits 80x24, and a test holds it there; the reference is as wide as it was on `main`.
-- **Why kept:** the help rework (2026.12.17.2) reordered the reference and gave each part a takeaway; rewrapping
-  some 240 lines by hand was not part of it.
-- **Possible fix:** wrap reference lines to the window when the page is drawn, continuing under the line's own
-  indent, rather than rewrapping the text by hand. (Sol's round 1 on PR #4: 180 lines over 79 cells at
-  eb9a321, 183 at 3b9856e, the same five over 119 at both.)
 
 ### D50. Help's first page leaves out the rarer states and glyphs
 
@@ -498,27 +411,12 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   conversation in the same process. Every record seen has a start.
 - **Why kept:** without the start, nothing tells the two apart.
 
-### D53. Narrow windows drop the peer ID key, or the keep item, from a footer
-
-- **Where:** `Build-Footer` and the peek footers.
-- **What happens:** at 80 columns `p peer ID` pushes `+/- keep` out of the table's footer, and at 60 it goes itself;
-  a live peek's later hints are clipped at 80; a job's peek names `p` in its body, not its footer. Every key works.
-  Below about 60 columns the keys that never drop are clipped too, and the box over what is left of one, or over the last column, which is never written, names it whole.
-- **Possible fix:** shorter hints, or whole items dropped by priority in the peek footers too.
-
 ### D55. A session with a peer ID but no name
 
 - **Where:** `Get-RowPeerId`, `Format-Contact`.
 - **What happens:** ctop shows its ID, and the contact says to name it first. Whether Claude Code lists such a
   session, and can message it, is untested.
 - **Possible fix:** try it with a live unnamed session, then make the two agree.
-
-### D56. Open help keeps the colors it was built with
-
-- **Where:** `Show-Help` builds its lines before `Show-Pager` reads keys.
-- **What happens:** when the terminal's background answer comes while help is open, the open pages keep the dark colors.
-  Closing help brings the right ones.
-- **Possible fix:** rebuild the lines when the theme changes.
 
 ### D57. A terminal's answer can outlive ctop
 
@@ -546,23 +444,6 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   (`after a break`). A boundary of a sidechain, or one whose time does not read, can take or give another's kind. None of
   these was among 183 compactions on one machine.
 - **Possible fix:** also read Claude Code's own mark, `precomputed`, once it is documented.
-
-### D61. A Copilot chat on a model priced by prompt size can be priced at the higher tier
-
-- **Where:** `Get-ChatSummary`, `Get-Price`.
-- **What happens:** VS Code records a turn's tokens as one sum over its model calls. Haiku 5.5 costs more for a prompt over
-  100k tokens, so a turn of two 60,000-token calls is priced as one of 120,000: $0.06 where it cost $0.012. Only a chat
-  with no credits recorded is priced from its tokens. Haiku 5.5 is the only model in the table priced this way.
-- **Why kept:** the sum alone cannot say how many calls it was.
-- **Possible fix:** a word on peek's COST line when the two tiers would give different prices.
-
-### D62. In a very short window the selected row can be blank
-
-- **Where:** `Invoke-Frame`, where a wrapped row cut by the window's edge is left out whole.
-- **What happens:** when the selected row takes more lines than the table has, it is left out: at 100x10 with
-  `-WrapLines 6`, one session with a 150-character title shows blank lines under a header that counts it. At 12 rows it
-  shows.
-- **Possible fix:** wrap a row to no more lines than the table has.
 
 ### D65. A launched session that is run again elsewhere moves its cost, and what it launches, between launchers
 
@@ -593,7 +474,8 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 - **What happens:** `↓`, `PgDn`, `PgDn` and `PgUp`, all before the next frame, leave a peek that has 30 lines to scroll at line
   22 rather than 8 (Sol, round 2 on PR #18). The next key puts it right. Once a peek is drawn, its keys and the wheel keep to its length.
 - **Also:** in a window of two lines a peek has room for its title and the bottom line only.
-- **Possible fix:** none that is small: the length is known only once the peek is built.
+- **Possible fix:** keep the moves made since the peek was opened, and let the frame that builds it replay them within its length.
+  That is one more thing for the view and each frame to carry, reset wherever a peek opens or closes: more than the fault costs.
 
 ### D74. The running command: what telling it apart from the background jobs leaves out
 
@@ -622,12 +504,12 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 - **Possible fix:** let `Build-Rows`, which gives a process to the open call whose command it runs, keep that pairing on
   the row, for peek, STATE and its color to read instead of asking again.
 
-### D75. In a very small window, JOBS and the marks' hover box lose their text
+### D75. In a very small window, the marks' hover box loses its text
 
-- **Where:** `Get-JobLines` and `Get-HoverParts` / `Get-HoverBox` (2026.12.22.1).
-- **What happens:** at about 18 columns the label and the tree line take all of a JOBS line. Where the hover box has room
-  for only a few lines, a long STATE can push out the words that explain `◆` or `◇`, and a window under about 9 lines cuts the longest keys' words. From Sol's round 1 on PR #10.
-- **Possible fix:** put the mark's words first in the box; peek's other lines are no better at that width.
+- **Where:** `Get-HoverParts` and `Get-HoverBox` (2026.12.22.1).
+- **What happens:** where the hover box has room for only a few lines, a long STATE can push out the words that explain `◆` or
+  `◇`, and a window under about 9 lines cuts the longest keys' words. From Sol's round 1 on PR #10.
+- **Possible fix:** put the mark's words first in the box.
 
 ### D76. What the bottom line's boxes leave unsaid
 
@@ -647,13 +529,14 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 - **Possible fix:** let a line without color be drawn in parts, each with its own console color. Not worth it unless someone
   uses `-NoColor` with the mouse.
 
-### D78. A broken escape sequence in a folder's name can cut the end of a message
+### D78. A color sequence cut short in a name can take up to three letters after it
 
-- **Where:** `Show-Packet`, which cleans a message whole, names from outside included.
-- **Problem:** when `f` cannot choose between two windows, its message names their folders. A name that holds the start of a
-  terminal title sequence with no end takes the rest of the message with it, the reason included (Sol's round 2 on PR #12,
-  reproduced with made-up names on both PowerShells). Nothing reaches the terminal.
-- **Possible fix:** clean each name before it goes into the message.
+- **Where:** lines that are put together first and cleaned whole: the hover box's MODEL and CTX, a subagent's NAME, and peek's TOOLS,
+  JOBS, HOOK, LAUNCHED and LAST ACTION.
+- **What happens:** a name that ends in the start of a color sequence takes what follows for its end. Nothing reaches the
+  terminal. (Read in the code while the messages of the bottom line were cured, 2026.12.23.6.)
+- **Why kept:** no name seen has one.
+- **Possible fix:** clean each name before it goes into its line, as the messages do.
 
 ### D79. Two limits of the tooltips on hiding stopped subagents
 
@@ -662,13 +545,6 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   nothing for over 15 minutes goes at `keep 0` too, though it does not read stopped; that rule is meant (it is a transcript
   ctop misreads), and the boxes do not say it (Sol's round 2 on PR #12).
 - **Possible fix:** none planned.
-
-### D82. At 80 columns, over half of help's reference lines lose their end
-
-- **Where:** `Show-Help`'s lines after the first page.
-- **Problem:** 169 of 313 lines are longer than an 80-column window shows (counted by Sol, round 1 on PR #13; the same on
-  `main`). The first page and the passages changed since PR #4 fit.
-- **Possible fix:** wrap help's lines to the window when they are drawn, rather than rewrite them one by one.
 
 ### D83. After a long STATE, a narrower window can hide a column for 5 minutes
 
@@ -783,15 +659,6 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 - **What happens:** when a process between a session and a run it started ends first, the run is no longer in that session's job.
   From then on it is not drawn under it, unless ctop saw the launch before; then its cost stays in the launcher's `Σ`.
 - **Why kept:** the process table has no trace of who started the one that ended.
-
-### D97. At 80 columns peek cuts the ends of its longest lines
-
-- **Where:** the lines of the `Build-…Peek` functions that do not go through `Peek-Block`, which wraps.
-- **What happens:** over the 39 live rows of one computer (23 Dec 2026), at 80 columns COST loses its cache figures, and CACHE,
-  CACHE USE and ACTIVITY their ends, in all of them; PEER ID, HELPERS, POLLING, PARENT and TRANSCRIPT theirs where a row has
-  them. At 120 columns COST still does in 9, and a long path; at 208 nothing is cut. In Copilot CLI's peek the thinking level goes
-  (`high ef`). The wheel cannot reach what is cut. The bottom line of a peek scrolled past line 100 ends in `esc clos`.
-- **Possible fix:** wrap peek's lines to the window when they are drawn, colors kept, and help's with them (D82).
 
 ## Not yet checked (not bugs)
 

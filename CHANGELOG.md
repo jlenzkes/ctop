@@ -2,6 +2,33 @@
 
 Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build number. Newest first.
 
+## 2026.12.23.6 — nothing is cut in a narrow window, and the last of the queued display faults
+
+**Narrow and short windows**
+- In help, the closed log and peek, a line longer than the window goes on in the next one, under its own text. It lost its end, with
+  no mark: at 80 columns over half of help's lines did, and COST in every peek. In a window as wide as the text nothing changes.
+- Help and the closed log follow the window's width, and a light background, while they are open, and stay at the text you were reading.
+- Their bottom line names the keys that close them: `space or q: close`. It said `any key`, which the keys that scroll do not do. In a
+  window of a few lines it names the lines that show, and `PgDn` skips none.
+- The bottom line leaves out whole hints where they do not fit, in peek too, and always keeps the way out.
+- The selected row shows in a very short window, however long its title.
+- A session launched by another keeps its tree line beside its peer ID in the narrowest NAME column.
+
+**Names**
+- `n` copies a session's name with every space in it, so another session finds it by that name.
+- A session whose own name starts with `└ ` or `├ ` keeps it: in the table, in TITLE, in the hover box and in its job's peek.
+- `~` stands for your home folder only: not for a neighbour such as `/home/ann2`, nor, off Windows, for a folder that differs from it
+  by letter case.
+- Where a name runs on across TITLE, the hover box is NAME's on all of it.
+- A broken escape sequence in a name no longer cuts off the message around it.
+
+**Also**
+- Peek says when a Copilot chat could have cost less than it shows, for a model priced by the length of a prompt (Haiku 5.5): VS Code
+  records only a turn's sum.
+- The `copilot` cell counts each chat file once, at its size now. A chat written again made the total grow, and one that could not be
+  opened counted as read.
+- With `-InProcess`, moving the mouse no longer makes ctop build frame after frame.
+
 ## 2026.12.23.5 — the wheel scrolls a long peek, and the last of the queued wrong figures
 
 **Peek**

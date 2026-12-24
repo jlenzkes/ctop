@@ -8,7 +8,7 @@ BeforeAll {
     if ($s.GetType().Name -eq 'AssignmentStatementAst' -and $s.Left.Extent.Text -in $names) { . ([scriptblock]::Create($s.Extent.Text)) }
   }
   foreach ($c in $script:Columns) { if ($c.Auto) { $c.Floor = $c.Fixed } }
-  $script:PriceFrom = 'the built-in table, read 22 Dec 2026'; $script:CtopVersion = '2026.12.23.5'; $HighlightModel = 'fable|mythos'
+  $script:PriceFrom = 'the built-in table, read 22 Dec 2026'; $script:CtopVersion = '2026.1.1.1'; $HighlightModel = 'fable|mythos'
   $script:Clock = [datetime]'2026-12-23T12:00:00'
   function Key([ConsoleKey]$k, [char]$ch = [char]0) { [ConsoleKeyInfo]::new($ch, $k, $false, $false, $false) }
   # the lines a window of that size shows of these, as Write-Frame cuts them
