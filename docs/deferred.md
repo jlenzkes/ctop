@@ -195,8 +195,8 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 - A copy key queued behind another waits up to one frame tick, 250 ms by default.
 - A settings file that is being rewritten at the moment when ctop forgets those it has read (once an hour): what it set is not known
   until the next look, 5 s later.
-- What ctop remembers of a subagent's marks and launcher, and of a session's compactions, stays for as long as ctop runs: a few short
-  values for each (inference: read in the code, not measured).
+- What ctop remembers of a subagent's marks and launcher, of a session's compactions and list of subagent files, and of a Cline session's
+  last action stays for as long as ctop runs (read in the code; its size was not measured).
 - When the `claude` command will not start and no session is found, the empty table still names `claude agents --json` as the
   source.
 
@@ -427,7 +427,7 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   - ctop starts while a job runs: its call is looked for among the last 40 of each row listed. An agent's job whose call is older than
     those, or whose agent has left the keep window, goes to the session. In those 14 days that was 2.9 and 1.4 of the 48.7
     hours that agents' background jobs ran; with five starts a day (a guess), one job in 3,000 or fewer.
-  - A job keeps the call it was given when it was first seen. Two that run the same command can have each other's: called within 2 s,
+  - A job keeps the first call it is matched to. Two that run the same command can have each other's: called within 2 s,
     or both running as ctop starts. If a job's own call is not in the transcript yet and an earlier one of the same command is, that one
     has the job for good; then the open call shows no process, and turns red after 2 minutes while its command runs. Not seen: the
     call was there before its command ran in 5 of 5 tries (24 Dec 2026).
