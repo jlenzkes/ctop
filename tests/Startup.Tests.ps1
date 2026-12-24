@@ -147,6 +147,9 @@ Describe 'a start, layer by layer' {
     $script:GoneBuildMs = 0; $view = New-View; foreach ($n in 1..3) { $p = Invoke-Frame $view }
     Ids $p | Should -Be @('agent-a1', 'c1', 'g1', 'g2', 'g3', 'g4', 'l1'); Title $p | Should -Not -Match 'loading'
   }
+  It 'does not speak of other sessions where there is none yet' {
+    Reset-Start; $script:Roster = $script:CopilotRows = @(); $script:RosterAt = $null; Title (Invoke-Frame (New-View)) | Should -Match '^  ctop  \d\d:\d\d:\d\d   loading sessions  +0 sessions '
+  }
   It 'waits no longer once claude has failed: what else there is stands' {
     Reset-Start; $script:RosterUnasked = $true; $script:PollFail = 'exit 1'; $view = New-View; foreach ($n in 1..3) { $p = Invoke-Frame $view }
     Ids $p | Should -Be @('agent-a1', 'c1', 'g1', 'l1'); Title $p | Should -Not -Match 'loading'; $p.More | Should -BeFalse
