@@ -435,7 +435,7 @@ Describe 'Build-Rows: a gone row is built on every frame, however long the frame
   }
   It 'still shows live sessions alone on the frame that first has them in full' {
     Reset-Gone 2
-    $script:Roster = @([pscustomobject]@{ sessionId = 'l1'; cwd = '/w'; kind = 'interactive'; name = 'live'; startedAt = 1793400000000 }); $script:Start = 'live'
+    $script:Roster = @([pscustomobject]@{ sessionId = 'l1'; cwd = '/w'; kind = 'interactive'; name = 'live'; startedAt = 1793400000000 }); $script:Start = 'live'; $script:LiveRead = @{}; $script:LiveBuildMs = 2000
     try { @(foreach ($r in @(Build-Rows)) { $r._SessionId }) | Should -Be @('l1') } finally { $script:Start = $null }
   }
   It 'builds one row a frame of the other agents'' too, though a Claude Code one was built' {

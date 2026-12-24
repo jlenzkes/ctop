@@ -371,9 +371,9 @@ Describe 'the worker process (ctop.ps1 -Worker)' {
       $p.StandardInput.WriteLine('{"Keep":"inf","ClosedLog":' + (ConvertTo-Json $closed) + '}')
       $view = @{ Rev = 7; SelectedId = $null; PeekId = $null; Tick = 250; KeepMin = -1; ShowSubagents = $true; Compact = $false
                  SortMode = 0; LayoutMode = 0; ShowGone = $true; Actions = @('poll'); PendingCopy = $null }
-      # the first frames can come before the roster: ask until the session is in one
+      # the first frames can come before the roster, and the next ones before all is read: ask until the session is in one that is whole
       $packet = $null
-      for ($i = 0; $i -lt 40 -and -not ($packet -and @($packet.Ids) -contains $sid); $i++) {
+      for ($i = 0; $i -lt 40 -and -not ($packet -and @($packet.Ids) -contains $sid -and -not $packet.More); $i++) {
         $p.StandardInput.WriteLine((ConvertTo-Json -Compress -Depth 5 @{ W = 160; H = 40; View = $view }))
         $line = Read-Reply $w 60
         $line | Should -Match '^[\x20-\x7E]*$' -Because 'the reply is escaped to ASCII, whatever the console encodings'

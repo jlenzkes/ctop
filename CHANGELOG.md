@@ -5,7 +5,7 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
 ## 2026.12.23.7 — your sessions show first, then their details
 
 **Starting**
-- Your running sessions show first: names, states and process figures, as Claude Code records them. Then come their details and
+- Your running sessions show first, by name and state, as Claude Code records them. Then come their details and
   subagents, then the ended sessions, Cline and Copilot. Before, the screen stayed empty until most of that had been read.
 - Measured on a busy Windows machine, nine sessions that had run 536 subagents: the sessions show 2.3 to 2.4 s after the start, their
   details by 4.9 s, everything by 5.8 s. It was 10.6 to 11.7 s before anything showed.

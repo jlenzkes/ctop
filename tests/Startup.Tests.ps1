@@ -68,10 +68,12 @@ Describe 'a start, layer by layer' {
     $r.COST | Should -Be '…'; Test-TreeCost $r | Should -BeFalse
   }
   It 'opens no transcript for the list, and marks what it has not read' {
+    $script:Columns = @(foreach ($n in 'NAME', 'TITLE', 'KIND', 'VIA', 'STATE', 'PID', 'AGE', 'IDLE', 'CACHE', 'RECACHE', 'TURN', 'CTX', 'CMP', 'MODEL', 'BRANCH', 'COST', 'RATE', 'ACTIVITY', 'LAST ACTION', 'CWD') { @{ Name = $n } }); $HighlightModel = 'opus'
     Reset-Start; Mock Open-Shared { throw 'a file was opened' }; Mock Get-LastAction { throw 'a transcript was read' } -ParameterFilter { $file }
     $script:Start = 'list'; $r = @(Build-Rows); $r.Count | Should -Be 1
     $r[0].NAME, $r[0].STATE, $r[0].PID, $r[0].VIA | Should -Be @('one', 'idle', $PID, 'cli')
     $r[0].AGE | Should -Match '^\d+m\d\ds$'; $r[0].IDLE | Should -Match '^\d+s$'
+    foreach ($c in $script:Columns.Name) { Cell-Color $c $r[0] | Should -BeIn '', 'dim', 'spark' -Because "$c has nothing to warn of" }
     foreach ($c in 'TITLE', 'COST', 'RATE', 'CTX', 'CMP', 'MODEL', 'TURNS', 'TOOLS', 'LAST ACTION', 'CACHE', 'RECACHE', 'BRANCH', 'CWD') { $r[0].$c | Should -Be '…' -Because $c }
   }
   It 'gives a session the state Claude Code records: <Status> <For> is <Want>' -ForEach @(

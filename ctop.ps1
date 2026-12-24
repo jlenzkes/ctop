@@ -5825,7 +5825,7 @@ function Cell-Color([string]$col, $r) {
     'IDLE'     { if ($r.STATE -eq 'idle' -and (Minutes $r.IDLE) -ge 30) { 'dim' } else { '' } }
     'MODEL'    { if ($r.MODEL -match $HighlightModel) { 'magenta' } else { '' } }
     'ACTIVITY' { 'spark' }
-    'CMP'      { if (-not $r.CMP) { '' } elseif (Test-CompactedLately $r._Act) { 'magenta' } else { 'yellow' } }
+    'CMP'      { if (-not $r.CMP -or $r._Unread) { '' } elseif (Test-CompactedLately $r._Act) { 'magenta' } else { 'yellow' } }
     'TITLE'    { if ($r.TITLE -eq '(untitled)' -or (Test-SameTitle $r)) { 'dim' } else { '' } }
     'BRANCH'   { if ($r.BRANCH -like 'wt:*') { 'cyan' } else { '' } }
     'KIND'     { if ($r.KIND -like 'subagent*') { 'cyan' } else { '' } }
