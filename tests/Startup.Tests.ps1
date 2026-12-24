@@ -26,11 +26,11 @@ Describe 'a start, layer by layer' {
       $script:ScanCache = @{}; $script:ScanVerified = @{}; $script:TailCache = @{}; $script:LaunchedBy = @{}; $script:JobMap = @{}; $script:GoneBuildMs = 60000
       $script:Pricing = @(@{ Match = '^m$'; In = 1000; W5 = 0; W1h = 0; Read = 0; Out = 0 }); $script:PriceVer = 2; $script:ScanVer = 2
       $script:SortModes = @('activity', 'roster', 'start', 'cost', 'ctx', 'cache'); $script:SortMode = 0; $script:RowCache = New-RowCache; $script:AutoWidth = @{}
-      $script:ClinePending = $script:CopilotPending = $script:CopilotCliPending = 0; $script:RosterUnasked = $false; $script:Unsaved = @{}; $script:ProcTable = @()
+      $script:ClinePending = $script:CopilotPending = $script:CopilotCliPending = 0; $script:RosterUnasked = $false; $script:Unsaved = @{}; $script:ProcTable = $script:ProcJob = $null
       $script:Poll = $script:PollFail = $null; $script:ReadOnly = $script:FeedOwner = $false; $script:Start = 'roster'; $script:LiveRead = @{}; $script:LiveBuildMs = 2000; $script:Launched = $null
     }
     Mock New-CopilotRow { [pscustomobject]@{ _SessionId = 'c1'; _Agent = 'copilot'; NAME = 'chat'; STATE = 'idle'; _Gone = $null; _Parent = $null } }
-    Mock Read-Roster { }; Mock Start-RosterPoll { }; Mock Read-ProcPoll { }; Mock Write-SwallowedErrors { }; Mock Save-ScanCache { }; Mock Load-ScanCache { }
+    Mock Read-Roster { }; Mock Start-RosterPoll { }; Mock Read-ProcPoll { }; Mock Start-ProcPoll { $script:ProcTable = @() }; Mock Write-SwallowedErrors { }; Mock Save-ScanCache { }; Mock Load-ScanCache { }
     Mock Update-ClineRoster { }; Mock Update-CopilotRoster { }; Mock Update-CopilotCliRoster { }; Mock Update-CodeFocus { }; Mock Render-Table { $script:Shown = $rows; Get-EmptyTable }; Mock Build-Footer { @{ Line = ''; Items = @() } }
     $other = (Get-Process | Where-Object { $_.Id -gt 0 -and $_.Id -ne $PID } | Select-Object -First 1).Id
     function Add-Session([string]$id, $procId = $null) {
@@ -162,9 +162,15 @@ Describe 'a start, layer by layer' {
     Reset-Start; $script:Roster = $script:CopilotRows = @(); $script:RosterAt = $null; Title (Invoke-Frame (New-View)) | Should -Match '^  ctop  \d\d:\d\d:\d\d   loading sessions  +0 sessions '
   }
   It 'waits for the first look at the processes, which background jobs come from, and takes one that finds none' {
-    Reset-Start; $script:ProcTable = $null; $view = New-View; foreach ($n in 1..4) { $p = Invoke-Frame $view }
+    Mock Start-ProcPoll { }; Reset-Start; $view = New-View; foreach ($n in 1..4) { $p = Invoke-Frame $view }
     Title $p | Should -Match 'loading other sessions'; $p.More | Should -BeFalse
     Set-ProcTable @(); Title (Invoke-Frame $view) | Should -Not -Match 'loading'
+  }
+  # the processes were looked at after a good answer of claude's only, so a start that waits for them never ended without one
+  It 'looks at the processes though claude has failed, and ends (<Case>)' -ForEach @(@{ Case = 'its sessions listed'; Listed = $true }, @{ Case = 'no session listed'; Listed = $false }) {
+    Reset-Start; $script:RosterUnasked = $true; $script:PollFail = 'exit 1'; if (-not $Listed) { $script:Roster = @(); $script:RosterAt = $null }
+    $view = New-View; foreach ($n in 1..3) { $p = Invoke-Frame $view; if ($n -lt 3 -and $Listed) { Should -Invoke Start-ProcPoll -Times 0 -Exactly -Because "frame $n shows sessions first" } }
+    Title $p | Should -Not -Match 'loading'; Should -Invoke Start-ProcPoll -Times 1 -Exactly
   }
   It 'waits no longer once claude has failed: what else there is stands' {
     Reset-Start; $script:RosterUnasked = $true; $script:PollFail = 'exit 1'; $view = New-View; foreach ($n in 1..3) { $p = Invoke-Frame $view }
@@ -231,7 +237,7 @@ Describe 'a start, layer by layer' {
   }
   # whether a claude -p run saves a transcript, and so can be resumed, is in its command line
   It 'gives no resume command of a claude -p run without a transcript before the processes are read (<Case>)' -ForEach @(@{ Case = 'it saves none'; Saves = $false }, @{ Case = 'it has none yet'; Saves = $true }) {
-    Reset-Start; $script:ProcTable = $null
+    Mock Start-ProcPoll { }; Reset-Start
     $script:Roster += [pscustomobject]@{ sessionId = 'p1'; pid = $other; cwd = '/w'; kind = 'interactive'; entrypoint = 'sdk-cli'; name = 'run'; startedAt = [DateTimeOffset]::Now.AddMinutes(-9).ToUnixTimeMilliseconds(); status = 'busy' }
     $view = New-View; $view.SelectedId = 'p1'; $view.Rev = 1; foreach ($n in 1..4) { $p = Invoke-Frame $view; $p.Copy | Should -BeNullOrEmpty -Because "frame $n" }
     Title $p | Should -Match 'loading details: 2 of 3 sessions'; $p.More | Should -BeFalse

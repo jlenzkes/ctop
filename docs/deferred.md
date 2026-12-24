@@ -678,13 +678,17 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 - **Why kept:** a peek's lines have no names of their own to look for in a later frame, two of a job's can be the same, and scrolling
   puts it right. Leaving out that late page would leave the window empty during a drag.
 
-### D110. Sessions that keep ending while ctop starts keep the start open
+### D110. What can keep a start open
 
-- **Where:** `Complete-Start`.
+- **Where:** `Complete-Start`; `Read-ProcPoll`, which has no time limit.
 - **What happens:** a start is over once a frame has nothing left to read. Were a session to end in each refresh, faster than ctop
   reads them, the title bar would say `loading …` until that stops (Sol, round 1 on PR #27, with made-up sessions; well under 1% of
   starts, his estimate).
-- **Why kept:** it is true then, nothing waits for it, and `main` did the same with `so far`.
+  The same goes for a look at the processes that never ends: on Linux and macOS `ps` has no time limit here (on Windows both parts have
+  one). Until it ends, a cursor or a peek whose row has gone is not moved to another (Gemini, round 2; well under 0.1% of starts, its
+  estimate).
+- **Why kept:** it is true then that ctop still reads. A `ps` that hangs leaves the jobs unknown with any wording; what would end it is a time
+  limit in `Read-ProcPoll`, as `Read-Roster` has.
 
 ## Not yet checked (not bugs)
 

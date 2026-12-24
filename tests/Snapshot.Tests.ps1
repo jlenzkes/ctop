@@ -219,6 +219,18 @@ Describe 'a snapshot (-Snapshot)' {
     $x.Text | Should -Match '(?m)^live-one '
     $x.Text | Should -Not -Match '(?m)^bad-start '
   }
+  # Windows PowerShell 5.1 has no thread jobs, and there no look was made: no jobs, and nothing of a run that
+  # saves no transcript, which only its command line tells of. Nor anywhere where claude gave no good answer and no session was registered
+  It 'looks at the processes before it prints (<Case>)' -ForEach @(@{ Case = 'claude answers'; Fails = $false }, @{ Case = 'claude fails'; Fails = $true }) {
+    $root = Join-Path $TestDrive "snap-procs-$Fails"; $fx = New-Fixture $root @()
+    $psi = [Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path, '-NoProfile -Command "Start-Sleep 90 #" --no-session-persistence --model claude-opus-5-5'); $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+    $child = [Diagnostics.Process]::Start($psi)
+    $run = @{ pid = $child.Id; cwd = $root; kind = 'interactive'; startedAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); sessionId = '44444444-4444-4444-8444-444444444444'; name = 'run-one'; status = 'busy'; entrypoint = 'sdk-cli' }
+    New-Item -ItemType Directory -Force -Path (Join-Path $fx.Cfg 'sessions') | Out-Null; [IO.File]::WriteAllText((Join-Path $fx.Cfg "sessions/$($child.Id).json"), ($run | ConvertTo-Json -Compress))
+    if ($Fails) { Set-FakeClaude $fx '' 'not JSON' } else { [IO.File]::WriteAllText((Join-Path $root 'roster.json'), (ConvertTo-Json -InputObject @($run) -Compress)) }
+    try { $x = Invoke-Snapshot $fx @('-MaxWidth', '400') } finally { $child.Kill() }
+    $x.Code | Should -Be 0 -Because $x.Err; $x.Text | Should -Match '(?m)^run-one.* opus-5-5 ' -Because 'the model is in its command line'
+  }
   It 'reads every Cline session''s conversation before it prints, however many there are' {
     # the per-frame read limit is for the live display; a snapshot prints one frame and exits
     $fx = New-Fixture (Join-Path $TestDrive 'snap-cline-many') @() -NoLive

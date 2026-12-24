@@ -18,6 +18,8 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
   than it was, or more where one of them takes long.
 - In a window with no room for three counts (about 50 columns) the title bar leaves out the last ones whole. It cut one in the middle.
 - The title bar says `1 session` and `1 subagent`; it said `1 sessions`.
+- Background jobs, and what is known of a `claude -p` run by its command line, show also while `claude agents --json` fails from the start,
+  and in a `-Snapshot` on Windows PowerShell 5.1. ctop had not looked at the processes there.
 
 ## 2026.12.24.6 — each background job under the agent that started it
 

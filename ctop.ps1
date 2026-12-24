@@ -7972,6 +7972,7 @@ function Invoke-Frame($view) {
   Read-ProcPoll
   $selectedId = if ($script:Start -and -not $view.Rev) { $null } else { $view.SelectedId }   # while starting, till a key: the first row, whichever that comes to be
   Step-Start ([bool]($view.PeekId -or $view.CopyFor))
+  if ($script:Start -eq 'rest' -and $null -eq $script:ProcTable) { Start-ProcPoll }   # the first look, which a start waits for: without a good answer of claude's no other begins
   foreach ($feed in $(if (-not (Test-LiveOnly)) { Get-Feeds })) {
     if ((Get-Variable -Scope Script -ValueOnly -Name $feed.Pending -ErrorAction Ignore) -or
         (Test-Waited (Get-Variable -Scope Script -ValueOnly -Name $feed.At -ErrorAction Ignore) $RosterInterval) -or
@@ -8634,6 +8635,7 @@ try {
     while (-not (Read-Roster) -and $script:Poll) { Start-Sleep -Milliseconds 25 }   # the one frame shows the roster
     # ...and what the sessions run (jobs, CPU, memory): the process table is read after the roster, in the
     # background. Wait for it, a bounded while; if it is not in by then, say so rather than show none.
+    if ($null -eq $script:ProcTable) { Start-ProcPoll }   # (as in Invoke-Frame: none has begun without a good answer of claude's, or on Windows PowerShell 5.1)
     $psw = [Diagnostics.Stopwatch]::StartNew()
     while ($script:ProcJob -and $psw.ElapsedMilliseconds -lt 10000) { Read-ProcPoll; if ($script:ProcJob) { Start-Sleep -Milliseconds 25 } }
     $procNote = if ($script:ProcJob) { 'note: process data (jobs, CPU, memory) not read within 10 s: not shown' }
