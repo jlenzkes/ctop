@@ -296,18 +296,20 @@ Describe 'the first list, which the display process draws while the worker reads
   }
   # the owner: the change from one look to the other as ctop starts is jarring
   It 'has each session on the lines where its details will have it (a window of <W>, <Name>)' -ForEach @(
-    foreach ($w in 120, 160, 208, 250) { foreach ($n in 'short', 'a name that is too long for its own column', 'a name too long even for the two columns that it runs over, NAME and TITLE') { @{ W = $w; Name = $n } } }
+    foreach ($w in 120, 160, 208, 250) { foreach ($n in 'short', 'a name that is too long for its own column', 'a name too long even for the two columns that it runs over, NAME and TITLE', 'some-long-project-3f') { @{ W = $w; Name = $n } } }
   ) {
+    # Claude Code makes a name up of the folder's and two digits till a session has a title, which never is that name
+    $title = if ($Name -eq 'some-long-project-3f') { 'Fix the parser' } else { $Name }
     $WrapLines = 2; $script:FixedSize = @{ W = $W; H = 40 }; $script:Reg[0].name = $Name; $view = New-View
     Mock Get-RowCeiling { if ($r.CTX -ne '…') { @{ Tokens = 967000 } } }
-    # which session each line belongs to (-1: the line between two), and what it says up to STATE
+    # which session each line belongs to (-1: the line between two), and what it says up to STATE (up to TITLE for a title of its own)
     function Look($packet) {
-      $t = Text $packet; $at = ($t | Where-Object { $_ -match '^\s*NAME .*STATE ' } | Select-Object -First 1).IndexOf('STATE')
+      $t = Text $packet; $at = ($t | Where-Object { $_ -match '^\s*NAME .*STATE ' } | Select-Object -First 1).IndexOf($(if ($title -eq $Name) { 'STATE' } else { 'TITLE' }))
       for ($i = 0; $i -lt $packet.BodyMap.Count; $i++) { "$($packet.BodyMap[$i])|" + ($t[$packet.BodyY0 + $i].PadRight($at).Substring(0, $at) -replace '…\s*$|= NAME', '').TrimEnd() }
     }
     $list = Look (Get-FirstList $view); $list -replace '\|.*' | Should -Be @(0, 0, -1, 1, 1)
     $script:RowCache = New-RowCache; $script:Start = 'live'
-    $rows = foreach ($s in $script:Reg) { $r = New-ListedRow $s; $r._Unread = $false; $r._Room = $null; $r.TITLE = $s.name; $r.CTX = '120K'; $r.MODEL = 'fable-5-2'; $r.CWD = $s.cwd; $r.'LAST ACTION' = 'Bash: ' + ('git status and more ' * 9); $r }
+    $rows = foreach ($s in $script:Reg) { $r = New-ListedRow $s; $r._Unread = $false; $r._Room = $null; $r.TITLE = $(if ($s.name -eq $Name) { $title } else { $s.name }); $r.CTX = '120K'; $r.MODEL = 'fable-5-2'; $r.CWD = $s.cwd; $r.'LAST ACTION' = 'Bash: ' + ('git status and more ' * 9); $r }
     Look (Format-Frame $view @($rows) $null) | Should -Be $list
   }
   It 'is one line for each session where a row is one line' {

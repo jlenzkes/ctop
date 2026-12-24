@@ -9,7 +9,7 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
 - It takes a line for each session but one: in a window too short for them all, fewer show at once while no subagent is listed. With
   one line for each row (`v`) it comes and goes with the subagents as before.
 - The first list looks as the table does once the details are read: a name runs on under TITLE, and each session has its two lines.
-  A session with a title other than its name still gets its name cut to its own column as the details come.
+  A session you named yourself, with another title, can still have its name cut to its own column as the details come.
 
 ## 2026.12.24.1 — the sessions are listed while their details are read
 

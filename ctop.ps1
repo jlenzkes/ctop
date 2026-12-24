@@ -6111,11 +6111,12 @@ function Get-NameParts($r) {
 function Get-OwnName($r) { (Get-NameParts $r).Own }
 # NAME and TITLE merge into one cell, as a spreadsheet merges cells, while TITLE only repeats NAME; they split
 # again when the two differ. Only when TITLE is drawn right after NAME, and the name needs the room. A title not read yet
-# counts as one that repeats it, as nearly every named session's does: else the name moves when the title comes.
+# counts as one that repeats it, or the name would move as the title comes: 143 of 154 did in one closed-sessions log. None of
+# 648 repeated a name that Claude Code makes up while a session has no title, of its folder's and two hex digits.
 # Where NAME is in $cols (the columns drawn) when they merge on this row, else -1.
 function Find-MergedName([object[]]$cols, $r) {
   $ni = -1; for ($k = 0; $k -lt $cols.Count; $k++) { if ($cols[$k].Name -eq 'NAME') { $ni = $k } }
-  if ($ni -ge 0 -and $ni + 1 -lt $cols.Count -and $cols[$ni + 1].Name -eq 'TITLE' -and ((Test-SameTitle $r) -or $r.TITLE -ceq '…') -and
+  if ($ni -ge 0 -and $ni + 1 -lt $cols.Count -and $cols[$ni + 1].Name -eq 'TITLE' -and ((Test-SameTitle $r) -or ($r.TITLE -ceq '…' -and $r.NAME -cnotmatch '-[0-9a-f]{2}$')) -and
     (Get-CellWidth (Clean ([string]$r.NAME))) + (Get-NameTail $r).Length -gt $cols[$ni].Width) { $ni } else { -1 }
 }
 # + after a tree's cost that is a least amount: a claude -p run in it has not given its whole cost, or gave none.
