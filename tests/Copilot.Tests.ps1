@@ -406,6 +406,33 @@ Describe 'Copilot chat price matching' {
   }
 }
 
+# A turn's modelTotals are the sums of its calls: past the size where a model's price goes up, each call can have been below it
+Describe 'peek''s COST where a chat''s price depends on how long its prompts were' {
+  BeforeEach { Reset-Copilot; Mock Get-WindowWidth { 140 } }
+  It '<Name>' -ForEach @(
+    @{ Name = 'says it could be less for a sum past the size'; Model = 'claude-haiku-5-5'; In = 90000; Cached = 30000; Said = $true }
+    @{ Name = 'says so beside a price in credits too'; Model = 'claude-haiku-5-5'; In = 120000; Cached = 0; Said = $true; Credits = 300 }
+    @{ Name = 'does not for a sum within it'; Model = 'claude-haiku-5-5'; In = 90000; Cached = 10000; Said = $false }
+    @{ Name = 'does not for a model with one price'; Model = 'claude-opus-5-5'; In = 120000; Cached = 0; Said = $false }
+    @{ Name = 'does not where a short prompt costs no less, in a table of your own'; Model = 'claude-sonnet-5-5'; In = 120000; Cached = 0; Said = $false }
+  ) {
+    $script:Pricing = @(   # the built-in table's rows
+      @{ Match = 'haiku-5-5'; MaxPrompt = 100000; In = 0.1; W5 = 0.125; W1h = 0.2; Read = 0.01; Out = 0.5 }
+      @{ Match = 'haiku-5-5'; In = 0.5; W5 = 0.625; W1h = 1; Read = 0.05; Out = 2.5 }
+      @{ Match = 'opus-5-5'; In = 4; W5 = 5; W1h = 8; Read = 0.2; Out = 20 }
+      @{ Match = 'sonnet-5-5'; MaxPrompt = 100000; In = 3; W5 = 3.75; W1h = 6; Read = 0.3; Out = 15 }
+      @{ Match = 'sonnet-5-5'; In = 3; W5 = 3.75; W1h = 6; Read = 0.3; Out = 15 }
+    )
+    $p = Join-Path $TestDrive "tier-$([guid]::NewGuid()).jsonl"; $more = @{ modelId = "anthropic/$Model"; modelTotals = @(@{ model = $Model; inputTokens = $In; cachedTokens = $Cached; outputTokens = 0 }) }
+    if ($Credits) { $more.sessionCopilotCredits = $Credits }
+    Write-Chat $p @(@{ kind = 0; v = (New-Session 'tier' @((New-Request 'a' 'q' 1 $more))) })
+    $act = Read-Chat $p
+    $line = @((Build-Peek (New-CopilotRow @{ File = Get-Item $p; Act = $act; Written = Get-Date } $false)) | ForEach-Object { if ($_ -is [hashtable]) { $_.Text } else { $_ } } | Where-Object { $_ -match '^  COST ' })[0]
+    $line | Should -Match ([regex]::Escape('${0:N2}' -f $act.TokenCost)) -Because 'the figure stays'
+    if ($Said) { $line | Should -Match 'or less if its prompts were short' } else { $line | Should -Not -Match 'or less' }
+  }
+}
+
 Describe 'Update-CopilotRoster and New-CopilotRow' {
   BeforeAll {
     Mock Get-GitInfo { @{ Branch = '-'; Worktree = $false; Main = '' } }
@@ -610,6 +637,47 @@ Describe 'Update-CopilotRoster: unanswered chats are looked for back 7 days, and
     $script:CopilotPending | Should -Be 0
     $script:CopilotScan | Should -BeNullOrEmpty
     Format-CopilotScan | Should -Be ''
+  }
+  Context 'four chats of 1 MB, one read a call, the newest first' {
+    BeforeAll { function Cell { (Format-CopilotScan) -replace ' .*' } }   # without the time left
+    BeforeEach {
+      $root4 = Join-Path $TestDrive ([guid]::NewGuid()); $user = Join-Path $root4 'Code/User'; $env:VSCODE_APPDATA = $root4; $script:CopilotScan = $null
+      foreach ($i in 0..3) { Put "dddddddd-mb$i" 1 (1 + $i / 10) 1MB }
+      $chat = @(foreach ($i in 0..3) { Join-Path $user "globalStorage/emptyWindowChatSessions/dddddddd-mb$i.jsonl" })
+    }
+    It 'counts a chat written again once (<Count> of the 2 read so far)' -ForEach @(@{ Count = 1; Want = '2/4MB' }, @{ Count = 2; Want = '1/4MB' }) {
+      Update-CopilotRoster $up 0; Cell | Should -Be '1/4MB'
+      Update-CopilotRoster $up 0; Cell | Should -Be '2/4MB'
+      foreach ($i in 1..$Count) { Put "dddddddd-mb$($i - 1)" 1 (0.5 + $i / 10) 1MB }
+      Update-CopilotRoster $up 0; Cell | Should -Be $Want
+      for ($n = 0; $n -lt 9 -and $script:CopilotPending; $n++) { Update-CopilotRoster $up 0 }
+      Cell | Should -Be ''
+    }
+    It 'does not count a chat it could not open as read' {
+      # whether this platform keeps a shared reader out of a file held with FileShare.None
+      $held = [IO.File]::Open($chat[0], 'Open', 'ReadWrite', 'None')
+      try {
+        $enforced = $false; try { (Open-Shared $chat[0]).Dispose() } catch { $enforced = $true }
+        if (-not $enforced) { Set-ItResult -Skipped -Because 'this platform does not keep a reader out of a file held with FileShare.None'; return }
+        Update-CopilotRoster $up 0; Cell | Should -Be '0/4MB'
+      } finally { $held.Dispose() }
+      Update-CopilotRoster $up 0; Cell | Should -Be '1/4MB'
+    }
+    It 'counts a file no longer once reading it showed that it is no chat' {
+      $at = [IO.File]::GetLastWriteTime($chat[0]); [IO.File]::WriteAllText($chat[0], 'x' * 1MB); [IO.File]::SetLastWriteTime($chat[0], $at)
+      Update-CopilotRoster $up 0; Cell | Should -Be '0/3MB'
+    }
+    It 'counts a chat that <Case> meanwhile at its size now' -ForEach @(
+      @{ Case = 'went before it was read'; Change = { Remove-Item -LiteralPath $chat[3] }; Want = '2/3MB' }
+      @{ Case = 'went after it was read'; Change = { Remove-Item -LiteralPath $chat[0] }; Want = '1/3MB' }
+      @{ Case = 'shrank to nearly nothing'; Change = { Put 'dddddddd-mb3' 1 1.3 }; Want = '2/3MB' }
+    ) {
+      Update-CopilotRoster $up 0; Cell | Should -Be '1/4MB'
+      . $Change
+      Update-CopilotRoster $up 0; Cell | Should -Be $Want
+      for ($n = 0; $n -lt 9 -and $script:CopilotPending; $n++) { Update-CopilotRoster $up 0 }
+      Cell | Should -Be ''
+    }
   }
 }
 
@@ -826,7 +894,7 @@ Describe 'newest live Copilot copy' {
       ($frame.Lines -join "`n") | Should -Match '│ newer copy'
       $view.PeekId = $view.SelectedId
       $peek = Invoke-Frame $view
-      ($peek.Lines -join "`n") | Should -Match ([regex]::Escape("CHAT FILE    $($newer.File.FullName)"))
+      ($peek.Lines -join '') -replace '\s' | Should -Match ([regex]::Escape(("CHAT FILE$($newer.File.FullName)" -replace '\s')))   # (a long path goes on in the next line)
     } finally { $script:FixedSize = $null }
   }
   # the clock set back by an hour, as it is each autumn: every wait then lasted an hour longer, and no session came or went

@@ -70,6 +70,18 @@ Describe 'Find-CodeSessions' {
     $m.Front | Should -BeNullOrEmpty
     $m.Why | Should -Match 'two folders named app'
   }
+  It 'says all of why, whatever the folder''s name holds (<Name>)' -ForEach @(
+    @{ Name = 'a title sequence with no end';        Folder = "app$([char]27)]0;t";  Shown = 'app]0;t' }
+    @{ Name = 'one that starts with U+009D';         Folder = "app$([char]0x9D)0;t"; Shown = 'app 0;t' }
+    @{ Name = 'a color sequence cut short';          Folder = "app$([char]27)[3";    Shown = 'app[3' }
+    @{ Name = 'one that starts with U+009B';         Folder = "app$([char]0x9B)3";   Shown = 'app 3' }
+    @{ Name = 'a whole title sequence and a color';  Folder = "app$([char]27)]0;t$([char]7)$([char]27)[31m"; Shown = 'app' }
+  ) {
+    Mock Write-Frame { }
+    $m = Find-CodeSessions @((Win 'only here' $Folder)) @((Row 'a' 'only here' "c:\one\$Folder"), (Row 'b' 'other' "d:\two\$Folder"))
+    Set-Flash $m.Why; Show-Packet ([pscustomobject]@{ Lines = @('x'); Footer = '  q quit'; Ids = @(); BodyMap = @(); BodyY0 = 0 })
+    $script:ShownFooter | Should -BeExactly "  ► sessions in two folders named $Shown are listed here: ctop can't tell which the VS Code window used last shows"
+  }
   It 'matches a title holding " - "' {
     (Find-CodeSessions @((Win 'review - round 2')) @((Row 'a' 'review - round 2'))).Front | Should -Be 'a'
   }

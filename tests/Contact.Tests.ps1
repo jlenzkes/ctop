@@ -53,6 +53,10 @@ Describe 'Format-Contact' {
     $t | Should -Match '(?m)^Attach: +claude attach bg7f3a$'
     $t | Should -Match '/rename'
   }
+  It 'gives a subagent''s name with every space in it' {
+    $r = Row @{ NAME = '  └ team  alpha (a1b2c3d4)'; KIND = 'subagent'; STATE = 'working'; CWD = '-'; _Parent = '2'; _SessionId = 'sub:/p/agent-a1b2c3d4e5f6.jsonl'; _Transcript = '-'; _Src = $null }
+    Format-Contact $r 'BOX' | Should -Match '(?m)^Agent: +team  alpha \(a1b2c3d4\)$'
+  }
   It 'points a subagent at its parent session' {
     $parent = '22222222-2222-4222-8222-222222222222'
     $r = Row @{ NAME = '  └ Explore (a1b2c3d4)'; KIND = 'subagent'; STATE = 'working'; CWD = '-'; _Parent = $parent
@@ -80,6 +84,12 @@ Describe 'Format-Contact' {
   ) {
     Mock Get-ResumeCommand { 'resume marker' }
     Format-Contact (Row @{ _Agent = $Agent; _Gone = $Gone }) 'box' | Should -Not -Match 'resume marker|(claude|copilot) --resume'
+  }
+  It 'gives a name with every space in it, as a message must address it, and no line break' {
+    $src = [pscustomobject]@{ name = "two  spaces   here`nand a break"; sessionId = $uuid; kind = 'interactive' }
+    $t = Format-Contact (Row @{ _Src = $src }) 'box1'
+    $t | Should -Match '(?m)^Name: +two  spaces   here and a break   \(address: two  spaces   here and a break\)$'
+    $t | Should -Match 'to message two  spaces   here and a break\.$'
   }
   It 'removes control characters and escape sequences from session text' {
     $e = [char]27

@@ -53,7 +53,7 @@ Describe 'Column help and hover' {
       $script:HelpLines = $lines
       throw 'help frame captured'
     }
-    Mock Get-WindowHeight { 300 }
+    Mock Get-WindowHeight { 900 }; Mock Get-WindowWidth { 80 }
   }
   AfterEach { $script:PriceFrom = $savedPriceFrom }
 
@@ -99,7 +99,11 @@ Describe 'Get-HoverParts' {
     (Get-HoverParts (Row 'a') 'BRANCH').Value | Should -Be 'claude/a-rather-long-branch-name'
   }
   It 'names a subagent row without its tree rail' {
-    (Get-HoverParts (Row '  ├ general-purpose') 'STATE').Title | Should -Be 'STATE · general-purpose'
+    $r = Row '  ├ general-purpose'; $r._Parent = 'p'
+    (Get-HoverParts $r 'STATE').Title | Should -Be 'STATE · general-purpose'
+  }
+  It 'names a session whole whose own name starts with a tree glyph' {
+    (Get-HoverParts (Row '└ notes') 'STATE').Title | Should -Be 'STATE · └ notes'
   }
   It 'says what the mark after STATE means, in the cells that have one (<Focus>)' -ForEach @(
     @{ Focus = '◆'; Words = 'open in VS Code: the window you used last' }
@@ -128,6 +132,10 @@ Describe 'Get-HoverParts' {
     $p.Title | Should -Not -Match '[\x00-\x1F\x7F-\x9F]'
     $p.Value | Should -Be 'ab c d'
     $p.Title | Should -Be 'LAST ACTION · n x'
+  }
+  It 'keeps the words after a name that starts a title sequence it does not end' {
+    $r = Row 'a'; $r | Add-Member -NotePropertyName MODEL -NotePropertyValue "m$([char]0x9D)0;t"; $r._Act.Effort = 'high'
+    (Get-HoverParts $r 'MODEL').Value | Should -BeExactly 'm 0;t · thinking high'
   }
   It 'says what RECACHE prices' {
     (Get-HoverParts (Row 'a') 'RECACHE').Value | Should -Match '^\$2\.20 to write 220K tokens back into the cache \(1h\)'
@@ -573,6 +581,38 @@ Describe 'a lone row of one line' {
     @($frame.BodyMap) | Should -Be @(0)
     $frame.BodyY0 | Should -Be 5
     ($frame.Lines | ForEach-Object { if ($_ -is [string]) { $_ } else { [string]$_.Text } }) -join "`n" | Should -Match '┌ COST · demo'
+  }
+}
+
+# A name too long for NAME runs on across TITLE's cell where TITLE repeats it. In this window NAME and TITLE get the least
+# they can, 12 cells each, with two blanks between columns.
+Describe 'the hover box over a name that runs on across TITLE' {
+  BeforeEach {
+    Mock Read-Roster { }; Mock Read-ProcPoll { }; Mock Update-ClineRoster { }; Mock Update-CopilotRoster { }; Mock Update-CopilotCliRoster { }; Mock Write-SwallowedErrors { }
+    Mock Build-Rows { $script:FixtureRows }
+    $script:FixedSize = @{ W = 42; H = 40 }; $script:ReadOnly = $true
+    $script:ClineAt = Get-Date; $script:CopilotAt = Get-Date; $script:CopilotCliAt = Get-Date
+    $script:Departed = @{}; $script:RefreshIds = [Collections.Generic.HashSet[string]]::new(); $script:RowCache = New-RowCache; $script:AutoWidth = @{}
+    $script:HighWater = @{}; $script:HiddenCols = @()
+    $script:Columns = @(@(foreach ($n in 'NAME', 'TITLE') { @{ Name = $n; Fixed = 0; Min = 12; Flex = 3; Align = 'L'; Priority = 100 } }) + @{ Name = 'STATE'; Fixed = 12; Align = 'L'; Priority = 100 })
+    $script:SortModes = @('activity', 'roster', 'start', 'cost', 'ctx', 'cache'); $script:Layouts = @('wrap', 'truncate')
+  }
+  AfterEach { $script:FixedSize = $null }
+  It 'is <Want>''s at cell <X> of the row named "<Name>"' -ForEach @(
+    @{ Name = 'Queue item 423 gate replacement'; X = 3;  Want = 'NAME' }
+    @{ Name = 'Queue item 423 gate replacement'; X = 13; Want = 'NAME' }
+    @{ Name = 'Queue item 423 gate replacement'; X = 25; Want = 'NAME' }
+    @{ Name = 'Queue item 423 gate replacement'; X = 28; Want = 'STATE' }
+    @{ Name = 'footest';                         X = 3;  Want = 'NAME' }
+    @{ Name = 'footest';                         X = 15; Want = 'TITLE' }
+  ) {
+    $script:FixtureRows = @([pscustomobject]@{ NAME = $Name; TITLE = $Name; STATE = 'idle'; _SessionId = 'demo'; _Dirty = $true; _LinesSig = ''; _Lines = $null; _Widths = $null })
+    $view = @{ Hover = $null; LayoutMode = 1; SortMode = 0; KeepMin = 0; Actions = @() }
+    $text = { param($l) Strip-Ansi $(if ($l -is [string]) { $l } else { [string]$l.Text }) }
+    $first = Invoke-Frame $view; $y = [int]$first.BodyY0
+    (& $text $first.Lines[$y]).Substring(0, 28) | Should -Be $(if ($Name -eq 'footest') { 'footest       = NAME        ' } else { 'Queue item 423 gate repla…  ' })
+    $view.Hover = @{ X = $X; Y = $y }
+    ((Invoke-Frame $view).Lines | ForEach-Object { & $text $_ }) -join "`n" | Should -Match "┌ $Want · $($Name.Substring(0, 7))"
   }
 }
 

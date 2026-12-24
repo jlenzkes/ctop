@@ -72,11 +72,24 @@ Describe 'NAME with its peer ID' {
     Get-CellWidth $got[0] | Should -BeLessOrEqual $Width
   }
   It 'keeps a child row''s tree rail, moving a word down or cutting the name' {
-    $one = Session @{ NAME = '  └ launched-by-it'; _TreeLast = $false; _Src = [pscustomobject]@{ name = 'launched-by-it'; pid = 111 } }
+    $one = Session @{ NAME = '  └ launched-by-it'; _Depth = 1; _TreeLast = $false; _Src = [pscustomobject]@{ name = 'launched-by-it'; pid = 111 } }
     (Lines $one 25 2) -join '|' | Should -Be '  ├ launched-by-it  [111]'
     (Lines $one 20 2) -join '|' | Should -Be '  ├ launched…  [111]'
-    $words = Session @{ NAME = '  └ launched by it'; _TreeLast = $false; _Src = [pscustomobject]@{ name = 'launched by it'; pid = 111 } }
+    $words = Session @{ NAME = '  └ launched by it'; _Depth = 1; _TreeLast = $false; _Src = [pscustomobject]@{ name = 'launched by it'; pid = 111 } }
     (Lines $words 20 2) -join '|' | Should -Be '  ├ launched by|  │ it  [111]'
+  }
+  It 'draws a session''s own name as it is where it starts with a tree glyph' {
+    (Lines (Session @{ NAME = '└ footest' }) 20 2) -join '|' | Should -Be '└ footest  [27556]'
+  }
+  It 'keeps the rail beside the peer ID in the narrowest NAME cell, 12 wide, where no letter of the name fits (<Case>)' -ForEach @(
+    @{ Case = 'one of several'; Name = '  └ f'; Last = $false; Max = 2; Want = '  ├ [9ace4c]' }
+    @{ Case = 'the last one'; Name = '  └ f'; Last = $true; Max = 2; Want = '  └ [9ace4c]' }
+    @{ Case = 'one line a row'; Name = '  └ launched-by-it'; Last = $false; Max = 1; Want = '  ├ [9ace4c]' }
+    @{ Case = 'a name of two lines'; Name = '  └ launched-by-it'; Last = $false; Max = 2; Want = '  ├ launched|  │ [9ace4c]' }
+    @{ Case = 'launched by a launched one'; Name = '    └ f'; Last = $true; Max = 2; Want = '  └ [9ace4c]' }
+  ) {
+    Mock Get-PeerId { '9ace4c' }
+    (Lines (Session @{ NAME = $Name; _Depth = 1; _TreeLast = $Last }) 12 $Max) -join '|' | Should -Be $Want
   }
   It 'is drawn in bright white, and the name in its own color' {
     $script:Color = $true; $script:Palette = @{ white = '<w>'; off = '</w>' }
@@ -119,7 +132,12 @@ Describe 'TITLE: = NAME where it would repeat NAME' {
     Get-ShownText 'TITLE' (Session $Over) | Should -Be $Shown
   }
   It 'says = NAME for a launched session shown under its launcher (the tree prefix is not part of the name)' {
-    Get-ShownText 'TITLE' (Session @{ NAME = '  └ footest'; TITLE = 'footest' }) | Should -Be '= NAME'
+    Get-ShownText 'TITLE' (Session @{ NAME = '  └ footest'; TITLE = 'footest'; _Depth = 1 }) | Should -Be '= NAME'
+  }
+  It 'takes a tree glyph at the start of a session''s own name for part of it (TITLE <Title>)' -ForEach @(
+    @{ Title = '└ footest'; Shown = '= NAME' }, @{ Title = 'footest'; Shown = 'footest' }
+  ) {
+    Get-ShownText 'TITLE' (Session @{ NAME = '└ footest'; TITLE = $Title }) | Should -Be $Shown
   }
   It 'leaves the session''s TITLE itself untouched for peek, sorting and copying' {
     $r = Session @{}
@@ -148,6 +166,32 @@ Describe 'Get-RegistryFile: where the contact says the current name is' {
   It 'does not take a sibling of home for home' {
     $script:ConfigDir = ([string]$HOME).TrimEnd('/', '\') + 'x'
     Get-RegistryFile '1' | Should -Not -Match '^~'
+  }
+  # Windows PowerShell has no $IsWindows, and goes by the OS variable alone: without it, it stands in for another system
+  It 'does not take a folder that differs from home by letter case for home, off Windows' -Skip:([bool]$IsWindows) {
+    $script:ConfigDir = ([string]$HOME).ToUpperInvariant() + '/x'
+    $os = $env:OS; $env:OS = $null
+    try { Get-RegistryFile '1' | Should -BeExactly ((($script:ConfigDir -replace '\\', '/') + '/sessions/1.json')) } finally { $env:OS = $os }
+  }
+  It 'takes it for home on Windows, where it is' -Skip:(-not ($IsWindows -or $env:OS -eq 'Windows_NT')) {
+    $script:ConfigDir = ([string]$HOME).ToUpperInvariant() + '\x'
+    Get-RegistryFile '1' | Should -BeExactly '~/x/sessions/1.json'
+  }
+}
+
+Describe 'CWD with home written ~' {
+  It 'is <Want> for home<Rest>' -ForEach @(
+    @{ Rest = ''; Want = '~' }, @{ Rest = '/dev/ctop'; Want = '~/dev/ctop' }, @{ Rest = '2/dev'; Want = 'home2/dev' }
+  ) {
+    $cwd = $HOME + $Rest; if ($Rest -eq '2/dev') { $Want = $cwd }
+    (Format-Row @([pscustomobject]@{ Name = 'CWD'; Width = 90; Align = 'L'; Fixed = 0 }) (Session @{ CWD = $cwd }) '  ' 1)[0].TrimEnd() | Should -Be $Want
+  }
+}
+
+Describe 'CWD off Windows' -Skip:([bool]$IsWindows) {   # (Windows PowerShell without the OS variable stands in for it)
+  It 'is not ~ for a neighbour of home with a backslash in its name' {   # Sol's round 1 on PR #19
+    $cwd = ([string]$HOME).TrimEnd('/', '\') + '\dev'; $os = $env:OS; $env:OS = $null
+    try { (Format-Row @([pscustomobject]@{ Name = 'CWD'; Width = 90; Align = 'L'; Fixed = 0 }) (Session @{ CWD = $cwd }) '  ' 1)[0].TrimEnd() | Should -BeExactly $cwd } finally { $env:OS = $os }
   }
 }
 
