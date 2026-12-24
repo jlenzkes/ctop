@@ -411,8 +411,7 @@ Describe 'Build-Rows: a gone row''s cache' {
   }
 }
 
-# A frame builds gone rows for GoneBuildMs, live work included. Where the live sessions alone took that long, no gone
-# row was built, on any frame. Here the time is spent before the first one (GoneBuildMs 0).
+# A frame builds gone rows for GoneBuildMs, one at least: here for no time at all (GoneBuildMs 0).
 Describe 'Build-Rows: a gone row is built on every frame, however long the frame has taken' {
   BeforeAll {
     Mock Get-GitInfo { @{} }
@@ -436,6 +435,13 @@ Describe 'Build-Rows: a gone row is built on every frame, however long the frame
     @(foreach ($r in @(Build-Rows)) { $r._SessionId }) | Should -Be @('g1', 'g2')
     @(foreach ($r in @(Build-Rows)) { $r._SessionId }) | Should -Be @('g1', 'g2', 'g3')
     $script:GonePending | Should -Be 0
+  }
+  # the owner's start, 24 Dec 2026: 16 live sessions took 0.4 to 1 s of each frame, and 29 ended ones of 10 to 30 ms each came one a frame
+  It 'counts only the time that gone rows take, not that of the live ones before them' {
+    Reset-Gone 4; $script:GoneBuildMs = 1000
+    $script:Roster = @([pscustomobject]@{ sessionId = 'l1'; cwd = '/slow'; kind = 'interactive'; name = 'live'; startedAt = 1793400000000 })
+    Mock Get-GitInfo { if ($dir -match 'slow') { Start-Sleep -Milliseconds 1100 }; @{} }
+    @(foreach ($r in @(Build-Rows)) { $r._SessionId }) | Should -Be @('l1', 'g1', 'g2', 'g3', 'g4'); $script:GonePending | Should -Be 0
   }
   It 'still shows live sessions alone on the frame that first has them in full' {
     Reset-Gone 2
@@ -979,7 +985,7 @@ Describe 'a job row in the title bar and under the keys' {
   It 'counts a job row as neither a session nor a subagent' {
     $p = Frame-With @((SessionRow 's1'), (& $job 's1' 's1')) (New-View)
     $first = @($p.Lines)[0]; $title = if ($first -is [hashtable]) { [string]$first.Text } else { [string]$first }
-    $title | Should -Match '\b1 sessions\b'
+    $title | Should -Match '\b1 session\b'
     $title | Should -Match '\b1 awaiting\b'
     $title | Should -Not -Match 'subagents'
   }

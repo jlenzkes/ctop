@@ -6,7 +6,7 @@ GitHub Copilot CLI, and Cline. Which one is waiting on you, what each is doing, 
 how long before its prompt cache goes cold. (Claude Code's background sessions show with `-All`.)
 
 ```text
-  ctop  14:02:11                                                                4 sessions  ·  3 working  ·  1 idle  ·  1 subagents
+  ctop  14:02:11                                                                 4 sessions  ·  3 working  ·  1 idle  ·  1 subagent
 
 NAME                  TITLE              STATE     CACHE  RECACHE  TURN    CTX  CMP  LAST ACTION                MODEL          COST
 --------------------  -----------------  --------  -----  -------  ----  -----  ---  -------------------------  ----------  -------
@@ -410,7 +410,8 @@ By default ctop starts a second, hidden PowerShell process (the same script) tha
 roster and the process table, so a slow read never holds up the keyboard. Use `-InProcess` to run as
 one; ctop falls back to one process by itself if the worker can't start, stops, or sends something it
 can't read. As ctop starts, the first process lists your sessions while the second already reads their
-details. If a frame is more than 5 s late, the footer says how old the screen is.
+details. Until all is in, the title bar says what is still being read: `loading details: 6 of 16 sessions`,
+say. If a frame is more than 5 s late, the footer says how old the screen is.
 
 ### Files it writes
 

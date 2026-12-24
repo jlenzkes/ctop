@@ -85,11 +85,27 @@ Describe 'a start, layer by layer' {
     Reset-Start $Status; if ($For) { $script:Roster[0] | Add-Member -NotePropertyName waitingFor -NotePropertyValue $For }
     $script:Start = 'list'; @(Build-Rows)[0].STATE | Should -Be $Want
   }
-  It 'counts a busy session as working, and says that the counts are not whole yet' {
+  It 'counts a busy session as working, and says beside the clock what is still to come' {
     Reset-Start 'busy'; $view = New-View
-    Title (Invoke-Frame $view) | Should -Match '1 session so far +· +1 working +· +0 idle'
-    Title (Invoke-Frame $view) | Should -Match '1 session so far'
-    Title (Invoke-Frame $view) | Should -Not -Match 'so far'
+    Title (Invoke-Frame $view) | Should -Match '^  ctop  \d\d:\d\d:\d\d   loading details: 0 of 1 session  +1 session  ·  1 working  ·  0 idle  $'
+    Title (Invoke-Frame $view) | Should -Match '^  ctop  \d\d:\d\d:\d\d   loading other sessions  +1 session '
+    Title (Invoke-Frame $view) | Should -Match '^  ctop  \d\d:\d\d:\d\d  +2 sessions  ·  '   # the other one a Copilot chat
+  }
+  It 'counts up as the details are read, then the ended sessions' {
+    Reset-Start; Add-Session 'l2'; Add-Session 'l3'; foreach ($n in 2, 3) { $script:Departed["g$n"] = @{ Session = [pscustomobject]@{ sessionId = "g$n"; pid = 1; cwd = '/w'; kind = 'interactive'; name = 'x'; startedAt = 1793400000000 }; GoneAt = (Get-Date).AddMinutes(-3); Cleared = $false; Successor = '' } }
+    $script:LiveBuildMs = 0; $view = New-View
+    $said = foreach ($n in 1..7) { if ((Title (Invoke-Frame $view)) -match '\d   (loading.*?)  ') { $Matches[1] } else { '-' } }
+    $said | Should -Be @('loading details: 0 of 3 sessions', 'loading details: 1 of 3 sessions', 'loading details: 2 of 3 sessions', 'loading other sessions', 'loading ended sessions: 1 of 3', 'loading ended sessions: 2 of 3', '-')
+  }
+  It 'says only that it loads where the window has no room for more, and drops a count after that (<W> wide)' -ForEach @(
+    @{ W = 96; Want = '  ctop  T   loading details: 0 of 1 session 1 session · 1 working · 0 idle · 1 subagent ' }
+    @{ W = 95; Want = '  ctop  T   loading…                       1 session · 1 working · 0 idle · 1 subagent ' }
+    @{ W = 73; Want = '  ctop  T   loading… 1 session · 1 working · 0 idle · 1 subagent ' }
+    @{ W = 72; Want = '  ctop  T   loading…             1 session · 1 working · 0 idle ' }
+  ) {
+    Reset-Start 'busy'; $script:FixedSize = @{ W = $W; H = 40 }; $script:Start = 'list'; $l1 = @(Build-Rows)[0]
+    $p = Format-Frame (New-View) @($l1, [pscustomobject]@{ _SessionId = 'sub:x'; _Parent = 'l1'; _Agent = 'claude'; NAME = 'a'; STATE = 'working' }) $null
+    (Title $p) -replace '\d\d:\d\d:\d\d', 'T' | Should -BeExactly $Want
   }
   It 'reads the saved scans before the first transcript, and polls the other agents last' {
     Reset-Start; $view = New-View
@@ -115,31 +131,36 @@ Describe 'a start, layer by layer' {
       if ($n -eq $At) { $script:RosterUnasked = $false; Add-Session 'l2' }
       $p = Invoke-Frame $view; Told 'l2' | Should -Be $(if ($n -lt $At) { 'absent' } elseif ($n -eq $At) { 'listed' } else { 'read' }) -Because "frame $n"
       if ($all) { @('c1', 'g1' | Where-Object { $p.Ids -notcontains $_ }) | Should -BeNullOrEmpty -Because "frame $n had them" }; $all = $p.Ids -contains 'g1'
-      if ($n -le $At) { Title $p | Should -Match 'so far' -Because "frame $n" }
+      if ($n -le $At) { Title $p | Should -Match 'loading (details|other)' -Because "frame $n" }
     }
-    $p = Invoke-Frame $view; Title $p | Should -Not -Match 'so far'; $p.More | Should -BeFalse; Ids $p | Should -Be @('agent-a1', 'c1', 'g1', 'l1', 'l2')
+    $p = Invoke-Frame $view; Title $p | Should -Not -Match 'loading'; $p.More | Should -BeFalse; Ids $p | Should -Be @('agent-a1', 'c1', 'g1', 'l1', 'l2')
   }
   It 'shows the rest while claude has not answered yet, says that it is not all, and asks for no frame that has nothing to add' {
     Reset-Start; $was = $script:Roster; $script:Roster = @(); $script:RosterAt = $null; $view = New-View
-    foreach ($n in 1, 2) { $p = Invoke-Frame $view; Ids $p | Should -Be @('c1', 'g1'); Title $p | Should -Match 'so far'; $p.More | Should -BeFalse }
+    foreach ($n in 1, 2) { $p = Invoke-Frame $view; Ids $p | Should -Be @('c1', 'g1'); Title $p | Should -Match 'loading other sessions'; $p.More | Should -BeFalse }
     $script:Roster = $was; $script:RosterAt = Get-Date
-    $p = Invoke-Frame $view; Told 'l1' | Should -Be 'listed'; $p.More | Should -BeTrue; Title $p | Should -Match 'so far'
-    $p = Invoke-Frame $view; Told 'l1' | Should -Be 'read'; $p.More | Should -BeFalse; Title $p | Should -Not -Match 'so far'
+    $p = Invoke-Frame $view; Told 'l1' | Should -Be 'listed'; $p.More | Should -BeTrue; Title $p | Should -Match 'loading details: 1 of 2 sessions'
+    $p = Invoke-Frame $view; Told 'l1' | Should -Be 'read'; $p.More | Should -BeFalse; Title $p | Should -Not -Match 'loading'
+  }
+  It 'takes as long over the ended ones as over the live ones: a start waits for them, a frame later on does not' {
+    Reset-Start; foreach ($n in 2..4) { $script:Departed["g$n"] = @{ Session = [pscustomobject]@{ sessionId = "g$n"; pid = 1; cwd = '/w'; kind = 'interactive'; name = 'x'; startedAt = 1793400000000 }; GoneAt = (Get-Date).AddMinutes(-3); Cleared = $false; Successor = '' } }
+    $script:GoneBuildMs = 0; $view = New-View; foreach ($n in 1..3) { $p = Invoke-Frame $view }
+    Ids $p | Should -Be @('agent-a1', 'c1', 'g1', 'g2', 'g3', 'g4', 'l1'); Title $p | Should -Not -Match 'loading'
   }
   It 'waits no longer once claude has failed: what else there is stands' {
     Reset-Start; $script:RosterUnasked = $true; $script:PollFail = 'exit 1'; $view = New-View; foreach ($n in 1..3) { $p = Invoke-Frame $view }
-    Ids $p | Should -Be @('agent-a1', 'c1', 'g1', 'l1'); Title $p | Should -Not -Match 'so far'; $p.More | Should -BeFalse
+    Ids $p | Should -Be @('agent-a1', 'c1', 'g1', 'l1'); Title $p | Should -Not -Match 'loading'; $p.More | Should -BeFalse
   }
   It 'says that it is not all while <Of> are still to come' -ForEach @(
-    @{ Of = 'ended sessions'; Set = { foreach ($n in 2, 3) { $script:Departed["g$n"] = @{ Session = [pscustomobject]@{ sessionId = "g$n"; pid = 1; cwd = '/w'; kind = 'interactive'; name = 'x'; startedAt = 1793400000000 }; GoneAt = (Get-Date).AddMinutes(-3); Cleared = $false; Successor = '' } } } }
-    @{ Of = 'ended chats'; Set = { $script:CopilotRows = @(foreach ($n in 1..3) { @{ Act = @{ SessionId = "e$n" }; GoneAt = (Get-Date).AddMinutes(-2); Written = Get-Date; Running = $false; Cwd = ''; File = [IO.FileInfo]"e$n.json" } }) } }
-    @{ Of = 'files of another agent'; Set = { $script:CopilotPending = 3 } }
+    @{ Of = 'ended sessions'; Says = 'loading ended sessions: '; Set = { foreach ($n in 2, 3) { $script:Departed["g$n"] = @{ Session = [pscustomobject]@{ sessionId = "g$n"; pid = 1; cwd = '/w'; kind = 'interactive'; name = 'x'; startedAt = 1793400000000 }; GoneAt = (Get-Date).AddMinutes(-3); Cleared = $false; Successor = '' } } } }
+    @{ Of = 'ended chats'; Says = 'loading other sessions'; Set = { $script:CopilotRows = @(foreach ($n in 1..3) { @{ Act = @{ SessionId = "e$n" }; GoneAt = (Get-Date).AddMinutes(-2); Written = Get-Date; Running = $false; Cwd = ''; File = [IO.FileInfo]"e$n.json" } }) } }
+    @{ Of = 'files of another agent'; Says = 'loading other sessions'; Set = { $script:CopilotPending = 3 } }
   ) {
     Mock New-CopilotRow { [pscustomobject]@{ _SessionId = $e.Act.SessionId; _Agent = 'copilot'; NAME = 'chat'; STATE = 'gone 2m'; _Gone = $e.GoneAt; _Parent = $null; IDLE = ''; ACTIVITY = ''; _Copilot = $e; _Dirty = $true } }; Mock Get-ActSignature { '' }
     Mock Update-CopilotRoster { if ($script:CopilotPending) { $script:CopilotPending-- } }
-    Reset-Start; $script:CopilotRows = @(); & $Set; $script:GoneBuildMs = 0; $view = New-View; $null = Invoke-Frame $view; $null = Invoke-Frame $view
-    foreach ($n in 1, 2) { $p = Invoke-Frame $view; Title $p | Should -Match 'so far' -Because "$n" }
-    $p = Invoke-Frame $view; Title $p | Should -Not -Match 'so far'; $p.More | Should -BeFalse
+    Reset-Start; $script:CopilotRows = @(); & $Set; $script:LiveBuildMs = 0; $view = New-View; $null = Invoke-Frame $view; $null = Invoke-Frame $view
+    foreach ($n in 1, 2) { $p = Invoke-Frame $view; Title $p | Should -Match $Says -Because "$n" }
+    $p = Invoke-Frame $view; Title $p | Should -Not -Match 'loading'; $p.More | Should -BeFalse
   }
   # a peek, a copy and f act on what a row says: of one not read yet they said none, or gave a command that resumes nothing
   It 'reads the one you peek at before all others (<Case>)' -ForEach @(
@@ -194,7 +215,7 @@ Describe 'a start, layer by layer' {
     Reset-Start; $script:ProcTable = $null
     $script:Roster += [pscustomobject]@{ sessionId = 'p1'; pid = $other; cwd = '/w'; kind = 'interactive'; entrypoint = 'sdk-cli'; name = 'run'; startedAt = [DateTimeOffset]::Now.AddMinutes(-9).ToUnixTimeMilliseconds(); status = 'busy' }
     $view = New-View; $view.SelectedId = 'p1'; $view.Rev = 1; foreach ($n in 1..4) { $p = Invoke-Frame $view; $p.Copy | Should -BeNullOrEmpty -Because "frame $n" }
-    Title $p | Should -Not -Match 'so far'; $p.More | Should -BeFalse
+    Title $p | Should -Not -Match 'loading'; $p.More | Should -BeFalse
     $view.PeekId = 'p1'; ((Invoke-Frame $view).Lines -join "`n") | Should -Not -Match 'claude --resume'; $view.PeekId = $null
     $view.SelectedId = 'l1'; (Invoke-Frame $view).Copy.Resume | Should -Be 'claude --resume l1' -Because 'it has a transcript'
     $script:ProcTable = @(); if (-not $Saves) { $script:Unsaved = @{ $other = @{ Id = 'p1'; Model = 'm'; Effort = ''; Title = 'x'; Stream = $null } } }
@@ -204,11 +225,11 @@ Describe 'a start, layer by layer' {
   It 'keeps the cursor and an open peek for a row still to come, and lets go of one that never does' {
     Mock Build-Peek { 'peek of ' + $r._SessionId }
     Reset-Start; $view = New-View; $view.PeekId = $view.SelectedId = 'g1'; $view.Rev = 1
-    foreach ($n in 1, 2) { $p = Invoke-Frame $view; $p.Ids | Should -Not -Contain 'g1'; $p.PeekId, $p.SelectedId | Should -Be @('g1', 'g1'); Title $p | Should -Match 'so far'; Sync-View $view $p }
+    foreach ($n in 1, 2) { $p = Invoke-Frame $view; $p.Ids | Should -Not -Contain 'g1'; $p.PeekId, $p.SelectedId | Should -Be @('g1', 'g1'); Title $p | Should -Match 'loading'; Sync-View $view $p }
     $p = Invoke-Frame $view; $p.PeekId, $p.SelectedId | Should -Be @('g1', 'g1'); [string]$p.Lines[0] | Should -Be 'peek of g1'
     Reset-Start; $view = New-View; $view.PeekId = $view.SelectedId = 'none'; $view.Rev = 1
     foreach ($n in 1, 2) { (Invoke-Frame $view).PeekId | Should -Be 'none' }
-    $p = Invoke-Frame $view; $p.PeekId | Should -BeNullOrEmpty; $p.SelectedId | Should -Be $p.Ids[0]; Title $p | Should -Not -Match 'so far'
+    $p = Invoke-Frame $view; $p.PeekId | Should -BeNullOrEmpty; $p.SelectedId | Should -Be $p.Ids[0]; Title $p | Should -Not -Match 'loading'
   }
   # a frame without its row passed for one that fits, and the key was lost (Sol's round 1 on PR #24)
   It 'scrolls an open peek whose row is still to come by the page keys pressed meanwhile, once it is there' {
@@ -271,7 +292,7 @@ Describe 'the first list, which the display process draws while the worker reads
   AfterEach { $script:FixedSize = $script:Start = $null; $script:TranscriptIndex = @{}; $All = $false }
   It 'names each session, and gives … for all that only its transcript tells' {
     $p = Get-FirstList (New-View); $p.Ids | Should -Be @('s1', 's2'); $p.SelectedId | Should -Be 's1'
-    $t = Text $p; $t[0] | Should -Match '2 sessions so far +· +1 working +· +1 idle'; ($t -join "`n") | Should -Match 'name-s1'
+    $t = Text $p; $t[0] | Should -Match 'loading details: 0 of 2 sessions +2 sessions  ·  1 working  ·  1 idle'; ($t -join "`n") | Should -Match 'name-s1'
     $r = New-ListedRow $script:Reg[0]; foreach ($c in 'IDLE', 'TITLE', 'COST', 'CTX', 'LAST ACTION') { $r.$c | Should -Be '…' -Because "$c is not known yet, which - would not say" }
     $t[1] | Should -Match 'frame +… .*roster +… .*poll +…' -Because 'nothing was polled for it'
   }
