@@ -1667,9 +1667,10 @@ function Load-ScanCache {
 }
 function Save-ScanCache {
   try {
-    # not used for days: forgotten, here too. Days before the last save, not before now: a computer that slept has used none since
+    # not used for days: forgotten, here too, with what was made from it. Days before the last save, not before now: a computer that
+    # slept has used none since
     $cut = ([datetime]$script:LastSave).ToUniversalTime().AddDays(-$script:CacheDays).Ticks
-    foreach ($k in @($script:ScanCache.Keys)) { $e = $script:ScanCache[$k]; if (-not $e.Path -or [long]$e.Used -lt $cut) { $script:ScanCache.Remove($k) } }
+    foreach ($k in @($script:ScanCache.Keys)) { $e = $script:ScanCache[$k]; if (-not $e.Path -or [long]$e.Used -lt $cut) { foreach ($c in $script:ScanCache, $script:TailCache, $script:ScanVerified) { $c.Remove($k) } } }
     # written beside the cache and then renamed over it in one step, so a kill or a crash mid-save leaves the
     # old cache or the new one, whole (a truncated one Load-ScanCache would drop, rescanning everything).
     # Not File.Replace: that is several steps, and a kill between them can leave no cache at all (seen in 3
@@ -2259,6 +2260,7 @@ function Get-LastAction([System.IO.FileInfo]$file, [string]$sessionId) {
   $stamp = $script:TailCache[$sessionId]
   # the same file, unchanged: a session's transcript can become another file (it follows the cwd)
   if ($stamp -and $stamp.Path -ceq $file.FullName -and $stamp.Length -eq $file.Length -and $stamp.Write -eq $file.LastWriteTimeUtc) {
+    if ($script:ScanCache[$sessionId]) { $script:ScanCache[$sessionId].Used = [datetime]::UtcNow.Ticks }   # in use: its title is read there
     return $stamp.Result
   }
   # Read the tail by BYTES, not lines: Get-Content -Tail on a large transcript whose single lines
@@ -7839,7 +7841,7 @@ function Get-HoverParts($r, [string]$name) {
   $who = (Clean (Get-OwnName $r)).Trim()
   $of = if ($r._Job) { switch ($name) {   # a job's cells that are not what they are of a session
     'NAME'        { 'the shell that runs it: bash, or ps for the PowerShell tool''s' }
-    'TITLE'       { 'the command that runs in the background; its owner, the row it is listed under, waits for it' }
+    'TITLE'       { 'the command that runs in the background; the session or subagent that started it waits for it' }
     'PID'         { 'the job''s own process (d copies its ID)' }
     'LAST ACTION' { 'what the command runs now, and the CPU that the whole job uses' }
   } }

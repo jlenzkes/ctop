@@ -758,6 +758,21 @@ Describe 'Build-Rows: a background job''s row' {
     }
   }
 
+  # Sol's round 1 on c048c2a: it came back as (untitled) at the second save after a weekend, for its transcript had not changed
+  It 'keeps the title of a session that writes nothing for days, with ctop open and the computer asleep' {
+    $path = $script:ScanCachePath; $days = $script:CacheDays; $script:ScanCachePath = Join-Path $TestDrive 'weekend.json'; $script:CacheDays = 2
+    try {
+      $null = Reset-Live (Join-Path $TestDrive 'weekend') @('{"type":"ai-title","aiTitle":"Release validation"}', (Say 'done' 0)) @()
+      @(Build-Rows)[0].TITLE | Should -Be 'Release validation'
+      $script:LastSave = (Get-Date).AddDays(-3); $script:ScanCache[$sid].Used = $script:LastSave.ToUniversalTime().Ticks   # as it fell asleep
+      Mock New-ScanState { throw 'read again from the start' }   # nor that: a weekend's idle sessions would all be read whole at once
+      foreach ($save in 'first', 'second') {   # as a frame does it: a save, then the rows
+        Save-ScanCache; $script:LastSave = Get-Date
+        @(Build-Rows)[0].TITLE | Should -Be 'Release validation' -Because "the $save save since it woke"
+      }
+    } finally { $script:ScanCachePath = $path; $script:CacheDays = $days; $script:LastSave = Get-Date }
+  }
+
   It 'hides job rows with j, and keeps subagent rows' {
     $t = Reset-Live (Join-Path $TestDrive 'j-off') @((Say 'handed off' 0)) @(Job 601 4243 $wait)
     $agent = Join-Path (Split-Path $t) "$sid/subagents/agent-a1.jsonl"
