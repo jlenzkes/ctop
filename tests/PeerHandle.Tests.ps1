@@ -101,9 +101,9 @@ Describe 'NAME with its peer ID' {
     $line | Should -Be ('footest  [27556]'.PadRight(20) + '  idle  ')
   }
   It 'counts toward NAME''s width when the columns are laid out' {
-    $script:HighWater = @{}; $script:HiddenCols = @(); $script:Layouts = @('wrap'); $script:LayoutMode = 0; $script:Compact = $false
+    $script:HighWater = @{}; $script:Layouts = @('wrap'); $script:LayoutMode = 0; $script:Compact = $false
     $r = Session @{}; $r | Add-Member _Widths $null; $r | Add-Member _Dirty $true
-    $c = [pscustomobject]@{ Name = 'NAME'; Fixed = 0; Min = 4; Flex = 1; Align = 'L'; Priority = 100; Natural = 0; Width = 0 }
+    $c = @{ Name = 'NAME'; Fixed = 0; Min = 4; Flex = 1; Align = 'L'; Priority = 100; Natural = 0; Width = 0 }
     $null = Layout-Columns @($c) @($r) 200 '  '
     $c.Natural | Should -Be ('footest  [27556]'.Length)
   }
@@ -115,10 +115,10 @@ Describe 'NAME with its peer ID' {
     @{ Case = 'a color in one character'; Text = "fix $([char]0x9B)31mthe bug" }, @{ Case = 'a title for the terminal'; Text = "fix $([char]27)]0;x$([char]7)the bug" }
     @{ Case = 'a delete character'; Text = "fix$([char]127)the bug" }
   ) {
-    $script:HighWater = @{}; $script:AutoWidth = @{}; $script:HiddenCols = @(); $script:Layouts = @('wrap'); $script:LayoutMode = 0; $script:Compact = $false
+    $script:HighWater = @{}; $script:AutoWidth = @{}; $script:Layouts = @('wrap'); $script:LayoutMode = 0; $script:Compact = $false
     $r = [pscustomobject]@{ TITLE = $Text; BRANCH = $Text; _Widths = $null; _Dirty = $true }
-    $t = [pscustomobject]@{ Name = 'TITLE'; Fixed = 0; Min = 4; Flex = 1; Align = 'L'; Priority = 100; Natural = 0; Width = 0 }
-    $b = [pscustomobject]@{ Name = 'BRANCH'; Fixed = 4; Floor = 4; Auto = $true; Max = 0; Align = 'L'; Priority = 100; Natural = 0; Width = 0 }
+    $t = @{ Name = 'TITLE'; Fixed = 0; Min = 4; Flex = 1; Align = 'L'; Priority = 100; Natural = 0; Width = 0 }
+    $b = @{ Name = 'BRANCH'; Fixed = 4; Floor = 4; Auto = $true; Max = 0; Align = 'L'; Priority = 100; Natural = 0; Width = 0 }
     $null = Layout-Columns @($t, $b) @($r) 200 '  '
     Clean $Text | Should -BeExactly 'fix the bug'; $t.Natural | Should -Be 11; $b.Natural | Should -Be 11
   }

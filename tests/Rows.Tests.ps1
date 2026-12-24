@@ -461,7 +461,7 @@ Describe 'the feed list' {
   It 'polls, builds rows and peeks, and supplies a resume command from one added entry' -Tag 'Step5Witness' {
     $feeds = Get-Feeds -ErrorAction Stop
     @($feeds | ForEach-Object { $_.Agent }) | Should -Be @('cline', 'copilot', 'copilot-cli')
-    Mock Start-RosterPoll { }; Mock Read-Roster { }; Mock Read-ProcPoll { }; Mock Write-SwallowedErrors { }; Mock Build-Footer { '' }
+    Mock Start-RosterPoll { }; Mock Read-Roster { }; Mock Read-ProcPoll { }; Mock Write-SwallowedErrors { }; Mock Build-Footer { @{ Line = ''; Items = @() } }
     Mock Update-ClineRoster { }; Mock Update-CopilotRoster { }; Mock Update-CopilotCliRoster { }
     $now = Get-Date; $RosterInterval = 30
     $script:RosterAt = $script:Poll = $script:PollAt = $script:PollFail = $null
@@ -471,7 +471,7 @@ Describe 'the feed list' {
     $script:Roster = @(); $script:Departed = @{}; $script:GoneRows = @{}; $script:AgentRows = @{}
     $script:HistoryAt = $script:GoneCheckedAt = $now; $script:ReadOnly = $true
     $script:FreshIds = [Collections.Generic.HashSet[string]]::new(); $script:RefreshIds = [Collections.Generic.HashSet[string]]::new()
-    Mock Sort-Rows { $rows }; Mock Render-Table { 'header', 'divider' }
+    Mock Sort-Rows { $rows }; Mock Render-Table { Get-EmptyTable }
     $script:FixedSize = @{ W = 100; H = 30 }
     $script:TestFeedRows = @(); $script:TestFeedAt = $now; $script:TestFeedPending = 0; $script:TestFeedCalls = @()
     $entry = @{
@@ -852,11 +852,11 @@ Describe 'a job row in the title bar and under the keys' {
   BeforeAll {
     function Frame-With([object[]]$rows, $view, [object[]]$PeekLines = $null) {
       $script:PeekLines = $PeekLines
-      Mock Start-RosterPoll { }; Mock Read-Roster { }; Mock Read-ProcPoll { }; Mock Write-SwallowedErrors { }; Mock Build-Footer { '' }
+      Mock Start-RosterPoll { }; Mock Read-Roster { }; Mock Read-ProcPoll { }; Mock Write-SwallowedErrors { }; Mock Build-Footer { @{ Line = ''; Items = @() } }
       Mock Update-ClineRoster { }; Mock Update-CopilotRoster { }; Mock Update-CopilotCliRoster { }
       Mock Get-GitInfo { @{} }
       $script:BuiltRows = $rows
-      Mock Build-Rows { $script:BuiltRows }; Mock Sort-Rows { $rows }; Mock Render-Table { 'header', 'divider' }
+      Mock Build-Rows { $script:BuiltRows }; Mock Sort-Rows { $rows }; Mock Render-Table { Get-EmptyTable }
       Mock Build-Peek { if ($script:PeekLines) { return ,$script:PeekLines }; ,@("peek of $($r._SessionId) owned by $($owner._SessionId)") }
       $now = Get-Date
       $script:RosterAt = $now; $script:Poll = $script:PollAt = $script:PollFail = $null

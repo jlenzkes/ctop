@@ -23,6 +23,8 @@ function Get-PeekFrame($view, [string[]]$ids, [int]$max) {
           PeekPlace = (Step-Place $view.PeekPlace $view.PeekSteps @() @{ Max = $max } $w $h) }
   Sync-View $view $p; $p
 }
+# What Render-Table gives, with no line for any row: for the tests of what a frame does beside its table
+function Get-EmptyTable { @{ Cols = @(); Hidden = 0; Head = @('header', 'divider'); Body = [Collections.Generic.List[object]]::new(); RowOf = [Collections.Generic.List[int]]::new(); Selected = $null } }
 # For the tests of what is painted:
 # a painted line as cells: each character with the codes in force there since the last reset
 function Read-Cells([string]$line) {

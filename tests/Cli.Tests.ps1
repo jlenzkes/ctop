@@ -4,18 +4,19 @@ Describe 'the command line' {
     $ctop = Join-Path (Split-Path -Parent $PSScriptRoot) 'ctop.ps1'
     $onWindows = $IsWindows -or $env:OS -eq 'Windows_NT'
     # run ctop with these arguments, input from nothing, and give back exit code and all output (bounded)
-    function Invoke-Ctop([string[]]$argv) {
+    function Invoke-Ctop([string[]]$argv, [string]$file = $ctop, [scriptblock]$atEnd = { }) {   # $atEnd: asked as it ends, before its output is read to the end
       $psi = [Diagnostics.ProcessStartInfo]::new()
       $psi.FileName = (Get-Process -Id $PID).Path
       $quoted = @($argv | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } })
-      $psi.Arguments = '-NoProfile -NonInteractive ' + $(if ($onWindows) { '-ExecutionPolicy Bypass ' }) + "-File `"$ctop`" " + ($quoted -join ' ')
+      $psi.Arguments = '-NoProfile -NonInteractive ' + $(if ($onWindows) { '-ExecutionPolicy Bypass ' }) + "-File `"$file`" " + ($quoted -join ' ')
       $psi.UseShellExecute = $false; $psi.RedirectStandardInput = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
       $p = [Diagnostics.Process]::Start($psi)
       $p.StandardInput.Close()
       $out = $p.StandardOutput.ReadToEndAsync(); $err = $p.StandardError.ReadToEndAsync()
       if (-not $p.WaitForExit(30000)) { try { $p.Kill() } catch {}; throw "ctop $($argv -join ' ') did not exit within 30 s" }
+      $seen = & $atEnd
       $p.WaitForExit()
-      @{ Code = $p.ExitCode; Text = ($out.Result + $err.Result) }
+      @{ Code = $p.ExitCode; Text = ($out.Result + $err.Result); AtEnd = $seen }
     }
   }
   It 'refuses <Name>, naming it, and starts nothing' -ForEach @(
@@ -30,6 +31,18 @@ Describe 'the command line' {
     $x.Code | Should -Not -Be 0
     $x.Text | Should -Match $Says
     $x.Text | Should -Not -Match "\x1b\[(2J|H|\?25l)" -Because 'it must not start drawing (clear screen, cursor home, hide cursor)'
+  }
+  # both are checked once the worker has started: it went on for some 3 s, till it found the same
+  It 'refuses <Name>, naming it, and leaves no worker behind' -ForEach @(
+    @{ Name = 'a -Keep it cannot read'; Argv = @('-Keep', 'soon'); Says = 'ctop: -Keep ' }
+    @{ Name = 'a -PricingFile that is not there'; Argv = @('-PricingFile', './none.json'); Says = 'ctop: -PricingFile: pricing file not found' }
+  ) {
+    $dir = Join-Path $TestDrive ([guid]::NewGuid()); $null = New-Item -ItemType Directory $dir; $copy = Join-Path $dir 'ctop.ps1'; Copy-Item -LiteralPath $ctop $copy
+    $x = Invoke-Ctop $Argv $copy {
+      Start-Sleep -Milliseconds 300   # (Windows takes a moment to end one)
+      $(if ($onWindows) { @(Get-CimInstance Win32_Process -Filter "Name like 'p%'").CommandLine } else { ps -eo args }) | Where-Object { $_ -like "*$(Split-Path $dir -Leaf)*" }
+    }
+    $x.Code | Should -Be 2; $x.Text | Should -Match ([regex]::Escape($Says)); $x.AtEnd | Should -BeNullOrEmpty
   }
   It 'accepts -Sort cache' {
     $x = Invoke-Ctop @('-Version', '-Sort', 'cache')

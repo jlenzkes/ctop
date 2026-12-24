@@ -58,7 +58,7 @@ BeforeAll {
   function Open-Page([scriptblock]$open, [object[]]$inputs, [switch]$toEnd) {   # -toEnd: PgDn until it shows nothing new, then q
     $script:ToEnd = [bool]$toEnd; $script:Drawn = 0
     $script:Shown = [Collections.Generic.List[object]]::new(); $script:Typed = [Collections.Generic.Queue[object]]::new(); foreach ($i in $inputs) { $script:Typed.Enqueue($i) }
-    Mock Get-WindowWidth { $script:W }; Mock Get-WindowHeight { $script:H }; Mock Clear-PendingInput { }; Mock Clear-Screen { }; Mock Start-Sleep { }
+    Mock Get-WindowWidth { $script:W }; Mock Get-WindowHeight { $script:H }; Mock Clear-Screen { }; Mock Start-Sleep { }
     Mock Next-Input { if ($script:ToEnd) { if ($script:Drawn -eq $script:Shown.Count) { return (Key Q 'q') }; $script:Drawn = $script:Shown.Count; return (Key PageDown) }
       if (-not $script:Typed.Count) { throw 'the page read past its input: it is still open' }; $x = $script:Typed.Dequeue(); if ($x -is [scriptblock]) { . $x; $null } else { $x } }
     Mock Write-Frame {
@@ -87,6 +87,12 @@ Describe 'a peek in a narrow window' {
     $whole.Count | Should -BeGreaterThan 7
     $lines = Show-In (Draw $rows (Peek-View $r) $W 900).Lines $W 900
     Squash $lines | Should -BeExactly (Squash $whole)
+  }
+  # a click can come while the frame of a peek just closed is still on the screen
+  It 'has none of the table''s keys to click in its bottom line' {
+    $r = New-Session ''; $view = Peek-View $r
+    (Draw @($r) $view 120 40).Clicks.Count | Should -Be 0
+    $view.PeekId = $null; (Draw @($r) $view 120 40).Clicks.Press | Should -Contain 'q'
   }
   It 'goes on under the value, and breaks no word that fits in a line' {
     $r = New-Session ''; $at = { param([int]$w) Show-In (Draw @($r) (Peek-View $r) $w 900).Lines $w 900 }
@@ -179,7 +185,7 @@ Describe 'a peek you have scrolled, as the window changes its size' {
       try { $null = Read-Keys $v $p } finally { $script:FixedSize = $null }
     }
   }
-  BeforeEach { Initialize-Frame; $script:Color = $false; $script:ShownItems = '' }
+  BeforeEach { Initialize-Frame; $script:Color = $false; $script:ShownClicks = @() }
 
   It 'keeps the text at every width, and is back at its line at the first (<Kind>)' -ForEach @('', 'cline', 'copilot', 'copilot-cli', 'question', 'job' | ForEach-Object { @{ Kind = $_ } }) {
     $r = New-Peeked $Kind; $page = @{}; foreach ($w in 34, 80, 120) { $page[$w] = Get-Page $r $w }
@@ -359,6 +365,14 @@ Describe 'help and the closed log in a narrow or a short window' {
     $script:Shown[$Down + 20].W | Should -Be 60
     $script:Shown[-1].Lines | Should -Be $script:Shown[$Down].Lines
   }
+  It 'is back at its text when the window has been so tall that all of it showed (<Name>)' -ForEach @(@{ Name = 'help'; Open = { Show-Help } }, @{ Name = 'the closed log'; Open = { Show-Closed } }) {
+    $script:W = 80; $script:H = 9
+    Open-Page $Open (@(1..5 | ForEach-Object { Key DownArrow }) + { $script:H = 900 } + { $script:H = 12 } + { $script:H = 9 } + (Key Q 'q'))
+    $script:Shown[6].To - $script:Shown[6].From + 1 | Should -Be $script:Shown[6].Of
+    @($script:Shown | Select-Object -Skip 5 | ForEach-Object { $_.From }) | Should -Be 6, 1, 6, 6
+    $script:H = 9; Open-Page $Open (@(1..5 | ForEach-Object { Key DownArrow }) + { $script:H = 900 } + (Key DownArrow) + { $script:H = 9 } + (Key Q 'q'))
+    $script:Shown[-1].From | Should -Be 6 -Because 'a key that moved nothing is not where the reader scrolled to'
+  }
   It 'stays as far into a long line as it was' {
     $script:ClosedLogPath = Join-Path $TestDrive 'long-title.jsonl'; $title = (1..60 | ForEach-Object { 'w{0:d2}' -f $_ }) -join ' '
     [IO.File]::WriteAllLines($script:ClosedLogPath, [string[]]@(1..9 | ForEach-Object {
@@ -387,7 +401,7 @@ Describe 'help and the closed log in a narrow or a short window' {
 Describe 'the bottom line in a narrow window' {
   BeforeEach { Initialize-Frame; $script:Color = $false }
   It 'drops whole hints from the table''s, the arrows before the peer ID key and the keep window, and q quit last' {
-    $line = { param([int]$w) $script:FixedSize = @{ W = $w; H = 40 }; $f = Build-Footer; $script:FixedSize = $null; (Limit-Cells (Strip-Ansi $f) ($w - 1)).TrimEnd() }
+    $line = { param([int]$w) $script:FixedSize = @{ W = $w; H = 40 }; $f = (Build-Footer).Line; $script:FixedSize = $null; (Limit-Cells (Strip-Ansi $f) ($w - 1)).TrimEnd() }
     $of = { param([int]$w) (& $line $w).Trim() -split ' {3}' }
     $all = & $of 400; $all.Count | Should -BeGreaterOrEqual 16
     $long = (& $line 400).Length; @(& $of ($long + 1)).Count | Should -Be $all.Count -Because 'they all fit'; @(& $of $long).Count | Should -Be ($all.Count - 1)

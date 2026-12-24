@@ -108,34 +108,51 @@ Describe 'the console reader (C#, compiled from ctop.ps1)' -Skip:(-not ($IsWindo
 }
 
 # A click on a footer item presses its key: every "<key> <label>" item, whatever its label, and each key of an
-# item that names several ("t/y/n/d copy", "+/- keep").
+# item that names several ("t/y/n/d copy", "+/- keep", "↑↓ select"), on that key's own cells.
 Describe 'Resolve-Mouse on the footer' {
   BeforeAll {
     Mock Get-WindowHeight { 40 }
     $script:SortModes = @('activity', 'roster', 'start', 'cost', 'ctx', 'cache'); $script:Layouts = @('wrap', 'truncate')
     $script:SortMode = 0; $script:Compact = $false; $script:ShowSubagents = $false; $script:ShowJobs = $true; $script:ShowGone = $true; $script:KeepMin = 60
-    function Click([string]$footer, [int]$x) {
+    function Click($packet, [int]$x) {   # on the bottom line of a frame that came as the worker's do; the key pressed
+      Mock Write-Frame { }; Show-Packet (Read-WorkerFrame (ConvertTo-AsciiJson $packet)); $script:Pressed = ''
+      Mock Apply-Key { $script:Pressed = if ([int]$k.KeyChar -gt 32) { [string]$k.KeyChar } else { [string]$k.Key } }
       $top = try { [Console]::WindowTop } catch { 0 }
-      $a = Resolve-Mouse ([pscustomobject]@{ X = $x; Y = 39 + $top; Buttons = [uint32]1; Flags = [uint32]0 }) $footer $false -1
-      if ($a -and $a.Key) { [string]$a.Key.KeyChar } else { '' }
+      $script:InQ.Enqueue([pscustomobject]@{ Kind = 2; X = $x; Y = 39 + $top; Buttons = [uint32]1; Flags = [uint32]0 })
+      Mock Next-Input { if ($script:InQ.Count) { $script:InQ.Dequeue() } else { $null } }
+      $null = Read-Keys (New-View) $packet; $script:Pressed
     }
+    function Packet { $f = Build-Footer; @{ Lines = @('x'); Footer = $f.Line; Clicks = @(Get-ClickCells $f.Items); Ids = @('a'); PageRows = 1; Rev = 1; BodyMap = @(); BodyY0 = 0 } }
   }
   It 'presses <Key> for a click on "<Item>"' -ForEach @(
     @{ Layout = 0; Item = 'v wrap'; Key = 'v' }, @{ Layout = 1; Item = 'v truncate'; Key = 'v' },
-    @{ Layout = 0; Item = 'o sort:activity'; Key = 'o' }, @{ Layout = 0; Item = 'p peer ID'; Key = 'p' }, @{ Layout = 0; Item = 'x closed'; Key = 'x' }, @{ Layout = 0; Item = 'j jobs'; Key = 'j' }, @{ Layout = 0; Item = 'q quit'; Key = 'q' }
+    @{ Layout = 0; Item = 'o sort:activity'; Key = 'o' }, @{ Layout = 0; Item = 'p peer ID'; Key = 'p' }, @{ Layout = 0; Item = 'x closed'; Key = 'x' }, @{ Layout = 0; Item = 'j jobs'; Key = 'j' }, @{ Layout = 0; Item = 'enter peek'; Key = 'Enter' }, @{ Layout = 0; Item = 'q quit'; Key = 'q' }
   ) {
     Mock Get-WindowWidth { 300 }
     $script:LayoutMode = $Layout
-    $plain = Strip-Ansi (Build-Footer)
+    $p = Packet; $plain = Strip-Ansi $p.Footer
     $at = $plain.IndexOf($Item); $at | Should -BeGreaterOrEqual 0 -Because $plain
-    for ($x = $at; $x -lt $at + $Item.Length; $x++) { Click (Build-Footer) $x | Should -Be $Key -Because "column $x of '$Item'" }
+    foreach ($x in $at, ($at + 1), ($at + $Item.Length - 1)) { Click $p $x | Should -Be $Key -Because "column $x of '$Item'" }
+    foreach ($x in ($at - 1), ($at + $Item.Length)) { Click $p $x | Should -Be '' -Because "the blanks beside '$Item' are not its text" }
   }
-  It 'presses the key clicked in "<Item>"' -ForEach @(@{ Item = 't/y/n/d copy'; Keys = 't', 'y', 'n', 'd' }, @{ Item = '+/- keep'; Keys = '+', '-' }) {
-    Mock Get-WindowWidth { 300 }
+  # the arrows and PgUp/PgDn named keys that no click could press
+  It 'presses the key clicked in "<Item>", and none beside them (<Width> columns)' -ForEach @(
+    @{ Width = 300; Item = 't/y/n/d copy'; Keys = @('t', '', 'y', '', 'n', '', 'd', '', '') }
+    @{ Width = 300; Item = '+/- keep'; Keys = @('+', '', '-', '', '') }
+    @{ Width = 300; Item = '↑↓ select'; Keys = @('UpArrow', 'DownArrow', '', '') }
+    @{ Width = 300; Item = 'PgUp/PgDn'; Keys = @('PageUp', 'PageUp', 'PageUp', 'PageUp', '', 'PageDown', 'PageDown', 'PageDown', 'PageDown', '') }
+    @{ Width = 120; Item = '+/- keep'; Keys = @('+', '', '-', '', '') }
+  ) {
+    Mock Get-WindowWidth { $Width }
     $script:LayoutMode = 0
-    $plain = Strip-Ansi (Build-Footer)
+    $p = Packet; $plain = Strip-Ansi $p.Footer
     $at = $plain.IndexOf($Item); $at | Should -BeGreaterOrEqual 0 -Because $plain
-    for ($i = 0; $i -lt $Keys.Count; $i++) { Click (Build-Footer) ($at + 2 * $i) | Should -Be $Keys[$i] }
+    for ($i = 0; $i -lt $Keys.Count; $i++) { Click $p ($at + $i) | Should -BeExactly $Keys[$i] -Because "cell $i of '$Item'" }
+  }
+  It 'presses no key on a line that shows something else in the keys'' place' {
+    Mock Get-WindowWidth { 300 }; $p = Packet; $at = (Strip-Ansi $p.Footer).IndexOf('q quit')
+    try { Set-Flash 'a message'; Click $p $at | Should -Be '' } finally { Set-Flash '' 0 }
+    Click $p $at | Should -Be 'q'
   }
 }
 
@@ -164,8 +181,8 @@ Describe 'paging help and the closed-sessions log' {
     Get-WheelNotches ([pscustomobject]@{ Kind = 2; X = 1; Y = 1; Buttons = [uint32]0; Flags = [uint32]1 }) | Should -Be 0
   }
   It 'still moves the cursor one row per wheel event in the table' {
-    (Resolve-Mouse (Wheel -120) '' $false 0).Key.Key | Should -Be ([ConsoleKey]::DownArrow)
-    (Resolve-Mouse (Wheel 120) '' $false 0).Key.Key | Should -Be ([ConsoleKey]::UpArrow)
+    (Resolve-Mouse (Wheel -120) @() $false 0).Key.Key | Should -Be ([ConsoleKey]::DownArrow)
+    (Resolve-Mouse (Wheel 120) @() $false 0).Key.Key | Should -Be ([ConsoleKey]::UpArrow)
   }
   It 'steps <What> from line <Top> to <Want>' -ForEach @(
     @{ What = 'wheel down';  Top = 0;  Inp = { Wheel -120 };                         Want = 3;  Close = $false }
@@ -195,21 +212,35 @@ Describe 'paging help and the closed-sessions log' {
     (Step-Pager 0 10 4 (Key Spacebar ' ')).Close | Should -BeTrue
     (Step-Pager 0 10 4 (Wheel -120)).Close | Should -BeFalse
   }
-  It 'drops input queued before the page opened (a held key''s repeats)' {
-    $script:InQ = [System.Collections.Generic.Queue[object]]::new()
-    $script:InQ.Enqueue((Key X 'x')); $script:InQ.Enqueue((Key X 'x'))
-    $script:Console = [Collections.Generic.Queue[object]]::new(); $script:Console.Enqueue((Key Spacebar ' '))
-    Mock Next-Input { if ($script:InQ.Count) { $script:InQ.Dequeue() } elseif ($script:Console.Count) { $script:Console.Dequeue() } else { $null } }
-    Clear-PendingInput
-    $script:InQ.Count | Should -Be 0
-    $script:Console.Count | Should -Be 0 -Because 'what the console still held is drained too'
+  It 'opens one page for <Typed>, typed in one go, and shows line <Want> of it' -ForEach @(
+    @{ Typed = 'hq'; Want = '1' }       # its q was dropped, and took a second press
+    @{ Typed = 'xq'; Want = '1' }
+    @{ Typed = 'h q'; Want = '1 11' }
+    @{ Typed = 'hhhq'; Want = '1' }     # a held key's repeats, which came while ctop was busy: not for the page
+    @{ Typed = 'xxq'; Want = '1' }
+    @{ Typed = 'xm.xq'; Want = '1' }    # a pointer move (m) and a click (.) between them do nothing in the page
+    @{ Typed = 'hmhmq'; Want = '1' }
+    @{ Typed = 'hwhq'; Want = '1 4 14' }   # the wheel does: the h after it is for the page
+  ) {
+    $script:InQ = [Collections.Generic.Queue[object]]::new(); $script:Waiting = [Collections.Generic.Queue[object]]::new(); $script:Tops = @()
+    foreach ($c in $Typed.ToCharArray()) {
+      $script:Waiting.Enqueue($(switch ($c) { 'm' { [pscustomobject]@{ Kind = 2; X = 1; Y = 1; Buttons = [uint32]0; Flags = [uint32]1 } } '.' { [pscustomobject]@{ Kind = 2; X = 1; Y = 1; Buttons = [uint32]1; Flags = [uint32]0 } }
+                                             'w' { Wheel -120 } ' ' { Key Spacebar $c } default { Key "$c".ToUpper() $c } }))
+    }
+    Mock Add-WaitingInput { while ($script:Waiting.Count) { $script:InQ.Enqueue($script:Waiting.Dequeue()) } }
+    Mock Start-Sleep { throw 'the page is still open, and waits for a key' }
+    Mock Get-WindowHeight { 13 }; Mock Get-WindowWidth { 80 }; Mock Clear-Screen { }   # 10 lines a page
+    Mock Write-Frame { $script:Tops += [regex]::Match($Footer, 'lines (\d+)-').Groups[1].Value }
+    Mock Get-HelpCheatSheet { 1..60 | ForEach-Object { "line $_" } }; Mock Update-TranscriptIndex { }; Mock Read-ClosedLog { }; Mock Get-ClosedLines { 1..60 | ForEach-Object { "line $_" } }
+    Read-Keys (New-View) @{ Ids = @(); PageRows = 1 } | Should -Be 'keys' -Because 'the q was the page''s'
+    $script:Tops -join ' ' | Should -Be $Want
+    $script:InQ.Count + $script:Waiting.Count | Should -Be 0
   }
   It 'redraws the page at the new height after a resize' {
     $script:Frames = [Collections.Generic.List[object]]::new()
     $script:H = 13; $script:Polls = 0
     Mock Get-WindowHeight { $script:H }
     Mock Get-WindowWidth { 80 }
-    Mock Clear-PendingInput { }
     Mock Clear-Screen { }
     Mock Start-Sleep { }
     Mock Next-Input { $script:Polls++; if ($script:Polls -eq 1) { $script:H = 23; $null } else { Key Q 'q' } }
@@ -223,7 +254,6 @@ Describe 'paging help and the closed-sessions log' {
     $script:Feed = [Collections.Generic.Queue[object]]::new()
     foreach ($e in @((Wheel -120), (Wheel -120), ([pscustomobject]@{ Kind = 2; X = 1; Y = 1; Buttons = [uint32]1; Flags = [uint32]0 }), (Wheel 120), (Key Q 'q'))) { $script:Feed.Enqueue($e) }
     Mock Get-WindowHeight { 13 }   # 10 lines a page
-    Mock Clear-PendingInput { }
     Mock Next-Input { if ($script:Feed.Count) { $script:Feed.Dequeue() } else { throw 'the pager read past its input' } }
     Mock Write-Frame { $script:Frames.Add(@{ Lines = @($lines); Footer = $Footer }) }
     Mock Get-WindowWidth { 80 }

@@ -9,11 +9,11 @@ Flaky tests are listed in `CLAUDE.md`.
 The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 
 1. **Wrong figures, wrong states and crashes:** none
-2. **Display and help:** D109
+2. **Display and help:** none
 3. **Code that only a maintainer meets:** none
-4. **Larger, each with a design first:** D7, D12, D29, D31, D32, D38, D74
+4. **Larger, each with a design first:** D7, D12, D29, D32, D38, D74
 5. **Not in the queue:** no fix is known, it waits on evidence ctop does not have, or the fix costs more than the fault.
-   Each entry keeps what would change that: D4, D5, D6, D8, D11, D13, D14, D15, D17, D18, D22, D23, D26, D30, D39, D43,
+   Each entry keeps what would change that: D4, D5, D6, D8, D11, D13, D14, D15, D17, D18, D22, D23, D26, D30, D31, D39, D43,
    D50, D51, D52, D55, D57, D58, D59, D65, D66, D75, D76, D77, D78, D79, D83, D84, D87, D89, D91, D95, D96,
    D99, D100, D102, D103, D104, D106, D107, D108
 
@@ -190,33 +190,22 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 - COST, Claude Code: a reply's later line that comes more than 8 replies after its last one is not counted (none in 4,582 real
   transcripts, counted 2026-11-23).
 - A copy key queued behind another waits up to one frame tick, 250 ms by default.
-- A bad `-Keep` or `-PricingFile` starts a worker that rejects it and exits about 3 s later (with D31's checks before the
-  worker starts, it would not).
-- `↑↓ select` and `PgUp/PgDn` in the footer are not clickable.
 - When the `claude` command will not start and no session is found, the empty table still names `claude agents --json` as the
   source.
 
-### D31. Design refactor steps not taken
+### D31. Two parts of the design review not taken
 
-- **Where:** Astra's design review at `a785237` proposed twelve steps (`docs/design-review.md`); six of them are in `docs/refactor-plan.md`, as five steps.
-- **What happens:** each leaves a duplicated decision in place. Three are reached by ordinary use: after a resize
-  that changes which columns fit, the strip's `hidden N cols` is one frame stale; a click on `↑↓ select` or
-  `PgUp/PgDn` in the footer does nothing; a bad `-Keep` or `-PricingFile` starts a worker before it is rejected (D30).
-  The other three (turn boundaries, the main path, the pager's input) no real input is known to reach:
-  - footer clicks are rebuilt from the footer's text by regex (`Resolve-Mouse`), so `↑↓ select` is not clickable (D30);
-  - the status strip reads the hidden-column count a frame behind, which `-Snapshot` works around by drawing twice;
-  - a bad `-Keep` or `-PricingFile` starts a worker before it is rejected (D30);
-  - `Get-LastAction` finds turn boundaries by substring;
-  - the main checkout's path comes from a `.git/worktrees/` path pattern, not from `commondir`;
-  - help and the closed-sessions list share one pager (`Show-Pager`, 2026.12.17.1) that reads the input queue
-    (`Next-Input`, so the wheel reaches it), but it still drains the queue on opening and blocks the display loop
-    while open, its line offset outside the view. So a `q` typed right behind `h` or `x` is dropped and takes a
-    second press, and no frame is asked for while a page is open (Sol's skim of PR #3).
-- **Why kept:** the owner chose five steps first (29 Nov 2026).
-- **Possible fix:** the review's steps 9, 7, 6, 5, 10 and 12, in that order, each with the conditions the review gives
-  it (`docs/design-review.md`), not only this summary: return action spans with the footer; return one layout result per frame;
-  validate options before starting the worker; classify turn boundaries by parsed fields; read the main path
-  from `commondir`; keep the pager's offset in the view and draw it from the frame loop (step 12's other half).
+- **Where:** Astra's design review at `a785237` proposed twelve steps (`docs/design-review.md`): six are in `docs/refactor-plan.md`, as five steps, and
+  the others came with 2026.12.24.5, but for these two.
+- **What happens:**
+  - `Get-LastAction` finds where a turn begins by looking for pieces of text in a transcript's line, where the review asks for the parsed
+    fields (step 5). In all 6,366 transcripts on one machine (10.5 GB, 1,452,876 lines of a user or of Claude, 24 Dec 2026) no line reads
+    differently by the two. The text of 81 names a call whose result it does not bring, and none of those calls was one of the same file.
+  - Help and the closed-sessions log have a loop of their own (step 12), so no frame is asked for while one is open. As it closes, the table
+    is as it was when the page opened, until the next frame comes; and a session that ended meanwhile goes into the log only then.
+- **Why kept:** parsing every line costs time in each frame, most where a tool's result is large. The loop costs a user one frame.
+- **What would change it:** Claude Code writing its lines in another form (blanks between a name and its value, for one), or text of that form
+  inside a line that is no turn's start; a page that has to show something live.
 
 ### D32. VS Code and VS Code Insiders: two chat orders under one budget
 
@@ -682,12 +671,6 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   of size shows for a moment at the new one, cut at the right, as the table does (both: Sol's reviews of the design).
 - **Why kept:** a peek's lines have no names of their own to look for in a later frame, two of a job's can be the same, and scrolling
   puts it right. Leaving out that late page would leave the window empty during a drag.
-
-### D109. Help and the closed-sessions log lose their place when the window gets so tall that all of it shows
-
-- **Where:** `Show-Pager` (Sol, round 1 on PR #24; the same before it).
-- **What happens:** back at the first height, the page is at its top. A change of width keeps the place.
-- **Possible fix:** take the place from the line you scrolled to last on every change of size, not of width alone. With D31's pager step.
 
 ## Not yet checked (not bugs)
 

@@ -31,7 +31,7 @@ Describe 'a start, layer by layer' {
     }
     Mock New-CopilotRow { [pscustomobject]@{ _SessionId = 'c1'; _Agent = 'copilot'; NAME = 'chat'; STATE = 'idle'; _Gone = $null; _Parent = $null } }
     Mock Read-Roster { }; Mock Start-RosterPoll { }; Mock Read-ProcPoll { }; Mock Write-SwallowedErrors { }; Mock Save-ScanCache { }; Mock Load-ScanCache { }
-    Mock Update-ClineRoster { }; Mock Update-CopilotRoster { }; Mock Update-CopilotCliRoster { }; Mock Update-CodeFocus { }; Mock Render-Table { $script:Shown = $rows; 'header', 'divider' }; Mock Build-Footer { '' }
+    Mock Update-ClineRoster { }; Mock Update-CopilotRoster { }; Mock Update-CopilotCliRoster { }; Mock Update-CodeFocus { }; Mock Render-Table { $script:Shown = $rows; Get-EmptyTable }; Mock Build-Footer { @{ Line = ''; Items = @() } }
     $other = (Get-Process | Where-Object { $_.Id -gt 0 -and $_.Id -ne $PID } | Select-Object -First 1).Id
     function Add-Session([string]$id, $procId = $null) {
       $t = Join-Path $ProjectsDir "-w/$id.jsonl"; [IO.File]::WriteAllText($t, (Say 'done too') + "`n"); $script:TranscriptIndex[$id] = Get-Item -LiteralPath $t
@@ -300,8 +300,17 @@ Describe 'the first list, which the display process draws while the worker reads
   }
   # the reviewer's case; the same when the last session of a narrow window ends
   It 'leaves no count of hidden columns to a frame that has no rows, and so no columns' {
-    $view = New-View; $script:FixedSize = @{ W = 100; H = 40 }; $null = Get-FirstList $view; $script:HiddenCols.Count | Should -BeGreaterThan 0
+    $view = New-View; $script:FixedSize = @{ W = 100; H = 40 }; (Text (Get-FirstList $view))[1] | Should -Match 'hidden \d+ cols'
     (Text (Format-Frame $view @() $null))[1] | Should -Not -Match 'hidden'
+  }
+  # the count was the last frame's: a window made wider or narrower showed one that its columns belied
+  It 'counts the columns hidden in the frame itself, whatever the last one hid' {
+    $view = New-View; $rows = @(foreach ($s in $script:Reg) { New-ListedRow $s })
+    foreach ($w in 400, 120, 60, 200, 400) {
+      $script:FixedSize = @{ W = $w; H = 40 }; $p = Format-Frame $view $rows $null; $t = Text $p
+      $n = $script:Columns.Count - @($t[$p.BodyY0 - 1].Trim() -split '\s+').Count
+      if ($n) { $t[1] | Should -Match "hidden $n cols" } else { $t[1] | Should -Not -Match 'hidden' }
+    }
   }
   # the owner: the change from one look to the other as ctop starts is jarring
   It 'has each session on the lines where its details will have it (a window of <W>, <Name>)' -ForEach @(
@@ -363,8 +372,8 @@ Describe 'the line between two sessions' {
     $WrapLines = $Lines; $script:LayoutMode = $Mode
     $rows = @(foreach ($id in 'a', 'b') { New-ListedRow ([pscustomobject]@{ sessionId = $id; kind = 'interactive'; name = $id; status = 'idle' }) })
     if ($Child) { $k = New-ListedRow ([pscustomobject]@{ sessionId = 'k'; kind = 'subagent'; name = '  └ k'; status = 'idle' }); $k._Parent = 'a'; if ($Job) { $k | Add-Member _Job $true }; $rows = @($rows[0], $k, $rows[1]) }
-    $null = Render-Table $rows 'a' $(if ($Room) { $Room } else { 30 })
-    @($script:LineRow | Where-Object { $_ -eq -1 }).Count | Should -Be $Want; $script:LineRow[0] | Should -Be 0; $script:LineRow[-1] | Should -Be ($rows.Count - 1)
+    $of = (Render-Table $rows 'a' $(if ($Room) { $Room } else { 30 })).RowOf
+    @($of | Where-Object { $_ -eq -1 }).Count | Should -Be $Want; $of[0] | Should -Be 0; $of[-1] | Should -Be ($rows.Count - 1)
   }
 }
 
