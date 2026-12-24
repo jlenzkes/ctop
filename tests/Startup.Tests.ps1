@@ -280,6 +280,15 @@ Describe 'the first list, which the display process draws while the worker reads
     $rows = foreach ($s in $script:Reg) { $r = New-ListedRow $s; $r._Unread = $false; $r._Room = $null; $r.MODEL = 'fable-5-2'; $r.CWD = $s.cwd; $r.'LAST ACTION' = 'Bash: ' + ('git status and more ' * 9); $r.COST = '$12.34'; $r }
     Header (Format-Frame $view @($rows) $null) | Should -Be $list
   }
+  # the reviewer's case: short last actions, which leave room for columns that the guess for the list has none for
+  It 'leaves no guessed width behind: the details have the columns they would have without it (<After>)' -ForEach @(@{ After = 'the first list' }, @{ After = 'one process, whose first frame lists them' }) {
+    function Header($packet) { Text $packet | Where-Object { $_ -match '^\s*NAME .*STATE ' } | Select-Object -First 1 }
+    function Details { Format-Frame $view @(foreach ($s in $script:Reg) { $r = New-ListedRow $s; $r._Unread = $false; $r._Room = $null; $r.MODEL = 'opus-4-8'; $r.CWD = '/w'; $r.'LAST ACTION' = 'Read: README.md'; $r }) $null }
+    $view = New-View; $script:Start = 'live'; $want = Header (Details); $want | Should -Match 'PID +TURNS .*RATE'
+    $script:AutoWidth = @{}; $script:HighWater = @{}; $script:RowCache = New-RowCache
+    $null = if ($After -eq 'the first list') { Get-FirstList $view } else { Format-Frame $view @($script:Reg | ForEach-Object { New-ListedRow $_ }) $null }
+    $script:Start = 'live'; $null = Details; Header (Details) | Should -Be $want
+  }
   It 'is none where no session would have a row' { $script:Reg = @(Entry 'b1' 13 'background'); Get-FirstList (New-View) | Should -BeNullOrEmpty }
   It 'answers nothing but where the cursor is: a copy, a peek and f wait for the worker' {
     $view = New-View; $p = Get-FirstList $view; Sync-View $view $p; $p.Copy | Should -BeNullOrEmpty; $p.Starting, $p.Unread | Should -Be @($true, $true)
@@ -462,6 +471,14 @@ Describe 'the subagents of a session that are settled' {
     @{ Case = 'a line half written'; First = { Set-Agent 'a1' ($one + (Call 500).Substring(0, 60)) }; Then = { Set-Agent 'a1' ($one + (Call 500) + "`n") }; Before = '[] 3.0000'; Want = '[] 3.5000' }
     @{ Case = 'a file that could not be opened'; First = { $script:Fail = '*.jsonl' }; Then = { $script:Fail = 'none' }; Before = '[] 0.0000'; Want = '[] 3.0000' }
   ) { . $First; Look | Should -Be $Before; . $Then; Look | Should -Be $Want }
+  It 'cost the same to the cent whichever of them are settled' {
+    $script:Pricing[0].In = 1; $n = 750, 500, 3750; foreach ($i in 0..2) { Set-Agent "a$($i + 1)" ((Call $n[$i]) + "`n"); Set-Marks "a$($i + 1)" ($i -ne 1) }
+    $null = Get-AgentFiles $null 's1'; $first = Get-AgentCost 's1'; $null = Look; $null = Look; Get-AgentCost 's1' | Should -Be $first -Because 'half a cent is the same half however it was added up'
+  }
+  It 'are told from those listed at one moment: none is neither as the keep window''s edge reaches it' {
+    $null = Look; $script:KeepMin = 300; $script:Reads = 0; Mock Get-Date { $script:Reads++; $script:Now.AddTicks($script:Reads - 1) }
+    Look | Should -Be '[agent-a1 agent-a2] 3.0000'
+  }
   It 'give an ended session a total no older than the key its row is kept under' {
     $null = Look; $null = Get-AgentFiles $null 's1'; Set-Agent 'a1' ($one + (Call 500) + "`n") 200   # written to after its files were found
     $null = Get-AgentSig 's1'; Get-AgentCost 's1' | Should -Be 3.5

@@ -744,10 +744,10 @@ function Get-AgentFiles([System.IO.FileInfo]$parent, [string]$sessionId) {
 # had marked it finished (Done, a Get-AgentPrint), and it is not looked into again while its transcript and its marks
 # are still those. Of the files Get-AgentFiles found last, this leaves what the settled ones cost, and the others
 # (Open), to be looked into: once for each finding, by whoever asks first.
-function Split-AgentFiles([string]$sessionId) {
+function Split-AgentFiles([string]$sessionId, [datetime]$now = (Get-Date)) {
   $a = $script:AgentFiles[$sessionId]
   if (-not $a -or $null -ne $a.Open) { return $a }
-  $now = Get-Date; $used = $now.ToUniversalTime().Ticks; $cut = Get-KeepCut $now $script:KeepMin
+  $used = $now.ToUniversalTime().Ticks; $cut = Get-KeepCut $now $script:KeepMin
   $a.Open = @(foreach ($f in $a.All) {
     $st = $script:ScanCache['sub:' + $f.FullName]
     if ($st.Done -and $f.LastWriteTimeUtc -lt $cut -and $st.Path -ceq $f.FullName -and $st.Done -ceq (Get-AgentPrint $f ([IO.File]::GetLastWriteTimeUtc((Get-MetaPath $f))))) { $a.Settled += [double]$st.Cost; $st.Used = $used }
@@ -766,7 +766,7 @@ function Get-AgentCost([string]$sessionId) {
     $mp = Get-MetaPath $af   # (of the marks that Find-Subagents has read: none is opened for this)
     if ($st.Offset -eq $af.Length -and (Test-Finished $af $script:MetaCache[$mp])) { $st.Done = Get-AgentPrint $af $script:MetaWrite[$mp] }
   }
-  return $sum
+  return [math]::Round($sum, 9)   # the settled ones are added first: another order can move half a cent's last digit
 }
 # Length and write time of each agent file found for a session: part of a gone row's cache key, so its
 # tree cost follows a subagent that carries on after the session left. One stat per known file; a new
@@ -794,7 +794,7 @@ function Find-Subagents([System.IO.FileInfo]$parent, [string]$sessionId) {
   # transcript read; outside it only a live (working / thinking) agent can still be listed, and one Claude Code marked
   # finished is not live: its state is read only without that mark. (A session can have run hundreds: reading the end
   # of each was over half of a start.)
-  $found = @((Split-AgentFiles $sessionId).Open | Where-Object {
+  $found = @((Split-AgentFiles $sessionId $now).Open | Where-Object {
     if (Test-KeepWindow $_.LastWriteTime $now $script:KeepMin) { return $true }
     if (Test-Finished $_ (Get-SubagentMeta $_)) { return $false }
     Test-SubagentListed -LastWrite $_.LastWriteTime -Now $now -KeepMinutes $script:KeepMin -State (Get-LastAction $_ ('sub:' + $_.FullName)).State -Finished $false
@@ -5262,8 +5262,7 @@ function New-ListedRow($s) {
     _Order      = $s._order
     _Gone       = $null
     _Unread     = $true
-    # about the cells that these will need once read: the columns stay where they are when the details come
-    _Room       = @{ 'LAST ACTION' = 120; CWD = ([string]$s.cwd).Length; MODEL = 9 }
+    _Room       = $null   # Get-FirstList
     _LaunchedBy = $(if ($s.pid) { $script:LaunchedBy[[int]$s.pid] })
     _AgentCost  = 0.0
     _AgentN     = 0
@@ -8387,10 +8386,13 @@ function Invoke-WorkerLoop {
 }
 # The live sessions by name, drawn from Claude Code's registry alone, or $null where it has none to list: what the display
 # process shows while the worker reads. It asks and reads nothing else, and keeps nothing of it: the feed is the worker's.
+# _Room is about the cells that the details will need, a long last action among them, so that most columns stay where they
+# are when those come. It is a guess: the widths kept for later frames are those of cells that were read.
 function Get-FirstList($view) {
   $s = @(Select-Sessions @(Get-RegistryRoster)); if (-not $s) { return }
   $script:Start = 'list'; Set-View $view
-  Format-Frame $view @($s | ForEach-Object { New-ListedRow $_ })
+  Format-Frame $view @(foreach ($x in $s) { $r = New-ListedRow $x; $r._Room = @{ 'LAST ACTION' = 120; CWD = ([string]$x.cwd).Length; MODEL = 9 }; $r })
+  $script:HighWater = @{}; $script:AutoWidth = @{}
 }
 # The display process: keys, requests, replies, drawing. Falls back to one process if the worker fails.
 function Invoke-FrontendLoop {

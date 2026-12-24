@@ -15,7 +15,7 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 5. **Not in the queue:** no fix is known, it waits on evidence ctop does not have, or the fix costs more than the fault.
    Each entry keeps what would change that: D4, D5, D6, D8, D11, D13, D14, D15, D17, D18, D22, D23, D26, D30, D39, D43,
    D50, D51, D52, D55, D57, D58, D59, D65, D66, D67, D75, D76, D77, D78, D79, D83, D84, D87, D89, D91, D95, D96,
-   D99, D100, D102
+   D99, D100, D102, D103
 
 ## Behaviour
 
@@ -36,7 +36,7 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 - **What happens:** a file version is identified by its length and last write time. A writer that changes the content but keeps both is not noticed, and the old state still shows.
 - **Transcripts too:** since 2026.12.23.7 a saved scan of the same length and write time is taken without a look at the file's
   start, so a transcript replaced by another with both the same keeps the old one's figures (under 1 in 1,000 starts, Sol's
-  estimate on PR #20). One that is longer and begins the same is read on from the old length, whatever was rewritten before it.
+  estimate on PR #20). So does a subagent's marks file, for whether it has ended (under 1 in 10,000, his estimate on PR #21). One that is longer and begins the same is read on from the old length, whatever was rewritten before it.
 - **Why kept:** ordinary writes change one or the other. A same-length write racing a read on Windows (Node's `fs.writeFileSync`) recovers on the next read.
 - **Possible fix:** none planned.
 
@@ -688,6 +688,10 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   closed-sessions log. While claude keeps failing, one that has ended stays listed, under `poll FAILED`.
 - **Why kept:** under 1% of starts each, his estimate. Before 2026.12.23.7 ctop did not know of a session that ended before
   claude's first answer either, and a failing claude has always left the last list standing.
+- **The list and the details too,** since 2026.12.24.1: the display process reads the registry for the list, and the worker reads it
+  again for the details. A session that only the worker found shows at once with its details, not by name first. Where two entries
+  name one process, the list takes the one that started last and the details the one written to last (under 1 in 100 and 1 in 1,000
+  starts, Sol's estimates on PR #21). The next frame is right.
 
 ### D100. A killed subagent that Claude Code did not mark finished looks at work
 
@@ -706,6 +710,17 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 - **Why kept:** well under 1% of starts each, his estimate. Before, ctop knew of no launch that early.
 - **Possible fix:** keep who launched a session with the session, by both processes' ids and start times, and the list's source
   with the list.
+
+### D103. A key can go to the row that was selected before, while a frame is on its way
+
+- **Where:** `Sync-View` and `Invoke-FrontendLoop`: a key counts at once, the screen is the last frame that came (Sol, round 1 on
+  PR #21; the same in every version with a worker).
+- **What happens:** with two keys within one frame's time, a frame asked for before the first can come between them and show another
+  row as selected; the second key, `y` say, still goes to the first one's row. The message names what was copied. Also: a peek whose
+  row is still to come starts at its top when the row comes, wherever it was scrolled to; and the clock in the title is the last
+  frame's, so it stands still while ctop starts, between the list and the details.
+- **Why kept:** under 1 in 100 starts, his estimate, and a second try works.
+- **Possible fix:** one identity for the row that shows and the row that keys go to; a peek that keeps its place till its row is there.
 
 ## Not yet checked (not bugs)
 
