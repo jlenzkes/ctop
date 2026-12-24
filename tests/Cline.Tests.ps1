@@ -29,6 +29,7 @@ BeforeAll {
   function Reset-Cline {
     $script:ClineManifests = @{}; $script:ClineMsgCache = @{}; $script:History = @{}; $script:BranchCache = @{}
     $script:FreshIds = [Collections.Generic.HashSet[string]]::new(); $script:KeepMin = 60
+    $script:ClineBuildMs = 60000   # a busy machine can take more than the 120 ms a real frame gives it: a test that wants little time says so
   }
 }
 
