@@ -7,8 +7,8 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
 **Starting**
 - Your running sessions show first, by name and state, as Claude Code records them. Then come their details and
   subagents, then the ended sessions, Cline and Copilot. Before, the screen stayed empty until most of that had been read.
-- Measured on a busy Windows machine, nine sessions that had run 536 subagents: the sessions show 2.3 to 2.4 s after the start, their
-  details by 4.9 s, everything by 5.8 s. It was 10.6 to 11.7 s before anything showed.
+- Measured on a busy Windows machine, nine sessions that had run 536 subagents: the sessions show 2.2 to 2.6 s after the start, their
+  details by 5.5 s, everything by 6 s. It was 10.6 to 11.7 s before anything showed.
 - A cell that is not read yet shows `…`, never a figure from the last run. STATE says `busy` until ctop knows whether the session is
   working or thinking, and the title bar says `so far` until every row is in.
 - A first start, or one after an update that reads transcripts differently, fills the sessions in one after another. With 1.4 GB of
