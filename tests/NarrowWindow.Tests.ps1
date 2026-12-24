@@ -74,6 +74,42 @@ BeforeAll {
 }
 AfterAll { $script:FixedSize = $null; $script:Color = $false }
 
+Describe 'the bottom line in a narrow window' {
+  BeforeEach { Initialize-Frame; $script:Color = $false }
+  It 'drops whole hints from the table''s, the copying keys before what the arrows do, and q quit last' {
+    $line = { param([int]$w) $script:FixedSize = @{ W = $w; H = 40 }; $f = Build-Footer; $script:FixedSize = $null; (Limit-Cells (Strip-Ansi $f) ($w - 1)).TrimEnd() }
+    $of = { param([int]$w) (& $line $w).Trim() -split ' {3}' }
+    $all = & $of 400; $all.Count | Should -BeGreaterOrEqual 16
+    $long = (& $line 400).Length; @(& $of ($long + 1)).Count | Should -Be $all.Count -Because 'they all fit'; @(& $of $long).Count | Should -Be ($all.Count - 1)
+    foreach ($w in (10..70) + (75..180 | Where-Object { $_ % 5 -eq 0 })) {
+      $got = @(& $of $w)
+      @($got | Where-Object { $all -notcontains $_ }) | Should -BeNullOrEmpty -Because "at $w columns: $($got -join ' | ')"
+      $got[-1] | Should -BeExactly 'q quit' -Because "at $w columns"
+      if (@($got -match '^(p peer|t/y/n/d)').Count) { $got | Should -Contain '↑↓ select' -Because "at $w columns: $($got -join ' | ')" }
+    }
+  }
+  It 'drops whole hints from a peek''s, the copying keys first and the way out never (<Case>)' -ForEach @(
+    @{ Case = 'fits'; Agent = ''; H = 900; Top = 0; Way = 'esc/enter close' }, @{ Case = 'scrolled'; Agent = ''; H = 12; Top = 9; Way = 'esc close' }, @{ Case = 'a job''s'; Agent = 'job'; H = 900; Top = 0; Way = 'esc close' }
+  ) {
+    $r = if ($Agent) { New-Job } else { New-Session '' }; $rows = if ($Agent) { @((New-Session ''), $r) } else { @($r) }
+    $of = { param([int]$w) (Limit-Cells (Draw $rows (Peek-View $r $Top) $w $H).Footer ($w - 1)).Trim() -split ' {3}' -replace '^lines \d+–\d+ of \d+$', 'lines' }
+    $all = @(& $of 400); $all.Count | Should -BeGreaterOrEqual 6
+    foreach ($w in 18, 30, 40, 50, 60, 70, 80, 90, 100, 110, 130) {
+      $got = @(& $of $w)
+      @($got | Where-Object { $all -cnotcontains $_ }) | Should -BeNullOrEmpty -Because "at $w columns: $($got -join ' | ')"
+      $got | Should -Contain $Way -Because "at $w columns"
+      if (@($got -match '^(p peer|t path|y |n |d |t/y/n)').Count) { ($got -join ' ') | Should -Match '↑↓/wheel other row' -Because "at $w columns the arrows come before the copying keys" }
+    }
+  }
+  It 'has the way out of a peek whole at 80 columns, past line 100 of it' {
+    $r = New-Session ''; $r._Jobs = @(1..90 | ForEach-Object { @{ Pid = 4000 + $_; Since = $script:Clock.AddMinutes(-$_); Label = "sleep $_"; Now = ''; Cpu = $null } })
+    $p = Draw @($r) (Peek-View $r 500) 80 30
+    $foot = (Limit-Cells $p.Footer 79).TrimEnd()
+    $foot | Should -Match '^  lines \d{2,3}–\d{3} of \d{3} '
+    $foot | Should -Match ' esc close( |$)'; $foot | Should -Match 'PgUp/PgDn/wheel scroll'
+  }
+}
+
 Describe 'the selected row in a short window' {
   BeforeEach { Initialize-Frame; $script:Color = $false; Set-Variable -Scope Script -Name WrapLines -Value 6 }
   It 'shows, whichever it is, in a window of 100 by <H>' -ForEach @(7..14 | ForEach-Object { @{ H = $_ } }) {

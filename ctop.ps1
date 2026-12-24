@@ -6300,8 +6300,19 @@ function Mode([string]$key, [string]$value) {
   $E = [char]27
   Hint $key "$E[39m$value$E[0m"
 }
-# The keys of the bottom line. Drop: 0 = never dropped; higher numbers go first when the window is narrow. Tip and
-# More are its hover box: what it shows now and what a press does, then what else there is to know.
+# A bottom line, at most $cells wide, of the hints that fit: one that does not goes whole, the highest Drop first (0: never).
+# Each hint's Text has a blank at both ends.
+function Fit-Hints([object[]]$items, [int]$cells) {
+  $keep = $items
+  while ($true) {
+    $line = ' ' + (($keep | ForEach-Object { $_.Text }) -join ' ')
+    $drop = if ((Strip-Ansi $line).TrimEnd().Length -gt $cells) { $keep | Where-Object { $_.Drop -gt 0 } | Sort-Object { $_.Drop } -Descending | Select-Object -First 1 }
+    if (-not $drop) { return @{ Line = $line; Items = $keep } }
+    $keep = @($keep | Where-Object { -not [object]::ReferenceEquals($_, $drop) })
+  }
+}
+# The keys of the bottom line, for Fit-Hints: q goes last. Tip and More are its hover box: what it shows now and what a press
+# does, then what else there is to know.
 function Get-FooterItems {
   $sort = $script:SortModes[$script:SortMode]; $next = $script:SortModes[($script:SortMode + 1) % $script:SortModes.Count]
   $order = @{ activity = 'waiting first, then busy, then idle'; roster = 'in the order claude agents lists them'
@@ -6312,46 +6323,53 @@ function Get-FooterItems {
   $steps = @(if ($up -ne $keep) { "+ $(if ($keep) { 'for' } else { 'to keep them for' }) $(Format-Keep $up)" }
              if ($down -ne $keep) { "- $(if ($down) { "for $(Format-Keep $down)" } else { 'to hide them' })" }) -join ', '
   if ($down) { $steps += '; - until keep 0 hides them' }
-  @{ Text = (Hint '↑↓' 'select'); Drop = 5; Tip = 'Moves the cursor from row to row.'; More = 'Home and End go to the first and the last row. Mouse: click a row, or turn the wheel.' }
-  @{ Text = (Hint 'enter' 'peek'); Drop = 4; Tip = 'Opens peek: everything about the row under the cursor, live.'; More = 'Enter or Esc closes it. Mouse: double-click a row.' }
-  @{ Text = (Hint 'PgUp/PgDn'); Drop = 11; Tip = 'Moves the cursor a screenful of rows at a time.' }
-  @{ Text = (Mode 'o' "sort:$sort"); Drop = 3; Tip = "Sorted by $($sort): $($order[$sort]). Press for $next."; More = "Ended sessions come last. The orders, in turn: $($script:SortModes -join ', ')." }
-  @{ Text = (Mode 'v' $script:Layouts[$script:LayoutMode]); Drop = 6
+  @{ Text = (Hint '↑↓' 'select'); Drop = 6; Tip = 'Moves the cursor from row to row.'; More = 'Home and End go to the first and the last row. Mouse: click a row, or turn the wheel.' }
+  @{ Text = (Hint 'enter' 'peek'); Drop = 10; Tip = 'Opens peek: everything about the row under the cursor, live.'; More = 'Enter or Esc closes it. Mouse: double-click a row.' }
+  @{ Text = (Hint 'PgUp/PgDn'); Drop = 16; Tip = 'Moves the cursor a screenful of rows at a time.' }
+  @{ Text = (Mode 'o' "sort:$sort"); Drop = 9; Tip = "Sorted by $($sort): $($order[$sort]). Press for $next."; More = "Ended sessions come last. The orders, in turn: $($script:SortModes -join ', ')." }
+  @{ Text = (Mode 'v' $script:Layouts[$script:LayoutMode]); Drop = 11
      Tip = if ($wrap) { 'Long cells go on in the line below. Press to cut them with … instead.' } else { 'Long cells are cut with …. Press to wrap them onto the line below.' } }
-  @{ Text = (Lamp 'c' 'compact' $script:Compact); Drop = 0
+  @{ Text = (Lamp 'c' 'compact' $script:Compact); Drop = 4
      Tip = if ($script:Compact) { 'On: only the essential columns. Press for all that fit.' } else { 'Off: all the columns that fit. Press for the essential ones only.' } }
-  @{ Text = (Lamp 's' 'subagents' $script:ShowSubagents); Drop = 0
+  @{ Text = (Lamp 's' 'subagents' $script:ShowSubagents); Drop = 2
      Tip = if ($script:ShowSubagents) { 'On: a session''s subagents are listed under it. Press to hide them.' } else { 'Off: subagents are hidden. Press to list them under their sessions.' }
      More = if ($script:ShowSubagents -and $keep) { 'To hide only the stopped ones, press - until it reads keep 0; ended sessions go too.' } }
-  @{ Text = (Lamp 'j' 'jobs' $script:ShowJobs); Drop = 0
+  @{ Text = (Lamp 'j' 'jobs' $script:ShowJobs); Drop = 3
      Tip = if ($script:ShowJobs) { 'On: background jobs that a session or subagent awaits have rows under it. Press to hide them.' } else { 'Off: background jobs have no rows. Press to list those that a session or subagent awaits, under it.' }
      More = 'Peek lists them either way.' }
-  @{ Text = (Lamp 'g' 'gone' $script:ShowGone); Drop = 0
+  @{ Text = (Lamp 'g' 'gone' $script:ShowGone); Drop = 5
      Tip = if ($script:ShowGone) { 'On: sessions that ended are listed too, dimmed. Press to hide them.' } else { 'Off: sessions that ended are hidden. Press to list them.' }
      More = 'For how long: the keep window (+/-).' }
-  @{ Text = (Hint 'p' 'peer ID'); Drop = 1; Tip = 'Copies the row''s peer ID, the [9ace4c] after its name, if it has one.'; More = 'Tell another session on this machine "ask peer 9ace4c ..." and it messages this one. Only running Claude Code sessions have one.' }
-  @{ Text = (Hint 'x' 'closed'); Drop = 7; Tip = 'Opens the log of Claude Code sessions that closed, newest first.'; More = 'Each with its title and the command that resumes it.' }
-  @{ Text = (Hint 't/y/n/d' 'copy'); Drop = 8; Tip = 'Copies from the row: t its transcript''s path, y the command that resumes it (Claude Code, Copilot CLI), n its contact, d its ID.'
+  @{ Text = (Hint 'p' 'peer ID'); Drop = 7; Tip = 'Copies the row''s peer ID, the [9ace4c] after its name, if it has one.'; More = 'Tell another session on this machine "ask peer 9ace4c ..." and it messages this one. Only running Claude Code sessions have one.' }
+  @{ Text = (Hint 'x' 'closed'); Drop = 12; Tip = 'Opens the log of Claude Code sessions that closed, newest first.'; More = 'Each with its title and the command that resumes it.' }
+  @{ Text = (Hint 't/y/n/d' 'copy'); Drop = 13; Tip = 'Copies from the row: t its transcript''s path, y the command that resumes it (Claude Code, Copilot CLI), n its contact, d its ID.'
      More = 'A contact says who the session is and how to reach it, if it can be. d is a session''s ID, a subagent''s own, or a job''s PID. Mouse: click the letter.' }
   if ($IsWindows -or $env:OS -eq 'Windows_NT') {
-    @{ Text = (Hint 'f' 'vscode'); Drop = 10; Tip = 'Moves the cursor to the session open in the VS Code window you used last, the one marked ◆, or says why it can''t.' }
+    @{ Text = (Hint 'f' 'vscode'); Drop = 15; Tip = 'Moves the cursor to the session open in the VS Code window you used last, the one marked ◆, or says why it can''t.' }
   }
-  @{ Text = (Hint 'r' 'poll'); Drop = 9; Tip = 'Reads the list of sessions now, unless that is under way.'; More = 'ctop does it by itself every few seconds.' }
-  @{ Text = (Mode '+/-' "keep $(Format-Keep $script:KeepMin)"); Drop = 2; Tip = "Ended sessions and stopped subagents $kept. Press $steps."; More = 'Mouse: click the + or the -.' }
-  @{ Text = (Hint 'h' 'help'); Drop = 0; Tip = 'Opens help: one screen first, then every column, state and key.' }
+  @{ Text = (Hint 'r' 'poll'); Drop = 14; Tip = 'Reads the list of sessions now, unless that is under way.'; More = 'ctop does it by itself every few seconds.' }
+  @{ Text = (Mode '+/-' "keep $(Format-Keep $script:KeepMin)"); Drop = 8; Tip = "Ended sessions and stopped subagents $kept. Press $steps."; More = 'Mouse: click the + or the -.' }
+  @{ Text = (Hint 'h' 'help'); Drop = 1; Tip = 'Opens help: one screen first, then every column, state and key.' }
   @{ Text = (Hint 'q' 'quit'); Drop = 0; Tip = 'Closes ctop. Your sessions go on running.' }
 }
 function Build-Footer {
-  $limit = (Get-WindowWidth) - 1
-  $keep = @(Get-FooterItems)
-  while ($true) {
-    $line = ' ' + (($keep | ForEach-Object { $_.Text }) -join ' ')
-    $drop = if ((Strip-Ansi $line).Length -gt $limit) { $keep | Where-Object { $_.Drop -gt 0 } | Sort-Object { $_.Drop } -Descending | Select-Object -First 1 }
-    if (-not $drop) { break }
-    $keep = @($keep | Where-Object { -not [object]::ReferenceEquals($_, $drop) })
-  }
-  $script:ShownKeys = $keep   # for the hover box
-  return $line
+  $fit = Fit-Hints @(Get-FooterItems) ((Get-WindowWidth) - 1)
+  $script:ShownKeys = $fit.Items   # for the hover box
+  return $fit.Line
+}
+# Peek's bottom line. $range: which of its lines show, when it is longer than the window. The way out stays, then the range, what
+# scrolls and what the arrows do; the copying keys go first.
+function Build-PeekFooter([string]$range, [bool]$job, [bool]$mouse) {
+  $wheel = if ($mouse) { '/wheel' }
+  (Fit-Hints @(
+    if ($range) { @{ Text = " $range "; Drop = 1 }; @{ Text = " PgUp/PgDn$wheel scroll "; Drop = 2 } }
+    else { @{ Text = if ($job) { ' job peek ' } else { ' live peek ' }; Drop = 10 } }
+    @{ Text = " ↑↓$wheel other row "; Drop = 3 }
+    @{ Text = if ($job -or $range) { ' esc close ' } else { ' esc/enter close ' }; Drop = 0 }
+    if ($job) { @{ Text = " t/y/n its owner's "; Drop = 6 }; @{ Text = ' d PID '; Drop = 5 } }
+    else { @{ Text = ' p peer ID '; Drop = 5 }; @{ Text = ' t path '; Drop = 6 }; @{ Text = ' y resume '; Drop = 7 }; @{ Text = ' n contact '; Drop = 8 }; @{ Text = ' d ID '; Drop = 9 } }
+    @{ Text = ' h help '; Drop = 4 }
+  ) ((Get-WindowWidth) - 1)).Line
 }
 
 # ---- help overlay -------------------------------------------------------------
@@ -7772,22 +7790,22 @@ function Invoke-Frame($view) {
   $foot = Build-Footer
   # the hover box: drawn over the table, under the cell the pointer rests on (Windows, mouse on)
   $lines = Add-HoverBox $frame (Get-HoverBox $view $sorted (Get-WindowWidth) (Get-WindowHeight)) ((Get-WindowWidth) - 1); $footer = $foot
+  $peekTop = $peekMax = 0
   if ($script:PeekId) {
     $pr = $sorted | Where-Object _SessionId -eq $script:PeekId | Select-Object -First 1
-    if ($pr -and $pr._Job) {
-      $owner = $sorted | Where-Object _SessionId -eq (Get-JobOwnerId $pr._SessionId) | Select-Object -First 1
-      $lines = Build-Peek $pr $owner; $footer = "  job peek   ↑↓ other row   esc close   t/y/n its owner's   d PID   h help"
+    if ($pr) {
+      $owner = if ($pr._Job) { $sorted | Where-Object _SessionId -eq (Get-JobOwnerId $pr._SessionId) | Select-Object -First 1 }
+      $room = [math]::Max(2, (Get-WindowHeight) - 1); $range = ''
+      $lines = if ($pr._Job) { Build-Peek $pr $owner } else { Fit-PeekThinking (Build-Peek $pr) $room (Get-WindowWidth) }
+      $peekMax = [math]::Max(0, $lines.Count - $room)
+      if ($peekMax) {   # longer than the window: it shows from the line it is scrolled to, under its title
+        $peekTop = if ([string]$script:PeekId -ceq [string]$view.PeekId) { [math]::Min([int]$view.PeekTop, $peekMax) } else { 0 }   # a job's peek can have become its owner's
+        $range = "lines $(if ($peekTop) { $peekTop + 2 } else { 1 })–$($peekTop + $room) of $($lines.Count)"
+        $lines = @($lines[0]) + @($lines[($peekTop + 1)..($peekTop + $room - 1)])
+      }
+      $footer = Build-PeekFooter $range ([bool]$pr._Job) ([bool]$view.Mouse)
     }
-    elseif ($pr) { $lines = Fit-PeekThinking (Build-Peek $pr) ((Get-WindowHeight) - 1) (Get-WindowWidth); $footer = "  live peek   ↑↓ other row   esc/enter close   p peer ID   t path   y resume   n contact   d ID   h help" }
     else { $script:PeekId = $null }
-  }
-  # a peek longer than the window shows from the line it is scrolled to, under its title
-  $peekTop = 0; $room = [math]::Max(2, (Get-WindowHeight) - 1); $peekMax = if ($script:PeekId) { [math]::Max(0, $lines.Count - $room) } else { 0 }
-  if ($script:PeekId -and $view.Mouse) { $footer = $footer -replace '↑↓ other row', '↑↓/wheel other row' }   # from a long one, past its end
-  if ($peekMax) {
-    $peekTop = if ([string]$script:PeekId -ceq [string]$view.PeekId) { [math]::Min([int]$view.PeekTop, $peekMax) } else { 0 }   # a job's peek can have become its owner's
-    $footer = $footer -replace '^  \w+ peek', "  lines $(if ($peekTop) { $peekTop + 2 } else { 1 })–$($peekTop + $room) of $($lines.Count)   PgUp/PgDn$(if ($view.Mouse) { '/wheel' }) scroll" -replace 'esc/enter', 'esc'   # at 80 columns the way out must show
-    $lines = @($lines[0]) + @($lines[($peekTop + 1)..($peekTop + $room - 1)])
   }
   # what p / t / y / n / d copy: for the session a waiting copy asked for (CopyFor), else the selected row
   # (the display process has no rows of its own)
