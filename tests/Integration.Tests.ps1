@@ -661,6 +661,9 @@ Describe 'a session waiting on a question for you' -Tag Integration -Skip:$scrip
   }
   It 'keeps the text on top when the window gets narrower, a few columns at a time, and wider again' {
     $fx = New-Fixture (Join-Path $TestDrive 'ask3') @() -Turns 2
+    # (a process of its own: this one's starts tmux, which a look at the processes can catch, and the peek then has a line more above)
+    $own = Start-Process sleep 600 -PassThru
+    Set-Content -LiteralPath $fx.RosterFile -Value ($fx.LiveJson -replace '"pid": *\d+', "`"pid`": $($own.Id)")
     $sid = '11111111-1111-4111-8111-111111111111'
     $ask = @{ type = 'assistant'; sessionId = $sid; timestamp = [DateTime]::UtcNow.ToString('o'); cwd = '/w'
               message = @{ role = 'assistant'; model = 'claude-sonnet-5-5'; content = @(@{ type = 'tool_use'; id = 'toolu_ask3'; name = 'AskUserQuestion'
@@ -678,7 +681,7 @@ Describe 'a session waiting on a question for you' -Tag Integration -Skip:$scrip
       Wait-Screen $s ('^[^\n]*\n' + [regex]::Escape($top.Substring(0, 30)) + '[^\n]*\n(?!' + [regex]::Escape($top.Substring(0, 20)) + ')') 5 | Should -Not -BeNullOrEmpty
       & tmux resize-window -t $s -x 200 -y 14
       Wait-Screen $s ('^[^\n]*\n' + [regex]::Escape($top) + '\n[\s\S]*lines 26.37 of ') 5 | Should -Not -BeNullOrEmpty
-    } finally { Stop-Ctop $s }
+    } finally { Stop-Ctop $s; Stop-Process $own }
   }
 }
 
