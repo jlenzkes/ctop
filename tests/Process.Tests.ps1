@@ -331,6 +331,14 @@ Describe 'Update-JobMap: a job''s CPU between two polls' {
       Look @($one, @(20, 10, 'bash', (Shell 'a' './batch')), @(40, 20, 'claude', 'claude -p one')); By 40 | Should -Be '10/20 batch'
       Look $Procs; By 40 | Should -BeNullOrEmpty; By 22 | Should -BeNullOrEmpty
     }
+    It 'goes to the session whose shell started it, though what holds that shell was another''s' {
+      Look @($one, $two, @(20, 10, 'bash', (Shell 'a' './serve')), @(30, 20, 'node', 'node serve.js'), @(21, 11, 'bash', (Shell 'b' 'ls')))
+      Look @($one, $two, @(30, 20, 'node', 'node serve.js'), @(22, 30, 'bash', (Shell 'b' './batch')), @(40, 22, 'claude', 'claude -p one'))
+      By 30 | Should -Be '10/20 serve'; By 40 | Should -Be '11/22 batch'
+    }
+    It 'counts a shell of Claude Code''s Bash tool as a job, whatever way it reads its file' {
+      Look @($one, @(20, 10, 'bash', 'bash -c ". /x/shell-snapshots/snapshot-bash-a.sh; ./batch"')); @($script:JobMap[10].Jobs).Count | Should -Be 1
+    }
     It 'has none that it had before where no start tells whether it is the same process (macOS)' {
       Look @($one, @(20, 10, 'bash', (Shell 'a' './batch')), @(40, 20, 'claude', 'claude -p one', '')); By 40 | Should -Be '10/20 batch'
       Look @($one, @(40, 30, 'claude', 'claude -p one', '')); By 40 | Should -BeNullOrEmpty

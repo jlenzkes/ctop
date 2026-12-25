@@ -1023,6 +1023,11 @@ Describe 'a Copilot CLI session that a Claude Code session''s command started' {
     $script:LaunchedBy = @{ 78 = @{ SessPid = 10; JobPid = 20; Label = 'x' } }; @(Listed | ForEach-Object { [string]$_.NAME }) | Should -Contain 'cpcli-seat0001'
     Launched-By | Should -BeNullOrEmpty
   }
+  It 'is under it once the command''s shell has ended only where it is a copilot -p run (<Run>)' -ForEach @(@{ Run = $true; Want = '  └ cpcli-seat0001' }, @{ Run = $false; Want = 'cpcli-seat0001' }) {
+    $script:LaunchedBy[77].Left = $true
+    if ($Run) { Add-Events (Ev 'system.message' @{ content = 'You are running in non-interactive mode' }); Update-CopilotCliRoster $alive 60000 }
+    @(Listed | ForEach-Object { [string]$_.NAME }) | Should -Contain $Want
+  }
   # the last call is logged about 0.1 s before the end, and ctop looks every 2 s
   It 'counts its last call too, ended sessions hidden or not' {
     $null = Listed; End-Run (Usage 'claude-opus-5-5' 100000 10000); Update-CopilotCliRoster $none 60000
