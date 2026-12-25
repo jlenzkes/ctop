@@ -187,6 +187,14 @@ Describe 'Invoke-InProcessLoop (one process)' {
     $script:starts[1] - $script:starts[0] | Should -BeGreaterOrEqual 890
     $script:starts[2] - $script:starts[1] | Should -BeLessThan 600 -Because 'a key does not wait'
   }
+  It 'builds the next frame at once where the last one says that more is to come' {
+    $script:starts = [Collections.Generic.List[double]]::new(); $script:clock = [Diagnostics.Stopwatch]::StartNew(); $script:Poll = $null
+    Mock Invoke-Frame { $script:starts.Add($script:clock.Elapsed.TotalMilliseconds); @{ Ids = @(); SelectedId = $null; PeekId = $null; Rest = 0; More = $true } }
+    Mock Show-Packet { }; Mock Complete-PendingCopies { }; Mock Get-WindowWidth { 120 }; Mock Get-WindowHeight { 40 }
+    Mock Read-Keys { if ($script:starts.Count -ge 2) { 'quit' } }
+    $view = New-View; $view.Tick = 4000; Invoke-InProcessLoop $view
+    $script:starts[1] - $script:starts[0] | Should -BeLessThan 2000
+  }
   Context 'the pointer over the window' {
     BeforeEach {
       $script:starts = [Collections.Generic.List[double]]::new(); $script:over = [Collections.Generic.List[int]]::new(); $script:clock = [Diagnostics.Stopwatch]::StartNew()
