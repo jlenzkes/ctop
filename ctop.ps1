@@ -5183,6 +5183,7 @@ function Update-JobMap {
 function Stop-RosterPoll($p) {
   if (-not $p) { return }
   $proc = $p.Proc
+  if (-not $proc) { return }   # an answer that needed no claude
   if ($proc.GetType().GetMethod('Kill', [Type[]]@([bool]))) {
     try { $proc.Kill($true) } catch {}
   } else {
@@ -5229,9 +5230,9 @@ function Stop-IfSame($d) {
 }
 # Of the sessions a list gives, those that get a row, in its order (_order).
 function Select-Sessions([object[]]$sessions) {
-  $sessions = @($sessions | Where-Object { Test-KindListed ([string]$_.kind) ([bool]$All) })
-  # a pid that is no number would stop ctop wherever a process is looked up by it
+  # a pid that is no number would stop ctop wherever a process is looked up by it (of those with no row too: Test-AnswerStands)
   foreach ($x in $sessions) { if ($x.pid) { try { $x.pid = [int]$x.pid } catch { $x.pid = $null } } }
+  $sessions = @($sessions | Where-Object { Test-KindListed ([string]$_.kind) ([bool]$All) })
   # One process, one row. After /clear (or a compaction that rolls to a new session id) the
   # supervisor can still list the old session id under the same pid; keep the live one —
   # the entry whose transcript was written most recently, then the newest startedAt.
@@ -8166,7 +8167,7 @@ function Set-View($view) {
 function Invoke-Frame($view) {
   $frameSw = [Diagnostics.Stopwatch]::StartNew()
   Set-View $view
-  if (@($view.Actions) -contains 'poll' -and (-not $script:Poll -or $script:Poll.Known)) { Start-RosterPoll -now }   # r
+  if (@($view.Actions) -contains 'poll' -and -not $script:Poll) { Start-RosterPoll -now }   # r
   if ($script:FeedOwner -and (Test-Waited $script:LastSave 60)) { Save-ScanCache; $script:LastSave = Get-Date }
 
   # feed: harvest a finished poll, and (re)start one if it's time
@@ -8181,7 +8182,7 @@ function Invoke-Frame($view) {
         (Test-Waited (Get-Variable -Scope Script -ValueOnly -Name $feed.At -ErrorAction Ignore) $RosterInterval) -or
         @($view.Actions) -contains 'poll') { & $feed.Poll @time }
   }
-  if (-not $script:Poll -and $script:PollAt -and (Test-Waited $script:PollAt $RosterInterval)) { Start-RosterPoll }
+  if (-not $script:Poll -and $script:PollAt -and (Test-Waited $script:PollAt $RosterInterval)) { Start-RosterPoll; if (-not $script:Poll.Proc) { $null = Read-Roster } }   # an answer that needed no claude is here
 
   # display
   if (-not (Test-LiveOnly)) { Import-ClosedHistory $script:KeepMin }   # (reads only when the window starts earlier than what was read)

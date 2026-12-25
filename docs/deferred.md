@@ -31,7 +31,8 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   does not. By `procStart`, a process that started within a second of the session's is taken for it. On macOS a job's
   process has no start tick, so a pid reused within two seconds keeps the last one's CPU. A look at the processes that
   leaves out a job that still runs, or its start, loses which call started it: it is looked for again (D74). Where no start is given at
-  all, a job on a reused pid keeps the last one's call. Neither was seen outside a test.
+  all, a job on a reused pid keeps the last one's call. Neither was seen outside a test. While the last answer of `claude` stands (10 s,
+  build 2026.12.25.3) a session is looked for by its pid alone: one that crashed stays listed that long if its pid was reused within 2 s.
 - **What would change that:** what `procStart` holds on Linux and macOS: one look at an entry on each.
 
 ### D5. The cache can be fooled by a write that keeps both length and write time
@@ -41,6 +42,8 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 - **Transcripts too:** since 2026.12.23.7 a saved scan of the same length and write time is taken without a look at the file's
   start, so a transcript replaced by another with both the same keeps the old one's figures (under 1 in 1,000 starts, Sol's
   estimate on PR #20). So does a subagent's marks file, for whether it has ended (under 1 in 10,000, his estimate on PR #21). One that is longer and begins the same is read on from the old length, whatever was rewritten before it.
+- **A session's state too:** a registry file rewritten so is not noticed until `claude` is asked again, 10 s later (build 2026.12.25.3).
+  It takes a disk that keeps times to half a second or worse, as FAT's 2 s: `claude` itself takes longer than a tick of NTFS or ext4.
 - **Why kept:** ordinary writes change one or the other. A same-length write racing a read on Windows (Node's `fs.writeFileSync`) recovers on the next read.
 - **Possible fix:** none planned.
 
@@ -802,6 +805,9 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 
 ## Not yet checked (not bugs)
 
+- **Background sessions that have a process, with `-All`:** whether Claude Code writes a change of their state or name in
+  `~/.claude/sessions/`, or only in `~/.claude/jobs/`. If only there, ctop shows it up to some 12 s late (build 2026.12.25.3), not 2 s; `r`
+  asks at once. One such session, watched beside that folder, would settle it.
 - **Copilot CLI sessions launched on Linux or macOS:** drawn under their launcher on Windows only so far; elsewhere it rests on the same
   walk through the process table that places `claude -p` runs, and on tests with made-up processes.
 - **Cline's command started by a Claude Code session:** none seen; its row stays on its own.

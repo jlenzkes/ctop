@@ -11,7 +11,8 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
   that it starts use 0.62 of a processor core and used 0.76, and in a second run 0.52 and used 0.63. On Windows PowerShell 5.1 it is
   0.68 and was 0.73. The screen is updated as often as before.
 - In 580 answers over 25 minutes there, none had changed without one of the files changing too.
-- With `-All`, a background session that has no process of its own is not in those files. What ctop shows of it can be 10 s old; it was 2 s.
+- With `-All`, a background session that has no process of its own is not in those files. What ctop shows of it can be some 12 s old; it
+  was 2 s. Whether that goes for one with a process too was not tried.
 - `CPU(s)` shows `-` where the time of a session's process cannot be read, or the process has just ended. It showed 0.
 - Without the `claude` command nothing changes: ctop reads those files itself, as before.
 

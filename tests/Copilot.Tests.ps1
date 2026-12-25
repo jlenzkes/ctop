@@ -925,7 +925,6 @@ Describe 'newest live Copilot copy' {
   }
   It 'asks claude as r is pressed (<Asked>), where <Case>' -ForEach @(
     @{ Asked = 1; Case = 'no answer is on its way'; Poll = $null }
-    @{ Asked = 1; Case = 'its last one was to be taken again'; Poll = @{ Registry = @(); Known = $true } }
     @{ Asked = 0; Case = 'it is being asked'; Poll = @{ Proc = 1 } }
   ) {
     Mock Start-RosterPoll { }; Mock Read-Roster { }; Mock Read-ProcPoll { }; Mock Update-ClineRoster { }; Mock Update-CopilotRoster { }; Mock Update-CopilotCliRoster { }

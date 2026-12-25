@@ -210,13 +210,28 @@ Describe 'Start-RosterPoll: when claude is asked again' {
     @{ Asked = $true; Case = 'an entry was written again in the same moment, longer'; Change = { Write-Entry "$PID.json" ('{"pid":' + $PID + ',"sessionId":"s1","entrypoint":"cli","status":"waiting"}') } }
     @{ Asked = $true; Case = 'a session has come'; Change = { Write-Entry '4.json' '{}' } }
     @{ Asked = $true; Case = 'a session''s entry has gone'; Change = { Remove-Item (Join-Path $ConfigDir "sessions/$PID.json") } }
+    @{ Asked = $true; Case = 'a session''s entry has gone and another''s, as long and of the same moment, has come'; Change = { Rename-Item (Join-Path $ConfigDir "sessions/$PID.json") '4.json' } }
     @{ Asked = $false; Case = 'a file that is no entry changed'; Change = { Write-Entry '4.key' 'x' } }
     @{ Asked = $true; Case = 'a session''s process has ended, whose entry a crash left behind'; Change = { Mock Find-Process { } } }
     @{ Asked = $true; Case = 'the registry cannot be looked at'; Change = { Remove-Item (Join-Path $ConfigDir 'sessions') -Recurse } }
+    @{ Asked = $true; Case = 'the registry could not be looked at the last time either'; Change = { Remove-Item (Join-Path $ConfigDir 'sessions') -Recurse; $null = Ask; $null = Take } }
     @{ Asked = $true; Case = '11 s have passed: the registry has nothing of a background session with no process'; Change = { $script:Asked.At = (Get-Date).AddSeconds(-11) } }
     @{ Asked = $false; Case = '8 s have passed'; Change = { $script:Asked.At = (Get-Date).AddSeconds(-8) } }
   ) { . $Change; Ask | Should -Be $Asked }
   It 'when r is pressed, whatever has changed' { Ask -Now | Should -BeTrue }
+  It 'and a frame takes an answer that is here at once: none waits for the next one, with a * for a poll that runs (<Case>)' -ForEach @(
+    @{ Case = 'the last one stands'; Change = { } }
+    @{ Case = 'there is no claude command'; Change = { $script:ClaudeCmd = $null } }
+  ) {
+    Mock Read-ProcPoll { }; Mock Get-Feeds { }; Mock Write-SwallowedErrors { }; Mock Import-ClosedHistory { }; Mock Build-Rows { }; Mock Format-Frame { @{} }
+    . $Change; $RosterInterval = 2; $script:PollAt = $was = (Get-Date).AddSeconds(-3); $script:Start = $null
+    $null = Invoke-Frame (New-View); $script:Poll | Should -BeNullOrEmpty; $script:PollAt | Should -BeGreaterThan $was
+  }
+  It 'and with no claude running there is nothing to stop as ctop ends' { { Stop-RosterPoll @{ Registry = @() } } | Should -Not -Throw }
+  It 'and a session with no row can have a pid that is no number' {
+    Set-Answer '[{"sessionId":"b2","pid":"none","kind":"background"}]'; Ask -Now | Should -BeTrue; Take | Should -BeTrue
+    $script:Roster.Count | Should -Be 0; Ask | Should -BeFalse
+  }
   It 'after it failed, and where an entry changed while it was answering' {
     Set-Answer '' $true; Ask -Now | Should -BeTrue; Take | Should -BeFalse
     Set-Answer '[]'; Ask | Should -BeTrue; Write-Entry '4.json' '{}'; Take | Should -BeTrue
