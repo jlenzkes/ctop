@@ -29,6 +29,7 @@ BeforeAll {
     $script:History = @{}; $script:BranchCache = @{}; $script:FreshIds = [Collections.Generic.HashSet[string]]::new(); $script:KeepMin = 60
     $script:PriceVer = 'test'; $script:PriceFrom = 'test table'; $script:LaunchedBy = @{}; $script:Launched = $null
     $script:Pricing = @(@{ Match = 'opus-5-5'; In = 4; W5 = 5; W1h = 8; Read = 0.2; Out = 20 })   # the built-in table's row
+    $script:OpenAIPricing = @()
   }
   function Scan([string]$path) { Get-CopilotCliSummary (Update-CopilotCliScan ([IO.FileInfo]::new($path))) }
   $alive = { param($id) (Get-Date).AddHours(-5) }   # every pid names a process started long ago
