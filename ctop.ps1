@@ -2095,9 +2095,10 @@ function ConvertFrom-CacheTime([string]$ts) {
 # so the saved scan state means the same instant whichever runtime reads it back
 function Format-CacheTime([datetime]$t) { $t.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", [Globalization.CultureInfo]::InvariantCulture) }
 # An entry's time in that spelling, '' for none: two of them compare, as text (ordinal), as their times do. Nearly every
-# entry has it so already, and to see that takes a tenth of the time that reading it does.
+# entry has it so already, and to see that takes a tenth of the time that reading it does. (24:00 is no time here, as above:
+# PowerShell 7.7's .NET takes it.)
 function Get-CacheStamp([string]$ts) {
-  if ($ts.Length -eq 24 -and $ts[23] -ceq 'Z') { try { $null = [datetime]::ParseExact($ts, "yyyy-MM-dd'T'HH:mm:ss.fff'Z'", [Globalization.CultureInfo]::InvariantCulture); return $ts } catch {} }
+  if ($ts.Length -eq 24 -and $ts[23] -ceq 'Z' -and [string]::CompareOrdinal($ts, 11, '24', 0, 2) -lt 0) { try { $null = [datetime]::ParseExact($ts, "yyyy-MM-dd'T'HH:mm:ss.fff'Z'", [Globalization.CultureInfo]::InvariantCulture); return $ts } catch {} }
   $t = ConvertFrom-CacheTime $ts
   if ($t) { Format-CacheTime $t } else { '' }
 }
