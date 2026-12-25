@@ -8428,7 +8428,7 @@ function Complete-Start {   # after a frame's rows: whether they were the last t
   $script:Start = $null
 }
 # What a start still waits for, for the title; '' once it is over. $top, $goneN: the live sessions of the frame, and how many
-# ended ones it has. Counts, not one percentage of it all: how many other sessions there are is not known until they are read.
+# ended ones it has. Counts, not one percentage of it all: how many Cline and Copilot sessions there are is known only as they are read.
 function Get-LoadingText([object[]]$top, [int]$goneN) {
   if (-not $script:Start) { return '' }
   $unread = @($top | Where-Object { $_._Unread }).Count; $goneLeft = $script:GonePending + $script:AgentPending

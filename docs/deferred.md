@@ -678,7 +678,7 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 - **Why kept:** a peek's lines have no names of their own to look for in a later frame, two of a job's can be the same, and scrolling
   puts it right. Leaving out that late page would leave the window empty during a drag.
 
-### D110. What can keep a start open
+### D110. The edges of a start: what can keep it open, and what waits for it
 
 - **Where:** `Complete-Start`; `Read-ProcPoll`, which has no time limit.
 - **What happens:** a start is over once a frame has nothing left to read. Were a session to end in each refresh, faster than ctop
@@ -687,8 +687,15 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   The same goes for a look at the processes that never ends: on Linux and macOS `ps` has no time limit here (on Windows both parts have
   one). Until it ends, a cursor or a peek whose row has gone is not moved to another (Gemini, round 2; well under 0.1% of starts, its
   estimate).
+  While a start reads its ended sessions, a peek, a moved cursor or a copy shows with the next refresh but one: 2 to 4 s where one agent has
+  many, 8 s and more where all four have (Gemini, round 3: under 5% of starts). A copy asked for right before `q` is lost where that takes
+  over 2 s.
+  On Windows PowerShell 5.1 the processes are looked at twice where the sessions are read before claude has answered, 0.5 to 1 s more (its
+  estimate). With an empty registry the text can go about a second before the jobs of a session that only claude names.
+  Once the start is over, a `claude` that goes on failing brings no new look at the processes: jobs started later do not show (as before).
 - **Why kept:** it is true then that ctop still reads. A `ps` that hangs leaves the jobs unknown with any wording; what would end it is a time
-  limit in `Read-ProcPoll`, as `Read-Roster` has.
+  limit in `Read-ProcPoll`, as `Read-Roster` has. A shorter time for the refresh that answers a key would make that key's answer quicker and
+  the start longer: worth it if a start is ever long enough to be used while it runs.
 
 ## Not yet checked (not bugs)
 

@@ -16,7 +16,8 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
   66 ended ones: the start is over, with all of them in, after 20 and 23 s. The last build had 49 of them after 60 s. With `-Keep 6h`, 221
   ended ones: after 27 s; it was 39 of them after 60 s.
 - With `-InProcess`, ctop takes keys between two refreshes only. While it starts, a refresh can be about 2 s longer than it was for each of
-  the four that has many ended sessions (Claude Code, Cline, Copilot's chats, Copilot CLI), or more where one session takes long.
+  the four that has many ended sessions (Claude Code, Cline, Copilot's chats, Copilot CLI), or more where one session takes long. Without
+  it ctop takes keys at once, but until the start is over a peek or a moved cursor shows with the next refresh, which can take as long.
 - In a window with no room for three counts (about 50 columns) the title bar leaves out the last ones whole. It cut one in the middle.
 - The title bar says `1 session` and `1 subagent`; it said `1 sessions`.
 - Background jobs, and what is known of a `claude -p` run by its command line, show also while `claude agents --json` fails from the start,
