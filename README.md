@@ -107,7 +107,7 @@ The columns that matter most:
 | **AGE** | How long the session has run; once it has ended, how long it ran. |
 | **CTX** / **CMP** | Context size in thousands of tokens, and under it the latest point at which Claude Code compacts it (Claude Code rows; by default a 1M model is compacted sooner, at about 367K; nothing where automatic compaction is off); compactions so far. |
 | **LAST ACTION** | The newest tool call and its main argument, the start of the last reply (`text:`), a question for you (`asks:`), or a subagent's report (`handback:`). |
-| **COST** | Spend at API list price, per session; `Σ` sums the session with its subagents and the sessions its jobs launched, ended ones too; ctop knows of a launch only while it runs, so after a restart it leaves out those that ended before. A `claude -p` run that saves no transcript counts with the cost its own output gives (below); a `+` after `Σ`'s figure means that a launched session's cost is not known, or not whole: calls with no price, or a run without a transcript that has not ended. `Σ…`: ctop has just started, and has not read all the session's subagents yet. Yellow at $100. |
+| **COST** | Spend at API list price, per session; `Σ` sums the session with its subagents and the sessions its jobs launched, ended ones too. ctop sees who launched a session only while both run, and notes it in its log; after a restart the sum has the ended ones that are still listed. A `claude -p` run that saves no transcript counts with the cost its own output gives (below); a `+` after `Σ`'s figure means that a launched session's cost is not known, or not whole: calls with no price, or a run without a transcript that has not ended. `Σ…`: ctop has just started, and has not read all the session's subagents yet. Yellow at $100. |
 
 Subagents are listed under the session that started them (`└ Explore`), with their own STATE and COST.
 A job is a background command; Claude Code lists it under background tasks, as "shell".
@@ -369,7 +369,8 @@ Cline uses its own recorded cost without the table.
 - **Claude Code** (CLI or VS Code extension). With `claude` on `PATH`, ctop runs `claude agents --json`;
   without it, ctop reads the registry `~/.claude/sessions/` itself. Each row is filled in from the
   session's transcript under `~/.claude/projects/` and the OS process table.
-- **`claude -p` runs** that a session's script starts are drawn under that session. One run with
+- **`claude -p` runs** that a session's script starts are drawn under that session, and stay there, dimmed, as they end;
+  one that no ctop saw running is listed on its own. A run with
   `--no-session-persistence` writes no transcript. While it runs, its row has what its command line tells
   (TITLE from `--name` or the prompt's first line, MODEL, and the thinking level in peek) and the command it is
   running, or else `one prompt, saves no transcript`; its subagents are listed, without figures of their own. If it runs
@@ -402,7 +403,7 @@ Cline uses its own recorded cost without the table.
   KIND (a `copilot -p` run is `headless`), without `-All`. COST is each model call's tokens at the model's
   API price, for Claude and OpenAI's GPT-6 models: the CLI records a cost of 0 for a call on your own
   key; peek says when some calls had no price, or were billed by Copilot. One that a Claude Code session's
-  command started is drawn under that session, as a `claude -p` run is.
+  command started is drawn under that session, running or ended, as a `claude -p` run is.
   A question the CLI asks you (`ask_user`) shows as `waiting`. `y` copies `copilot --resume <id>`.
   CPU and MEM are blank. Tested on Windows with CLI 1.0.114.
 - **Cline** (its VS Code extension or its `cline` command). ctop reads Cline's own session files
@@ -428,7 +429,7 @@ where you point them.
 | File                       | Purpose |
 |----------------------------|---------|
 | `ctop-scancache.json`      | Running totals per transcript, so a restart doesn't rescan every file from the start |
-| `ctop-closed.jsonl`        | The closed-sessions log (`x`), also the source of gone rows from earlier runs. Path set by `-ClosedLog` |
+| `ctop-closed.jsonl`        | The closed-sessions log (`x`), also the source of gone rows from earlier runs, and of who launched which session. Path set by `-ClosedLog` |
 | `ctop-con-<hash>-<runtime>.dll` | Windows only: the compiled console helper used for mouse support and for reading VS Code's window titles (compiled in memory instead when there is no config folder) |
 | `ctop-json-<hash>-<runtime>.dll` | The compiled transcript reader (`core` and .NET's major version, e.g. `core10`, for PowerShell 7; `desktop` for 5.1) |
 

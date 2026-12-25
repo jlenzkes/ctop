@@ -102,6 +102,12 @@ Describe 'a start, layer by layer' {
     $null = Invoke-Frame $view; $r = $script:Shown | Where-Object { $_._SessionId -eq 'l1' }
     $r._LaunchN, $r._LaunchUnk, (Get-TreeMore $r) | Should -Be @(1, 0, ''); $r._LaunchCost | Should -BeGreaterThan 0
   }
+  It 'has the log keep who launched a session, for the next ctop' {
+    Reset-Start; Add-Session 'l2' $other; $script:LaunchedBy = @{ $other = @{ SessPid = $PID; JobPid = 1; Label = 'x' } }; $script:LoggedLaunches = @{}
+    $script:ClosedLogPath = Join-Path $TestDrive 'launch.jsonl'; $view = New-View
+    try { foreach ($n in 1..3) { $null = Invoke-Frame $view }; @([IO.File]::ReadAllLines($script:ClosedLogPath) | ForEach-Object { $r = ConvertFrom-Json $_; "$($r.id) $($r.by)" }) | Should -Be @('l2 l1') }
+    finally { $script:ClosedLogPath = $null; $script:LoggedLaunches = @{} }
+  }
   It 'gives a session it has not read yet no total' {
     Reset-Start; Add-Session 'l2' $other; $script:LaunchedBy = @{ $PID = @{ SessPid = $other; JobPid = 1; Label = 'x' } }; $script:LiveBuildMs = 0; $view = New-View   # l2 launched l1
     $null = Invoke-Frame $view; $null = Invoke-Frame $view; $r = $script:Shown | Where-Object { $_._SessionId -eq 'l2' }

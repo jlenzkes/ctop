@@ -150,6 +150,11 @@ Describe 'Sort-Rows: a session''s tree cost keeps what the sessions it launched 
     Unknown @((Live 'P' 1 1.0), (NoFile (Gone 'D' 3 0))) | Should -Be 0
     Tree @((Live 'P' 1 1.0), (NoFile (Gone 'D' 3 0))) | Should -Be @(4.5, 3.5, 2)
   }
+  It 'takes the cost of one that is launched again, and cannot be read yet, for not known' {
+    $null = Tree @((Live 'P' 1 1.0), (Live 'C' 2 1.0 1))
+    $c = Live 'C' 3 0 1; $c | Add-Member -NotePropertyName _Transcript -NotePropertyValue '-'
+    $p = @(Sort-Rows @((Live 'P' 1 1.0), $c)) | Where-Object { $_._SessionId -eq 'P' }; $p._LaunchN, $p._LaunchCost, $p._LaunchUnk | Should -Be @(1, 0.0, 1)
+  }
   It 'says that the total is a least amount where a launched session''s calls have no price (<Cost>)' -ForEach @(@{ Cost = 0.0; Unknown = 1 }, @{ Cost = 2.0; Unknown = 0 }) {
     $c = Live 'C' 2 $Cost 1; $c._Act.UnpricedCalls = 3
     $p = @(Sort-Rows @((Live 'P' 1 1.0), $c)) | Where-Object { $_._SessionId -eq 'P' }
@@ -258,6 +263,69 @@ Describe 'Sort-Rows: a session''s tree cost keeps what the sessions it launched 
   }
   It 'leaves a session that launched nothing at its own cost and its agents''' {
     Tree @((Live 'P' 1 1.0 $null 0.5), (Gone 'X' 2 9.0)) | Should -Be @(1.5, 0.0, 0)
+  }
+}
+
+# A launched session moved to the ended ones, away from its launcher, as it ended.
+Describe 'Sort-Rows: a launched session that has ended stays under its launcher' {
+  BeforeAll {
+    $script:SortModes = @('activity', 'roster', 'start', 'cost', 'ctx'); $script:SortMode = 0
+    $t0 = [datetime]'2026-10-31T12:00:00'; $col = @([pscustomobject]@{ Name = 'NAME'; Fixed = 20; Width = 20; Align = 'L' })
+    # $start: minutes after $t0; $by: the PID of the session whose job launched it
+    function Live([string]$id, [int]$procId, [int]$start, $by = $null) {
+      [pscustomobject]@{ _SessionId = $id; _Gone = $null; _StartedAt = $t0.AddMinutes($start); STATE = 'idle'; NAME = $id; PID = $procId; _Parent = $null
+                         _LaunchedBy = $(if ($by) { @{ SessPid = $by; JobPid = 9; Label = 'claude -p' } }); _Spawner = ''; _Order = 0; _Depth = 0
+                         _Act = [pscustomobject]@{ Cost = 1.0; Ctx = '-' }; _AgentCost = 0.0; _Dirty = $false }
+    }
+    function Gone([string]$id, [int]$start, [int]$ago = 1) { $r = Live $id 0 $start; $r.PID = '-'; $r._Gone = $t0.AddHours(9).AddMinutes(-$ago); $r.STATE = "gone ${ago}m"; $r }
+    function Names([object[]]$rows) { @(Sort-Rows $rows | ForEach-Object { $_.NAME }) }
+    function Launched-By($r) { $l = Get-PeekLauncher $r; if ($l) { Strip-Ansi $l.Text } }
+  }
+  BeforeEach { $script:Launched = $null; $script:LoggedLaunches = @{} }
+  AfterAll { $script:Launched = $null; $script:LoggedLaunches = @{} }
+  It 'keeps its place there, by start, and one that nobody launched goes to the ended ones' {
+    $null = Names @((Live 'P' 1 0), (Live 'A' 2 1 1), (Live 'B' 3 2 1), (Live 'C' 4 3 1), (Live 'Z' 5 4))
+    $rows = @(Sort-Rows @((Live 'P' 1 0), (Live 'A' 2 1 1), (Live 'C' 4 3 1), (Live 'Z' 5 4), (Gone 'X' 0), (Gone 'B' 2)))
+    @($rows | ForEach-Object { $_.NAME }) | Should -Be @('P', '  └ A', '  └ B', '  └ C', 'Z', 'X')
+    @($rows | ForEach-Object { $_._Group }) | Should -Be @('P', 'P', 'P', 'P', 'Z', 'X')
+    $rows[0]._LaunchedNames, $rows[0]._LaunchN, $rows[0]._LaunchCost | Should -Be @('A, B, C', 3, 3.0)
+    Launched-By $rows[2] | Should -Be '  LAUNCHED BY  P, from its job (pid 9): claude -p'
+  }
+  It 'stays there when the launcher ends too, and one that still runs does not' {
+    $null = Names @((Live 'P' 1 0), (Live 'A' 2 1 1), (Live 'B' 3 2 1))
+    Names @((Live 'B' 3 2), (Gone 'A' 1 5), (Gone 'P' 0 1)) | Should -Be @('B', 'P', '  └ A')
+    Names @((Live 'B' 3 2), (Gone 'A' 1 1), (Gone 'P' 0 5)) | Should -Be @('B', 'P', '  └ A') -Because 'its place is its launcher''s, whichever ended last'
+  }
+  It 'hangs what a launched one launched in its turn from that one' {
+    $null = Names @((Live 'P' 1 0), (Live 'A' 2 1 1), (Live 'G' 3 2 2))
+    Names @((Live 'P' 1 0), (Gone 'G' 2), (Gone 'A' 1)) | Should -Be @('P', '  └ A', '    └ G')
+  }
+  # an ended session's row is built once and drawn again and again
+  It 'draws the same row the same way each time, and as its own once its launcher is no longer listed' {
+    $null = Names @((Live 'P' 1 0), (Live 'A' 2 1 1), (Live 'G' 3 2 2)); $a = Gone 'A' 1; $g = Gone 'G' 2
+    foreach ($n in 1, 2, 3) { Names @((Live 'P' 1 0), $a, $g) | Should -Be @('P', '  └ A', '    └ G') -Because "frame $n" }
+    "$($a._Depth) $($g._Depth) $($a._LaunchedNames)" | Should -Be '1 2 G'
+    $null = Get-RowLines $col $a '  ' 1 ''; $a._Dirty = $g._Dirty = $false
+    Names @($a, $g) | Should -Be @('A', '  └ G'); "$($a._Depth) $($a._Launcher) $($a._Dirty)" | Should -Be '0  True' -Because 'its lines were drawn with the indent'
+    Names @($g) | Should -Be @('G'); Launched-By $g | Should -BeNullOrEmpty
+    Names @($a) | Should -Be @('A'); $a._LaunchedNames | Should -BeNullOrEmpty
+  }
+  It 'takes a later run of the same session, which you started, for no launch' {
+    $null = Names @((Live 'P' 1 0), (Live 'A' 2 1 1))
+    $rows = @(Sort-Rows @((Live 'P' 1 0), (Gone 'A' 30))); @($rows | ForEach-Object { $_.NAME }) | Should -Be @('P', 'A')
+    $rows[0]._LaunchCost, $rows[0]._LaunchN | Should -Be @(1.0, 1)
+  }
+  It 'lists two that launched each other, each once' {
+    $null = Names @((Live 'P' 1 0), (Live 'A' 2 1 1)); $null = Names @((Live 'A' 5 2), (Live 'P' 6 3 5))
+    $script:Launched['A'] = @{ By = 'P'; Pid = '2'; Start = Get-StartKey (Live 'A' 5 2); Cost = 1.0; Least = $false }
+    @(Names @((Gone 'A' 2), (Gone 'P' 3)) | ForEach-Object { $_.Trim(' └') } | Sort-Object) | Should -Be @('A', 'P')
+  }
+  It 'knows a launch that an earlier ctop saw, by the run''s start' {
+    $script:LoggedLaunches = @{ A = @{ By = 'P'; Start = Get-StartKey (Live 'A' 0 1) }; B = @{ By = 'P'; Start = Get-StartKey (Live 'B' 0 99) }; D = @{ By = 'P'; Start = 5 } }
+    $rows = @(Sort-Rows @((Live 'P' 1 0), (Gone 'A' 1), (Gone 'B' 2))); @($rows | ForEach-Object { $_.NAME }) | Should -Be @('P', '  └ A', 'B')
+    $rows[0]._LaunchN, $rows[0]._LaunchCost, $rows[0]._LaunchMore | Should -Be @(1, 1.0, '') -Because 'D is not listed: nothing is known of what it cost'
+    Launched-By $rows[1] | Should -Be '  LAUNCHED BY  P'
+    $p = @(Sort-Rows @(Live 'P' 1 0))[0]; $p._LaunchN, $p._LaunchCost | Should -Be @(1, 1.0) -Because 'its row can go as any other''s'
   }
 }
 

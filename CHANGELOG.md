@@ -2,6 +2,17 @@
 
 Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build number. Newest first.
 
+## 2026.12.24.11 — a launched session stays under its launcher when it ends
+
+- A `claude -p` or `copilot -p` run that a session's command started stays under that session when it ends: dimmed, in the place it had,
+  for as long as ended sessions are listed. It moved to the ended ones at the bottom. If the launcher has ended too, the run is listed
+  with it there. One that is still running when its launcher ends stands on its own, as before.
+- ctop remembers who launched a run. After you start it again, a run that has ended is still under its launcher and in its `Σ`. For this it
+  adds a line for each launch to its closed-sessions log: the time, the IDs of the two sessions and the run's start, not the command.
+- A run that no ctop of this version or later saw running stands on its own once it has ended, as before: nothing that Copilot CLI writes
+  says who launched it. So does a session that you have run again yourself since.
+- Tried on Windows with made-up runs: real processes, and session files as Copilot CLI writes them.
+
 ## 2026.12.24.10 — a Copilot CLI run on one of OpenAI's GPT-6 models has a cost
 
 - `COST` of a Copilot CLI session on a GPT-6 model with your own key is its tokens at OpenAI's API price, as it is at Anthropic's for a

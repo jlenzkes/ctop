@@ -27,7 +27,7 @@ BeforeAll {
   function Reset-CopilotCli {
     $script:CopilotCliScans = @{}; $script:CopilotCliActs = @{}; $script:CopilotCliYamls = @{}; $script:CopilotCliDirs = @{}; $script:CopilotCliDeadLocks = @{}
     $script:History = @{}; $script:BranchCache = @{}; $script:FreshIds = [Collections.Generic.HashSet[string]]::new(); $script:KeepMin = 60
-    $script:PriceVer = 'test'; $script:PriceFrom = 'test table'; $script:LaunchedBy = @{}; $script:Launched = $null
+    $script:PriceVer = 'test'; $script:PriceFrom = 'test table'; $script:LaunchedBy = @{}; $script:Launched = $null; $script:LoggedLaunches = @{}
     $script:Pricing = @(@{ Match = 'opus-5-5'; In = 4; W5 = 5; W1h = 8; Read = 0.2; Out = 20 })   # the built-in table's row
     $script:OpenAIPricing = @()
   }
@@ -1009,7 +1009,7 @@ Describe 'a Copilot CLI session that a Claude Code session''s command started' {
     $script:LaunchedBy = @{ 77 = @{ SessPid = 10; JobPid = 20; Label = 'bash seat.sh' } }
     Update-CopilotCliRoster $alive 60000
   }
-  AfterAll { $env:COPILOT_HOME = $null; $script:CopilotCliRows = @(); $script:LaunchedBy = @{}; $script:Launched = $null }
+  AfterAll { $env:COPILOT_HOME = $null; $script:CopilotCliRows = @(); $script:LaunchedBy = @{}; $script:Launched = $null; $script:LoggedLaunches = @{}; $script:ReadOnly = $true; $script:ClosedLogPath = $null; $script:HistoryFrom = [datetime]::MaxValue }
   It 'is drawn under that session, and counts in its total' {
     $rows = Listed
     @($rows | ForEach-Object { $_.NAME }) | Should -Be @('the launcher', '  └ cpcli-seat0001')
@@ -1027,7 +1027,23 @@ Describe 'a Copilot CLI session that a Claude Code session''s command started' {
   It 'counts its last call too, ended sessions hidden or not' {
     $null = Listed; End-Run (Usage 'claude-opus-5-5' 100000 10000); Update-CopilotCliRoster $none 60000
     $p = Sort-Rows @(Launcher); [math]::Round($p._TreeCost, 4), $p._LaunchN | Should -Be @(2.2, 1)
-    $rows = Listed; [math]::Round($rows[0]._TreeCost, 4) | Should -Be 2.2; $rows[1].NAME | Should -Be 'cpcli-seat0001' -Because 'an ended one goes to the ended ones, as a claude -p run does'
+    $rows = Listed; [math]::Round($rows[0]._TreeCost, 4) | Should -Be 2.2; $rows[1].NAME | Should -Be '  └ cpcli-seat0001' -Because 'it keeps its place'
+    Launched-By | Should -Be '  LAUNCHED BY  the launcher, from its job (pid 20): bash seat.sh'
+  }
+  # ctop learns who launched a run from the processes, so one that ended before ctop started was on its own
+  It 'is under that session, ended, after ctop is started again (<Case>)' -ForEach @(
+    @{ Case = 'seen by the ctop before'; Seen = $true; Want = @('the launcher', '  └ cpcli-seat0001'); Tree = 2.2; N = 1; By = '  LAUNCHED BY  the launcher' }
+    @{ Case = 'seen by none'; Seen = $false; Want = @('the launcher', 'cpcli-seat0001'); Tree = 1.0; N = 0 }
+    @{ Case = 'seen, then resumed by you'; Seen = $true; Resumed = $true; Want = @('the launcher', 'cpcli-seat0001'); Tree = 1.0; N = 0 }
+  ) {
+    $script:ClosedLogPath = Join-Path $TestDrive "again-$([guid]::NewGuid()).jsonl"; $script:ReadOnly = $script:RosterUnasked = $false; $script:Departed = @{}; $script:Roster = @(); $All = $false
+    if ($Seen) { $null = Listed; Write-Launches }
+    End-Run (Usage 'claude-opus-5-5' 100000 10000)
+    if ($Resumed) { Add-Events (Ev 'session.resume' @{ resumeTime = (Iso (Get-Date)) }), (Ev 'user.message' @{ content = 'and now?' }), (Usage 'claude-opus-5-5' 100000 10000), (Ev 'session.shutdown' @{ shutdownType = 'routine' }) }
+    $log = $script:ClosedLogPath; Reset-CopilotCli; $script:HistoryFrom = [datetime]::MaxValue; $script:ClosedLogPath = $log
+    Import-ClosedHistory 60; Update-CopilotCliRoster $none 60000
+    foreach ($frame in 1, 2) { $rows = Listed; @($rows | ForEach-Object { $_.NAME }) | Should -Be $Want -Because "frame $frame" }
+    [math]::Round($rows[0]._TreeCost, 4), $rows[0]._LaunchN, $rows[0]._LaunchMore | Should -Be @($Tree, $N, ''); Launched-By | Should -Be $By
   }
   # the first looks after the end can find the log held by another program, and with keep 0 no ended session is read for its row
   It 'counts its last call with keep <Keep> too, at the look that can read it' -ForEach @(@{ Keep = 60 }, @{ Keep = 0 }) {
@@ -1061,10 +1077,11 @@ Describe 'a Copilot CLI session that a Claude Code session''s command started' {
   }
   It 'does not count what you add when you resume it yourself' {
     $null = Listed; End-Run (Ev 'user.message' @{ content = 'bye' }); Update-CopilotCliRoster $none 60000; $null = Listed
-    [IO.File]::WriteAllText((Join-Path $dir 'inuse.88.lock'), '88'); Add-Events (Usage 'claude-opus-5-5' 100000 10000)
+    [IO.File]::WriteAllText((Join-Path $dir 'inuse.88.lock'), '88')
+    Add-Events (Ev 'session.resume' @{ resumeTime = (Iso (Get-Date)) }), (Usage 'claude-opus-5-5' 100000 10000)   # (Copilot CLI logs each reopening so)
     Update-CopilotCliRoster $alive 60000; [math]::Round((Parent-Row)._TreeCost, 4) | Should -Be 1.6
     Remove-Item (Join-Path $dir 'inuse.88.lock'); Add-Events (Usage 'claude-opus-5-5' 100000 10000)
-    Update-CopilotCliRoster $none 60000; [math]::Round((Parent-Row)._TreeCost, 4) | Should -Be 1.6
+    Update-CopilotCliRoster $none 60000; [math]::Round((Parent-Row)._TreeCost, 4) | Should -Be 1.6; (Listed)[1].NAME | Should -Be 'cpcli-seat0001' -Because 'the last run is yours'
   }
   # $0.00 for one on a model with no price would read as if it had cost nothing
   It 'says that the total is a least amount where <Case>' -ForEach @(
