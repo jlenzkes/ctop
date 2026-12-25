@@ -27,7 +27,7 @@ BeforeAll {
   function Reset-CopilotCli {
     $script:CopilotCliScans = @{}; $script:CopilotCliActs = @{}; $script:CopilotCliYamls = @{}; $script:CopilotCliDirs = @{}; $script:CopilotCliDeadLocks = @{}
     $script:History = @{}; $script:BranchCache = @{}; $script:FreshIds = [Collections.Generic.HashSet[string]]::new(); $script:KeepMin = 60
-    $script:PriceVer = 'test'; $script:PriceFrom = 'test table'
+    $script:PriceVer = 'test'; $script:PriceFrom = 'test table'; $script:LaunchedBy = @{}; $script:Launched = $null
     $script:Pricing = @(@{ Match = 'opus-5-5'; In = 4; W5 = 5; W1h = 8; Read = 0.2; Out = 20 })   # the built-in table's row
   }
   function Scan([string]$path) { Get-CopilotCliSummary (Update-CopilotCliScan ([IO.FileInfo]::new($path))) }
@@ -962,6 +962,104 @@ Describe 'Get-GitInfo: a submodule is not a linked worktree' {
     [IO.File]::WriteAllText((Join-Path $mod 'HEAD'), "ref: refs/heads/libmain`n")
     [IO.File]::WriteAllText((Join-Path $super 'worktrees/lib/.git'), "gitdir: ../../.git/modules/worktrees/lib`n")
     (Get-GitInfo (Join-Path $super 'worktrees/lib')).Worktree | Should -BeFalse
+  }
+}
+
+# A Claude Code session's command can run Copilot CLI (a script with copilot -p in it): that session hangs from it as a
+# claude -p run does, and its cost counts in the launcher's total.
+Describe 'a Copilot CLI session that a Claude Code session''s command started' {
+  BeforeAll {
+    Mock Get-GitInfo { @{ Branch = ''; Worktree = $false; Main = '' } }; Mock Get-WindowWidth { 200 }
+    # the launcher: a live Claude Code session with PID 10
+    function Launcher([double]$cost = 1.0) {
+      [pscustomobject]@{ _SessionId = 'P'; _Gone = $null; _StartedAt = [datetime]'2026-10-31T12:00:00'; STATE = 'idle'; NAME = 'the launcher'; PID = 10; _Parent = $null; _LaunchedBy = $null
+                         _Spawner = ''; _Order = 0; _Depth = 0; _Act = [pscustomobject]@{ Cost = $cost; Ctx = '-' }; _AgentCost = 0.0; _AgentN = 0; COST = '$1.00' }
+    }
+    function Listed { @(Sort-Rows (@(Launcher) + @($script:CopilotCliRows | ForEach-Object { New-CopilotCliRow $_ $false }))) }
+    function Launched-By { @(Build-CopilotCliPeek (Listed | Where-Object { $_._SessionId -eq 'seat0001' }) | ForEach-Object { if ($_ -is [string]) { $_ } else { $_.Text } }) -match 'LAUNCHED BY' }
+    function Parent-Row { @(Listed | Where-Object { $_._SessionId -eq 'P' })[0] }
+    function Add-Events([string[]]$lines) { [IO.File]::AppendAllText((Join-Path $dir 'events.jsonl'), (($lines -join "`n") + "`n")) }
+    function End-Run([string[]]$last) { Add-Events ($last + (Ev 'session.shutdown' @{ shutdownType = 'routine' })); Remove-Item (Join-Path $dir 'inuse.77.lock')
+      [IO.Directory]::SetLastWriteTimeUtc($dir, [datetime]::UtcNow) }   # (Windows can list a folder's new write time a look late)
+  }
+  BeforeEach {
+    Reset-CopilotCli; $script:SortModes = @('activity'); $script:SortMode = 0
+    $env:COPILOT_HOME = $root = Join-Path $TestDrive ([guid]::NewGuid())
+    $dir = New-CliSession (Join-Path $root 'session-state') 'seat0001' @((Start-Ev), (Ev 'user.message' @{ content = 'go' }), (Usage 'claude-opus-5-5' 100000 10000)) 77   # $0.40 + $0.20
+    $script:LaunchedBy = @{ 77 = @{ SessPid = 10; JobPid = 20; Label = 'bash seat.sh' } }
+    Update-CopilotCliRoster $alive 60000
+  }
+  AfterAll { $env:COPILOT_HOME = $null; $script:CopilotCliRows = @(); $script:LaunchedBy = @{}; $script:Launched = $null }
+  It 'is drawn under that session, and counts in its total' {
+    $rows = Listed
+    @($rows | ForEach-Object { $_.NAME }) | Should -Be @('the launcher', '  └ cpcli-seat0001')
+    $rows[0]._LaunchN, [math]::Round($rows[0]._TreeCost, 4), $rows[0]._LaunchMore | Should -Be @(1, 1.6, '')
+    $rows[0]._LaunchedNames | Should -Be 'cpcli-seat0001'
+  }
+  It 'names the launcher in peek' {
+    Launched-By | Should -Be '  LAUNCHED BY  the launcher, from its job (pid 20): bash seat.sh'
+  }
+  It 'stands on its own where no listed session''s command holds its process' {
+    $script:LaunchedBy = @{ 78 = @{ SessPid = 10; JobPid = 20; Label = 'x' } }; @(Listed | ForEach-Object { [string]$_.NAME }) | Should -Contain 'cpcli-seat0001'
+    Launched-By | Should -BeNullOrEmpty
+  }
+  # the last call is logged about 0.1 s before the end, and ctop looks every 2 s
+  It 'counts its last call too, ended sessions hidden or not' {
+    $null = Listed; End-Run (Usage 'claude-opus-5-5' 100000 10000); Update-CopilotCliRoster $none 60000
+    $p = Sort-Rows @(Launcher); [math]::Round($p._TreeCost, 4), $p._LaunchN | Should -Be @(2.2, 1)
+    $rows = Listed; [math]::Round($rows[0]._TreeCost, 4) | Should -Be 2.2; $rows[1].NAME | Should -Be 'cpcli-seat0001' -Because 'an ended one goes to the ended ones, as a claude -p run does'
+  }
+  # the first looks after the end can find the log held by another program, and with keep 0 no ended session is read for its row
+  It 'counts its last call with keep <Keep> too, at the look that can read it' -ForEach @(@{ Keep = 60 }, @{ Keep = 0 }) {
+    $null = Listed; End-Run (Usage 'claude-opus-5-5' 100000 10000); $script:KeepMin = $Keep
+    $held = [IO.File]::Open((Join-Path $dir 'events.jsonl'), 'Open', 'ReadWrite', 'None')
+    try { foreach ($n in 1, 2) { Update-CopilotCliRoster $none 60000 } } finally { $held.Dispose() }
+    [math]::Round((Sort-Rows @(Launcher))._TreeCost, 4) | Should -Be 1.6
+    Update-CopilotCliRoster $none 60000; [math]::Round((Sort-Rows @(Launcher))._TreeCost, 4) | Should -Be 2.2
+    @($script:CopilotCliRows).Count | Should -Be ([int][bool]$Keep) -Because 'it is listed by the keep window alone'
+    Mock Update-CopilotCliScan { throw 'read again' }; foreach ($n in 1, 2) { Update-CopilotCliRoster $none 60000 }
+    if (-not $Keep) { $script:CopilotCliActs.Count | Should -Be 0 -Because 'it is read to its end once' }
+  }
+  # the folder is listed, then the process looked for: the last call can come between the two
+  It 'counts its last call where that comes while ctop looks (keep <_>)' -ForEach 60, 0 {
+    $null = Listed; $script:KeepMin = $_
+    Update-CopilotCliRoster { param($id) Add-Events (Usage 'claude-opus-5-5' 100000 10000), (Ev 'session.shutdown' @{ shutdownType = 'routine' }); $null } 60000
+    Remove-Item (Join-Path $dir 'inuse.77.lock'); foreach ($n in 1, 2, 3) { Update-CopilotCliRoster $none 60000 }
+    [math]::Round((Sort-Rows @(Launcher))._TreeCost, 4) | Should -Be 2.2
+  }
+  It 'passes over a log that goes while ctop looks' {
+    $null = Listed
+    { Update-CopilotCliRoster { param($id) Remove-Item (Join-Path $dir 'events.jsonl'); $null } 60000 } | Should -Not -Throw
+    [math]::Round((Sort-Rows @(Launcher))._TreeCost, 4) | Should -Be 1.6; @($script:CopilotCliRows).Count | Should -Be 0
+  }
+  It 'is explained in help within 80 columns' {
+    Mock Get-WindowWidth { 80 }; Mock Get-WindowHeight { 900 }; Mock Write-Frame { $script:Page = @($lines); throw 'help captured' }
+    { Show-Help } | Should -Throw 'help captured'
+    $page = @($script:Page | ForEach-Object { Strip-Ansi $(if ($_ -is [string]) { $_ } else { $_.Text }) }); $at = [array]::FindIndex([string[]]$page, [Predicate[string]] { $args[0] -match 'drawn under another was launched' })
+    $page[$at..($at + 2)] | ForEach-Object { Get-CellWidth $_ | Should -BeLessThan 80 -Because $_ }
+    ($page[$at..($at + 2)] -join ' ') -replace '\s+', ' ' | Should -Match 'copilot -p\)\. Peek shows LAUNCHED BY, and on the other LAUNCHED\.'
+  }
+  It 'does not count what you add when you resume it yourself' {
+    $null = Listed; End-Run (Ev 'user.message' @{ content = 'bye' }); Update-CopilotCliRoster $none 60000; $null = Listed
+    [IO.File]::WriteAllText((Join-Path $dir 'inuse.88.lock'), '88'); Add-Events (Usage 'claude-opus-5-5' 100000 10000)
+    Update-CopilotCliRoster $alive 60000; [math]::Round((Parent-Row)._TreeCost, 4) | Should -Be 1.6
+    Remove-Item (Join-Path $dir 'inuse.88.lock'); Add-Events (Usage 'claude-opus-5-5' 100000 10000)
+    Update-CopilotCliRoster $none 60000; [math]::Round((Parent-Row)._TreeCost, 4) | Should -Be 1.6
+  }
+  # $0.00 for one on a model with no price would read as if it had cost nothing
+  It 'says that the total is a least amount where <Case>' -ForEach @(
+    @{ Case = 'no call has a price'; First = @(); Unknown = 1; Tree = 1.0 }
+    @{ Case = 'some calls have none'; First = @('claude-opus-5-5'); Unknown = 0; Tree = 1.6 }
+    @{ Case = 'Copilot bills the calls'; First = @(); Billed = $true; Unknown = 1; Tree = 1.0 }
+  ) {
+    $model = if ($Billed) { 'claude-opus-5-5' } else { 'gpt-6.2-sol' }; $more = if ($Billed) { @{ isByok = $false } } else { @{} }
+    $script:CopilotCliScans = @{}; $script:CopilotCliActs = @{}
+    [IO.File]::WriteAllText((Join-Path $dir 'events.jsonl'), ((@((Start-Ev), (Ev 'user.message' @{ content = 'go' })) + @($First | ForEach-Object { Usage $_ 100000 10000 }) + (Usage $model 5000 100 0 0 $more)) -join "`n") + "`n")
+    Update-CopilotCliRoster $alive 60000
+    foreach ($when in 'running', 'ended') {
+      $p = Parent-Row; $p._LaunchMore, $p._LaunchUnk, [math]::Round($p._TreeCost, 4) | Should -Be @('+', $Unknown, $Tree) -Because $when
+      if ($when -eq 'running') { End-Run (Ev 'user.message' @{ content = 'bye' }); Update-CopilotCliRoster $none 60000 }
+    }
   }
 }
 

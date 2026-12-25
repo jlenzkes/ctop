@@ -15,7 +15,7 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 5. **Not in the queue:** no fix is known, it waits on evidence ctop does not have, or the fix costs more than the fault.
    Each entry keeps what would change that: D4, D5, D6, D7, D8, D11, D12, D13, D14, D15, D17, D18, D22, D23, D26, D30, D31, D32, D38,
    D39, D43, D50, D51, D52, D55, D57, D58, D59, D65, D66, D74, D75, D76, D77, D78, D79, D83, D84, D87, D89, D91, D95, D96,
-   D99, D100, D102, D103, D104, D106, D107, D108, D110. (D7, D12 and D32 on the owner's word, 24 Dec 2026. Look at
+   D99, D100, D102, D103, D104, D106, D107, D108, D110, D111. (D7, D12 and D32 on the owner's word, 24 Dec 2026. Look at
    one again when what its entry says would call for it has happened.)
 
 ## Behaviour
@@ -329,7 +329,7 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   (Sol's round 1 on PR #2), and so is the key that closes: under 12 columns in a peek, 11 in help and 9 in the table. Below 21
   columns peek's sparkline goes on in a second line. A character two cells wide does not show in a line of one; under 19 columns
   a job's command that has any, or wide gaps, breaks its lines in odd places (Sol, round 1 on PR #24). In a window under 4 lines the
-  table shows no row, and in one of 2 a peek shows its title only; in one of 4, the box over a key of the bottom line can cover the
+  table shows no row, and in one of 2 a peek shows its title only; under 38 columns the title bar's count is cut in the middle; in one of 4, the box over a key of the bottom line can cover the
   selected row. (The bottom line and the rest: Sol's rounds on PR #19.)
 - **Possible fix:** none planned; a window that small shows nothing usable.
 
@@ -697,8 +697,26 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   limit in `Read-ProcPoll`, as `Read-Roster` has. A shorter time for the refresh that answers a key would make that key's answer quicker and
   the start longer: worth it if a start is ever long enough to be used while it runs.
 
+### D111. What a launched Copilot CLI session's cost can get wrong in its launcher's total
+
+- **Where:** `Update-CopilotCliRoster`, `Set-LaunchCost`, `New-CopilotCliRow`. ctop knows a run by its session's ID and by the process that
+  holds the session's lock.
+- **What happens (Sol, rounds 1 and 2 on PR #28, with made-up logs and processes; none seen):** you resume a run yourself before ctop's next look after
+  its end, 2 s: its last call is not counted, or, where yours has ended by then too, yours is. A launcher that resumes a session you had used
+  counts all of it. A process that gets the PID of a launched one, and opens another session before the next look at the processes, hangs
+  from the wrong launcher until that look. A log rewritten to hold no call keeps the amount and loses the `+`; while a log can't be read, the
+  amount before its last call shows with no `+`. A log that is deleted, or left with no prompt, is looked for at each poll until the folder goes. A session whose calls cost $0.00 and then has one with no price reads `$0.00+`, not unknown.
+- **Also:** the calls of a launched Claude Code session's subagents that have no price give no `+`; a run that a subagent started is drawn under the
+  session, as a `claude -p` run is.
+- **Why kept:** each needs a resume within seconds, a PID used again at once or a log that something else changes. No model without a price is in
+  the 1,500 newest subagent transcripts of one computer (24 Dec 2026).
+- **Possible fix:** as D65's: remember each run (session ID, PID and start) with what it cost.
+
 ## Not yet checked (not bugs)
 
+- **Copilot CLI sessions launched on Linux or macOS:** drawn under their launcher on Windows only so far; elsewhere it rests on the same
+  walk through the process table that places `claude -p` runs, and on tests with made-up processes.
+- **Cline's command started by a Claude Code session:** none seen; its row stays on its own.
 - **Cline's `cost`:** that it is in dollars is inference. Whether it equals the manifest's `metadata.totalCost` is unverified. A run that prints both would settle it.
 - **AGE and RATE after a /clear:** whether Claude Code gives the new session a start of its own is not known: no such pair in
   the closed-sessions log here. If it keeps the process's, both count the time before the /clear.

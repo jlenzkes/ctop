@@ -106,7 +106,7 @@ The columns that matter most:
 | **AGE** | How long the session has run; once it has ended, how long it ran. |
 | **CTX** / **CMP** | Context size in thousands of tokens, and under it the latest point at which Claude Code compacts it (Claude Code rows; by default a 1M model is compacted sooner, at about 367K; nothing where automatic compaction is off); compactions so far. |
 | **LAST ACTION** | The newest tool call and its main argument, the start of the last reply (`text:`), a question for you (`asks:`), or a subagent's report (`handback:`). |
-| **COST** | Spend at API list price, per session; `Σ` sums the session with its subagents and the sessions its jobs launched, ended ones too; ctop knows of a launch only while it runs, so after a restart it leaves out those that ended before. A `claude -p` run that saves no transcript counts with the cost its own output gives (below); a `+` after `Σ`'s figure means that a launched session's cost is not known, or not whole yet. Yellow at $100. |
+| **COST** | Spend at API list price, per session; `Σ` sums the session with its subagents and the sessions its jobs launched, ended ones too; ctop knows of a launch only while it runs, so after a restart it leaves out those that ended before. A `claude -p` run that saves no transcript counts with the cost its own output gives (below); a `+` after `Σ`'s figure means that a launched session's cost is not known, or not whole: calls with no price, or a run without a transcript that has not ended. Yellow at $100. |
 
 Subagents are listed under the session that started them (`└ Explore`), with their own STATE and COST.
 A job is a background command; Claude Code lists it under background tasks, as "shell".
@@ -397,7 +397,8 @@ Cline uses its own recorded cost without the table.
   `session.shutdown` (or its log's last write, if it was killed). These sessions are listed whatever their
   KIND (a `copilot -p` run is `headless`), without `-All`. COST is each model call's tokens at the model's
   API price: the CLI records a cost of 0 for a call on your own key; peek says when some calls had no
-  price. A question the CLI asks you (`ask_user`) shows as `waiting`. `y` copies `copilot --resume <id>`.
+  price. One that a Claude Code session's command started is drawn under that session, as a `claude -p` run is.
+  A question the CLI asks you (`ask_user`) shows as `waiting`. `y` copies `copilot --resume <id>`.
   CPU and MEM are blank. Tested on Windows with CLI 1.0.114.
 - **Cline** (its VS Code extension or its `cline` command). ctop reads Cline's own session files
   (`~/.cline/data/sessions/`); no SQLite or `cline` command is needed. COST is what Cline records; CPU
