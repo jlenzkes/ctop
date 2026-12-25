@@ -192,7 +192,8 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   are taken at first sight, as COST's are (D23).
 - COST, Claude Code: a reply's later line that comes more than 8 replies after its last one is not counted (none in 4,582 real
   transcripts, counted 2026-11-23).
-- A copy key queued behind another waits up to one frame tick, 250 ms by default.
+- A copy key queued behind another waits for the next frame that is due by itself: up to the tick, 250 ms by default, or longer where a
+  frame takes over half of that.
 - A settings file that is being rewritten at the moment when ctop forgets those it has read (once an hour): what it set is not known
   until the next look, 5 s later.
 - What ctop remembers of a subagent's marks and launcher, of a session's compactions and list of subagent files, and of a Cline session's
