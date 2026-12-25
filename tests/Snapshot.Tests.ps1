@@ -124,6 +124,24 @@ Describe 'a snapshot (-Snapshot)' {
     $x.Code | Should -Be 0 -Because $x.Err
     $x.Text | Should -Match '(?m)^live-one .*\$0\.64\b'
   }
+  It 'prices a Copilot CLI run on a GPT-6 model, and by -PricingFile alone where one is given' {
+    $fx = New-Fixture (Join-Path $TestDrive 'snap-gpt') @() -NoLive; $fx.CopilotCli = Join-Path $fx.Cfg 'copilot'
+    $dir = Join-Path $fx.CopilotCli 'session-state/22222222-2222-4222-8222-222222222222'; New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    $at = [DateTime]::UtcNow.ToString('o'); [IO.File]::WriteAllText((Join-Path $dir 'workspace.yaml'), "id: 22222222-2222-4222-8222-222222222222`ncwd: /w`nname: a-review`n")
+    # 400,000 in, 300,000 of it from the cache, 100,000 written; 10,000 out, at $4, $0.20, $5 and $15 a million: 0.06 + 0.50 + 0.15 = $0.71
+    [IO.File]::WriteAllLines((Join-Path $dir 'events.jsonl'), [string[]]@(
+      "{`"type`":`"session.start`",`"data`":{`"sessionId`":`"22222222-2222-4222-8222-222222222222`",`"startTime`":`"$at`",`"selectedModel`":`"gpt-6.2-sol`"},`"timestamp`":`"$at`"}"
+      "{`"type`":`"session.usage_record`",`"data`":{`"usage`":{`"model`":`"gpt-6.2-sol`",`"aiCreditsStatus`":`"unavailable`",`"cost`":0,`"inputTokens`":400000,`"outputTokens`":10000,`"cacheReadTokens`":300000,`"cacheWriteTokens`":100000}},`"timestamp`":`"$at`"}"
+      "{`"type`":`"session.shutdown`",`"data`":{`"shutdownType`":`"routine`"},`"timestamp`":`"$at`"}"))
+    $x = Invoke-Snapshot $fx @('-Keep', 'inf', '-MaxWidth', '400')
+    $x.Text | Should -Match '(?m)a-review.*gpt-6\.2-sol.*\$0\.71\b' -Because $x.Err
+    $file = Join-Path $TestDrive 'gpt-prices.json'
+    foreach ($r in @{ Match = 'sonnet-5-5'; Shown = '' }, @{ Match = 'gpt-6'; Shown = '$4.10' }) {   # 400,000 x $10 + 10,000 x $10
+      [IO.File]::WriteAllText($file, "[{`"Match`":`"$($r.Match)`",`"In`":10,`"W5`":10,`"W1h`":10,`"Read`":10,`"Out`":10}]")
+      $x = Invoke-Snapshot $fx @('-Keep', 'inf', '-MaxWidth', '400', '-PricingFile', $file)
+      [regex]::Match($x.Text, '(?m)a-review.*?(\$[\d.]+|$)').Groups[1].Value.Trim() | Should -Be $r.Shown -Because "$($r.Match) $($x.Err) $($x.Text)"
+    }
+  }
   It 'stops at once with exit 2 and the reason when the pricing file is wrong' {
     $fx = New-Fixture (Join-Path $TestDrive 'snap-badprice') @()
     $prices = Join-Path $TestDrive 'bad-prices.json'

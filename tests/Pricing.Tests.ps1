@@ -112,6 +112,7 @@ Describe 'where prices come from, in peek' {
     $shown  = [regex]::Match($script:ctopText, "PriceFrom = 'the built-in table, read (\d{4}-\d{2}-\d{2})").Groups[1].Value
     $source | Should -Match '^\d{4}-\d{2}-\d{2}$'
     $shown | Should -Be $source
+    [regex]::Match($script:ctopText, '# Source: developers\.openai\.com\S* read (\d{4}-\d{2}-\d{2})').Groups[1].Value | Should -Be $source -Because 'one date is shown for both'
   }
 }
 
@@ -120,6 +121,7 @@ Describe 'the built-in price table' {
     # the table as ctop.ps1 assigns it (Import-Ctop.ps1 loads only functions)
     $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path (Split-Path -Parent $PSScriptRoot) 'ctop.ps1'), [ref]$null, [ref]$null)
     foreach ($a in $ast.EndBlock.Statements) { if ($a -is [System.Management.Automation.Language.AssignmentStatementAst] -and $a.Left.Extent.Text -eq '$script:Pricing') { . ([scriptblock]::Create($a.Extent.Text)) } }
+    . ([scriptblock]::Create([regex]::Match([IO.File]::ReadAllText((Join-Path (Split-Path -Parent $PSScriptRoot) 'ctop.ps1')), '(?ms)^\$script:OpenAIPricing = @\(.*?^\)').Value))
   }
   It 'prices a dated id of version 5 as 5, not as 5.2 (<Id>)' -ForEach @(
     @{ Id = 'claude-fable-5-20251221'; In = 10 }; @{ Id = 'claude-mythos-5-20251221'; In = 10 }
@@ -144,6 +146,25 @@ Describe 'the built-in price table' {
   ) {
     $p = Get-Price $Model
     @($p.In, $p.W5, $p.W1h, $p.Read, $p.Out) | Should -Be @($In, $W5, $W1h, $Read, $Out)
+  }
+  # developers.openai.com/api/docs/pricing, read 2026-12-24: short and long context, input, 30-minute and 12-hour write, cached input, output
+  It 'prices <Model>, one of OpenAI''s, by the length of the prompt' -ForEach @(
+    @{ Model = 'gpt-6.3-astra';  Short = @(8, 10, 20, 0.4, 40); Long = @(16, 20, 40, 0.8, 60) }
+    @{ Model = 'gpt-6.2-sol';    Short = @(2, 2.5, 5, 0.1, 10); Long = @(4, 5, 10, 0.2, 15) }
+    @{ Model = 'gpt-6.1-terra';  Short = @(1, 1.25, 2.5, 0.05, 5); Long = @(2, 2.5, 5, 0.1, 7.5) }
+    @{ Model = 'gpt-6-luna';     Short = @(0.1, 0.125, 0.25, 0.01, 0.5); Long = @(0.2, 0.25, 0.5, 0.02, 0.75) }
+    @{ Model = 'gpt-6.2-astra';  Short = @(8, 10, 20, 0.4, 40); Long = @(16, 20, 40, 0.8, 60) }
+    @{ Model = 'gpt-6-astra';    Short = @(10, 12.5, 25, 1, 50); Long = @(20, 25, 50, 2, 75) }
+    @{ Model = 'gpt-6.1-sol';    Short = @(2, 2.5, 5, 0.1, 10); Long = @(4, 5, 10, 0.2, 15) }
+    @{ Model = 'gpt-6-sol';      Short = @(2, 2.5, 5, 0.2, 10); Long = @(4, 5, 10, 0.4, 15) }
+  ) {
+    foreach ($id in $Model, "$Model-2026-12-01") {
+      foreach ($x in @{ N = 272000; Want = $Short }, @{ N = 272001; Want = $Long }) { $p = Get-Price $id $x.N -Table $script:OpenAIPricing; @($p.In, $p.W5, $p.W1h, $p.Read, $p.Out) | Should -Be $x.Want -Because "$id at $($x.N)" }
+    }
+    Get-Price $Model | Should -BeNullOrEmpty -Because 'the table of the other agents'' calls has none of them'
+  }
+  It 'has no price for an OpenAI model whose name only begins like one it knows (<_>)' -ForEach 'gpt-6.2-sol-mini', 'gpt-6-solar', 'gpt-6.2-cyber', 'gpt-6x2-sol' {
+    Get-Price $_ -Table $script:OpenAIPricing | Should -BeNullOrEmpty
   }
 }
 

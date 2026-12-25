@@ -2,6 +2,18 @@
 
 Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build number. Newest first.
 
+## 2026.12.24.10 — a Copilot CLI run on one of OpenAI's GPT-6 models has a cost
+
+- `COST` of a Copilot CLI session on a GPT-6 model with your own key is its tokens at OpenAI's API price, as it is at Anthropic's for a
+  Claude model. It showed `-`. The models: `gpt-6.3-astra`, `gpt-6.2-astra`, `gpt-6-astra`, `gpt-6.2-sol`, `gpt-6.1-sol`, `gpt-6-sol`,
+  `gpt-6.1-terra` and `gpt-6-luna`. OpenAI's prices are higher for the whole of a call whose prompt is over 272,000 tokens, and so are
+  ctop's. Where a Claude Code session launched the run, its cost now counts in that session's `Σ`, which no longer ends in `+` for it.
+- A call that Copilot bills has no price in ctop. Logs since Copilot CLI 1.0.116 no longer say whose key a call was on, so ctop now also
+  goes by whether they give an amount of credits for it. That is from the CLI's published types: no such log was at hand.
+- A chat in VS Code on one of these models still shows no dollars at API price: ctop can't tell which of its counts include cached tokens.
+- With `-PricingFile`, your table replaces OpenAI's prices too.
+- Both price pages were read on 24 Dec 2026. No Claude price has changed.
+
 ## 2026.12.24.9 — a start that has to read everything shows your sessions sooner
 
 - On its first start, and after an update that takes something else from a transcript, ctop reads every transcript from its beginning. Such

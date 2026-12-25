@@ -406,6 +406,18 @@ Describe 'Copilot chat price matching' {
   }
 }
 
+Describe 'a chat on one of OpenAI''s models' {
+  # what its counts take in is not known, so ctop's prices for Copilot CLI's calls are not used on them; a table of your own is
+  It 'has a price only from a table of your own (<Usage>)' -ForEach @{ Usage = 'modelTotals' }, @{ Usage = 'promptTokens' } {
+    $row = @{ Match = '^gpt-6\.2-sol$'; In = 2; W5 = 2.5; W1h = 5; Read = 0.1; Out = 10 }; $script:OpenAIPricing = @($row)
+    $p = Join-Path $TestDrive "openai-$Usage.jsonl"; $more = @{ modelId = 'openai/gpt-6.2-sol'; promptTokens = 100000; completionTokens = 0 }
+    if ($Usage -eq 'modelTotals') { $more.modelTotals = @(@{ model = 'gpt-6.2-sol'; inputTokens = 100000; cachedTokens = 0; outputTokens = 0 }) }
+    Write-Chat $p @(@{ kind = 0; v = (New-Session 'openai' @((New-Request 'a' 'q' 1 $more))) })
+    $script:Pricing = @(@{ Match = 'opus-5-5'; In = 4; W5 = 5; W1h = 8; Read = 0.2; Out = 20 }); $a = Read-Chat $p; $a.TurnsUnpriced, $a.TokenCost | Should -Be @(1, 0)
+    $script:Pricing = @($row); Copy-Item $p "$p.own"; [math]::Round((Read-Chat "$p.own").TokenCost, 4) | Should -Be 0.2
+  }
+}
+
 # A turn's modelTotals are the sums of its calls: past the size where a model's price goes up, each call can have been below it
 Describe 'peek''s COST where a chat''s price depends on how long its prompts were' {
   BeforeEach { Reset-Copilot; Mock Get-WindowWidth { 140 } }

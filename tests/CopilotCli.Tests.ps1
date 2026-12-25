@@ -205,6 +205,25 @@ Describe 'Update-CopilotCliScan: what a session log says' {
     $a.Cost | Should -Be 0; $a.Unpriced | Should -Be 1; $a.UnpricedModels | Should -Be 'gemini-4-argon'; $a.Billed | Should -Be 1
     Format-CopilotCliCost $a | Should -Match '^none priced; partial: 1 of 2 model calls on a model with no price \(gemini-4-argon\); 1 of 2 billed by Copilot'
   }
+  # 200,000 in, 150,000 of it read from the cache and 40,000 written: 10,000 x 2 + 40,000 x 2.5 + 150,000 x 0.1 + 1,000 x 10 = 0.145
+  # 300,000 in, 150,000 read, 40,000 written, past 272,000: 110,000 x 4 + 40,000 x 5 + 150,000 x 0.2 + 1,000 x 15 = 0.685
+  It 'prices a call on an OpenAI model by its own table, all of it at the higher rates once the prompt is long' {
+    $script:OpenAIPricing = @(@{ Match = '^gpt-6\.2-sol$'; MaxPrompt = 272000; In = 2; W5 = 2.5; W1h = 5; Read = 0.1; Out = 10 }, @{ Match = '^gpt-6\.2-sol$'; In = 4; W5 = 5; W1h = 10; Read = 0.2; Out = 15 })
+    foreach ($x in @{ Id = 'gpt-6.2-sol'; In = 200000; Cost = 0.145 }, @{ Id = 'OpenAI/gpt-6.2-sol'; In = 300000; Cost = 0.685 }) {
+      $script:CopilotCliScans = @{}
+      # as CLI 1.0.129 writes them: no isByok, no lifetime of the cache
+      [IO.File]::WriteAllText($p, ((Start-Ev), (Usage $x.Id $x.In 1000 150000 40000 @{ isByok = $null; cachePolicyTtlSeconds = $null; aiCreditsStatus = 'unavailable' }) -join "`n") + "`n")
+      $a = Scan $p; [math]::Round($a.Cost, 6) | Should -Be $x.Cost -Because $x.Id; $a.Unpriced | Should -Be 0; $a.Billed | Should -Be 0
+    }
+  }
+  # From 1.0.116 on a record has no isByok; aiCreditsStatus says whether Copilot reported credits for the call
+  It 'takes a call for one that Copilot bills when it says so (isByok <Byok>, credits <Credits>: <Want>)' -ForEach @(
+    @{ Byok = $null; Credits = 'complete'; Want = 1 }, @{ Byok = $null; Credits = 'partial'; Want = 1 }, @{ Byok = $false; Credits = $null; Want = 1 }, @{ Byok = $false; Credits = 'unavailable'; Want = 1 }
+    @{ Byok = $null; Credits = 'unavailable'; Want = 0 }, @{ Byok = $true; Credits = 'unavailable'; Want = 0 }, @{ Byok = $true; Credits = $null; Want = 0 }, @{ Byok = $null; Credits = $null; Want = 0 }
+  ) {
+    [IO.File]::WriteAllText($p, ((Start-Ev), (Usage 'claude-opus-5-5' 100000 0 0 0 @{ isByok = $Byok; aiCreditsStatus = $Credits }) -join "`n") + "`n")
+    $a = Scan $p; $a.Billed | Should -Be $Want; $a.Cost | Should -Be $(if ($Want) { 0 } else { 0.4 })
+  }
   It 'takes CTX from the session''s own calls, not a subagent''s' {
     [IO.File]::WriteAllText($p, ((Start-Ev), (Usage 'claude-opus-5-5' 50000 10), (Usage 'claude-haiku-5-5' 9000 10 0 0 @{ parentToolCallId = 'task1' }) -join "`n") + "`n")
     $a = Scan $p
@@ -1052,7 +1071,7 @@ Describe 'a Copilot CLI session that a Claude Code session''s command started' {
     @{ Case = 'some calls have none'; First = @('claude-opus-5-5'); Unknown = 0; Tree = 1.6 }
     @{ Case = 'Copilot bills the calls'; First = @(); Billed = $true; Unknown = 1; Tree = 1.0 }
   ) {
-    $model = if ($Billed) { 'claude-opus-5-5' } else { 'gpt-6.2-sol' }; $more = if ($Billed) { @{ isByok = $false } } else { @{} }
+    $model = if ($Billed) { 'claude-opus-5-5' } else { 'gemini-4-argon' }; $more = if ($Billed) { @{ isByok = $false } } else { @{} }
     $script:CopilotCliScans = @{}; $script:CopilotCliActs = @{}
     [IO.File]::WriteAllText((Join-Path $dir 'events.jsonl'), ((@((Start-Ev), (Ev 'user.message' @{ content = 'go' })) + @($First | ForEach-Object { Usage $_ 100000 10000 }) + (Usage $model 5000 100 0 0 $more)) -join "`n") + "`n")
     Update-CopilotCliRoster $alive 60000
