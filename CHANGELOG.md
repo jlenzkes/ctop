@@ -11,7 +11,8 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
   adds a line for each launch to its closed-sessions log: the time, the IDs of the two sessions and the run's start, not the command.
 - A run that no ctop of this version or later saw running stands on its own once it has ended, as before: nothing that Copilot CLI writes
   says who launched it. So does a session that you have run again yourself since.
-- Tried on Windows with made-up runs: real processes, and session files as Copilot CLI writes them.
+- Tried on Windows with a real `copilot -p` run (CLI 1.0.129) that a Claude Code session launched, the model's answer made up: it stayed
+  under that session as it ended, and was there again after ctop was started anew.
 
 ## 2026.12.24.11 — ctop rests between two updates of the screen
 
