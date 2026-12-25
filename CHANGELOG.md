@@ -2,6 +2,17 @@
 
 Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build number. Newest first.
 
+## 2026.12.24.13 — a run sent to the background stays under its session
+
+- A `claude -p` or `copilot -p` run goes on after the shell that started it has ended where a session's command sent it to the
+  background, as with `nohup … &`. It stood on its own then, or left its session's rows as the shell ended. It is under its session now, and in its
+  `Σ`, where a ctop saw it there before the shell ended, or where the command started a program with `&` itself.
+- For the second, ctop knows a session's shells by the file that Claude Code begins each of them with, once it has seen one of them at work.
+  What a script starts (`bash run.sh &`) still stands on its own if the shell ended before ctop looked, every few seconds.
+- The session does not wait for such a run, so it is no job of it: `JOBS` and STATE leave it out, as before.
+- Tried on Windows with a real `copilot -p` run (CLI 1.0.129) that a Claude Code session sent to the background, the model's answer made up: it was under
+  that session 4 s after it came into the list, and as it ended.
+
 ## 2026.12.24.12 — a launched session stays under its launcher when it ends
 
 - A `claude -p` or `copilot -p` run that a session's command started stays under that session when it ends: dimmed, in the place it had,

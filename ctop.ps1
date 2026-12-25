@@ -114,7 +114,7 @@
   sees. Width: -MaxWidth, else the window's, else 200 columns.
 
 .NOTES
-  VERSION 2026.12.24.12 — calendar versioning: YYYY.MM.DD of the build, then that day's build
+  VERSION 2026.12.24.13 — calendar versioning: YYYY.MM.DD of the build, then that day's build
   number. Shown as "build …" at the end of the instrument strip (line 2), on the help screen and
   on any crash message; -Version prints it.
   Release notes: CHANGELOG.md, beside this script.
@@ -154,7 +154,7 @@ param(
   [switch]$Version,
   [Parameter(DontShow)][switch]$Worker
 )
-$script:CtopVersion = '2026.12.24.12'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
+$script:CtopVersion = '2026.12.24.13'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
 if ($Version) { "ctop $script:CtopVersion"; return }
 # CTOP_TRACE=<file>: each process appends when it reaches a startup phase (Unix ms, ms since its own start,
 # role, phase), to see where startup time goes. Off unless set; failures to write are ignored.
@@ -4686,6 +4686,7 @@ $script:ProcJob = $null; $script:ProcTable = $null; $script:JobMap = @{}   # Pro
 # pid -> @{ SessPid; JobPid; Label } for every process inside some session's job: a roster session
 # whose own process is in there was launched by that session (e.g. a script that runs claude -p or copilot -p)
 $script:LaunchedBy = @{}
+$script:ShellOwner = @{}   # the file that a session's shells begin with (Get-ShellFile) -> its process: Pid, Born
 # pid -> @{ Id; Model; Effort; Title; Stream } for a session run with --no-session-persistence, by its command line: nothing
 # else names them. Stream: the file its stream-json output goes to, if it was found.
 $script:Unsaved = @{}
@@ -5011,7 +5012,7 @@ function Get-ChildKind($c, $root, $own) {
   # Claude Code's Bash tool runs every command through a wrapper that sources a snapshot from
   # ~/.claude/shell-snapshots (verified on Windows, 2026-10-01): that is always a job, even if
   # the command mentions "mcp" or started early. Everything else is checked against helpers.
-  if ([string]$c.Cmd -match 'shell-snapshots[\\/]snapshot-') { return 'bash' }
+  if (Get-ShellFile ([string]$c.Cmd)) { return 'bash' }
   # Not one of the two verified tool wrappers. A shell started by Claude Code that isn't a tool
   # call is a hook run (e.g. bash -c "gk.exe ai hook run --host claude-code", seen 2026-10-01):
   # shown in peek, never treated as work the session is waiting on. What it starts directly (git for
@@ -5068,6 +5069,28 @@ function Get-JobSource($c, [string]$kind, $leaf) {
   if ($leaf -ne $c -and ($leaf.Name -match $script:ShellRx -or $bare)) { return $c }
   return $leaf
 }
+# The file with which Claude Code's Bash tool begins each shell of a session, by that shell's command line; '' if it is none of its.
+function Get-ShellFile([string]$cmd) { if ($cmd -match 'shell-snapshots[\\/](snapshot-[\w.-]+)') { $Matches[1] } else { '' } }
+# Adds to $launched what goes on after the shell that started it has ended (nohup … &): no chain of parents leads from the session to it.
+# A process seen under a session stays its own, and what it starts too; and a shell of Claude Code's Bash tool names in its command line
+# a file that one session alone has. It is no job: the session does not wait for it. $live: each listed session's process, and its Born.
+function Add-DetachedLaunches([hashtable]$launched, [hashtable]$kids, [hashtable]$live) {
+  foreach ($name in @($script:ShellOwner.Keys)) { $o = $script:ShellOwner[$name]; if ($live[$o.Pid] -cne $o.Born) { $script:ShellOwner.Remove($name) } }
+  foreach ($p in $script:ProcTable) {
+    if ($launched[$p.Pid]) { continue }
+    $by = $script:LaunchedBy[$p.Pid]
+    if (-not $by -or -not $p.Born -or $by.Born -cne $p.Born -or $live[$by.SessPid] -cne $by.SessBorn) {
+      $file = if ([string]$p.Name -match $script:ShellRx) { Get-ShellFile ([string]$p.Cmd) }
+      $o = if ($file) { $script:ShellOwner[$file] }; if (-not $o) { continue }
+      $by = @{ SessPid = $o.Pid; SessBorn = $o.Born; JobPid = [int]$p.Pid; Label = (Get-JobLabel ([string]$p.Cmd) ([string]$p.Name)); Depth = 0; Born = $p.Born }
+    }
+    $todo = [System.Collections.Generic.Queue[object]]::new(); $todo.Enqueue(@($p, $by))
+    while ($todo.Count) {
+      $q, $x = $todo.Dequeue(); $launched[$q.Pid] = $x
+      foreach ($k in $kids[$q.Pid]) { if ($k -and -not $launched[$k.Pid]) { $todo.Enqueue(@($k, @{ SessPid = $x.SessPid; SessBorn = $x.SessBorn; JobPid = $x.JobPid; Label = $x.Label; Depth = $x.Depth + 1; Born = $k.Born })) } }
+    }
+  }
+}
 function Update-JobMap {
   $byPid = @{}; $kids = @{}
   foreach ($p in $script:ProcTable) {
@@ -5076,12 +5099,13 @@ function Update-JobMap {
     $kids[$p.Ppid].Add($p)
   }
   # what this poll finds, each in the place of what the poll before found: read below, replaced at the end
-  $map = @{}; $launched = @{}; $unsaved = @{}; $cpu = @{}; $sampled = @{}
+  $map = @{}; $launched = @{}; $unsaved = @{}; $cpu = @{}; $sampled = @{}; $live = @{}
   foreach ($s in $script:Roster) {
     if (-not $s.pid) { continue }
     $sp = [int]$s.pid; $root = $byPid[$sp]
     $run = Get-UnsavedRun $s $root $script:Unsaved[$sp]
     if ($run) { $unsaved[$sp] = $run; if (-not $root -and $script:LaunchedBy[$sp]) { $launched[$sp] = $script:LaunchedBy[$sp] } }
+    if ($root) { $live[$sp] = $root.Born }
     if (-not $root -or -not $kids.ContainsKey($sp)) { continue }
     $jobs = @(); $helpers = 0; $hooks = @()
     foreach ($c in $kids[$sp]) {
@@ -5091,6 +5115,7 @@ function Update-JobMap {
         $hooks += @{ Label = (Get-JobLabel ([string]$c.Cmd -replace '^.*?\s-c\s+', '' -replace '\\"', '"' -replace '^"(.*)"$', '$1') ''); Since = $c.Start; Pid = $c.Pid }
         continue
       }
+      $file = Get-ShellFile ([string]$c.Cmd); if ($file) { $script:ShellOwner[$file] = @{ Pid = $sp; Born = $root.Born } }
       $key = "$($c.Pid)@$($c.Born)"; $prev = $script:JobCpuPrev[$key]
       $tree = Read-JobTree $c $kids ([bool]$prev); $src = Get-JobSource $c $kind $tree.Leaf
       # CPU rate across the job's whole process tree since the previous poll (needs two polls)
@@ -5100,13 +5125,14 @@ function Update-JobMap {
       foreach ($t in $tree.Procs) {
         $id = [int]$t.P.Pid; $cpu[$id] = @{ Born = $t.P.Born; Cpu = [double]$t.P.Cpu }
         # a job can hold a session that has a job of its own: the nearest session's is what launched the process
-        if (-not $launched[$id] -or $t.Depth -lt $launched[$id].Depth) { $launched[$id] = @{ SessPid = $sp; JobPid = [int]$c.Pid; Label = $label; Depth = $t.Depth } }
+        if (-not $launched[$id] -or $t.Depth -lt $launched[$id].Depth) { $launched[$id] = @{ SessPid = $sp; SessBorn = $root.Born; JobPid = [int]$c.Pid; Label = $label; Depth = $t.Depth; Born = $t.P.Born } }
       }
       $jobs += $sampled[$key] = @{ At = $script:ProcAt; Call = $prev.Call; Label = $label; Since = $c.Start; Pid = $c.Pid; Now = $tree.Now; Cpu = $rate; Kind = $kind; Via = $(if ($kind -eq 'ps') { 'PowerShell tool' } else { '' })
                   Full = $(if ($kind -eq 'ps') { '' } else { Get-JobCommand ([string]$src.Cmd) ([string]$src.Name) }) }   # the PowerShell tool's script can't be read
     }
     $map[$sp] = @{ Jobs = $jobs; Helpers = $helpers; Hooks = $hooks }
   }
+  Add-DetachedLaunches $launched $kids $live
   $script:JobMap = $map; $script:LaunchedBy = $launched; $script:Unsaved = $unsaved
   $script:ProcCpuPrev = $cpu; $script:JobCpuPrev = $sampled   # processes and jobs that ended simply drop out
 }

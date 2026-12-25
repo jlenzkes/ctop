@@ -527,10 +527,13 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   `--setting-sources ""` does not read it from the user's settings: the owner decided the same day that ctop cannot rely
   on users having it. Leaving out `--no-session-persistence` gives a run an ordinary row.
 - **The cost is not known** of a run with plain-text output, or whose output goes to another folder, to a program, into
-  UTF-16, or into a file last written over a minute before the end was seen; peek says so of the launcher's total. Nor is
-  the launcher known when the shell that started the run has ended (`nohup … &`), nor a run that ended before ctop started;
+  UTF-16, or into a file last written over a minute before the end was seen; peek says so of the launcher's total;
   `x` lists only the ends ctop saw, with the cost, and no total holds it. One that ends within a poll or two of its start
   (about 5 s) may never be known for a `claude -p` run: it stays in the table as a closed session with nothing in its row.
+- **The launcher is not known** of a run that no ctop saw running (D115), nor of one whose starting shell ended before ctop
+  looked, where a script or `env` stood between the two (`bash run.sh &`): only a shell of Claude Code's own names a file of its
+  session (`Get-ShellFile`), which ctop learns from any shell it sees under that session. Of 15 launches with `&` in 14 days on one
+  computer 8 were of that kind, counted by their commands (24 Dec 2026).
 - **Other cells:** without `--name`, a run whose prompt came by stdin has no TITLE, and on macOS none has (`ps` does not say
   there where one argument ends). A run given several prompts (`--input-format stream-json`) counts as one. Its row is empty
   until the first look at the processes, some 5 s. A command that one of its subagents runs shows as the run's own.

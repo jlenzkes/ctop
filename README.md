@@ -382,8 +382,9 @@ Cline uses its own recorded cost without the table.
   the last minute, in UTF-8, that ends in `.json`, `.jsonl`, `.ndjson`, `.txt`, `.log` or `.out`, or has no extension:
   Windows PowerShell 5.1's own `>` writes UTF-16, which ctop does not read. Of a longer file ctop reads the first 64 KB
   and the last MB, so runs that add to one long file can lose a cost in its middle. On Windows, Git Bash
-  hides which program started which, so ctop asks Git's own `ps`; a run whose starting shell has ended
-  (`nohup … &`) has no launcher.
+  hides which program started which, so ctop asks Git's own `ps`. A run whose starting shell has ended
+  (`nohup … &`) has a launcher where ctop saw it before that, or where the session's command itself sent a
+  program to the background; not where a script did (`bash run.sh &`) and ctop saw it too late.
 - **GitHub Copilot's Claude agent** (Claude, in the chat's list of harnesses). It runs Claude Code
   through the Claude Agent SDK, which registers each session and writes its transcript as the CLI does.
   VIA reads `sdk`. Tested on Windows with nothing from Anthropic installed.
