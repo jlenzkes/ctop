@@ -150,6 +150,11 @@ Describe 'Sort-Rows: a session''s tree cost keeps what the sessions it launched 
     Unknown @((Live 'P' 1 1.0), (NoFile (Gone 'D' 3 0))) | Should -Be 0
     Tree @((Live 'P' 1 1.0), (NoFile (Gone 'D' 3 0))) | Should -Be @(4.5, 3.5, 2)
   }
+  It 'says that the total is a least amount where a launched session''s calls have no price (<Cost>)' -ForEach @(@{ Cost = 0.0; Unknown = 1 }, @{ Cost = 2.0; Unknown = 0 }) {
+    $c = Live 'C' 2 $Cost 1; $c._Act.UnpricedCalls = 3
+    $p = @(Sort-Rows @((Live 'P' 1 1.0), $c)) | Where-Object { $_._SessionId -eq 'P' }
+    $p._LaunchCost, $p._LaunchUnk, $p._LaunchMore | Should -Be @($Cost, $Unknown, '+')
+  }
   It 'counts those that a launched session launched in its turn, whose cost is not known' {
     function NoFile($r) { $r | Add-Member -NotePropertyName _Transcript -NotePropertyValue '-' -PassThru }
     $p = @(Sort-Rows @((Live 'P' 1 1.0), (Live 'C' 2 2.0 1), (NoFile (Live 'G' 3 0 2)), (Live 'H' 4 4.0 2))) | Where-Object { $_._SessionId -eq 'P' }

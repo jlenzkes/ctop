@@ -191,9 +191,10 @@ Describe 'Build-Rows: a gone row''s cache' {
     @{ Case = 'the process that was launched'; Launched = '42'; Want = 0.54025 }   # (20,000 x $10 + 200,000 x $0.50 + 5 x $25) + (20,000 x $10 + 80,000 x $0.50 + 5 x $25), per million
     @{ Case = 'resumed since, in another process: not the launcher''s'; Launched = '41'; Want = 0.1 }
     @{ Case = 'its transcript emptied: what was seen last stays'; Launched = '42'; Want = 0.1; Emptied = $true }
+    @{ Case = 'on a model with no price: a least amount'; Launched = '42'; Want = 0.1; Unpriced = $true }
   ) {
-    Reset-State (Join-Path $TestDrive "leaves$Launched$Emptied")
-    $script:Pricing = @(@{ Match = '^m$'; In = 5; W5 = 6.25; W1h = 10; Read = 0.5; Out = 25 }); $All = $false
+    Reset-State (Join-Path $TestDrive "leaves$Launched$Emptied$Unpriced")
+    $script:Pricing = @(@{ Match = $(if ($Unpriced) { '^other$' } else { '^m$' }); In = 5; W5 = 6.25; W1h = 10; Read = 0.5; Out = 25 }); $All = $false
     function Reply([string]$id, [long]$cr) {
       '{"type":"assistant","sessionId":"' + $sid + '","timestamp":"2026-10-31T05:19:00Z","message":{"id":"' + $id + '","model":"m","usage":{"input_tokens":0,' +
         '"cache_creation_input_tokens":20000,"cache_read_input_tokens":' + $cr + ',"cache_creation":{"ephemeral_1h_input_tokens":20000,"ephemeral_5m_input_tokens":0},"output_tokens":5}}}'
@@ -210,7 +211,7 @@ Describe 'Build-Rows: a gone row''s cache' {
     $script:Poll = @{ Started = [Diagnostics.Stopwatch]::StartNew(); Registry = @() }
     try {
       Read-Roster | Should -BeTrue
-      [math]::Round($script:Launched[$sid].Cost, 6) | Should -Be $Want
+      [math]::Round($script:Launched[$sid].Cost, 6), [bool]$script:Launched[$sid].Least | Should -Be @($Want, [bool]$Unpriced)
     } finally { $script:Launched = $null; $script:Roster = @(); $script:Departed = @{} }
   }
 

@@ -153,6 +153,16 @@ BeforeAll {
     Write-Host "    frame ms: $($ms -join ' ')  (median $median, max $($sorted[-1]))"
     return $median
   }
+  # What $measure gives, frame medians by name. Where $ok says no it measures once more, and each is the lower of its two: a machine
+  # busy with something else for some seconds slows one measurement, and what these tests guard against slows every one.
+  function Get-FrameMedians([scriptblock]$measure, [scriptblock]$ok) {
+    $a = & $measure
+    if (-not (& $ok $a)) {
+      Write-Host '    over the limit: measured once more'
+      $b = & $measure; foreach ($k in @($a.Keys)) { $a[$k] = [math]::Min($a[$k], $b[$k]) }
+    }
+    return $a
+  }
   # Time from a key to its visible effect, by watching the screen every 20 ms
   # ms from a key to the screen answering it: the keep window, shown on the strip and in the footer, goes
   # from $from to $to. Before the key both must read $from (else it throws: no clean starting state).
@@ -282,21 +292,24 @@ Describe 'ctop under a long history' -Tag Integration -Skip:$script:noTmux {
   It 'costs about the same with 300 gone rows as with the screenful that is visible (off-screen rows are nearly free)' {
     # A screenful of history (-Keep 4d: about 40 rows here, all of them on screen) against all 300 with
     # the same screenful visible. Relative, so it holds on slower and faster machines alike.
-    $s = Start-Ctop $fx '-Keep 4d'
-    try {
-      Wait-Screen $s 'live-one' 60 | Should -Not -BeNullOrEmpty
-      Start-Sleep -Seconds 8
-      if ((Get-Screen $s) -match 'gone (\d+) ') { Write-Host "    keep 4d lists $($Matches[1]) gone rows" }
-      $base = Get-MedianFrame $s
-    } finally { Stop-Ctop $s }
-    $s = Start-Ctop $fx '-Keep inf'
-    try {
-      Wait-Screen $s 'gone 300\b|300 gone' 60 | Should -Not -BeNullOrEmpty
-      Start-Sleep -Seconds 10
-      $full = Get-MedianFrame $s
-    } finally { Stop-Ctop $s }
-    Write-Host "    a screenful: $base ms, 300 rows: $full ms"
-    $full | Should -BeLessThan (1.5 * $base)
+    $med = Get-FrameMedians {
+      $s = Start-Ctop $fx '-Keep 4d'
+      try {
+        Wait-Screen $s 'live-one' 60 | Should -Not -BeNullOrEmpty
+        Start-Sleep -Seconds 8
+        if ((Get-Screen $s) -match 'gone (\d+) ') { Write-Host "    keep 4d lists $($Matches[1]) gone rows" }
+        $base = Get-MedianFrame $s
+      } finally { Stop-Ctop $s }
+      $s = Start-Ctop $fx '-Keep inf'
+      try {
+        Wait-Screen $s 'gone 300\b|300 gone' 60 | Should -Not -BeNullOrEmpty
+        Start-Sleep -Seconds 10
+        $full = Get-MedianFrame $s
+      } finally { Stop-Ctop $s }
+      Write-Host "    a screenful: $base ms, 300 rows: $full ms"
+      @{ base = $base; full = $full }
+    } { param($m) $m.full -lt 1.5 * $m.base }
+    $med.full | Should -BeLessThan (1.5 * $med.base)
   }
 }
 
@@ -309,23 +322,27 @@ Describe 'titles in a non-Latin script' -Tag Integration -Skip:$script:noTmux {
     $at = @(for ($i = 0; $i -lt 60; $i++) { $now.AddMinutes(-2 - $i) })
     $hebrew = (-join @(0x05EA, 0x05E7, 0x05DF, 0x0020, 0x05D0, 0x05EA, 0x0020, 0x05D4, 0x05D1, 0x05D3, 0x05D9, 0x05E7, 0x05D5, 0x05EA, 0x0020 | ForEach-Object { [char]$_ })) * 12
     $chinese = (-join @(0x4FEE, 0x590D, 0x6D4B, 0x8BD5, 0x7528, 0x4F8B, 0x0020 | ForEach-Object { [char]$_ })) * 10
-    $med = @{}
-    foreach ($case in @(@{ Name = 'ascii'; Prompt = ('fix the tests ' * 12) }, @{ Name = 'hebrew'; Prompt = $hebrew }, @{ Name = 'chinese'; Prompt = $chinese })) {
-      $fx = New-Fixture (Join-Path $TestDrive "script-$($case.Name)") $at -Turns 1 -Prompt $case.Prompt
-      $s = Start-Ctop $fx '-Keep inf'
-      try {
-        Wait-Screen $s 'gone 60\b|60 gone' 60 | Should -Not -BeNullOrEmpty
-        Wait-Screen $s ([regex]::Escape($case.Prompt.Substring(0, 8))) 10 | Should -Not -BeNullOrEmpty -Because 'the titles measured must be on screen'
-        Start-Sleep -Seconds 6
-        $med[$case.Name] = Get-MedianFrame $s
-      } finally { Stop-Ctop $s }
-    }
-    Write-Host ("    frame median: ascii titles {0} ms, hebrew {1} ms, chinese {2} ms" -f $med.ascii, $med.hebrew, $med.chinese)
+    $cases = @(@{ Name = 'ascii'; Prompt = ('fix the tests ' * 12) }, @{ Name = 'hebrew'; Prompt = $hebrew }, @{ Name = 'chinese'; Prompt = $chinese })
+    foreach ($case in $cases) { $case.Fx = New-Fixture (Join-Path $TestDrive "script-$($case.Name)") $at -Turns 1 -Prompt $case.Prompt }
     # the slowness this guards against makes Hebrew frames ~150 ms; frame medians on CI runners vary by ~20 ms
     # between runs, so the margin is 40 ms
-    $limit = [math]::Max(1.5 * $med.ascii, $med.ascii + 40)
-    $med.hebrew | Should -BeLessThan $limit
-    $med.chinese | Should -BeLessThan $limit
+    $limit = { param($m) [math]::Max(1.5 * $m.ascii, $m.ascii + 40) }
+    $med = Get-FrameMedians {
+      $m = @{}
+      foreach ($case in $cases) {
+        $s = Start-Ctop $case.Fx '-Keep inf'
+        try {
+          Wait-Screen $s 'gone 60\b|60 gone' 60 | Should -Not -BeNullOrEmpty
+          Wait-Screen $s ([regex]::Escape($case.Prompt.Substring(0, 8))) 10 | Should -Not -BeNullOrEmpty -Because 'the titles measured must be on screen'
+          Start-Sleep -Seconds 6
+          $m[$case.Name] = Get-MedianFrame $s
+        } finally { Stop-Ctop $s }
+      }
+      Write-Host ("    frame median: ascii titles {0} ms, hebrew {1} ms, chinese {2} ms" -f $m.ascii, $m.hebrew, $m.chinese)
+      $m
+    } { param($m) $most = & $limit $m; $m.hebrew -lt $most -and $m.chinese -lt $most }
+    $med.hebrew | Should -BeLessThan (& $limit $med)
+    $med.chinese | Should -BeLessThan (& $limit $med)
   }
 }
 

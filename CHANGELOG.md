@@ -2,6 +2,16 @@
 
 Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build number. Newest first.
 
+## 2026.12.24.8 — Copilot CLI runs are listed under the session that launched them
+
+- A Copilot CLI session that a Claude Code session's command started (a script with `copilot -p` in it, say) is drawn under that session,
+  as a `claude -p` run is. Its peek says LAUNCHED BY, and its cost counts in the launcher's `Σ`, also once it has ended. When it ends it
+  moves to the ended ones, as any session does. One that you start yourself, or that VS Code's Copilot CLI agent runs, stays on its own.
+- `Σ` ends in `+` where a launched session made calls that ctop has no price for: a model that is not in its table, as OpenAI's GPT models
+  are not, or calls that Copilot bills. Where it has a price for none of them, peek says that the session's cost is not known. The same goes
+  for a `claude -p` run on such a model, which counted as $0.00.
+- Tried with real `copilot -p` runs on Windows, started from Git Bash.
+
 ## 2026.12.24.7 — a start says how far it is, and no longer drags
 
 - While ctop starts, the title bar says beside the clock what it still reads: `loading details: 6 of 16 sessions`, then

@@ -60,11 +60,8 @@ Known problems left in place on purpose, each with where it came from, where it 
 ## Flaky tests
 
 Each has failed once or a few times and passed on rerun, with no code change. When one fails: rerun the job, and add a line here if it is a new one.
-- **`Integration.Tests.ps1`, 'costs about the same with 300 gone rows as with the screenful that is visible':** the 300-row median landed exactly on the limit, 1.5 × the screenful's median. It failed again on rockylinux:9 in PR #5's run 50928969357 (21 Dec 2026; 52 against 46.5). Inference: a limit set from one noisy median. Fix: a margin that does not scale with one fast median.
 - **`Process.Tests.ps1`, 'ends a hung parent and its child together' (Windows PowerShell 5.1):** the parent was still alive after the test's 500 ms wait. Cause not known.
-- **`Integration.Tests.ps1`, 'cost about what ASCII titles do (a screenful of Hebrew or Chinese titles, frame median)' (ubuntu:22.04, PowerShell 7.7.0, Expect):** a frame median of 111 against a limit of 103, in PR #5's run 46295649511 (29 Nov 2026); passed on rerun. It failed again there on PowerShell 7.6.10 (82 against 80) in PR #16's run 51417860951 (23 Dec 2026), and on 7.7.0 (105 against 88) in PR #27's run 51694656927 (24 Dec 2026). Inference: a limit relative to one noisy median, as with the 300-gone-rows test.
 - **`Process.Tests.ps1`, 'names a process the same way in two polls (this one, by the real poll)' (debian:12, PowerShell 7.6.10, Expect):** `Cannot convert value "4123168608" to type "System.Int32"`, in PR #13's run 51190256589 (22 Dec 2026). A real, rare fault in ctop (D81), fixed in 2026.12.23.4: `ps` can give a process that has just started an impossible age.
-
 - **`linux-distros (fedora:44, …)`, the install step:** `Failed to download metadata … Usable URL not found`, checksums that don't match:
   Fedora's mirrors out of step for some minutes. Seen in PR #26's and PR #27's runs (24 Dec 2026). No test had run; rerun the job.
 
