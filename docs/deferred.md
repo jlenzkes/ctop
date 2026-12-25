@@ -687,9 +687,9 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   The same goes for a look at the processes that never ends: on Linux and macOS `ps` has no time limit here (on Windows both parts have
   one). Until it ends, a cursor or a peek whose row has gone is not moved to another (Gemini, round 2; well under 0.1% of starts, its
   estimate).
-  While a start reads its ended sessions, a peek, a moved cursor or a copy shows with the next refresh but one: 2 to 4 s where one agent has
-  many, 8 s and more where all four have (Gemini, round 3: under 5% of starts). A copy asked for right before `q` is lost where that takes
-  over 2 s.
+  While a start reads its ended sessions, a peek, a moved cursor or a copy waits for the refresh under way and shows
+  with the next. One took 4 to 8 s on a busy machine with 66 ended sessions; it can take 8 s and more where all four agents have
+  many (Gemini, round 3: under 5% of starts). A copy asked for right before `q` is lost where that takes over 2 s.
   On Windows PowerShell 5.1 the processes are looked at twice where the sessions are read before claude has answered, 0.5 to 1 s more (its
   estimate). With an empty registry the text can go about a second before the jobs of a session that only claude names.
   Once the start is over, a `claude` that goes on failing brings no new look at the processes: jobs started later do not show (as before).

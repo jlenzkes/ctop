@@ -14,7 +14,8 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
   as ctop starts. ctop looks at the time between two sessions: one that takes long is read to its end.
 - Measured on a busy Windows machine with PowerShell 7, 11 to 13 running sessions, two starts each but for the last figure. With `-Keep 3h`,
   66 ended ones: the start is over, with all of them in, after 20 and 23 s. The last build had 49 of them after 60 s. With `-Keep 6h`, 221
-  ended ones: after 27 s; it was 39 of them after 60 s.
+  ended ones: after 27 s; it was 39 of them after 60 s. With the default 15 minutes, one or none ended, there is little to gain: 10 and
+  12 s, it was 12 and 13 s.
 - With `-InProcess`, ctop takes keys between two refreshes only. While it starts, a refresh can be about 2 s longer than it was for each of
   the four that has many ended sessions (Claude Code, Cline, Copilot's chats, Copilot CLI), or more where one session takes long. Without
   it ctop takes keys at once, but until the start is over a peek or a moved cursor shows with the next refresh, which can take as long.
