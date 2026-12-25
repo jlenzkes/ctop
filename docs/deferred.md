@@ -8,7 +8,7 @@ Flaky tests are listed in `CLAUDE.md`.
 
 The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 
-1. **Wrong figures, wrong states and crashes:** D117
+1. **Wrong figures, wrong states and crashes:** none
 2. **Display and help:** none
 3. **Code that only a maintainer meets:** none
 4. **Larger, each with a design first:** D116
@@ -16,7 +16,7 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
    Each entry keeps what would change that: D4, D5, D6, D7, D8, D11, D12, D13, D14, D15, D17, D18, D22, D23, D26, D30, D31, D32, D38,
    D39, D43, D50, D51, D52, D55, D57, D58, D59, D65, D66, D74, D75, D76, D77, D78, D79, D83, D84, D87, D89, D91, D95, D96,
    D99, D100, D102, D103, D104, D106, D107, D108, D110, D111, D112,
-   D113, D114, D115. (D7, D12 and D32 on the owner's word, 24 Dec 2026. Look at
+   D113, D114, D115, D117. (D7, D12 and D32 on the owner's word, 24 Dec 2026. Look at
    one again when what its entry says would call for it has happened.)
 
 ## Behaviour
@@ -783,24 +783,24 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   registry said the same in all seven fields (one look, 25 Dec 2026). What it lacks of background sessions is to be looked into first.
   And build only the rows whose files, process or state have changed.
 
-### D117. A run in the background can be listed under the wrong session, or lose its launcher, in rare cases
+### D117. A run in the background can be listed under the wrong session, or lose its launcher, in a few rare cases
 
-- **Where:** `Add-DetachedLaunches`, `Get-ShellFile`, `Update-JobMap`. From the audit of PR #33, by reading; how often is the reader's
-  estimate, and none was seen.
+- **Where:** `Add-DetachedLaunches`, `Update-JobMap`, `Get-ShellFile`. From the audits of PR #33 and #35, by reading; how often is the
+  reader's estimate, and none was seen. Build 2026.12.25.2 closed the others that they found.
 - **Under the wrong session, in its `Σ` and in the log:**
-  - what you start in an editor, a terminal or a `tmux` server that a session's command started where none ran before: that program counts
-    as the session's as long as both live (0.02 to 0.25% of sessions);
-  - what a hook or an MCP server of a launched session starts, and what a launched session's own command starts before it is listed: they
-    go to the session that launched it (under 0.1% of launches);
-  - what a shell starts whose command names another session's snapshot file, or what such a session starts after a search for that name
-    (under 1 in 10,000 runs);
-  - a process whose parent ended, and whose parent's PID went to one of a session: Windows keeps the number (under 0.01% of sessions);
-  - where the start of a process cannot be read, as on macOS, and a new session gets the PID of one that has just ended.
+  - a `claude -p` or `copilot -p` run that you start yourself in an editor, a terminal or a `tmux` server that a session's command
+    opened, as long as both live;
+  - what a launched session starts before it is listed, if its shell had ended by then: it stays the outer session's;
+  - what a `copilot -p` run starts goes to the Claude Code session that started that one.
+- **In the `Σ` of a session that it is no longer under:** one that you talk to, begun while the command that opened its editor or terminal
+  still ran (`code --wait`). Once that has ended it is on its own, but counts there, and is under that session again when it ends
+  (under 0.05% of sessions).
 - **After `/clear`** a run that goes on is the new session's, as a job is (1 to 5% of such runs).
-- **On its own while it runs:** once one look at the processes or the sessions misses it or its session. Its cost stays in the `Σ`.
-- **Possible fix:** a condition for each. Only a shell says whose a snapshot file is, and only by the one it begins with; a child began no
-  earlier than its parent; the walk ends at a listed session; an unread start matches none; a shell's file comes before what was
-  remembered of it; of what a program left behind starts, only `claude -p` and `copilot -p` runs count.
+- **On its own while it runs:** once one look at the processes or the sessions misses it or its session. Its cost stays in the `Σ`. And
+  one that ctop came too late for, where the path of the session's snapshot file has `&`, `;` or `|` in it, or that of `bash.exe` the
+  word `eval`.
+- **Why kept:** each needs a memory of its own for a case that nobody has met.
+- **Possible fix:** none that is worth its cost, at these rates.
 
 ## Not yet checked (not bugs)
 

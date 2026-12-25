@@ -379,6 +379,15 @@ Describe 'Build-Rows: a gone row''s cache' {
     [IO.File]::AppendAllText($out, '{"type":"assistant","message":{"id":"m1","role":"assistant","model":"another","content":[{"type":"text","text":"hi"}],"usage":{"input_tokens":1000,"output_tokens":7}},"parent_tool_use_id":null,"session_id":"' + $sid + '","timestamp":"2026-12-23T10:00:00Z"}' + "`n")
     (@(Get-PeekText (Row)) -join "`n") | Should -Match 'tokens: in 1000  out 7\+'
   }
+  It 'puts a run that goes on without its shell under its session, and not one that you talk to (while starting: <Starting>)' -ForEach @(@{ Starting = $false }, @{ Starting = $true }) {
+    Reset-State (Join-Path $TestDrive ([guid]::NewGuid())); $script:TranscriptIndex = $script:LiveRead = @{}; $script:Departed = @{}; $script:KeptGone = @(); Mock Get-Process { }
+    $script:Unsaved = @{}; $script:LaunchedBy = @{}; foreach ($i in 11, 12, 13) { $script:LaunchedBy[$i] = @{ SessPid = 10; JobPid = 20; Label = 'batch'; Left = $i -ne 13 } }
+    $script:Roster = @(foreach ($x in @(11, 'sdk-cli'), @(12, 'cli'), @(13, 'cli')) { [pscustomobject]@{ sessionId = "s$($x[0])"; pid = $x[0]; cwd = '/w'; kind = 'interactive'; name = "n$($x[0])"; status = 'idle'; entrypoint = $x[1] } })
+    try {
+      if ($Starting) { $script:Start = 'live' }
+      @(Build-Rows | ForEach-Object { "$($_.NAME) $($_._LaunchedBy.SessPid)" }) | Should -Be @('n11 10', 'n12 ', 'n13 10') -Because 'the shell of the third still runs'
+    } finally { $script:Start = $null; $script:Roster = @(); $script:LiveRead = @{}; $script:LaunchedBy = @{} }
+  }
   # each look for one process lists all of them on Windows: 6 ms for each session, up to four times a second
   It 'asks for the processes once for all sessions, and gives each its own figures (while starting: <Starting>)' -ForEach @(@{ Starting = $false }, @{ Starting = $true }) {
     Reset-State (Join-Path $TestDrive ([guid]::NewGuid())); $script:TranscriptIndex = $script:LiveRead = @{}; $script:Departed = @{}; $script:KeptGone = @(); $script:Asked = 0

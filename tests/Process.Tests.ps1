@@ -1,6 +1,11 @@
 ﻿# Stopping a roster poll ends everything it started (Windows only: it needs cmd.exe and Win32_Process).
 # Runs in both Windows CI jobs: PowerShell 7 takes Kill($true), Windows PowerShell 5.1 the parent-id walk.
-BeforeDiscovery { $script:notWindows = [Environment]::OSVersion.Platform -ne 'Win32NT' }
+BeforeDiscovery {
+  $script:notWindows = [Environment]::OSVersion.Platform -ne 'Win32NT'
+  # when clocks go back an hour in autumn, if they do here
+  $back = $null; $u = [datetime]::new(2026, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
+  for ($h = 0; $h -lt 8760 -and -not $back; $h++) { if ([TimeZoneInfo]::Local.GetUtcOffset($u.AddHours($h + 1)) -lt [TimeZoneInfo]::Local.GetUtcOffset($u.AddHours($h))) { $back = $u.AddHours($h + 1) } }
+}
 BeforeAll { . (Join-Path $PSScriptRoot 'Import-Ctop.ps1') }
 
 Describe 'Stop-RosterPoll' -Skip:$script:notWindows {
@@ -86,10 +91,6 @@ Describe 'Get-ProcessDescendants (which processes a stopped poll takes with it)'
 # as a new one, and all the CPU it had ever used went into one window (195% to 1883% for a one-core job, 6 of 54
 # readings on Ubuntu 24.04), or its job as a new job, with no rate.
 Describe 'Update-JobMap: a job''s CPU between two polls' {
-  BeforeDiscovery {
-    $back = $null; $u = [datetime]::new(2026, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
-    for ($h = 0; $h -lt 8760 -and -not $back; $h++) { if ([TimeZoneInfo]::Local.GetUtcOffset($u.AddHours($h + 1)) -lt [TimeZoneInfo]::Local.GetUtcOffset($u.AddHours($h))) { $back = $u.AddHours($h + 1) } }
-  }
   BeforeAll {
     # (the main script's own values, which Import-Ctop does not run)
     foreach ($a in $ctopAst.FindAll({ param($n) $n.GetType().Name -eq 'AssignmentStatementAst' }, $false)) {
@@ -300,10 +301,11 @@ Describe 'Update-JobMap: a job''s CPU between two polls' {
       # each process: pid, parent, name, command, and what names it (its pid, if not given)
       function Look([object[]]$procs, [int[]]$sessions = @(10, 11)) {
         $script:ProcTable = @(foreach ($p in $procs) { [pscustomobject]@{ Pid = $p[0]; Ppid = $p[1]; Name = $p[2]; Cmd = $p[3]; Start = $t0; Born = $(if ($p.Count -gt 4) { $p[4] } else { "$($p[0])" }); Cpu = 1.0 } })
-        $script:Roster = @(foreach ($n in $sessions) { [pscustomobject]@{ pid = $n; sessionId = "s-$n"; cwd = '/w' } }); Update-JobMap
+        $script:Roster = @(foreach ($n in $sessions) { [pscustomobject]@{ pid = $n; sessionId = "s-$n"; cwd = '/w' } }); $script:ProcAt = $t0; Update-JobMap
       }
       function By([int]$id) { $x = $script:LaunchedBy[$id]; if ($x) { "$($x.SessPid)/$($x.JobPid) $($x.Label)" } }
-      function Shell([string]$file, [string]$cmd) { "bash -c source /x/shell-snapshots/snapshot-bash-$file.sh && eval '$cmd'" }
+      # as Windows gives it (Claude Code 2.1.358)
+      function Shell([string]$file, [string]$cmd) { "`"C:\Program Files\Git\bin\bash.exe`" -c `"source /c/u/.claude/shell-snapshots/snapshot-bash-$file.sh 2>/dev/null || true && { eval '$cmd' < /dev/null; } && pwd -P >| /tmp/cwd`"" }
       $one = @(10, 1, 'claude', 'claude'); $two = @(11, 1, 'claude', 'claude')
     }
     It 'keeps the launcher it had, as does what it starts after that' {
@@ -330,6 +332,14 @@ Describe 'Update-JobMap: a job''s CPU between two polls' {
       Look @($one, @(20, 10, 'bash', (Shell 'a' './batch')), @(40, 20, 'claude', 'claude -p one')); By 40 | Should -Be '10/20 batch'
       Look $Procs; By 40 | Should -BeNullOrEmpty; By 22 | Should -BeNullOrEmpty
     }
+    It 'goes to the session whose shell started it, though what holds that shell was another''s' {
+      Look @($one, $two, @(20, 10, 'bash', (Shell 'a' './serve')), @(30, 20, 'node', 'node serve.js'), @(21, 11, 'bash', (Shell 'b' 'ls')))
+      Look @($one, $two, @(30, 20, 'node', 'node serve.js'), @(22, 30, 'bash', (Shell 'b' './batch')), @(40, 22, 'claude', 'claude -p one'))
+      By 30 | Should -Be '10/20 serve'; By 40 | Should -Be '11/22 batch'
+    }
+    It 'counts a shell of Claude Code''s Bash tool as a job, whatever way it reads its file' {
+      Look @($one, @(20, 10, 'bash', 'bash -c ". /x/shell-snapshots/snapshot-bash-a.sh; ./batch"')); @($script:JobMap[10].Jobs).Count | Should -Be 1
+    }
     It 'has none that it had before where no start tells whether it is the same process (macOS)' {
       Look @($one, @(20, 10, 'bash', (Shell 'a' './batch')), @(40, 20, 'claude', 'claude -p one', '')); By 40 | Should -Be '10/20 batch'
       Look @($one, @(40, 30, 'claude', 'claude -p one', '')); By 40 | Should -BeNullOrEmpty
@@ -344,6 +354,53 @@ Describe 'Update-JobMap: a job''s CPU between two polls' {
       Look @($one, @(20, 10, 'bash', (Shell 'a' './batch')), @(11, 20, 'claude', 'claude -p one'), @(21, 11, 'bash', (Shell 'b' './more')), @(40, 21, 'claude', 'claude -p two'))
       Look @($one, @(11, 20, 'claude', 'claude -p one'), @(40, 21, 'claude', 'claude -p two'), @(22, 97, 'bash', (Shell 'b' './last')), @(41, 22, 'claude', 'claude -p three'))
       By 11 | Should -Be '10/20 batch'; By 40 | Should -Be '11/21 more'; By 41 | Should -Be '11/22 last'
+    }
+    It 'knows the file that a shell of a session begins with (<Case>)' -ForEach @(
+      @{ Case = 'Windows'; Cmd = 'bash.exe -c "source /c/u/.claude/shell-snapshots/snapshot-bash-1a-2.sh 2>/dev/null || true && { eval ''./x'' < /dev/null; }"' }
+      @{ Case = 'an option set first'; Cmd = 'bash.exe -c "shopt -u extglob 2>/dev/null || true && source /c/u/.claude/shell-snapshots/snapshot-bash-1a-2.sh && eval ''./x''"' }
+      @{ Case = 'a folder with a blank'; Cmd = 'bash.exe -c "source ''/c/Users/Ada Lovelace/.claude/shell-snapshots/snapshot-bash-1a-2.sh'' && eval ''./x''"' }
+      @{ Case = 'a ps line'; Cmd = 'bash -c source /home/u/.claude/shell-snapshots/snapshot-bash-1a-2.sh && eval ''./x''' }
+      @{ Case = 'its command begins another'; Cmd = 'bash -c source /home/u/.claude/shell-snapshots/snapshot-bash-1a-2.sh && eval ''bash -c "source /x/shell-snapshots/snapshot-bash-9.sh; ./x"''' }
+      @{ Case = 'only its command names one'; Cmd = 'bash -c "shopt -s extglob && eval ''source /x/shell-snapshots/snapshot-bash-9.sh''"'; Want = '' }
+      @{ Case = 'none'; Cmd = 'bash -c ./x'; Want = '' }
+    ) { Get-ShellFile $Cmd | Should -BeExactly $(if ($null -ne $Want) { $Want } else { 'snapshot-bash-1a-2.sh' }) }
+    # the cases of the audit of PR #33
+    It 'goes by the file a shell begins with, not by one that its command names (<Case>)' -ForEach @(
+      @{ Case = 'a shell of no session'; Procs = { , @(22, 99, 'bash', "bash -c 'grep x /x/shell-snapshots/snapshot-bash-a.sh; ./batch'") } }
+      @{ Case = 'a shell of another session'; Procs = { @(21, 11, 'bash', (Shell 'b' 'ls')), @(22, 99, 'bash', (Shell 'b' 'cat /x/shell-snapshots/snapshot-bash-a.sh; ./batch')) }; Want = '11/22 *' }
+      @{ Case = 'a search by another session'; Procs = { @(25, 11, 'rg', 'rg x /x/shell-snapshots/snapshot-bash-a.sh'), @(22, 99, 'bash', (Shell 'a' './batch')) }; Want = '10/22 batch' }
+    ) {
+      Look @($one, $two, @(20, 10, 'bash', (Shell 'a' 'ls'))); Look (@($one, $two) + @(& $Procs) + , @(40, 22, 'claude', 'claude -p one'))
+      if ($Want) { By 40 | Should -BeLike $Want } else { By 40 | Should -BeNullOrEmpty }
+    }
+    It 'is no launch by the session above, where a launched session''s hook or server started it (its shell <Shell>)' -ForEach @(@{ Shell = 'runs' }, @{ Shell = 'has ended' }) {
+      $all = @($one, @(20, 10, 'bash', (Shell 'a' './batch')), @(11, 20, 'claude', 'claude -p one'), @(25, 11, 'node', 'node mcp-server.js'), @(40, 25, 'claude', 'claude -p two'))
+      Look $all; if ($Shell -eq 'has ended') { Look @($all | Where-Object { $_[0] -ne 20 }) }
+      By 11 | Should -Be '10/20 batch'; By 40 | Should -BeNullOrEmpty
+    }
+    # the audit of PR #35: such a server runs before Claude Code lists its session, and was the outer session's for good
+    It 'is no launch by the session above either where ctop saw the server before the launched session was listed (its shell <Shell>)' -ForEach @(@{ Shell = 'runs' }, @{ Shell = 'has ended' }) {
+      $all = @($one, @(20, 10, 'bash', (Shell 'a' './batch')), @(11, 20, 'claude', 'claude -p one'), @(25, 11, 'node', 'node mcp-server.js'))
+      Look $all @(10); By 25 | Should -Be '10/20 batch'
+      if ($Shell -eq 'has ended') { $all = @($all | Where-Object { $_[0] -ne 20 }) }
+      Look $all; Look ($all + , @(40, 25, 'claude', 'claude -p two'))
+      By 11 | Should -Be '10/20 batch'; By 25 | Should -BeNullOrEmpty; By 40 | Should -BeNullOrEmpty
+    }
+    It 'goes to the session whose shell started it, once that is listed, though the shell was the outer session''s till then' {
+      $all = @($one, @(20, 10, 'bash', (Shell 'a' './batch')), @(11, 20, 'claude', 'claude -p one'), @(21, 11, 'bash', (Shell 'b' './more')), @(40, 21, 'claude', 'claude -p two'))
+      Look $all @(10); By 40 | Should -Be '10/20 batch'
+      Look (@($one, @(11, 20, 'claude', 'claude -p one'), @(26, 11, 'bash', (Shell 'b' 'ls')), @(21, 99, 'bash', (Shell 'b' './more')), @(40, 21, 'claude', 'claude -p two')))
+      By 40 | Should -Be '11/21 more'
+    }
+    It 'has none where no start tells a session from the next one with its pid (macOS)' {
+      Look @(@(10, 1, 'claude', 'claude', ''), @(20, 10, 'bash', (Shell 'a' './batch')), @(40, 20, 'claude', 'claude -p one')); By 40 | Should -Be '10/20 batch'
+      Look @(@(10, 1, 'claude', 'claude', ''), @(22, 99, 'bash', (Shell 'a' './batch')), @(40, 20, 'claude', 'claude -p one'), @(41, 22, 'claude', 'claude -p two')); By 40 | Should -BeNullOrEmpty; By 41 | Should -BeNullOrEmpty
+    }
+    # an editor or a terminal that a command of a session opened: what you start there later is yours
+    It 'is a run: a session that you talk to is under another only while its shell goes on' {
+      $all = @($one, @(20, 10, 'bash', (Shell 'a' 'code .')), @(30, 20, 'Code', 'Code .'), @(40, 30, 'claude', 'claude -p one'), @(50, 30, 'claude', 'claude'))
+      Look $all; foreach ($run in $true, $false) { (Get-Launch 50 $run).SessPid | Should -Be 10 }
+      Look @($all | Where-Object { $_[0] -ne 20 }); (Get-Launch 40 $true).SessPid | Should -Be 10; Get-Launch 50 $false | Should -BeNullOrEmpty; Get-Launch $null $true | Should -BeNullOrEmpty
     }
   }
   It 'reads the arguments of such a run whole on Linux' -Skip:(-not $IsLinux) {
@@ -410,6 +467,17 @@ Describe 'the process table finds the parent of what a Git Bash script starts' -
       $script:PsSays = "      PID    PPID    PGID     WINPID   TTY`n      200     100     100         20  ?`n      300     177     100         30  ?`n      177       1     177         77  ?`n      400     200     100         40  ?`n      100       1     100         10  ?`n"
       $by = @{}; foreach ($p in @(& ([scriptblock]::Create($text)) $null)) { $by[$p.Pid] = $p.Ppid }
       "$($by[20]) $($by[30]) $($by[40])" | Should -Be '10 20 20'
+    }
+    It 'takes no process for the parent of an older one: it has the PID of a parent that ended' {
+      $at = [datetime]'2026-12-25T10:00:00'
+      Mock Get-CimInstance { foreach ($p in @(10, 1, 0), @(20, 10, 5), @(30, 20, 2), @(40, 30, 3), @(50, 20, $null), @(60, 50, 9)) { [pscustomobject]@{ ProcessId = $p[0]; ParentProcessId = $p[1]; Name = 'x.exe'; CreationDate = $(if ($null -ne $p[2]) { $at.AddSeconds($p[2]) }) } } }
+      $by = @{}; foreach ($p in @(& $script:ProcScript $null)) { $by[$p.Pid] = $p.Ppid }
+      "$($by[20]) $($by[30]) $($by[40]) $($by[50]) $($by[60])" | Should -Be '10 0 30 20 50' -Because '30 began before 20 did; the start of 50 cannot be read'
+    }
+    It 'keeps the parent of one that began in the second of the two hours that clocks repeat in autumn' -Skip:(-not $back) -ForEach @(@{ Back = $back }) {
+      Mock Get-CimInstance { foreach ($p in @(10, 1, -10), @(20, 10, 10), @(30, 20, 5)) { [pscustomobject]@{ ProcessId = $p[0]; ParentProcessId = $p[1]; Name = 'x.exe'; CreationDate = $Back.AddMinutes($p[2]).ToLocalTime() } } }
+      $by = @{}; foreach ($p in @(& $script:ProcScript $null)) { $by[$p.Pid] = $p.Ppid }
+      "$($by[20]) $($by[30])" | Should -Be '10 0' -Because 'the second began 20 minutes after the first, whose clock said 40 minutes more'
     }
     It 'gives up in time on one that closes its output and does not end' {
       $bash = Find-GitBash
