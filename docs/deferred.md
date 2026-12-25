@@ -726,6 +726,16 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 - **Possible fix:** go on showing what the last version saved while the transcripts are read again. Its figures would be the old version's until
   then, wrong ones that the update corrects among them.
 
+### D113. Copilot CLI calls whose price the log does not settle
+
+- **Where:** the `session.usage_record` case of `Update-CopilotCliScan`.
+- **What happens (inference from the published types of CLI 1.0.129; no such call is in the logs of one computer):** a session set to the
+  `flex` service tier is priced at standard rates, where OpenAI's flex rates are half. A call that Copilot bills, for which the log gives no
+  credits (`aiCreditsStatus` is `unavailable`), looks like one on your own key, and gets its API price.
+- **Why kept:** the CLI's records name neither the tier nor the key of a call since 1.0.116.
+- **Possible fix:** for the tier, follow `session.start`'s `serviceTier` and `session.service_tier_changed`, once a log has them. For the
+  key, none without another field in the record.
+
 ### D114. A subagent's transcript that can't be opened counts as $0.00
 
 - **Where:** `Update-Scan`, `Get-AgentCost`.

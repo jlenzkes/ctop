@@ -330,7 +330,8 @@ a long history costs about what one screenful does.
 ### Pricing
 
 COST, RATE and RECACHE use a built-in table of API list prices (Claude Code rows, Copilot CLI rows, and
-Copilot chats on your own API key). Peek's PRICES line says where they come from. To use other rates,
+Copilot chats on your own API key). It has Anthropic's Claude models and, for Copilot CLI rows alone,
+OpenAI's GPT-6 models. Peek's PRICES line says where they come from. To use other rates,
 pass `-PricingFile` a JSON array, in match order (the first row whose `Match` regex fits the model id, and whose `MaxPrompt` if any, wins),
 of rates in dollars per million tokens:
 
@@ -344,8 +345,10 @@ of rates in dollars per million tokens:
 
 `In` / `Out` are input and output tokens, `Read` cache reads, `W5` / `W1h` 5-minute and 1-hour cache
 writes; every one is required. `MaxPrompt`, optional, limits a row to requests of at most that many
-prompt tokens (for tiered prices). The file replaces the built-in table: replies from a model it doesn't
-match add nothing to COST (a session with only those shows `-`). Restart ctop after editing the file; it then recomputes the totals saved at the old rates.
+prompt tokens (for tiered prices). A call on an OpenAI model takes `W5` for its cache writes. The file
+replaces the built-in table: replies from a model it doesn't match add nothing to COST (a session with
+only those shows `-`). Restart ctop after editing the file; it then recomputes the totals saved at the
+old rates.
 
 A Claude Code call is priced the way it was billed: at the model's fast mode rates when it ran at fast
 speed, 1.1 times the price for US-only inference, and half for the Batch API. With `-PricingFile`, a fast
@@ -397,8 +400,9 @@ Cline uses its own recorded cost without the table.
   `workspace.yaml`. A session is live while a process holds its `inuse.<pid>.lock`, and gone at its
   `session.shutdown` (or its log's last write, if it was killed). These sessions are listed whatever their
   KIND (a `copilot -p` run is `headless`), without `-All`. COST is each model call's tokens at the model's
-  API price: the CLI records a cost of 0 for a call on your own key; peek says when some calls had no
-  price. One that a Claude Code session's command started is drawn under that session, as a `claude -p` run is.
+  API price, for Claude and OpenAI's GPT-6 models: the CLI records a cost of 0 for a call on your own
+  key; peek says when some calls had no price, or were billed by Copilot. One that a Claude Code session's
+  command started is drawn under that session, as a `claude -p` run is.
   A question the CLI asks you (`ask_user`) shows as `waiting`. `y` copies `copilot --resume <id>`.
   CPU and MEM are blank. Tested on Windows with CLI 1.0.114.
 - **Cline** (its VS Code extension or its `cline` command). ctop reads Cline's own session files

@@ -113,7 +113,7 @@
   sees. Width: -MaxWidth, else the window's, else 200 columns.
 
 .NOTES
-  VERSION 2026.12.24.9 — calendar versioning: YYYY.MM.DD of the build, then that day's build
+  VERSION 2026.12.24.10 — calendar versioning: YYYY.MM.DD of the build, then that day's build
   number. Shown as "build …" at the end of the instrument strip (line 2), on the help screen and
   on any crash message; -Version prints it.
   Release notes: CHANGELOG.md, beside this script.
@@ -153,7 +153,7 @@ param(
   [switch]$Version,
   [Parameter(DontShow)][switch]$Worker
 )
-$script:CtopVersion = '2026.12.24.9'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
+$script:CtopVersion = '2026.12.24.10'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
 if ($Version) { "ctop $script:CtopVersion"; return }
 # CTOP_TRACE=<file>: each process appends when it reaches a startup phase (Unix ms, ms since its own start,
 # role, phase), to see where startup time goes. Off unless set; failures to write are ignored.
@@ -849,7 +849,7 @@ function Get-RunAgents([string]$sessionId) {
 }
 
 # ---- pricing (USD per million tokens) --------------------------------------------
-# Source: platform.claude.com/docs/en/about-claude/pricing, read 2026-12-21, every row (Haiku 3.5's, since dropped
+# Source: platform.claude.com/docs/en/about-claude/pricing, read 2026-12-24, every row (Haiku 3.5's, since dropped
 # from that page, on 2026-10-20). The -fast rows: that page's fast mode prices ($16/$80 Fable / Mythos 5.2, $8/$40
 # Opus 5.6 and 5.5, $10/$50 Opus 5), with its cache multipliers on top, as it says they stack (writes 1.25x and 2x;
 # reads 0.025x on 5.2, 0.05x on Opus 5.6 and 5.5). Microsoft Foundry has them as deployments of their own
@@ -863,7 +863,7 @@ function Get-RunAgents([string]$sessionId) {
 # (input + cache reads + cache writes) is at most that many tokens (Haiku 5.5 is tiered at 100k).
 # Bump PriceVer whenever this table changes: cached cost totals from an older table are recomputed.
 $script:PriceVer = 7   # the price table's version: raise it with any change to the table
-$script:PriceFrom = 'the built-in table, read 2026-12-21 (-PricingFile for your own)'   # the date in the Source line above; peek and help show it
+$script:PriceFrom = 'the built-in table, read 2026-12-24 (-PricingFile for your own)'   # the date in both tables' Source lines; peek and help show it
 # ScanVer: the version of what a scan extracts. Raise it whenever that changes: cached scan state saved under
 # another version is redone once. So the first start after that reads every transcript from its beginning (24 Dec 2026, 1.8 GB: 21 s till
 # ten sessions had their details, 5 s from saved scans): raise it once for several changes.
@@ -886,7 +886,29 @@ $script:Pricing = @(
   @{ Match = 'haiku-3-5';            In = 0.8; W5 = 1;     W1h = 1.6; Read = 0.08; Out = 4 }
   @{ Match = 'haiku-';               In = 1;   W5 = 1.25;  W1h = 2;   Read = 0.1;  Out = 5 }
 )
-# -PricingFile: your own table in place of the one above. A JSON array, in match order, of
+# OpenAI's models, for Copilot CLI's calls alone: which counts of a chat on one of them take in the cached tokens is not established.
+# Source: developers.openai.com/api/docs/pricing, read 2026-12-24, standard rates. A prompt of more than 272,000 tokens, cached ones
+# included, has the higher rates for the whole call. W5 is the 30-minute cache write, what a request gets that asks for no other, and
+# W1h the 12-hour one (the CLI's log gives a lifetime for Claude's calls only). No cost from this table is saved: PriceVer is not its.
+$script:OpenAIPricing = @(
+  @{ Match = '^gpt-6\.3-astra(-\d{4}-\d\d-\d\d)?$';  MaxPrompt = 272000;  In = 8;    W5 = 10;     W1h = 20;    Read = 0.4;   Out = 40 }
+  @{ Match = '^gpt-6\.3-astra(-\d{4}-\d\d-\d\d)?$';                       In = 16;   W5 = 20;     W1h = 40;    Read = 0.8;   Out = 60 }
+  @{ Match = '^gpt-6\.2-astra(-\d{4}-\d\d-\d\d)?$';  MaxPrompt = 272000;  In = 8;    W5 = 10;     W1h = 20;    Read = 0.4;   Out = 40 }
+  @{ Match = '^gpt-6\.2-astra(-\d{4}-\d\d-\d\d)?$';                       In = 16;   W5 = 20;     W1h = 40;    Read = 0.8;   Out = 60 }
+  @{ Match = '^gpt-6-astra(-\d{4}-\d\d-\d\d)?$';     MaxPrompt = 272000;  In = 10;   W5 = 12.5;   W1h = 25;    Read = 1;     Out = 50 }
+  @{ Match = '^gpt-6-astra(-\d{4}-\d\d-\d\d)?$';                          In = 20;   W5 = 25;     W1h = 50;    Read = 2;     Out = 75 }
+  @{ Match = '^gpt-6\.2-sol(-\d{4}-\d\d-\d\d)?$';    MaxPrompt = 272000;  In = 2;    W5 = 2.5;    W1h = 5;     Read = 0.1;   Out = 10 }
+  @{ Match = '^gpt-6\.2-sol(-\d{4}-\d\d-\d\d)?$';                         In = 4;    W5 = 5;      W1h = 10;    Read = 0.2;   Out = 15 }
+  @{ Match = '^gpt-6\.1-sol(-\d{4}-\d\d-\d\d)?$';    MaxPrompt = 272000;  In = 2;    W5 = 2.5;    W1h = 5;     Read = 0.1;   Out = 10 }
+  @{ Match = '^gpt-6\.1-sol(-\d{4}-\d\d-\d\d)?$';                         In = 4;    W5 = 5;      W1h = 10;    Read = 0.2;   Out = 15 }
+  @{ Match = '^gpt-6-sol(-\d{4}-\d\d-\d\d)?$';       MaxPrompt = 272000;  In = 2;    W5 = 2.5;    W1h = 5;     Read = 0.2;   Out = 10 }
+  @{ Match = '^gpt-6-sol(-\d{4}-\d\d-\d\d)?$';                            In = 4;    W5 = 5;      W1h = 10;    Read = 0.4;   Out = 15 }
+  @{ Match = '^gpt-6\.1-terra(-\d{4}-\d\d-\d\d)?$';  MaxPrompt = 272000;  In = 1;    W5 = 1.25;   W1h = 2.5;   Read = 0.05;  Out = 5 }
+  @{ Match = '^gpt-6\.1-terra(-\d{4}-\d\d-\d\d)?$';                       In = 2;    W5 = 2.5;    W1h = 5;     Read = 0.1;   Out = 7.5 }
+  @{ Match = '^gpt-6-luna(-\d{4}-\d\d-\d\d)?$';      MaxPrompt = 272000;  In = 0.1;  W5 = 0.125;  W1h = 0.25;  Read = 0.01;  Out = 0.5 }
+  @{ Match = '^gpt-6-luna(-\d{4}-\d\d-\d\d)?$';                           In = 0.2;  W5 = 0.25;   W1h = 0.5;   Read = 0.02;  Out = 0.75 }
+)
+# -PricingFile: your own table in place of both above. A JSON array, in match order, of
 #   { "Match": "<regex on the model id>", "In": n, "W5": n, "W1h": n, "Read": n, "Out": n, "MaxPrompt": n? }
 # in dollars per million tokens (W5 / W1h: 5-minute / 1-hour cache writes; Read: cache reads). Every rate
 # is required (a missing one would price at $0 without a word). Cached costs are versioned by the file's
@@ -936,21 +958,22 @@ function Get-CopilotPricingModel([string]$id) { ($id.Trim() -split '/')[-1] }
 # rate, a -PricingFile with no fast rule, none for a prompt this long, or one below a broader rule that fits
 # both ids (first match wins, as everywhere in the table), an id that is a fast one already. The cache multipliers are
 # in the row.
-function Get-Price([string]$model, [long]$prompt = 0, [string]$speed = '') {
+function Get-Price([string]$model, [long]$prompt = 0, [string]$speed = '', $table = $script:Pricing) {
   if ($speed -ceq 'fast' -and $model -and $model -notmatch '-fast$') {
-    foreach ($p in (Get-PriceRows "$model-fast")) {
+    foreach ($p in (Get-PriceRows "$model-fast" $table)) {
       if (-not $p.MaxPrompt -or $prompt -le $p.MaxPrompt) { if ($model -notmatch $p.Match) { return $p }; break }
     }
   }
-  foreach ($p in (Get-PriceRows $model)) { if (-not $p.MaxPrompt -or $prompt -le $p.MaxPrompt) { return $p } }
+  foreach ($p in (Get-PriceRows $model $table)) { if (-not $p.MaxPrompt -or $prompt -le $p.MaxPrompt) { return $p } }
   return $null
 }
-# The table's rows that fit a model id, in order. Looked up once for each id and table: a transcript has thousands of calls on the same few.
+# The table's rows that fit a model id, in order. Looked up once for each id till the other table is asked: a transcript has thousands of calls on
+# the same few.
 $script:PriceRows = $null
-function Get-PriceRows([string]$model) {
-  if (-not $script:PriceRows -or -not [object]::ReferenceEquals($script:PriceRows.Of, $script:Pricing)) { $script:PriceRows = @{ Of = $script:Pricing; Rows = @{} } }
+function Get-PriceRows([string]$model, $table) {
+  if (-not $script:PriceRows -or -not [object]::ReferenceEquals($script:PriceRows.Of, $table)) { $script:PriceRows = @{ Of = $table; Rows = [hashtable]::new([StringComparer]::Ordinal) } }
   $r = $script:PriceRows.Rows[$model]
-  if ($null -eq $r) { $r = $script:PriceRows.Rows[$model] = @(foreach ($p in $script:Pricing) { if ($model -match $p.Match) { $p } }) }
+  if ($null -eq $r) { $r = $script:PriceRows.Rows[$model] = @(foreach ($p in $table) { if ($model -match $p.Match) { $p } }) }
   return ,$r
 }
 # What multiplies a call's price: 1.1 for US-only inference ("inference_geo":"us": every kind of token, on fast
@@ -4299,8 +4322,10 @@ function Update-CopilotCliScan([IO.FileInfo]$f) {
           $sourceModel = [string]$u.model
         } catch { break }
         $model = Get-CopilotPricingModel $sourceModel
-        $billed = [bool]($u.isByok -eq $false)
-        $p = if (-not $billed) { Get-Price $model $in }
+        # billed by Copilot: isByok false, or (from CLI 1.0.116 on, whose records have no isByok) an amount of credits
+        # reported for the call: inference from the CLI's published types, as no such record was at hand
+        $billed = $u.isByok -eq $false -or ($u.aiCreditsStatus -and $u.aiCreditsStatus -cne 'unavailable')
+        $p = if (-not $billed) { Get-Price $model $in -Table $(if ($model -like 'gpt-*') { $script:OpenAIPricing } else { $script:Pricing }) }
         if ($p) { try { $ttl = [long]$u.cachePolicyTtlSeconds } catch { break } }
         $st.Calls++; $st.InTok += $in; $st.OutTok += $out; $st.CacheR += $cr; $st.CacheW += $cw
         if ($own) {   # the session's own context, not a subagent's
@@ -7090,7 +7115,7 @@ function Exit-Refused([string]$why) {
   exit 2
 }
 if ($PricingFile) {
-  try { $pf = Import-PricingFile $PricingFile; $script:Pricing = $pf.Table; $script:PriceVer = $pf.Ver; $script:PriceFrom = "-PricingFile $PricingFile" }
+  try { $pf = Import-PricingFile $PricingFile; $script:Pricing = $script:OpenAIPricing = $pf.Table; $script:PriceVer = $pf.Ver; $script:PriceFrom = "-PricingFile $PricingFile" }
   catch { Exit-Refused "-PricingFile: $($_.Exception.Message)" }
 }
 try { $script:KeepMin = Resolve-Keep -Keep $Keep -SubagentWindowSeconds $(if ($PSBoundParameters.ContainsKey('SubagentWindow')) { $SubagentWindow } else { $null }) }
