@@ -303,7 +303,8 @@ Describe 'Update-JobMap: a job''s CPU between two polls' {
         $script:Roster = @(foreach ($n in $sessions) { [pscustomobject]@{ pid = $n; sessionId = "s-$n"; cwd = '/w' } }); $script:ProcAt = $t0; Update-JobMap
       }
       function By([int]$id) { $x = $script:LaunchedBy[$id]; if ($x) { "$($x.SessPid)/$($x.JobPid) $($x.Label)" } }
-      function Shell([string]$file, [string]$cmd) { "bash -c source /x/shell-snapshots/snapshot-bash-$file.sh && eval '$cmd'" }
+      # as Windows gives it (Claude Code 2.1.358)
+      function Shell([string]$file, [string]$cmd) { "`"C:\Program Files\Git\bin\bash.exe`" -c `"source /c/u/.claude/shell-snapshots/snapshot-bash-$file.sh 2>/dev/null || true && { eval '$cmd' < /dev/null; } && pwd -P >| /tmp/cwd`"" }
       $one = @(10, 1, 'claude', 'claude'); $two = @(11, 1, 'claude', 'claude')
     }
     It 'keeps the launcher it had, as does what it starts after that' {
@@ -345,6 +346,15 @@ Describe 'Update-JobMap: a job''s CPU between two polls' {
       Look @($one, @(11, 20, 'claude', 'claude -p one'), @(40, 21, 'claude', 'claude -p two'), @(22, 97, 'bash', (Shell 'b' './last')), @(41, 22, 'claude', 'claude -p three'))
       By 11 | Should -Be '10/20 batch'; By 40 | Should -Be '11/21 more'; By 41 | Should -Be '11/22 last'
     }
+    It 'knows the file that a shell of a session begins with (<Case>)' -ForEach @(
+      @{ Case = 'Windows'; Cmd = 'bash.exe -c "source /c/u/.claude/shell-snapshots/snapshot-bash-1a-2.sh 2>/dev/null || true && { eval ''./x'' < /dev/null; }"' }
+      @{ Case = 'an option set first'; Cmd = 'bash.exe -c "shopt -u extglob 2>/dev/null || true && source /c/u/.claude/shell-snapshots/snapshot-bash-1a-2.sh && eval ''./x''"' }
+      @{ Case = 'a folder with a blank'; Cmd = 'bash.exe -c "source ''/c/Users/Ada Lovelace/.claude/shell-snapshots/snapshot-bash-1a-2.sh'' && eval ''./x''"' }
+      @{ Case = 'a ps line'; Cmd = 'bash -c source /home/u/.claude/shell-snapshots/snapshot-bash-1a-2.sh && eval ''./x''' }
+      @{ Case = 'its command begins another'; Cmd = 'bash -c source /home/u/.claude/shell-snapshots/snapshot-bash-1a-2.sh && eval ''bash -c "source /x/shell-snapshots/snapshot-bash-9.sh; ./x"''' }
+      @{ Case = 'only its command names one'; Cmd = 'bash -c "shopt -s extglob && eval ''source /x/shell-snapshots/snapshot-bash-9.sh''"'; Want = '' }
+      @{ Case = 'none'; Cmd = 'bash -c ./x'; Want = '' }
+    ) { Get-ShellFile $Cmd | Should -BeExactly $(if ($null -ne $Want) { $Want } else { 'snapshot-bash-1a-2.sh' }) }
     # the cases of the audit of PR #33
     It 'goes by the file a shell begins with, not by one that its command names (<Case>)' -ForEach @(
       @{ Case = 'a shell of no session'; Procs = { , @(22, 99, 'bash', "bash -c 'grep x /x/shell-snapshots/snapshot-bash-a.sh; ./batch'") } }

@@ -5080,8 +5080,8 @@ function Get-JobSource($c, [string]$kind, $leaf) {
   return $leaf
 }
 # The file with which Claude Code's Bash tool begins each shell of a session, by that shell's command line; '' if it is none of its.
-# (bash -c "source ~/.claude/shell-snapshots/snapshot-… && …": what a command later in the line names says nothing.)
-function Get-ShellFile([string]$cmd) { if ($cmd -match '^[^&|;]*\ssource\s[^&|;]*shell-snapshots[\\/](snapshot-[\w.-]+)') { $Matches[1] } else { '' } }
+# (bash -c "source ~/.claude/shell-snapshots/snapshot-… && eval '…'": what comes after the eval is the command, and what that names says nothing.)
+function Get-ShellFile([string]$cmd) { if ($cmd -match '^(?:(?!\beval\s).)*?\bsource\s[^&|;]*?shell-snapshots[\\/](snapshot-[\w.-]+)') { $Matches[1] } else { '' } }
 # Adds to $launched what goes on after the shell that started it has ended (… &): no chain of parents leads from the session to it.
 # Two things say whose it is. A shell of Claude Code's Bash tool names in its command line a file that one session alone has (Git Bash on
 # Windows leaves such a shell behind, though not for nohup or env: D87). And a process seen under a session before stays its own while both
