@@ -2,6 +2,18 @@
 
 Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build number. Newest first.
 
+## 2026.12.24.12 — a launched session stays under its launcher when it ends
+
+- A `claude -p` or `copilot -p` run that a session's command started stays under that session when it ends: dimmed, in the place it had,
+  for as long as ended sessions are listed. It moved to the ended ones at the bottom. If the launcher has ended too, the run is listed
+  with it there. One that is still running when its launcher ends stands on its own, as before.
+- ctop remembers who launched a run. After you start it again, a run that has ended is still under its launcher and in its `Σ`. For this it
+  adds a line for each launch to its closed-sessions log: the time, the IDs of the two sessions and the run's start, not the command.
+- A run that no ctop of this version or later saw running stands on its own once it has ended, as before: nothing that Copilot CLI writes
+  says who launched it. So does a session that you have run again yourself since.
+- Tried on Windows with a real `copilot -p` run (CLI 1.0.129) that a Claude Code session launched, the model's answer made up: it stayed
+  under that session as it ended, and was there again after ctop was started anew.
+
 ## 2026.12.24.11 — ctop rests between two updates of the screen
 
 - Once ctop has started, it rests after each update of the screen for as long as the update took, 2 s at most. With many sessions an

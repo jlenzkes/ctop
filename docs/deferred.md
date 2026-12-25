@@ -15,7 +15,8 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 5. **Not in the queue:** no fix is known, it waits on evidence ctop does not have, or the fix costs more than the fault.
    Each entry keeps what would change that: D4, D5, D6, D7, D8, D11, D12, D13, D14, D15, D17, D18, D22, D23, D26, D30, D31, D32, D38,
    D39, D43, D50, D51, D52, D55, D57, D58, D59, D65, D66, D74, D75, D76, D77, D78, D79, D83, D84, D87, D89, D91, D95, D96,
-   D99, D100, D102, D103, D104, D106, D107, D108, D110, D111, D112. (D7, D12 and D32 on the owner's word, 24 Dec 2026. Look at
+   D99, D100, D102, D103, D104, D106, D107, D108, D110, D111, D112,
+   D113, D114, D115. (D7, D12 and D32 on the owner's word, 24 Dec 2026. Look at
    one again when what its entry says would call for it has happened.)
 
 ## Behaviour
@@ -395,12 +396,15 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 
 ### D65. A launched session that is run again elsewhere moves its cost, and what it launches, between launchers
 
-- **Where:** `$script:Launched` in `Sort-Rows`, which knows a launched session by its ID, not by each run of it.
+- **Where:** `$script:Launched` in `Sort-Rows`, which keeps one launch for each session, the last one, not one for each run of it.
 - **What happens:** P's job launches C. If another session's job then resumes C, C's whole cost counts for that session
   and none of it for P. If you resume C yourself and it launches D, D's cost is added to P's `Σ` too. C's own later cost
-  is not.
-- **Why kept:** none of the 188 sessions on one machine that a program launched was ever resumed.
-- **Possible fix:** remember each run (session ID, PID and start) with what it cost and what it launched.
+  is not, unless C is a `claude -p` session that you resumed and ended while no ctop ran: its transcript does not say when a run began,
+  so ctop, started again within the keep window of its first end, takes your run for the launched one.
+- **Why kept:** none of the 188 Claude Code sessions on one machine that a program launched was ever resumed. A script there did
+  resume three Copilot CLI ones, 6 or 7 times each in an evening (24 Dec 2026); whether other sessions launched some of those runs, their
+  logs do not say.
+- **Possible fix:** remember each run (session ID and start, as the log's launch lines have it) with what it cost and what it launched.
 
 ### D66. TURNS counts by the shapes Claude Code writes today
 
@@ -701,11 +705,12 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 ### D111. What a launched Copilot CLI session's cost can get wrong in its launcher's total
 
 - **Where:** `Update-CopilotCliRoster`, `Set-LaunchCost`, `New-CopilotCliRow`. ctop knows a run by its session's ID and by the process that
-  holds the session's lock.
+  holds the session's lock; once it has ended, by its start (`Find-EndedLaunch`).
 - **What happens (Sol, rounds 1 and 2 on PR #28, with made-up logs and processes; none seen):** you resume a run yourself before ctop's next look after
-  its end, 2 s: its last call is not counted, or, where yours has ended by then too, yours is. A launcher that resumes a session you had used
+  its end, 2 s: its last call is not counted, or, where yours has ended by then too, yours is. If you resume it while the launched run still
+  runs, yours can be taken for the launcher's for good (Neon on PR #32, by reading). A launcher that resumes a session you had used
   counts all of it. A process that gets the PID of a launched one, and opens another session before the next look at the processes, hangs
-  from the wrong launcher until that look. A log rewritten to hold no call keeps the amount and loses the `+`; while a log can't be read, the
+  from the wrong launcher until that look, and again once it has ended. A log rewritten to hold no call keeps the amount and loses the `+`; while a log can't be read, the
   amount before its last call shows with no `+`. A log that is deleted, or left with no prompt, is looked for at each poll until the folder goes. A session whose calls cost $0.00 and then has one with no price reads `$0.00+`, not unknown.
 - **Also:** the calls of a launched Claude Code session's subagents that have no price give no `+`; a run that a subagent started is drawn under the
   session, as a `claude -p` run is.
@@ -744,6 +749,22 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   session's `Σ` leaves out what that subagent cost, with nothing that says so. ctop tries again with each refresh.
 - **Why kept:** Claude Code does not hold its files so; none has been seen.
 - **Possible fix:** an `Unread` mark on the scan, as a Copilot CLI log's has, and a `+` after the `Σ`.
+
+### D115. A launched run that no ctop saw running stands on its own
+
+- **Where:** `Update-JobMap`, which learns from the processes who launched whom; `Write-Launches` and `Read-ClosedHistory`, which keep it.
+- **What happens:** a run that began and ended while no ctop ran, between two of ctop's looks at the processes, or while only a build before
+  2026.12.24.12 ran, is listed on its own once it has ended, and is in no launcher's `Σ`. So is one that ended more than a day after its
+  launch was logged, if ctop was started only after that end: of the log, ctop reads the keep window and the day before it. After a start a
+  launcher's `Σ` has only the ended runs that are listed, and nothing says that there were more: those past the keep window, and
+  `claude -p` runs that saved no transcript.
+- **What was looked at (24 Dec 2026, one computer):** a Copilot CLI session's folder, the `session.start` and `session.resume` lines of its
+  log and Copilot's own logs (`~/.copilot/logs`) name no other session and no parent process. A launcher's transcript has the command,
+  which need not name the session, and a session can name one that it did not launch.
+- **Also:** ctops that run at the same time each add a line for a launch, as does each start with `keep 0`, which does not read the log.
+  None is ever taken out, as with closed sessions. 5,000 of them add about 0.1 s to a start.
+- **Why kept:** a guess, by time or by folder, would put some runs under the wrong session.
+- **Possible fix:** none, until a run's own files name its launcher.
 
 ### D116. Every update of the screen builds the whole table anew
 

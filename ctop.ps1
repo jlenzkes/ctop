@@ -114,7 +114,7 @@
   sees. Width: -MaxWidth, else the window's, else 200 columns.
 
 .NOTES
-  VERSION 2026.12.24.11 — calendar versioning: YYYY.MM.DD of the build, then that day's build
+  VERSION 2026.12.24.12 — calendar versioning: YYYY.MM.DD of the build, then that day's build
   number. Shown as "build …" at the end of the instrument strip (line 2), on the help screen and
   on any crash message; -Version prints it.
   Release notes: CHANGELOG.md, beside this script.
@@ -154,7 +154,7 @@ param(
   [switch]$Version,
   [Parameter(DontShow)][switch]$Worker
 )
-$script:CtopVersion = '2026.12.24.11'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
+$script:CtopVersion = '2026.12.24.12'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
 if ($Version) { "ctop $script:CtopVersion"; return }
 # CTOP_TRACE=<file>: each process appends when it reaches a startup phase (Unix ms, ms since its own start,
 # role, phase), to see where startup time goes. Off unless set; failures to write are ignored.
@@ -2265,7 +2265,8 @@ function Get-PeekThinkingLine($act) { $e = Get-ThinkingLevel $act; if ($e) { "  
 # Peek's line on the session whose command started this one.
 function Get-PeekLauncher($r) {
   if (-not $r._Launcher) { return $null }
-  Peek-Block 'LAUNCHED BY' "$($r._Launcher), from its job (pid $($r._LaunchedBy.JobPid)): $($r._LaunchedBy.Label)"
+  $by = $r._LaunchedBy   # (of a run that ended before ctop started, its job is not known: Find-EndedLaunch)
+  Peek-Block 'LAUNCHED BY' "$($r._Launcher)$(if ($by.JobPid) { ", from its job (pid $($by.JobPid)): $($by.Label)" })"
 }
 # Peek's lines on time, and TURNS, with $more after it. A subagent has no TURNS: you type to its session.
 function Get-PeekTimeLines($r, [string]$more = '') {
@@ -2949,16 +2950,23 @@ function ConvertFrom-ClosedAt($value) {
 # earlier runs can be shown. Unreadable lines are skipped. Parsing all of a long log takes seconds, so lines from over
 # a day before the keep window are left out first, by comparing text: a line starts with its time (the day: that time is
 # local, and zones differ). Not by their place in the log: a clock that was far behind leaves an old time among later ones.
-function Read-ClosedHistory([string]$Path, [int]$KeepMin = -1) {
+# $Launches is given the launches among those lines (Write-Launches), the last one of each session.
+function Read-ClosedHistory([string]$Path, [int]$KeepMin = -1, [hashtable]$Launches = @{}) {
   $h = @{}; $now = Get-Date
   if (-not $Path -or -not (Test-Path -LiteralPath $Path)) { return $h }
-  $cut = if ($KeepMin -ge 0) { '{"closedAt":"' + $now.AddMinutes(-$KeepMin).AddDays(-1).ToString('s') } else { '' }
+  $from = if ($KeepMin -ge 0) { $now.AddMinutes(-$KeepMin).AddDays(-1).ToString('s') }
+  $cut = if ($from) { '{"closedAt":"' + $from } else { '' }; $launchCut = '{"launchedAt":"' + $from
   # shared: another ctop can be writing to it (a UTF-8 BOM, which Windows PowerShell writes, is dropped)
   $lines = @((Read-SharedText $Path).Split([char]10) -cge $cut)
   for ($i = $lines.Count - 1; $i -ge 0; $i--) {
     $l = $lines[$i]
     if (-not $l.TrimStart().StartsWith('{')) { continue }
+    $isLaunch = $l.StartsWith('{"launchedAt":'); if ($isLaunch -and $l -clt $launchCut) { continue }
     try { $r = ConvertFrom-Json -InputObject $l -ErrorAction Stop } catch { continue }
+    if ($isLaunch) {
+      $id = [string]$r.id; if (-not $Launches.ContainsKey($id)) { $Launches[$id] = @{ By = [string]$r.by; Start = $r.start -as [long]; Cost = $null; Least = $false } }
+      continue
+    }
     $id = [string]$r.sessionId
     if (-not $id) { continue }
     $at = ConvertFrom-ClosedAt $r.closedAt
@@ -2974,13 +2982,14 @@ function Read-ClosedHistory([string]$Path, [int]$KeepMin = -1) {
 }
 # Adds to Departed what the log holds of the keep window, unless that much was read before (HistoryFrom): at the
 # start, in the frame that widens the window, and after the clock was set back. Left out: sessions that are live, those this run saw end, and,
-# by the same rule as for the live roster, background ones without -All, and those of which nothing is left.
+# by the same rule as for the live roster, background ones without -All, and those of which nothing is left. LoggedLaunches: the launches it holds.
 function Import-ClosedHistory([int]$KeepMin) {
   if ($KeepMin -eq 0) { return }
   $from = Get-KeepCut (Get-Date) $KeepMin
   if ($from -ge $script:HistoryFrom) { return }
-  try { $h = Read-ClosedHistory $script:ClosedLogPath $KeepMin } catch { return }   # another program keeps it to itself: the next frame tries again
-  $script:HistoryFrom = $from
+  $launches = @{}
+  try { $h = Read-ClosedHistory $script:ClosedLogPath $KeepMin $launches } catch { return }   # another program keeps it to itself: the next frame tries again
+  $script:HistoryFrom = $from; $script:LoggedLaunches = $launches
   foreach ($x in $script:Roster) { $h.Remove([string]$x.sessionId) }
   foreach ($id in $h.Keys) {
     if (-not $script:Departed.ContainsKey($id) -and (Test-KindListed ([string]$h[$id].Session.kind) ([bool]$All)) -and -not (Test-NothingLeft $h[$id].Session)) { $script:Departed[$id] = $h[$id] }
@@ -3114,11 +3123,24 @@ function Write-ClosedLog($sess, [datetime]$when, [string]$why = 'closed', [strin
     Add-Content -LiteralPath $script:ClosedLogPath -Value ($rec | ConvertTo-Json -Compress) -Encoding UTF8
   } catch {}
 }
+# Adds to the log each launch that it does not hold yet: which session launched one is known only while both run, and the next ctop puts
+# the run under its launcher by this once it has ended. Not its command, which can hold a key. Not on the registry's word alone (Read-Roster).
+# A build before this one passes over these lines, for they have no sessionId.
+function Write-Launches {
+  if ($script:ReadOnly -or $script:RosterUnasked -or (Test-LiveOnly) -or -not $script:Launched) { return }   # while a start has read the live ones only: nor the log
+  foreach ($id in $script:Launched.Keys) {
+    $x = $script:Launched[$id]; $had = $script:LoggedLaunches[$id]
+    if ($had -and $had.Start -eq $x.Start -and $had.By -ceq $x.By) { continue }
+    $rec = [ordered]@{ launchedAt = (Get-Date).ToString('o'); id = $id; by = $x.By; start = $x.Start }
+    try { Add-Content -LiteralPath $script:ClosedLogPath -Value ($rec | ConvertTo-Json -Compress) -Encoding UTF8 -ErrorAction Stop } catch { return }   # held by another program: the next frame tries again
+    $script:LoggedLaunches[$id] = $x
+  }
+}
 function Read-ClosedLog([int]$max = 200) {
   if (-not (Test-Path -LiteralPath $script:ClosedLogPath)) { return @() }
   $recs = @()
-  foreach ($l in (Get-Content -LiteralPath $script:ClosedLogPath -Tail $max -Encoding UTF8)) {
-    if (-not $l.TrimStart().StartsWith('{')) { continue }
+  try { $lines = (Read-SharedText $script:ClosedLogPath).Split([char]10) -cmatch '^\s*\{(?!"launchedAt":)' } catch { return @() }
+  foreach ($l in ($lines | Select-Object -Last $max)) {
     try { $r = ConvertFrom-Json -InputObject $l -ErrorAction Stop } catch { continue }
     if ([string]$r.sessionId) {
       $at = ConvertFrom-ClosedAt $r.closedAt
@@ -5782,6 +5804,12 @@ $script:SortModes = @('activity', 'roster', 'start', 'cost', 'ctx', 'cache')
 $script:SortMode  = [array]::IndexOf($script:SortModes, $Sort.ToLowerInvariant())   # (ValidateSet takes any case)
 # When a row's session started, as a number to sort by: the instant, for local clocks repeat an hour each autumn.
 function Get-StartKey($r) { if ($r._StartedAt) { $r._StartedAt.ToUniversalTime().Ticks } else { [long]::MaxValue } }
+# The launch of the run that an ended session's row shows, $null if none: seen by this ctop, or by an earlier one (LoggedLaunches). A
+# run is known by its start: a later one of the same session, which you resumed, is not the launcher's.
+function Find-EndedLaunch($r) {
+  $id = [string]$r._SessionId; $start = Get-StartKey $r
+  foreach ($x in $script:Launched[$id], $script:LoggedLaunches[$id]) { if ($x -and $x.Start -eq $start) { return ($script:Launched[$id] = $x) } }
+}
 function Sort-Rows([object[]]$rows) {
   # The fields filled in below. Build-Rows creates rows with them, so filling them is a plain assignment
   # (Add-Member per row per frame would be most of the sort time with a few hundred rows); rows built
@@ -5815,31 +5843,46 @@ function Sort-Rows([object[]]$rows) {
                    } elseif ($c -and $c.Kind -eq 'warm') { [double]$c.MsLeft } elseif ($c -and $c.Kind -eq 'cold') { 1e12 } else { 2e12 } } } }   # soonest cold first
   }
   # Sessions launched by another listed session's job (a script running claude -p or copilot -p) are drawn
-  # under that session, after its own subagents. They stay sessions: own row, own subagents.
-  $sessByPid = @{}
-  foreach ($r in $rows) { if (-not $r._Parent -and -not $r._Gone -and "$($r.PID)" -match '^\d+$') { $sessByPid[[int]$r.PID] = $r } }
+  # under that session, after its own subagents. They stay sessions: own row, own subagents. One that runs hangs from the
+  # session whose process holds its own; one that has ended keeps its place there, whether its launcher runs or has ended.
+  $sessByPid = @{}; $sessById = @{}
+  foreach ($r in $rows) {
+    if ($r._Parent) { continue }
+    if (-not $sessById.ContainsKey($r._SessionId)) { $sessById[$r._SessionId] = $r }
+    if (-not $r._Gone) { if ("$($r.PID)" -match '^\d+$') { $sessByPid[[int]$r.PID] = $r }; continue }
+    # an ended one's row is drawn again as it is: what an earlier frame's place gave it goes
+    $r._Launcher = $r._LaunchedNames = $null
+    if ($r._Depth) { $r.NAME = Get-OwnName $r; $r._Depth = 0; $r._Dirty = $true }
+  }
   # Every launch seen while ctop runs is remembered (Launched), by session id and apart from the rows: the launcher's
   # Σ keeps what a launched session cost after it ends and after its row goes, and when the launcher itself is
   # resumed under another PID. The cost is the last one a row of the same process showed: what the session costs
   # when you resume it yourself is not the launcher's.
-  # session id -> @{ By (the launcher's session id); Pid; Cost (its own and its agents'; $null: not known, for it has no transcript)
-  #                  Least (it cost that at least) }; Set-LaunchCost writes the last two
+  # session id -> @{ By (the launcher's session id); Pid, Start (its process, and when that began: the run); JobPid, Label (the launcher's job)
+  #                  Cost (its own and its agents'; $null: not known, for it has no transcript); Least (it cost that at least) }; Set-LaunchCost writes the last two
   if ($null -eq $script:Launched) { $script:Launched = @{} }
-  $launchKids = @{}; $isLaunched = @{}
+  $launchKids = @{}; $hangsFrom = @{}   # launcher's session id -> the rows drawn under it; a session's id -> its launcher's
   foreach ($r in $rows) {
-    if ($r._Parent -or -not $r._LaunchedBy) { continue }
-    $l = $sessByPid[[int]$r._LaunchedBy.SessPid]
-    if (-not $l -or $l._SessionId -eq $r._SessionId) { continue }
-    if (-not $launchKids.ContainsKey($l._SessionId)) { $launchKids[$l._SessionId] = @() }
-    $launchKids[$l._SessionId] += $r; $isLaunched[$r._SessionId] = $true
+    if ($r._Parent) { continue }
+    $id = [string]$r._SessionId
+    if ($r._Gone) {
+      if (-not $script:Launched.ContainsKey($id) -and -not $script:LoggedLaunches.ContainsKey($id)) { continue }   # (no call for the rest: a long history is most of the rows)
+      $r._LaunchedBy = Find-EndedLaunch $r; if (-not $r._LaunchedBy) { continue }
+      $l = $sessById[$r._LaunchedBy.By]
+    }
+    elseif ($r._LaunchedBy) { $l = $sessByPid[[int]$r._LaunchedBy.SessPid] } else { continue }
+    # none under itself: two can have launched each other (one resumed the other)
+    $up = if ($l) { [string]$l._SessionId }; while ($up -and $up -ne $id) { $up = $hangsFrom[$up] }
+    if (-not $l -or $up) { continue }
+    $by = [string]$l._SessionId; $hangsFrom[$id] = $by; if (-not $launchKids.ContainsKey($by)) { $launchKids[$by] = @() }; $launchKids[$by] += $r
     $r._Launcher = ([string]$l.NAME).Trim()
-    $was = $script:Launched[[string]$r._SessionId]
-    if ($was -and $was.Pid -ceq [string]$r.PID) { $was.By = [string]$l._SessionId }   # what is known of its cost stays
-    else { $script:Launched[[string]$r._SessionId] = @{ By = [string]$l._SessionId; Pid = [string]$r.PID; Cost = $null; Least = $false } }
+    if ($r._Gone) { continue }
+    $was = $script:Launched[$id]; if ($was -and $was.Pid -cne [string]$r.PID) { $was = $null }   # of the same process, what is known of its cost stays
+    $script:Launched[$id] = @{ By = $by; Pid = [string]$r.PID; Start = Get-StartKey $r; JobPid = $r._LaunchedBy.JobPid; Label = $r._LaunchedBy.Label; Cost = $was.Cost; Least = [bool]$was.Least }
   }
   foreach ($id in @($launchKids.Keys)) {
-    $lr = $rows | Where-Object { $_._SessionId -eq $id -and -not $_._Parent } | Select-Object -First 1
-    if ($lr) { $lr._LaunchedNames = @($launchKids[$id] | ForEach-Object { ([string]$_.NAME).Trim() }) -join ', ' }
+    $launchKids[$id] = @($launchKids[$id] | Sort-Object @{ e = { Get-StartKey $_ } }, @{ e = { $_._SessionId } })
+    $sessById[$id]._LaunchedNames = @($launchKids[$id] | ForEach-Object { ([string]$_.NAME).Trim() }) -join ', '
   }
   # Live sessions sort on the mode's key. Gone ones always follow them, most recently gone first (ties,
   # which one poll's departures share: session id); in cost / ctx / cache, on the mode's key first, then those. Gone
@@ -5849,7 +5892,7 @@ function Sort-Rows([object[]]$rows) {
   # Keep the newest live copy of each Copilot chat before applying display keys.
   $liveChatIndex = @{}
   foreach ($r in $rows) {
-    if ($r._Parent -or $isLaunched.ContainsKey($r._SessionId)) { continue }
+    if ($r._Parent -or $hangsFrom.ContainsKey($r._SessionId)) { continue }
     if ($r._Gone) { $goneP.Add($r); continue }
     if ($r._Copilot) {
       $id = $r._SessionId
@@ -5889,7 +5932,7 @@ function Sort-Rows([object[]]$rows) {
     foreach ($r in $rows) {
       if ($r._Parent -or $r._Unread) { continue }
       $x = $script:Launched[[string]$r._SessionId]
-      if ($x -and $x.Pid -ceq [string]$r.PID -and $r._Transcript -ne '-') {
+      if ($x -and $(if ($r._Gone) { $r._LaunchedBy } else { $x.Pid -ceq [string]$r.PID }) -and $r._Transcript -ne '-') {
         Set-LaunchCost $x ([double]$r._Act.Cost + [double]$r._AgentCost) ($r._NoSave -or $r._AgentsLeft -or (Test-PartCost $r._Act))   # (one that saves no transcript: until its own result says the whole)
       }
     }
@@ -5928,7 +5971,7 @@ function Sort-Rows([object[]]$rows) {
     $p._Group = $rootId
     if ($base -gt 0) {
       $p.NAME = ('  ' * $base) + '└ ' + ([string]$p.NAME).Trim()
-      $p | Add-Member -NotePropertyName _Depth -NotePropertyValue $base -Force
+      $p | Add-Member -NotePropertyName _Depth -NotePropertyValue $base -Force; $p._Dirty = $true
     }
     $out.Add($p)
     # @(if …): an if's output unrolls, so one agent would come back as a bare object, and Windows
@@ -5958,9 +6001,7 @@ function Sort-Rows([object[]]$rows) {
       foreach ($k in @($kids | Where-Object { -not $seen.ContainsKey($_._SessionId) } | Sort-Object @{ e = { Get-StartKey $_ } })) { & $place $k }
     }
     if ($launchKids.ContainsKey($p._SessionId)) {
-      foreach ($lk in @($launchKids[$p._SessionId] | Sort-Object @{ e = { Get-StartKey $_ } }, @{ e = { $_._SessionId } })) {
-        Emit-Group $lk ($base + 1) $rootId
-      }
+      foreach ($lk in $launchKids[$p._SessionId]) { Emit-Group $lk ($base + 1) $rootId }
     }
   }
   foreach ($p in $parents) {
@@ -6726,8 +6767,8 @@ function Get-ColumnDescriptions {
       'can change it. Where TITLE repeats a name too long for NAME, the name runs on across TITLE') }
   @{ Source = 'T'; Name = 'COST Σ'; Meaning = @('second line of a session''s COST: the session, every subagent',   # 62 cells a line: whole at 80 columns
       'it ran and every session its jobs launched, also those no',
-      'longer listed (but not one that ended before this ctop',
-      'started). Breakdown in peek') }
+      'longer listed; of those that ended before this ctop started,',
+      'the ones listed under it. Breakdown in peek') }
   @{ Source = 'T'; Name = 'TITLE'; Meaning = @('the VS Code picker''s name: custom-title (rename) > ai-title (generated) > summary',
       'record > summary of its FIRST SendMessage (peer sessions) > first human prompt.',
       '(untitled) = the picker shows Untitled too. = NAME (dimmed) = the same as NAME (a longer one runs on into TITLE).',
@@ -6955,7 +6996,8 @@ function Show-Help {
     '  ├ / └ are its subagents (└ marks the last); a deeper one is an agent spawned by the agent above it.',
     '  A whole session drawn under another was launched by it: its process runs in',
     '  one of that session''s jobs (a script running claude -p or copilot -p). Peek',
-    '  shows LAUNCHED BY, and on the other LAUNCHED.',
+    '  shows LAUNCHED BY, and on the other LAUNCHED. It stays there, dimmed, as it',
+    '  ends. One that no ctop saw running is on its own.',
     '  A claude -p run that saves no transcript leaves the table as it ends; x lists it.',
     '  A faint ╌╌╌ rule separates the sessions; with one line for each row (v), only while a row is drawn',
     '  under another. Dimmed rows are history (gone / cleared sessions, stopped subagents). The tinted row',
@@ -7124,6 +7166,7 @@ try { $script:KeepMin = Resolve-Keep -Keep $Keep -SubagentWindowSeconds $(if ($P
 catch { Exit-Refused "-Keep $($_.Exception.Message)" }
 $script:Departed = @{}      # filled by Import-ClosedHistory and Read-Roster, in whichever process builds frames
 $script:HistoryFrom = [datetime]::MaxValue   # how far back Import-ClosedHistory has read the log: MinValue = all of it
+$script:LoggedLaunches = @{}   # session id -> @{ By; Start } of the last launch that the log holds of it (Import-ClosedHistory, Write-Launches)
 $script:FeedOwner = $false
 $script:LastFrameMs = 0
 $script:LastSave = Get-Date
@@ -8069,6 +8112,7 @@ function Invoke-Frame($view) {
   Complete-Start
   if (Test-AllRead) { Update-CodeFocus $rows }   # ◆ / ◇ on the sessions VS Code's windows show; what f goes to
   $packet = Format-Frame $view $rows $selectedId
+  Write-Launches
   $script:LastFrameMs = [int]$frameSw.ElapsedMilliseconds
   # how long, from its start, the frame is left alone at least: what it took and as long again, or a table that takes longer than the tick
   # keeps a processor core busy all the time. Not over 2 s: a computer that sleeps during a frame makes it hours. Not while something is

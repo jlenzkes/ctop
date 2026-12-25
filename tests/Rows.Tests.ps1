@@ -215,6 +215,29 @@ Describe 'Build-Rows: a gone row''s cache' {
     } finally { $script:Launched = $null; $script:Roster = @(); $script:Departed = @{} }
   }
 
+  # it went to the ended ones, and a ctop started later did not know whose it was
+  It 'lists a claude -p run that ended under the session that launched it, also after ctop is started again' {
+    Reset-State (Join-Path $TestDrive 'launched'); $All = $false; $script:ReadOnly = $script:RosterUnasked = $false; $script:KeepMin = 15; $script:Start = $null
+    $script:Pricing = @(@{ Match = '^m$'; In = 1; W5 = 1; W1h = 1; Read = 1; Out = 1 }); $modes = $script:SortModes, $script:SortMode; $script:SortModes = @('activity'); $script:SortMode = 0
+    foreach ($id in 'boss', $sid) { [IO.File]::WriteAllText((Join-Path $script:ProjectsDir "$id.jsonl"), (Reply 'done' 1000000) + "`n") }
+    Mock Update-TranscriptIndex { foreach ($id in 'boss', $sid) { $script:TranscriptIndex[$id] = Get-Item -LiteralPath (Join-Path $script:ProjectsDir "$id.jsonl") } }; Mock Start-ProcPoll { }; Mock Get-Process { }
+    $script:TranscriptIndex = @{}; Update-TranscriptIndex; $script:ClosedLogPath = Join-Path $TestDrive 'launched.jsonl'; $script:LoggedLaunches = @{}; $script:Launched = $null; $script:Departed = @{}
+    $boss = [pscustomobject]@{ sessionId = 'boss'; pid = 42; cwd = '/w'; kind = 'interactive'; name = 'boss'; entrypoint = 'cli'; startedAt = 1793400000000 }
+    $script:Roster = @($boss, [pscustomobject]@{ sessionId = $sid; pid = 43; cwd = '/w'; kind = 'interactive'; name = 'run-1'; entrypoint = 'sdk-cli'; startedAt = 1793400123456 })
+    $script:LaunchedBy = @{ 43 = @{ SessPid = 42; JobPid = 9; Label = 'claude -p' } }
+    function Frame { $script:KeptGone = @(Get-KeptDeparted $script:Departed (Get-Date) 15); $x = @(Sort-Rows @(Build-Rows)); Write-Launches; "$(@($x | ForEach-Object { $_.NAME }) -join ', '); $($x[0]._LaunchN) for `$$($x[0]._LaunchCost)" }
+    try {
+      $script:KeptGone = @(); Frame | Should -Be 'boss,   └ run-1; 1 for $1'
+      $script:Poll = @{ Started = [Diagnostics.Stopwatch]::StartNew(); Registry = @($boss) }; Read-Roster | Should -BeTrue
+      foreach ($n in 1, 2) { Frame | Should -Be 'boss,   └ run-1; 1 for $1' -Because "it has ended, frame $n" }
+      $script:Departed = @{}; $script:Launched = $null; $script:LoggedLaunches = @{}; $script:GoneRows = @{}; $script:LaunchedBy = @{}; $script:HistoryFrom = [datetime]::MaxValue
+      Import-ClosedHistory 15; foreach ($n in 1, 2) { Frame | Should -Be 'boss,   └ run-1; 1 for $1' -Because "ctop was started again, frame $n" }
+      @(Read-ClosedLog | ForEach-Object { $_.sessionId }) | Should -Be @($sid)
+    } finally {
+      $script:Roster = @(); $script:Departed = @{}; $script:Launched = $null; $script:LoggedLaunches = @{}; $script:KeptGone = @(); $script:SortModes, $script:SortMode = $modes
+      $script:ClosedLogPath = $null; $script:HistoryFrom = [datetime]::MaxValue; $script:ReadOnly = $true
+    }
+  }
   # one bad value stopped ctop: a number is made of each where the record is read
   It 'lists a session whose pid is no number (<Bad>)' -ForEach @(@{ Bad = 'abc' }, @{ Bad = 99999999999 }, @{ Bad = @(1, 2) }) {
     Reset-State (Join-Path $TestDrive ([guid]::NewGuid())); $All = $false

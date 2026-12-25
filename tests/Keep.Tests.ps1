@@ -410,6 +410,54 @@ Describe 'Read-ClosedHistory (seeding gone rows from the closed-sessions log)' {
   }
 }
 
+# Which session launched one is known only while both run; the log has it for the next ctop.
+Describe 'the launches in the closed-sessions log' {
+  BeforeEach {
+    $script:ClosedLogPath = Join-Path $TestDrive "launches-$([guid]::NewGuid()).jsonl"; $script:ReadOnly = $script:RosterUnasked = $false; $All = $false
+    $script:Departed = @{}; $script:Roster = @(); $script:HistoryFrom = [datetime]::MaxValue; $script:LoggedLaunches = @{}
+    $script:Launched = @{ A = @{ By = 'P'; Pid = '2'; Start = 639000000000000001; JobPid = 9; Label = 'secret words'; Cost = 1.0; Least = $false } }
+    function Log-Lines { if (Test-Path -LiteralPath $script:ClosedLogPath) { @([IO.File]::ReadAllLines($script:ClosedLogPath) | Where-Object { $_ }) } }
+    function Launch-Line([string]$id, [int]$ago, [string]$by = 'P') { '{"launchedAt":"' + (Get-Date).AddMinutes(-$ago).ToString('o') + '","id":"' + $id + '","by":"' + $by + '","start":5}' }
+  }
+  AfterAll { $script:Launched = $null; $script:LoggedLaunches = @{}; $script:ReadOnly = $true; $script:ClosedLogPath = $null; $script:HistoryFrom = [datetime]::MaxValue; $script:Departed = @{} }
+  It 'writes each once, and again when the session is run once more or its launcher goes on under another ID' {
+    Write-Launches; Write-Launches; @(Log-Lines).Count | Should -Be 1
+    $script:Launched.A = @{ By = 'P'; Pid = '3'; Start = 639000000000000002 }; Write-Launches; Write-Launches; @(Log-Lines).Count | Should -Be 2
+    $script:Launched.A = @{ By = 'P2'; Pid = '3'; Start = 639000000000000002 }; Write-Launches; Write-Launches; @(Log-Lines).Count | Should -Be 3
+    Log-Lines | Should -Not -Match 'secret' -Because 'a command can hold a key'
+    Import-ClosedHistory 15; $script:LoggedLaunches.A.By, $script:LoggedLaunches.A.Start | Should -Be @('P2', 639000000000000002) -Because 'the last one stands'
+    Write-Launches; @(Log-Lines).Count | Should -Be 3 -Because 'the next ctop finds it there'
+  }
+  It 'writes none <Case>' -ForEach @(
+    @{ Case = 'for a snapshot'; Var = 'ReadOnly'; On = $true }
+    @{ Case = 'before claude''s first answer'; Var = 'RosterUnasked'; On = $true }
+    @{ Case = 'before a start has read which ones the log holds'; Var = 'Start'; On = 'live' }
+  ) {
+    Set-Variable -Scope Script -Name $Var -Value $On; Write-Launches; Log-Lines | Should -BeNullOrEmpty
+    Set-Variable -Scope Script -Name $Var -Value $null; Write-Launches; @(Log-Lines).Count | Should -Be 1
+  }
+  It 'writes it at a later frame where another program holds the log' {
+    [IO.File]::WriteAllText($script:ClosedLogPath, ''); $held = [IO.File]::Open($script:ClosedLogPath, 'Open', 'ReadWrite', 'None')
+    try { Write-Launches } finally { $held.Dispose() }
+    Write-Launches; @(Log-Lines).Count | Should -Be 1
+  }
+  It 'has them take no closed session''s place, in the list (x) or among the ended ones' {
+    $closed = 1..3 | ForEach-Object { '{"closedAt":"' + (Get-Date).AddMinutes(-9 + $_).ToString('o') + '","why":"closed","sessionId":"s' + $_ + '"}' }
+    [IO.File]::WriteAllLines($script:ClosedLogPath, [string[]]@($closed[0], (Launch-Line 'A' 8), $closed[1], (Launch-Line 'B' 7), (Launch-Line 'C' 6), $closed[2], (Launch-Line 'D' 5)))
+    @(Read-ClosedLog 2 | ForEach-Object { $_.sessionId }) | Should -Be @('s3', 's2')
+    @(Read-ClosedLog | ForEach-Object { $_.sessionId }) | Should -Be @('s3', 's2', 's1')
+    Import-ClosedHistory 15; @($script:Departed.Keys | Sort-Object) | Should -Be @('s1', 's2', 's3'); $script:LoggedLaunches.Count | Should -Be 4
+  }
+  It 'reads those of a day before the keep window (<Keep>) and passes over what is none' -ForEach @(@{ Keep = 15; Want = @('day', 'new') }, @{ Keep = -1; Want = @('day', 'new', 'old') }) {
+    [IO.File]::WriteAllLines($script:ClosedLogPath, [string[]]@((Launch-Line 'old' 3000), (Launch-Line 'day' 1400), '{"launchedAt":"2099-01-01T00:00:00","id":"new","by":', '{"launchedAt":"2099-01-01T00:00:00","id":"bad","by":"P","start":"soon"}', (Launch-Line 'new' 1)))
+    Import-ClosedHistory $Keep; @($script:LoggedLaunches.Keys | Where-Object { $script:LoggedLaunches[$_].Start } | Sort-Object) | Should -Be $Want
+  }
+  It 'lists no closed session, and does not fail, while another program holds the log' {
+    [IO.File]::WriteAllText($script:ClosedLogPath, "{}`n"); $held = [IO.File]::Open($script:ClosedLogPath, 'Open', 'ReadWrite', 'None')
+    try { @(Read-ClosedLog).Count | Should -Be 0 } finally { $held.Dispose() }
+  }
+}
+
 Describe 'Import-ClosedHistory (the closed-sessions log, as far back as the keep window)' {
   BeforeEach {
     $script:ClosedLogPath = Join-Path $TestDrive "closed-$([guid]::NewGuid()).jsonl"
