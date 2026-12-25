@@ -61,6 +61,18 @@ Describe 'a start, layer by layer' {
     $p = Invoke-Frame $view; Ids $p | Should -Be @('agent-a1', 'c1', 'g1', 'l1'); $p.More | Should -BeFalse
     $p = Invoke-Frame $view; Ids $p | Should -Be @('agent-a1', 'c1', 'g1', 'l1'); $p.More | Should -BeFalse
   }
+  # frames of 0.4 s every 0.25 s kept a processor core busy all the time (24 Dec 2026)
+  It 'has a frame left alone twice as long as it took, but not while something is still to come' {
+    Reset-Start; $view = New-View; Mock Update-CodeFocus { Start-Sleep -Milliseconds 30 }
+    $rest = foreach ($n in 1..4) { $p = Invoke-Frame $view; if ($p.Rest) { $p.Rest / $script:LastFrameMs } else { "$($p.Starting)" } }
+    $rest | Should -Be @('True', 'True', 2, 2)
+    # a longer keep window, whose ended sessions are built some at a time
+    foreach ($n in 2..4) { $script:Departed["g$n"] = @{ Session = [pscustomobject]@{ sessionId = "g$n"; pid = $n; cwd = '/w'; kind = 'interactive'; name = 'ended'; startedAt = 1793400000000 }; GoneAt = (Get-Date).AddMinutes(-$n); Cleared = $false; Successor = '' } }; $script:GoneBuildMs = 0
+    $rest = foreach ($n in 1..4) { $p = Invoke-Frame $view; [bool]$p.Rest }; $rest | Should -Be @($false, $false, $true, $true)
+    # a computer that sleeps during a frame: Windows counts that time in what the frame took
+    Mock Update-CodeFocus { Start-Sleep -Milliseconds 2300 }
+    $p = Invoke-Frame $view; $p.Rest - $script:LastFrameMs | Should -Be 2000
+  }
   # with no saved scans every transcript is read from its beginning: over a minute for nine sessions of 1.4 GB (23 Dec 2026)
   It 'fills the sessions in as they are read, where that takes long, and the rest only then' {
     Reset-Start; Add-Session 'l2'; Add-Session 'l3'; $script:LiveBuildMs = 0; $view = New-View
