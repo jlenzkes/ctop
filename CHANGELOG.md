@@ -20,8 +20,8 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
 - Measured on a busy Windows machine with PowerShell 7 and 10 running sessions, all that ctop starts counted: 0.9 of a core instead of 1.3,
   and 1.6 updates a second instead of 3.2 (25 s each).
 - What you see of it: figures change about half as often there, and the box over a cell can come later by as long as an update takes (0.3 s
-  there). A key is answered as fast as before. Where an update takes less than half the tick, nothing changes. `[` and `]` still set the
-  tick, but ctop updates no more often than this.
+  there). A key is answered as fast as before, and what a copy key says shows at once: it waited for the next update. Where an update
+  takes less than half the tick, nothing changes. `[` and `]` still set the tick, but ctop updates no more often than this.
 - While something is still to come, at a start or after `+`, ctop does not rest.
 
 ## 2026.12.24.10 — a Copilot CLI run on one of OpenAI's GPT-6 models has a cost

@@ -63,9 +63,12 @@ Describe 'a start, layer by layer' {
   }
   # frames of 0.4 s every 0.25 s kept a processor core busy all the time (24 Dec 2026)
   It 'has a frame left alone twice as long as it took, but not while something is still to come' {
-    Reset-Start; $view = New-View; Mock Update-CodeFocus { Start-Sleep -Milliseconds 30 }
-    $rest = foreach ($n in 1..4) { $p = Invoke-Frame $view; if ($p.Rest) { $p.Rest / $script:LastFrameMs } else { "$($p.Starting)" } }
-    $rest | Should -Be @('True', 'True', 2, 2)
+    Mock Update-CodeFocus { Start-Sleep -Milliseconds 30 }
+    foreach ($known in $true, $false) {
+      Reset-Start; $view = New-View; if ($known) { $script:ProcTable = @() }
+      $rest = foreach ($n in 1..4) { $p = Invoke-Frame $view; if ($p.Rest) { $p.Rest / $script:LastFrameMs } else { "$($p.Starting)" } }
+      $rest | Should -Be @('True', 'True', 2, 2) -Because "the processes known before the live sessions are read: $known"
+    }
     # a longer keep window, whose ended sessions are built some at a time
     foreach ($n in 2..4) { $script:Departed["g$n"] = @{ Session = [pscustomobject]@{ sessionId = "g$n"; pid = $n; cwd = '/w'; kind = 'interactive'; name = 'ended'; startedAt = 1793400000000 }; GoneAt = (Get-Date).AddMinutes(-$n); Cleared = $false; Successor = '' } }; $script:GoneBuildMs = 0
     $rest = foreach ($n in 1..4) { $p = Invoke-Frame $view; [bool]$p.Rest }; $rest | Should -Be @($false, $false, $true, $true)

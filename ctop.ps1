@@ -7102,7 +7102,8 @@ function Show-Help {
     '  title bar   clock; live sessions / working / idle; live subagents (stopped, orphaned); gone sessions.',
     '              While ctop starts, what it still reads is beside the clock (loading details: 6 of 16',
     '              sessions): till that is gone, rows can still come, and the counts grow',
-    '  tick        display refresh period (ms), or twice what a frame takes if that is more. [ / ]: 50ms',
+    '  tick        display refresh period (ms); where a frame takes over half of it, ctop rests as long',
+    '              again, 2 s at most. [ / ] adjust by 50ms; floor 50',
     '  frame       measured ms to build the last frame: roster / process harvest, cache save, rows, table.',
     '              Building only: not drawing it, nor (with the worker) sending it to the display.',
     '              ctop runs as two processes: this one reads keys and draws, a worker builds frames, so a',
@@ -8551,8 +8552,8 @@ function Step-Start([bool]$asked = $false) {   # before a frame's rows: the laye
 # Whether every live session is in this frame's rows, and read: claude has answered, or failed to. Until then another can fit f better.
 function Test-AllRead { -not $script:LivePending -and [bool]($script:PollFail -or ($script:RosterAt -and -not $script:RosterUnasked)) }
 # Whether the frame has everything: no row or cost is left for a later one.
-function Test-AllIn { (Test-AllRead) -and -not ($script:GonePending -or $script:AgentPending -or $script:CostPending -or $null -eq $script:ProcTable -or (Test-FeedLeft)) }
-function Complete-Start { if ($script:Start -eq 'rest' -and (Test-AllIn)) { $script:Start = $null } }   # after a frame's rows: whether they were the last to come
+function Test-AllIn { (Test-AllRead) -and -not ((Test-LiveOnly) -or $script:GonePending -or $script:AgentPending -or $script:CostPending -or $null -eq $script:ProcTable -or (Test-FeedLeft)) }
+function Complete-Start { if (Test-AllIn) { $script:Start = $null } }   # after a frame's rows: whether they were the last to come
 function Test-FeedLeft {   # whether a feed has files that it has not read yet
   foreach ($feed in (Get-Feeds)) { if (Get-Variable -Scope Script -ValueOnly -Name $feed.Pending -ErrorAction Ignore) { return $true } }
   return $false
@@ -8598,7 +8599,8 @@ function Invoke-InProcessLoop($view) {
         return
       }
       $left = (Get-FrameGap $view $packet) - $loopStart.ElapsedMilliseconds
-      if ($r -or $left -le 0) { break }
+      if ($r -or $left -le 0 -or $view.Rev -ne $packet.Rev -or (Get-WindowWidth) -ne $winW -or (Get-WindowHeight) -ne $winH) { break }
+      if (-not (Test-Flash) -and $script:ShownFooter -like '  ►*') { Show-Packet $packet }   # a flash ran out
       # a poll that just finished mid-sleep: draw it now rather than waiting out the gap
       if ($script:Poll -and $script:Poll.Proc.HasExited -and $script:Poll.Out.IsCompleted) { break }
       Start-Sleep -Milliseconds ([math]::Min(20, $left))
@@ -8688,6 +8690,8 @@ function Invoke-FrontendLoop {
         }
         return
       }
+      # a key that leaves the view as it is does not wait for the next frame either: what a copy says is shown, and a box it closes goes
+      if ($keys) { $sent = -1; if (Test-Flash) { $dirty = $true } }
       if ((Get-WindowWidth) -ne $winW -or (Get-WindowHeight) -ne $winH) {
         $winW = Get-WindowWidth; $winH = Get-WindowHeight; Clear-Screen; $view.Rev++; $dirty = $true
       }
