@@ -1,4 +1,4 @@
-# What ctop shows while it starts, and what it reads for it: first the sessions, as Claude Code's own record gives
+﻿# What ctop shows while it starts, and what it reads for it: first the sessions, as Claude Code's own record gives
 # them, then the live ones in full, then the ended ones and the other agents'.
 BeforeAll { . (Join-Path $PSScriptRoot 'Import-Ctop.ps1') }
 
