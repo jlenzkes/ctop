@@ -184,7 +184,7 @@ Describe 'Invoke-InProcessLoop (one process)' {
     Mock Show-Packet { }; Mock Complete-PendingCopies { }; Mock Get-WindowWidth { 120 }; Mock Get-WindowHeight { 40 }
     Mock Read-Keys { if ($script:starts.Count -ge 3) { 'quit' } elseif ($script:starts.Count -eq 2) { 'draw' } }   # a key after the second frame
     $view = New-View; $view.Tick = 250; Invoke-InProcessLoop $view
-    $script:starts[1] - $script:starts[0] | Should -BeGreaterOrEqual 890
+    $script:starts[1] | Should -BeGreaterOrEqual 890 -Because 'the clock runs since before the first frame, whose mock can take 60 ms to start'
     $script:starts[2] - $script:starts[1] | Should -BeLessThan 600 -Because 'a key does not wait'
   }
   It 'builds the next frame at once where the last one says that more is to come' {
