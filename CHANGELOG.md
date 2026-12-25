@@ -2,6 +2,19 @@
 
 Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build number. Newest first.
 
+## 2026.12.25.3 — ctop asks Claude Code who is there only when something has changed
+
+- ctop ran `claude agents --json` every 2 s, at 0.4 s of a processor each time. What that says of a running session is what Claude Code
+  has written in `~/.claude/sessions/`. So ctop now looks there every 2 s, at names, sizes and times only, and runs the command when a file
+  has changed, when a session's process has ended, when the last answer was an error, when you press `r`, and every 10 s in any case.
+- Measured on one busy Windows machine with 9 or 10 running sessions, the two versions side by side for 90 s: on PowerShell 7 ctop and all
+  that it starts use 0.62 of a processor core and used 0.76, and in a second run 0.52 and used 0.63. On Windows PowerShell 5.1 it is
+  0.68 and was 0.73. The screen is updated as often as before.
+- In 580 answers over 25 minutes there, none had changed without one of the files changing too.
+- With `-All`, a background session that has no process of its own is not in those files. What ctop shows of it can be 10 s old; it was 2 s.
+- `CPU(s)` shows `-` where the time of a session's process cannot be read, or the process has just ended. It showed 0.
+- Without the `claude` command nothing changes: ctop reads those files itself, as before.
+
 ## 2026.12.25.2 — rare cases in which a session was listed under the wrong one
 
 - A session that you talk to is listed under another one only while the shell of the command that opened it goes on. In an editor or a

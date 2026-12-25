@@ -3,8 +3,8 @@
   A top(1)-style live view of *interactive* Claude Code sessions.
 
 .DESCRIPTION
-  Polls `claude agents --json` every N seconds (without the claude command, as with VS Code alone, it
-  reads Claude Code's live-session registry, ~/.claude/sessions/*.json, itself), keeps rows where
+  Asks `claude agents --json` for the sessions, again as they change (without the claude command, as with
+  VS Code alone, it reads Claude Code's live-session registry, ~/.claude/sessions/*.json, itself), keeps rows where
   kind == "interactive", and enriches each with:
     - CPU seconds and working-set MB from Get-Process (via the pid field)
     - last transcript activity, and what Claude was last doing, read from
@@ -78,8 +78,10 @@
   and process stats for the sessions in the current roster (all local, cheap).
 
 .PARAMETER RosterInterval
-  Seconds between `claude agents --json` roster polls. Default 2. The poll runs
-  asynchronously; the display never blocks on it, and repaints the instant it lands.
+  Seconds between two looks at the sessions and processes. Default 2. `claude agents --json` is
+  asked again only once a file of Claude Code's registry has changed or a session's process has
+  ended, and every 10 s. It runs asynchronously; the display never blocks on it, and repaints
+  the instant its answer lands.
 
 .PARAMETER All
   Include background sessions too (kind == "background").
@@ -114,7 +116,7 @@
   sees. Width: -MaxWidth, else the window's, else 200 columns.
 
 .NOTES
-  VERSION 2026.12.25.2 — calendar versioning: YYYY.MM.DD of the build, then that day's build
+  VERSION 2026.12.25.3 — calendar versioning: YYYY.MM.DD of the build, then that day's build
   number. Shown as "build …" at the end of the instrument strip (line 2), on the help screen and
   on any crash message; -Version prints it.
   Release notes: CHANGELOG.md, beside this script.
@@ -154,7 +156,7 @@ param(
   [switch]$Version,
   [Parameter(DontShow)][switch]$Worker
 )
-$script:CtopVersion = '2026.12.25.2'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
+$script:CtopVersion = '2026.12.25.3'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
 if ($Version) { "ctop $script:CtopVersion"; return }
 # CTOP_TRACE=<file>: each process appends when it reaches a startup phase (Unix ms, ms since its own start,
 # role, phase), to see where startup time goes. Off unless set; failures to write are ignored.
@@ -4646,15 +4648,29 @@ function Build-CopilotCliPeek([object]$r) {
 }
 
 # ---- roster feed (asynchronous) ---------------------------------------------
+# claude takes 0.4 s of a processor to say who is there, and what it says of a session with a process is what Claude Code's registry has.
+# So its last answer (Asked) stands until a file of the registry has changed or a session's process has ended, and for 10 s at most: of a
+# background session with no process the registry says nothing.
+# What can be seen of the registry without opening a file; $null where it cannot be looked at.
+function Get-RegistryStamp { try { 'files:' + (@(foreach ($f in ([IO.DirectoryInfo](Join-Path $ConfigDir 'sessions')).GetFiles('*.json')) { "$($f.Name)|$($f.Length)|$($f.LastWriteTimeUtc.Ticks)" }) -join "`n") } catch { $null } }
+function Test-AnswerStands($asked, $stamp) {
+  if (-not $asked -or -not $stamp -or $asked.Stamp -cne $stamp -or (Test-Waited $asked.At 10)) { return $false }
+  foreach ($x in $asked.Sessions) { if ($x.pid -and -not (Find-Process $x.pid)) { return $false } }
+  return $true
+}
 # Starts `claude agents --json` as a windowless child (no console => can't retitle this
 # tab or write escapes into it) and returns immediately. Read-Roster polls for completion.
-function Start-RosterPoll {
+# Where claude's last answer stands, that is the poll's; $now: claude is asked all the same.
+function Start-RosterPoll([switch]$now) {
   if (-not $script:ClaudeCmd) {
     # no claude command: the registry is a handful of small files, read now; Read-Roster takes it next
     $sw = [Diagnostics.Stopwatch]::StartNew()
     $script:Poll = @{ Registry = @(Get-RegistryRoster); Started = $sw }
     return
   }
+  $stamp = Get-RegistryStamp   # before claude looks: what changes meanwhile is asked for again
+  if (-not $now -and (Test-AnswerStands $script:Asked $stamp)) { $script:Poll = @{ Registry = $script:Asked.Sessions; Known = $true; Started = [Diagnostics.Stopwatch]::StartNew() }; return }
+  $script:Asked = $null
   $psi = [System.Diagnostics.ProcessStartInfo]::new()
   if ($script:ClaudeCmd -match '\.(cmd|bat)$') {
     $psi.FileName  = 'cmd.exe'
@@ -4682,6 +4698,7 @@ function Start-RosterPoll {
     Out     = $proc.StandardOutput.ReadToEndAsync()
     Err     = $proc.StandardError.ReadToEndAsync()
     Started = [System.Diagnostics.Stopwatch]::StartNew()
+    Stamp   = $stamp
   }
 }
 
@@ -5235,8 +5252,9 @@ function Select-Sessions([object[]]$sessions) {
 function Read-Roster {
   $p = $script:Poll
   if (-not $p) { return $false }
-  if ($p.ContainsKey('Registry')) {   # no claude command: read from the registry
-    $script:PollMs = [int]$p.Started.ElapsedMilliseconds; $script:PollAt = Get-Date; $script:Poll = $null
+  if ($p.ContainsKey('Registry')) {   # no claude command: read from the registry. Or claude was not asked again (Known)
+    if (-not $p.Known) { $script:PollMs = [int]$p.Started.ElapsedMilliseconds }
+    $script:PollAt = Get-Date; $script:Poll = $null
     $res = @{ Ok = $true; Why = $null; Sessions = @($p.Registry) }
   } else {
     if (-not ($p.Proc.HasExited -and $p.Out.IsCompleted)) {
@@ -5267,6 +5285,7 @@ function Read-Roster {
       if ($e -and $e.entrypoint -and -not $x.entrypoint) { $x | Add-Member -NotePropertyName entrypoint -NotePropertyValue ([string]$e.entrypoint) -Force }
       if ($e.messagingSocketPath) { $x | Add-Member -NotePropertyName messagingSocketPath -NotePropertyValue ([string]$e.messagingSocketPath) -Force }
     }
+    $script:Asked = @{ Stamp = $p.Stamp; At = $script:PollAt; Sessions = @($res.Sessions) }
   }
   if (-not $script:TracedRoster) { $script:TracedRoster = $true; Write-Trace "first roster in (poll $($script:PollMs) ms)" }
   $script:PollFail = $null; $script:PollFails = 0
@@ -5460,11 +5479,17 @@ function New-JobRow($jb, [string]$sessionId, [string]$ownerId, $spawner, [int]$d
 # The processes there are, by PID: what CPU(s) and MEM(MB) are taken from. They are listed once for all rows, for Windows has no
 # way to ask for one's memory alone: each process asked for by itself lists them all, 6 ms a session.
 function Get-ProcessTable { $t = @{}; foreach ($p in Get-Process) { $t[$p.Id] = $p }; $t }
+# What a row says of its process. The CPU time is asked for only now: there is none of one that has ended since the listing, or that this
+# one may not open, and Round makes 0 of that.
+function Get-ProcessCells($proc) {
+  $cpu = if ($proc) { $proc.CPU }
+  @{ Cpu = $(if ($null -ne $cpu) { [math]::Round($cpu, 1) } else { '-' }); Mem = $(if ($proc) { [math]::Round($proc.WorkingSet64 / 1MB) } else { '-' }) }
+}
 # A live session's row before anything of it is read: what Claude Code's own record of it says, and what its process and
 # its transcript's write time do. … stands for what is not read yet: a - would say that there is none.
 # STATE is Claude Code's word: busy is working or thinking, which only the transcript tells apart.
-function New-ListedRow($s, [hashtable]$procs = @{}) {
-  $act = Get-LastAction $null ''; $file = Find-Transcript $s.sessionId; $proc = if ($s.pid) { $procs[[int]$s.pid] }
+function New-ListedRow($s, [hashtable]$procs) {
+  $act = Get-LastAction $null ''; $file = Find-Transcript $s.sessionId; $use = Get-ProcessCells $(if ($s.pid) { $procs[[int]$s.pid] })
   $state = Resolve-State $s $act $null; $state = switch ($state) { 'thinking' { 'busy' } '-' { '…' } default { $state } }
   [pscustomobject]@{
     NAME     = if ($s.name) { $s.name } elseif ($s.id) { $s.id } else { '-' }
@@ -5473,8 +5498,8 @@ function New-ListedRow($s, [hashtable]$procs = @{}) {
     VIA      = Get-EntrypointLabel ([string]$s.entrypoint)
     STATE    = $state
     PID      = if ($s.pid) { $s.pid } else { '-' }
-    'CPU(s)' = if ($proc) { [math]::Round($proc.CPU, 1) } else { '-' }
-    'MEM(MB)'= if ($proc) { [math]::Round($proc.WorkingSet64 / 1MB) } else { '-' }
+    'CPU(s)' = $use.Cpu
+    'MEM(MB)'= $use.Mem
     AGE      = if ($s.startedAt) { Get-Age $s.startedAt } else { '-' }
     IDLE     = if ($file) { Get-Since $file.LastWriteTime } elseif ($script:TranscriptIndex) { '-' } else { '…' }
     CACHE    = '…'
@@ -5583,7 +5608,7 @@ function Build-Rows([string]$asked = '') {
       $null = Get-AgentFiles $gf $s.sessionId
       $gk = Get-GoneKey $gf $e $s.sessionId
     }
-    $proc = if ($s.pid -and -not $gone) { $procs[[int]$s.pid] }
+    $use = Get-ProcessCells $(if ($s.pid -and -not $gone) { $procs[[int]$s.pid] })
     $file = if ($gone) { $gf } else { Find-Transcript $s.sessionId }   # a gone row reads the file its key names
     # a claude -p run that saves no transcript: its output, where that is a stream in a file, is read as one
     $run = if (-not $file -and -not $gone -and [string]$s.entrypoint -eq 'sdk-cli') { $script:Unsaved[[int]$s.pid] }
@@ -5724,8 +5749,8 @@ function Build-Rows([string]$asked = '') {
       VIA      = Get-EntrypointLabel ([string]$s.entrypoint)
       STATE    = $state
       PID      = if ($s.pid) { $s.pid } else { '-' }
-      'CPU(s)' = if ($proc) { [math]::Round($proc.CPU, 1) } else { '-' }
-      'MEM(MB)'= if ($proc) { [math]::Round($proc.WorkingSet64 / 1MB) } else { '-' }
+      'CPU(s)' = $use.Cpu
+      'MEM(MB)'= $use.Mem
       AGE      = if ($s.startedAt) { Get-Age $s.startedAt $gone } else { '-' }
       IDLE     = if ($file) { Get-Since $file.LastWriteTime } else { '-' }
       _Cache   = ($cache = Get-CacheState $act (Get-Date))
@@ -7157,8 +7182,8 @@ function Show-Help {
     '              Building only: not drawing it, nor (with the worker) sending it to the display.',
     '              ctop runs as two processes: this one reads keys and draws, a worker builds frames, so a',
     '              slow frame never holds up keys (q quits at once; "updating…" means the worker is busy)',
-    '  roster age  time since the last good `claude agents --json` result (or registry read, without the',
-    '              claude command); * = poll in flight',
+    '  roster age  time since ctop last knew who is there: by `claude agents --json` (without the claude',
+    '              command, by the registry), or as nothing had changed since; * = poll in flight',
     '  last poll   measured ms that call took (runs async; display never waits on it). FAILED×N: the',
     '              last N polls failed (non-zero exit, no output, not a JSON array, or no answer within',
     '              5 s / 5 roster intervals, after which it is stopped and tried again); the previous',
@@ -7222,6 +7247,7 @@ $script:LastSave = Get-Date
 $script:ShowGone = $true
 $script:Poll     = $null
 $script:PollMs   = 0
+$script:Asked    = $null   # claude's last answer: Stamp (Get-RegistryStamp as it was asked), At, Sessions
 $script:RosterAt = $null   # when the last GOOD roster landed (roster age, empty-roster message)
 $script:PollAt   = $null   # when the last poll finished, good or failed (schedules the next one)
 $script:PollFail = $null   # why the last poll failed; $null after a good one
@@ -8137,7 +8163,7 @@ function Set-View($view) {
 function Invoke-Frame($view) {
   $frameSw = [Diagnostics.Stopwatch]::StartNew()
   Set-View $view
-  if (@($view.Actions) -contains 'poll' -and -not $script:Poll) { Start-RosterPoll }   # r
+  if (@($view.Actions) -contains 'poll' -and (-not $script:Poll -or $script:Poll.Known)) { Start-RosterPoll -now }   # r
   if ($script:FeedOwner -and (Test-Waited $script:LastSave 60)) { Save-ScanCache; $script:LastSave = Get-Date }
 
   # feed: harvest a finished poll, and (re)start one if it's time

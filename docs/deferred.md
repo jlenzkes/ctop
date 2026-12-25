@@ -773,15 +773,13 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 ### D116. ctop uses over half a processor core on a computer with many sessions
 
 - **Where:** `Invoke-Frame`, `Start-RosterPoll`.
-- **What happens:** with 8 sessions and 326 subagents, 0.63 of a core on PowerShell 7 (25 Dec 2026). An update of the screen takes 0.10 s,
-  3.6 times a second, whether something has changed or not: 0.35. `claude agents --json` takes 0.4 s of a processor for each answer, with
-  the five programs it starts, and is asked again 2 s after each: 0.17. The display takes 0.05. What takes the rest was not measured.
+- **What happens:** with 9 sessions, 0.52 of a core on PowerShell 7 (25 Dec 2026). An update of the screen takes 0.10 s, 3.6 times a
+  second, whether something has changed or not: 0.35. The display takes 0.05. What takes the rest was not measured.
   On Windows PowerShell 5.1 an update takes 0.60 s: 0.16 to draw the table, 0.24 to ask for the sessions and processes, which it does
   between two updates on PowerShell 7.
-- **Why kept:** what took half of an update is gone (build 2026.12.25.1); each of these is a larger change.
-- **Possible fix:** ask `claude` again only once a file of Claude Code's registry has changed, and every 10 s: for 8 of 8 sessions the
-  registry said the same in all seven fields (one look, 25 Dec 2026). What it lacks of background sessions is to be looked into first.
-  And build only the rows whose files, process or state have changed.
+- **Why kept:** what took half of an update is gone (build 2026.12.25.1), and `claude` is asked only when something has changed (build
+  2026.12.25.3); this is a larger change.
+- **Possible fix:** build only the rows whose files, process or state have changed.
 
 ### D117. A run in the background can be listed under the wrong session, or lose its launcher, in a few rare cases
 
