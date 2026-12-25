@@ -114,7 +114,7 @@
   sees. Width: -MaxWidth, else the window's, else 200 columns.
 
 .NOTES
-  VERSION 2026.12.24.13 — calendar versioning: YYYY.MM.DD of the build, then that day's build
+  VERSION 2026.12.25.1 — calendar versioning: YYYY.MM.DD of the build, then that day's build
   number. Shown as "build …" at the end of the instrument strip (line 2), on the help screen and
   on any crash message; -Version prints it.
   Release notes: CHANGELOG.md, beside this script.
@@ -154,7 +154,7 @@ param(
   [switch]$Version,
   [Parameter(DontShow)][switch]$Worker
 )
-$script:CtopVersion = '2026.12.24.13'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
+$script:CtopVersion = '2026.12.25.1'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
 if ($Version) { "ctop $script:CtopVersion"; return }
 # CTOP_TRACE=<file>: each process appends when it reaches a startup phase (Unix ms, ms since its own start,
 # role, phase), to see where startup time goes. Off unless set; failures to write are ignored.
@@ -739,7 +739,7 @@ function Get-Spawner([System.IO.FileInfo]$sf, $meta, [object[]]$siblings) {
 # Subagent transcripts live in a sidecar dir beside the parent transcript:
 #   <project>/<sessionId>/subagents/agent-<hex>.jsonl
 # (third-party parser consensus, not official docs). Returns the files to list (Test-SubagentListed).
-$script:AgentFiles = @{}   # sessionId -> @{ All; Open; Settled; Left }: its agent-*.jsonl, as Get-AgentFiles, Split-AgentFiles and Get-AgentCost leave them
+$script:AgentFiles = @{}   # sessionId -> @{ All; Marked; Open; Settled; Left }: its agent-*.jsonl, as Get-AgentFiles, Split-AgentFiles and Get-AgentCost leave them
 # The folders that hold a session's subagents. They can sit under a different project dir than its transcript when the
 # session changed working directory (Claude Code files by cwd), so every project dir is looked at: once for all
 # sessions, and again only when a roster has landed (every -RosterInterval s).
@@ -753,15 +753,21 @@ function Get-AgentDirs([string]$sessionId) {
   }
   foreach ($d in $script:SidecarCache.Dirs[$sessionId]) { if ($d) { $a = [IO.Path]::Combine($d, 'subagents'); if ([IO.Directory]::Exists($a)) { $a } } }
 }
-# Every agent transcript of a session, listed or not (recorded in AgentFiles, for the tree's Σ cost).
+# Every agent transcript of a session, listed or not (recorded in AgentFiles, for the tree's Σ cost). Marked: when the
+# marks of each were written (its path -> UTC), which the same listing of the folder tells.
 function Get-AgentFiles([System.IO.FileInfo]$parent, [string]$sessionId) {
   if (-not $sessionId -and $parent) { $sessionId = $parent.BaseName }
   if (-not $sessionId) { return ,@() }
-  $found = @()
+  $found = [Collections.Generic.List[IO.FileInfo]]::new(); $names = [Collections.Generic.List[string]]::new(); $marked = @{}
   foreach ($dir in Get-AgentDirs $sessionId) {
-    $found += @(Get-ChildItem -LiteralPath $dir -Filter 'agent-*.jsonl' -File -Recurse -ErrorAction SilentlyContinue)
+    # (Get-ChildItem takes ten times as long. It leaves out a folder that cannot be read, or goes meanwhile, and goes on. And it sorts by name)
+    $files = try { ([IO.DirectoryInfo]$dir).GetFiles('agent-*.json*', 'AllDirectories') } catch { Get-ChildItem -LiteralPath $dir -Filter 'agent-*.json*' -File -Recurse -ErrorAction SilentlyContinue }
+    foreach ($f in $files) {
+      if ($f.Extension -eq '.jsonl') { $found.Add($f); $names.Add($f.FullName) } elseif ($f.Name -like '*.meta.json') { $marked[($f.FullName -replace '\.meta\.json$', '.jsonl')] = $f.LastWriteTimeUtc }
+    }
   }
-  $script:AgentFiles[$sessionId] = @{ All = $found; Open = $null; Settled = 0.0; Left = 0 }
+  $found = $found.ToArray(); [array]::Sort($names.ToArray(), $found, [StringComparer]::OrdinalIgnoreCase)
+  $script:AgentFiles[$sessionId] = @{ All = $found; Marked = $marked; Open = $null; Settled = 0.0; Left = 0 }
   return ,$found
 }
 # A session can have run hundreds of agents, and nearly all have ended and are past the keep window: they are no rows,
@@ -775,7 +781,7 @@ function Split-AgentFiles([string]$sessionId, [datetime]$now = (Get-Date)) {
   $used = $now.ToUniversalTime().Ticks; $cut = Get-KeepCut $now $script:KeepMin
   $a.Open = @(foreach ($f in $a.All) {
     $st = $script:ScanCache['sub:' + $f.FullName]
-    if ($st.Done -and $f.LastWriteTimeUtc -lt $cut -and $st.Path -ceq $f.FullName -and $st.Done -ceq (Get-AgentPrint $f ([IO.File]::GetLastWriteTimeUtc((Get-MetaPath $f))))) { $a.Settled += [double]$st.Cost; $st.Used = $used }
+    if ($st.Done -and $f.LastWriteTimeUtc -lt $cut -and $st.Path -ceq $f.FullName -and $a.Marked[$f.FullName] -and $st.Done -ceq (Get-AgentPrint $f $a.Marked[$f.FullName])) { $a.Settled += [double]$st.Cost; $st.Used = $used }
     else { $f }
   })
   return $a
@@ -3218,8 +3224,10 @@ function Test-ProcessSince($id, $began, [scriptblock]$getStart, [switch]$Verifie
   # readings disagree by an hour across the autumn change back from daylight time
   return (([datetime]$start).ToUniversalTime() -le ([datetime]$began).ToUniversalTime().AddSeconds(5))
 }
+# The process of that PID, if there is one. (Get-Process -Id says the same, but Windows PowerShell lists them all for it, 6 ms.)
+function Find-Process([int]$id) { try { [Diagnostics.Process]::GetProcessById($id) } catch {} }
 function Get-ProcessStart([int]$id) {
-  $p = Get-Process -Id $id -ErrorAction SilentlyContinue
+  $p = Find-Process $id
   if (-not $p) { return $null }
   # a process this one may not open (another user's, an elevated one, a system process) gives no StartTime,
   # without an error on both runtimes: that is a start time that can't be read, not a missing process
@@ -5439,11 +5447,14 @@ function New-JobRow($jb, [string]$sessionId, [string]$ownerId, $spawner, [int]$d
     _Lines = $null; _LinesSig = $null; _Dirty = $true; _Widths = $null
   }
 }
+# The processes there are, by PID: what CPU(s) and MEM(MB) are taken from. They are listed once for all rows, for Windows has no
+# way to ask for one's memory alone: each process asked for by itself lists them all, 6 ms a session.
+function Get-ProcessTable { $t = @{}; foreach ($p in Get-Process) { $t[$p.Id] = $p }; $t }
 # A live session's row before anything of it is read: what Claude Code's own record of it says, and what its process and
 # its transcript's write time do. … stands for what is not read yet: a - would say that there is none.
 # STATE is Claude Code's word: busy is working or thinking, which only the transcript tells apart.
-function New-ListedRow($s) {
-  $act = Get-LastAction $null ''; $file = Find-Transcript $s.sessionId; $proc = if ($s.pid) { Get-Process -Id $s.pid } else { $null }
+function New-ListedRow($s, [hashtable]$procs = @{}) {
+  $act = Get-LastAction $null ''; $file = Find-Transcript $s.sessionId; $proc = if ($s.pid) { $procs[[int]$s.pid] }
   $state = Resolve-State $s $act $null; $state = switch ($state) { 'thinking' { 'busy' } '-' { '…' } default { $state } }
   [pscustomobject]@{
     NAME     = if ($s.name) { $s.name } elseif ($s.id) { $s.id } else { '-' }
@@ -5517,6 +5528,7 @@ function Build-Rows([string]$asked = '') {
   # all of them (a check of 300 rows costs ~60 ms: every roster poll it would be a visible hitch)
   $validate = Test-Waited $script:GoneCheckedAt 30
   if ($validate) { $script:GoneCheckedAt = Get-Date }
+  $procs = Get-ProcessTable
   $all = [System.Collections.Generic.List[object]]::new(); $firstCost = if ($script:Start) { [Diagnostics.Stopwatch]::new() }
   # while starting, the ones with the least left to read first: most are there long before the longest
   foreach ($x in $(if ($script:Start) { $script:Roster | Sort-Object { Get-UnreadLength ([string]$_.sessionId) }, { [array]::IndexOf($script:Roster, $_) } } else { $script:Roster })) { $all.Add(@{ S = $x; Gone = $null; Cleared = $false; Successor = '' }) }
@@ -5539,7 +5551,7 @@ function Build-Rows([string]$asked = '') {
       $id = [string]$s.sessionId
       if ($script:Start -and -not $script:LiveRead[$id]) {
         $first = -not $script:LiveRead.ContainsKey($id); $script:LiveRead[$id] = $false
-        if ($(if ($only) { -not (& $isAsked $id) } else { $first -or ($liveBuilt -and $budget.ElapsedMilliseconds -ge $script:LiveBuildMs) })) { $script:LivePending++; New-ListedRow $s; continue }
+        if ($(if ($only) { -not (& $isAsked $id) } else { $first -or ($liveBuilt -and $budget.ElapsedMilliseconds -ge $script:LiveBuildMs) })) { $script:LivePending++; New-ListedRow $s $procs; continue }
         $liveBuilt = $script:LiveRead[$id] = $true
       }
     }
@@ -5561,7 +5573,7 @@ function Build-Rows([string]$asked = '') {
       $null = Get-AgentFiles $gf $s.sessionId
       $gk = Get-GoneKey $gf $e $s.sessionId
     }
-    $proc = if ($s.pid -and -not $gone) { Get-Process -Id $s.pid } else { $null }
+    $proc = if ($s.pid -and -not $gone) { $procs[[int]$s.pid] }
     $file = if ($gone) { $gf } else { Find-Transcript $s.sessionId }   # a gone row reads the file its key names
     # a claude -p run that saves no transcript: its output, where that is a stream in a file, is read as one
     $run = if (-not $file -and -not $gone -and [string]$s.entrypoint -eq 'sdk-cli') { $script:Unsaved[[int]$s.pid] }
@@ -8675,8 +8687,8 @@ function Invoke-WorkerLoop {
 # those come. It is a guess: the widths kept for later frames are those of cells that were read.
 function Get-FirstList($view) {
   $s = @(Select-Sessions @(Get-RegistryRoster)); if (-not $s) { return }
-  $script:Start = 'list'; Set-View $view
-  Format-Frame $view @(foreach ($x in $s) { $r = New-ListedRow $x; $r._Room = @{ 'LAST ACTION' = 120; CWD = ([string]$x.cwd).Length; MODEL = 9 }; $r })
+  $script:Start = 'list'; Set-View $view; $procs = Get-ProcessTable
+  Format-Frame $view @(foreach ($x in $s) { $r = New-ListedRow $x $procs; $r._Room = @{ 'LAST ACTION' = 120; CWD = ([string]$x.cwd).Length; MODEL = 9 }; $r })
   $script:HighWater = @{}; $script:AutoWidth = @{}
 }
 # The display process: keys, requests, replies, drawing. Falls back to one process if the worker fails.

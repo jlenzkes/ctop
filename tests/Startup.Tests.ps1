@@ -66,8 +66,8 @@ Describe 'a start, layer by layer' {
     Mock Update-CodeFocus { Start-Sleep -Milliseconds 30 }
     foreach ($known in $true, $false) {
       Reset-Start; $view = New-View; if ($known) { $script:ProcTable = @() }
-      $rest = foreach ($n in 1..4) { $p = Invoke-Frame $view; if ($p.Rest) { $p.Rest / $script:LastFrameMs } else { "$($p.Starting)" } }
-      $rest | Should -Be @('True', 'True', 2, 2) -Because "the processes known before the live sessions are read: $known"
+      $rest = foreach ($n in 1..4) { $p = Invoke-Frame $view; if ($p.Rest) { ($p.Rest - $script:LastFrameMs) / [math]::Min(2000, $script:LastFrameMs) } else { "$($p.Starting)" } }   # (on a busy computer one took 2.1 s)
+      $rest | Should -Be @('True', 'True', 1, 1) -Because "the processes known before the live sessions are read: $known"
     }
     # a longer keep window, whose ended sessions are built some at a time
     foreach ($n in 2..4) { $script:Departed["g$n"] = @{ Session = [pscustomobject]@{ sessionId = "g$n"; pid = $n; cwd = '/w'; kind = 'interactive'; name = 'ended'; startedAt = 1793400000000 }; GoneAt = (Get-Date).AddMinutes(-$n); Cleared = $false; Successor = '' } }; $script:GoneBuildMs = 0
@@ -399,6 +399,12 @@ Describe 'the first list, which the display process draws while the worker reads
   }
   It 'lists the kinds of session that the worker will (all: <Every>)' -ForEach @(@{ Every = $false; Want = @('s1', 's2') }, @{ Every = $true; Want = @('s1', 'b1', 's2') }) {
     $script:Reg += Entry 'b1' 13 'background'; $script:Reg[2].startedAt += 5; $All = $Every; (Get-FirstList (New-View)).Ids | Should -Be $Want
+  }
+  It 'asks for the processes once for all sessions, and gives each its own figures' {
+    $script:Reg += Entry 's3' 13; $script:Asked = 0; Mock Format-Frame { $rows }
+    Mock Get-Process { $script:Asked++; foreach ($i in 11, 12) { if (-not $Id -or $Id -contains $i) { [pscustomobject]@{ Id = $i; CPU = $i / 4; WorkingSet64 = $i * 1MB } } } }
+    @(Get-FirstList (New-View) | ForEach-Object { "$($_.NAME) $($_.'CPU(s)') $($_.'MEM(MB)')" }) | Should -Be @("name-s1 $(2.8) 11", 'name-s2 3 12', 'name-s3 - -') -Because 'the third has ended'
+    $script:Asked | Should -Be 1
   }
   It 'has one row for a process that two entries name' {
     $script:Reg += Entry 's3' 11; $script:Reg[2].startedAt += 5; (Get-FirstList (New-View)).Ids | Should -Be @('s3', 's2')

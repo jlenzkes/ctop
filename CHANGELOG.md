@@ -2,6 +2,15 @@
 
 Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build number. Newest first.
 
+## 2026.12.25.1 — an update of the screen takes half as long
+
+- With 8 running sessions, which have had 326 subagents, an update takes 0.10 s on PowerShell 7 and took 0.19 s; on Windows PowerShell
+  5.1 it takes 0.60 s and took 0.79 s. So the figures change more often: 3.6 times a second instead of 2.6 (5.1: 0.8 instead of 0.6).
+- Counted with all that ctop starts, PowerShell 7 uses 0.63 of a processor core and used 0.74; 5.1 uses 0.7 as before, for more updates.
+  (Measured on one busy Windows machine, 25 Dec 2026, the two versions side by side for a minute each. Not measured on Linux or macOS.)
+- It shows the same as before. Two things took the time: Windows lists every process to say how much memory one has, and ctop asked for
+  each session's by itself; and the folders of the subagents were listed slowly, with one more look at a file for each subagent.
+
 ## 2026.12.24.13 — a run sent to the background stays under its session
 
 - A `claude -p` or `copilot -p` run goes on after the shell that started it has ended where a session's command sent it to the background
