@@ -65,7 +65,7 @@ Describe 'Get-RegistryRoster (the real process table)' {
     [IO.File]::WriteAllText((Join-Path $dir '11.json'), '{"pid":11,"sessionId":"good-one"}')
     [IO.File]::WriteAllText((Join-Path $dir '22.json'), '{"pid":"abc","sessionId":"bad"}')
     [IO.File]::WriteAllText((Join-Path $dir '33.json'), '{"pid":33,"sessionId":"good-two"}')
-    Mock Get-Process { if ($Id[0] -in 11, 33) { [pscustomobject]@{ Id = $Id[0]; StartTime = $null } } }
+    Mock Find-Process { if ($id -in 11, 33) { [pscustomobject]@{ Id = $id; StartTime = $null } } }
     Test-RegistryLive ([pscustomobject]@{ pid = 'abc' }) { throw 'An invalid pid must not be looked up' } | Should -BeFalse
     @(Get-RegistryRoster | ForEach-Object { $_.sessionId } | Sort-Object) | Should -Be @('good-one', 'good-two')
   }
@@ -183,11 +183,11 @@ Describe 'Start-RosterPoll: a claude command that will not start' {
 # for a registry entry or a Cline session and not for a Copilot CLI lock.
 Describe 'Get-ProcessStart: a process whose start time cannot be read' {
   It 'says unknown, not that no process has the pid' {
-    Mock Get-Process { [pscustomobject]@{ Id = 4242; StartTime = $null } }
+    Mock Find-Process { [pscustomobject]@{ Id = 4242; StartTime = $null } }
     Get-ProcessStart 4242 | Should -Be 'unknown'
   }
   It 'says $null when no process has the pid' {
-    Mock Get-Process { }
-    Get-ProcessStart 4242 | Should -BeNullOrEmpty
+    foreach ($id in 2147483646, -1) { Get-ProcessStart $id | Should -BeNullOrEmpty }
   }
+  It 'says when a process started' { Get-ProcessStart $PID | Should -Be (Get-Process -Id $PID).StartTime }
 }

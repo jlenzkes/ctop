@@ -18,6 +18,28 @@ Describe 'a config folder with brackets in its path' {
   }
 }
 
+# A workflow's subagents have a folder of their own below the session's
+Describe 'Get-AgentFiles: a session''s subagents, in all folders below its own' {
+  BeforeEach {
+    $keep = $script:ProjectsDir; $script:ProjectsDir = $ProjectsDir = Join-Path $TestDrive ([guid]::NewGuid()); $script:SidecarCache = @{}; $script:AgentFiles = @{}; $script:RosterAt = Get-Date
+    $sub = Join-Path $ProjectsDir '-w/s1/subagents'
+    foreach ($n in 'agent-a1', 'workflows/wf_1/agent-b1', 'workflows/wf_2/agent-c1') { $f = Join-Path $sub $n; [void][IO.Directory]::CreateDirectory((Split-Path $f)); [IO.File]::WriteAllText("$f.jsonl", "{}`n"); [IO.File]::WriteAllText("$f.meta.json", '{}') }
+    [IO.File]::WriteAllText((Join-Path $sub 'agent-a1.json'), '{}'); [IO.File]::WriteAllText((Join-Path $sub 'journal.jsonl'), "{}`n")
+    function Found { @(Get-AgentFiles $null 's1' | ForEach-Object { $_ } | ForEach-Object { $_.Name } | Sort-Object) -join ' ' }
+  }
+  AfterEach { $script:ProjectsDir = $keep }
+  It 'are the transcripts, and no other file there' { Found | Should -Be 'agent-a1.jsonl agent-b1.jsonl agent-c1.jsonl' }
+  It 'leave out what is in a folder that cannot be read, and that alone' {
+    $shut = Join-Path $sub 'workflows/wf_1'; $win = $IsWindows -or $env:OS -eq 'Windows_NT'
+    if ($win) { $null = icacls $shut /deny "$([Security.Principal.WindowsIdentity]::GetCurrent().Name):(RD)" } else { chmod 000 $shut }
+    try {
+      $open = try { [void][IO.Directory]::GetFiles($shut); $true } catch { $false }
+      if ($open) { Set-ItResult -Skipped -Because 'this user can read any folder'; return }
+      Found | Should -Be 'agent-a1.jsonl agent-c1.jsonl'
+    } finally { if ($win) { $null = icacls $shut /reset } else { chmod 755 $shut } }
+  }
+}
+
 Describe 'Get-AgentFiles: which folders hold a session''s subagents is looked for again at each roster' {
   It 'finds the first subagent of a session after the clock was set back, too' {
     $keep = $script:ProjectsDir; $script:ProjectsDir = $ProjectsDir = Join-Path $TestDrive 'first/projects'

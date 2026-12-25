@@ -379,6 +379,17 @@ Describe 'Build-Rows: a gone row''s cache' {
     [IO.File]::AppendAllText($out, '{"type":"assistant","message":{"id":"m1","role":"assistant","model":"another","content":[{"type":"text","text":"hi"}],"usage":{"input_tokens":1000,"output_tokens":7}},"parent_tool_use_id":null,"session_id":"' + $sid + '","timestamp":"2026-12-23T10:00:00Z"}' + "`n")
     (@(Get-PeekText (Row)) -join "`n") | Should -Match 'tokens: in 1000  out 7\+'
   }
+  # each look for one process lists all of them on Windows: 6 ms for each session, up to four times a second
+  It 'asks for the processes once for all sessions, and gives each its own figures (while starting: <Starting>)' -ForEach @(@{ Starting = $false }, @{ Starting = $true }) {
+    Reset-State (Join-Path $TestDrive ([guid]::NewGuid())); $script:TranscriptIndex = $script:LiveRead = @{}; $script:Departed = @{}; $script:KeptGone = @(); $script:Asked = 0
+    Mock Get-Process { $script:Asked++; foreach ($i in 11, 12) { if (-not $Id -or $Id -contains $i) { [pscustomobject]@{ Id = $i; CPU = $i / 4; WorkingSet64 = $i * 1MB } } } }
+    $script:Roster = @(foreach ($i in 11, 12, 13) { [pscustomobject]@{ sessionId = "s$i"; pid = $i; cwd = '/w'; kind = 'interactive'; name = "n$i"; status = 'idle' } }) + [pscustomobject]@{ sessionId = 's0'; cwd = '/w'; kind = 'interactive'; name = 'none' }
+    try {
+      if ($Starting) { $script:Start = 'live' }
+      @(Build-Rows | ForEach-Object { "$($_.NAME) $($_.'CPU(s)') $($_.'MEM(MB)')" }) | Should -Be @("n11 $(2.8) 11", 'n12 3 12', 'n13 - -', 'none - -') -Because 'the third has ended, and the fourth''s is not known'
+    } finally { $script:Start = $null; $script:Roster = @(); $script:LiveRead = @{} }
+    $script:Asked | Should -Be 1
+  }
   It 'reads a transcript''s own records, whatever a tool''s input or result in it names' {
     Reset-State (Join-Path $TestDrive 'names'); $script:Departed = @{}; $script:KeptGone = @(); Mock Get-Process { }
     $t = Join-Path $script:ProjectsDir "-w/$sid.jsonl"; New-Item -ItemType Directory -Force -Path (Split-Path $t) | Out-Null

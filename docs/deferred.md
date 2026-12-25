@@ -769,15 +769,18 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 - **Why kept:** a guess, by time or by folder, would put some runs under the wrong session.
 - **Possible fix:** none, until a run's own files name its launcher.
 
-### D116. Every update of the screen builds the whole table anew
+### D116. ctop uses over half a processor core on a computer with many sessions
 
-- **Where:** `Invoke-Frame`.
-- **What happens:** with ten sessions and 600 subagents an update takes 0.3 s of a processor core, whether something has changed or not.
-  ctop rests as long after each, so they use up to half a core. Of the rest of its 0.9 (24 Dec 2026) the display takes under 0.1 and
-  `claude agents --json`, every 2 s, 0.15 to 0.2; what takes the remainder was not measured.
-- **What was tried:** looking for new subagent files every 2 s, not with each update, made an update a quarter shorter.
-- **Why kept:** the rest after each update was a few lines; this is a larger change.
-- **Possible fix:** build only the rows whose files, process or state have changed.
+- **Where:** `Invoke-Frame`, `Start-RosterPoll`.
+- **What happens:** with 8 sessions and 326 subagents, 0.63 of a core on PowerShell 7 (25 Dec 2026). An update of the screen takes 0.10 s,
+  3.6 times a second, whether something has changed or not: 0.35. `claude agents --json` takes 0.4 s of a processor for each answer, with
+  the five programs it starts, and is asked again 2 s after each: 0.17. The display takes 0.05. What takes the rest was not measured.
+  On Windows PowerShell 5.1 an update takes 0.60 s: 0.16 to draw the table, 0.24 to ask for the sessions and processes, which it does
+  between two updates on PowerShell 7.
+- **Why kept:** what took half of an update is gone (build 2026.12.25.1); each of these is a larger change.
+- **Possible fix:** ask `claude` again only once a file of Claude Code's registry has changed, and every 10 s: for 8 of 8 sessions the
+  registry said the same in all seven fields (one look, 25 Dec 2026). What it lacks of background sessions is to be looked into first.
+  And build only the rows whose files, process or state have changed.
 
 ## Not yet checked (not bugs)
 
