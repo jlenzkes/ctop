@@ -177,7 +177,7 @@ Everything below is reference.
 | Parameter         | Default            | Description |
 |-------------------|--------------------|-------------|
 | `-Tick`           | `250`              | Display refresh period in ms. Where a frame takes more than half of it, ctop rests as long as the frame took, 2 s at most. Adjust at runtime with `[` / `]`. |
-| `-RosterInterval` | `2`                | Seconds between `claude agents --json` polls. The poll is asynchronous and never blocks the display. A poll still running after max(5 s, 5 × this) is stopped and counted as failed; the last roster stays on screen. |
+| `-RosterInterval` | `2`                | Seconds between two looks at the sessions and processes. `claude agents --json` is asked again only once a file of Claude Code's registry has changed or a session's process has ended, and every 10 s. It runs asynchronously and never blocks the display. A poll still running after max(5 s, 5 × this) is stopped and counted as failed; the last roster stays on screen. |
 | `-NoSubagents`    |                    | Start with subagent rows hidden (their transcripts are still read, for STATE and the tree's cost). Toggle with `s`. |
 | `-Jobs`           |                    | Start with background job rows shown (they start hidden; a waiting session's jobs are in its STATE and peek either way). Toggle with `j`. `-NoJobs`, the old way to hide them, is still accepted. |
 | `-Compact`        |                    | Essential columns only, whatever the window width. Toggle with `c`. |
@@ -366,8 +366,8 @@ Cline uses its own recorded cost without the table.
 
 ### What it reads for each agent
 
-- **Claude Code** (CLI or VS Code extension). With `claude` on `PATH`, ctop runs `claude agents --json`;
-  without it, ctop reads the registry `~/.claude/sessions/` itself. Each row is filled in from the
+- **Claude Code** (CLI or VS Code extension). With `claude` on `PATH`, ctop runs `claude agents --json`, again when one
+  of the registry's files changes; without it, ctop reads the registry `~/.claude/sessions/` itself. Each row is filled in from the
   session's transcript under `~/.claude/projects/` and the OS process table.
 - **`claude -p` runs** that a session's script starts are drawn under that session, and stay there, dimmed, as they end;
   one that no ctop saw running is listed on its own. A run with
@@ -384,7 +384,8 @@ Cline uses its own recorded cost without the table.
   and the last MB, so runs that add to one long file can lose a cost in its middle. On Windows, Git Bash
   hides which program started which, so ctop asks Git's own `ps`. A run whose starting shell has ended
   (`… &`) has a launcher where ctop saw it before that (not on macOS). Where ctop came too late
-  it has one only on Windows, where the session's command itself started the program: not through `nohup`, `env` or a script.
+  it has one only on Windows, where the session's command itself started the program (not through `nohup`, `env` or a script)
+  and ctop has seen another shell of the session's.
 - **GitHub Copilot's Claude agent** (Claude, in the chat's list of harnesses). It runs Claude Code
   through the Claude Agent SDK, which registers each session and writes its transcript as the CLI does.
   VIA reads `sdk`. Tested on Windows with nothing from Anthropic installed.

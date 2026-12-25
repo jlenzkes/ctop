@@ -923,4 +923,13 @@ Describe 'newest live Copilot copy' {
       $script:GoneCheckedAt | Should -BeLessThan $ahead.AddMinutes(-59) -Because 'ended sessions'' transcripts are looked at'
     } finally { $script:FixedSize = $null; $script:PollAt = $null; $script:FeedOwner = $false; $script:ReadOnly = $true }
   }
+  It 'asks claude as r is pressed (<Asked>), where <Case>' -ForEach @(
+    @{ Asked = 1; Case = 'no answer is on its way'; Poll = $null }
+    @{ Asked = 0; Case = 'it is being asked'; Poll = @{ Proc = 1 } }
+  ) {
+    Mock Start-RosterPoll { }; Mock Read-Roster { }; Mock Read-ProcPoll { }; Mock Update-ClineRoster { }; Mock Update-CopilotRoster { }; Mock Update-CopilotCliRoster { }
+    Mock Write-SwallowedErrors { }; Mock Build-Rows { }; Mock Format-Frame { @{} }; Reset-BuildRows
+    $script:Poll = $Poll; $script:PollAt = $script:ClineAt = $script:CopilotAt = $script:CopilotCliAt = $script:HistoryAt = $script:GoneCheckedAt = Get-Date; $view = New-View; $view.Actions = @('poll')
+    try { $null = Invoke-Frame $view; Should -Invoke Start-RosterPoll -Times $Asked -Exactly -ParameterFilter { $now } } finally { $script:Poll = $script:PollAt = $null }
+  }
 }

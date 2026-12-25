@@ -390,14 +390,19 @@ Describe 'Build-Rows: a gone row''s cache' {
   }
   # each look for one process lists all of them on Windows: 6 ms for each session, up to four times a second
   It 'asks for the processes once for all sessions, and gives each its own figures (while starting: <Starting>)' -ForEach @(@{ Starting = $false }, @{ Starting = $true }) {
-    Reset-State (Join-Path $TestDrive ([guid]::NewGuid())); $script:TranscriptIndex = $script:LiveRead = @{}; $script:Departed = @{}; $script:KeptGone = @(); $script:Asked = 0
-    Mock Get-Process { $script:Asked++; foreach ($i in 11, 12) { if (-not $Id -or $Id -contains $i) { [pscustomobject]@{ Id = $i; CPU = $i / 4; WorkingSet64 = $i * 1MB } } } }
-    $script:Roster = @(foreach ($i in 11, 12, 13) { [pscustomobject]@{ sessionId = "s$i"; pid = $i; cwd = '/w'; kind = 'interactive'; name = "n$i"; status = 'idle' } }) + [pscustomobject]@{ sessionId = 's0'; cwd = '/w'; kind = 'interactive'; name = 'none' }
+    Reset-State (Join-Path $TestDrive ([guid]::NewGuid())); $script:TranscriptIndex = $script:LiveRead = @{}; $script:Departed = @{}; $script:KeptGone = @(); $script:Listings = 0
+    Mock Get-Process { $script:Listings++; foreach ($i in 11, 12, 14) { if (-not $Id -or $Id -contains $i) { [pscustomobject]@{ Id = $i; CPU = $(if ($i -lt 14) { $i / 4 } else { $null }); WorkingSet64 = $i * 1MB } } } }
+    $script:Roster = @(foreach ($i in 11, 12, 13, 14) { [pscustomobject]@{ sessionId = "s$i"; pid = $i; cwd = '/w'; kind = 'interactive'; name = "n$i"; status = 'idle' } }) + [pscustomobject]@{ sessionId = 's0'; cwd = '/w'; kind = 'interactive'; name = 'none' }
     try {
       if ($Starting) { $script:Start = 'live' }
-      @(Build-Rows | ForEach-Object { "$($_.NAME) $($_.'CPU(s)') $($_.'MEM(MB)')" }) | Should -Be @("n11 $(2.8) 11", 'n12 3 12', 'n13 - -', 'none - -') -Because 'the third has ended, and the fourth''s is not known'
+      @(Build-Rows | ForEach-Object { "$($_.NAME) $($_.'CPU(s)') $($_.'MEM(MB)')" }) | Should -Be @("n11 $(2.8) 11", 'n12 3 12', 'n13 - -', 'n14 - 14', 'none - -') -Because 'the third has ended, the fourth''s CPU time cannot be read, and the last one''s process is not known'
     } finally { $script:Start = $null; $script:Roster = @(); $script:LiveRead = @{} }
-    $script:Asked | Should -Be 1
+    $script:Listings | Should -Be 1
+  }
+  It 'gives an ended session no figures of a process that has its PID now' {
+    Reset-State (Join-Path $TestDrive 'pidagain'); $script:TranscriptIndex = @{}; Mock Get-Process { [pscustomobject]@{ Id = 1; CPU = 7.5; WorkingSet64 = 9MB } }
+    $r = Row
+    "$($r.NAME) $($r.'CPU(s)') $($r.'MEM(MB)')" | Should -Be 'g-one - -'
   }
   It 'reads a transcript''s own records, whatever a tool''s input or result in it names' {
     Reset-State (Join-Path $TestDrive 'names'); $script:Departed = @{}; $script:KeptGone = @(); Mock Get-Process { }

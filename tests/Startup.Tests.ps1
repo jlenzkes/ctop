@@ -394,17 +394,17 @@ Describe 'the first list, which the display process draws while the worker reads
   It 'names each session, and gives … for all that only its transcript tells' {
     $p = Get-FirstList (New-View); $p.Ids | Should -Be @('s1', 's2'); $p.SelectedId | Should -Be 's1'
     $t = Text $p; $t[0] | Should -Match 'loading details: 0 of 2 sessions +2 sessions  ·  1 working  ·  1 idle'; ($t -join "`n") | Should -Match 'name-s1'
-    $r = New-ListedRow $script:Reg[0]; foreach ($c in 'IDLE', 'TITLE', 'COST', 'CTX', 'LAST ACTION') { $r.$c | Should -Be '…' -Because "$c is not known yet, which - would not say" }
+    $r = New-ListedRow $script:Reg[0] @{}; foreach ($c in 'IDLE', 'TITLE', 'COST', 'CTX', 'LAST ACTION') { $r.$c | Should -Be '…' -Because "$c is not known yet, which - would not say" }
     $t[1] | Should -Match 'frame +… .*roster +… .*poll +…' -Because 'nothing was polled for it'
   }
   It 'lists the kinds of session that the worker will (all: <Every>)' -ForEach @(@{ Every = $false; Want = @('s1', 's2') }, @{ Every = $true; Want = @('s1', 'b1', 's2') }) {
     $script:Reg += Entry 'b1' 13 'background'; $script:Reg[2].startedAt += 5; $All = $Every; (Get-FirstList (New-View)).Ids | Should -Be $Want
   }
   It 'asks for the processes once for all sessions, and gives each its own figures' {
-    $script:Reg += Entry 's3' 13; $script:Asked = 0; Mock Format-Frame { $rows }
-    Mock Get-Process { $script:Asked++; foreach ($i in 11, 12) { if (-not $Id -or $Id -contains $i) { [pscustomobject]@{ Id = $i; CPU = $i / 4; WorkingSet64 = $i * 1MB } } } }
+    $script:Reg += Entry 's3' 13; $script:Looks = 0; Mock Format-Frame { $rows }
+    Mock Get-Process { $script:Looks++; foreach ($i in 11, 12) { if (-not $Id -or $Id -contains $i) { [pscustomobject]@{ Id = $i; CPU = $i / 4; WorkingSet64 = $i * 1MB } } } }
     @(Get-FirstList (New-View) | ForEach-Object { "$($_.NAME) $($_.'CPU(s)') $($_.'MEM(MB)')" }) | Should -Be @("name-s1 $(2.8) 11", 'name-s2 3 12', 'name-s3 - -') -Because 'the third has ended'
-    $script:Asked | Should -Be 1
+    $script:Looks | Should -Be 1
   }
   It 'has one row for a process that two entries name' {
     $script:Reg += Entry 's3' 11; $script:Reg[2].startedAt += 5; (Get-FirstList (New-View)).Ids | Should -Be @('s3', 's2')
@@ -414,16 +414,16 @@ Describe 'the first list, which the display process draws while the worker reads
     function Header($packet) { Text $packet | Where-Object { $_ -match '^\s*NAME .*STATE ' } | Select-Object -First 1 }
     $list = Header (Get-FirstList $view); $list | Should -Not -BeNullOrEmpty
     $script:AutoWidth = @{}; $script:HighWater = @{}; $script:RowCache = New-RowCache; $script:Start = 'live'   # the worker's own
-    $rows = foreach ($s in $script:Reg) { $r = New-ListedRow $s; $r._Unread = $false; $r._Room = $null; $r.MODEL = 'fable-5-2'; $r.CWD = $s.cwd; $r.'LAST ACTION' = 'Bash: ' + ('git status and more ' * 9); $r.COST = '$12.34'; $r }
+    $rows = foreach ($s in $script:Reg) { $r = New-ListedRow $s @{}; $r._Unread = $false; $r._Room = $null; $r.MODEL = 'fable-5-2'; $r.CWD = $s.cwd; $r.'LAST ACTION' = 'Bash: ' + ('git status and more ' * 9); $r.COST = '$12.34'; $r }
     Header (Format-Frame $view @($rows) $null) | Should -Be $list
   }
   # the reviewer's case: short last actions, which leave room for columns that the guess for the list has none for
   It 'leaves no guessed width behind: the details have the columns they would have without it (<After>)' -ForEach @(@{ After = 'the first list' }, @{ After = 'one process, whose first frame lists them' }) {
     function Header($packet) { Text $packet | Where-Object { $_ -match '^\s*NAME .*STATE ' } | Select-Object -First 1 }
-    function Details { Format-Frame $view @(foreach ($s in $script:Reg) { $r = New-ListedRow $s; $r._Unread = $false; $r._Room = $null; $r.MODEL = 'opus-4-8'; $r.CWD = '/w'; $r.'LAST ACTION' = 'Read: README.md'; $r }) $null }
+    function Details { Format-Frame $view @(foreach ($s in $script:Reg) { $r = New-ListedRow $s @{}; $r._Unread = $false; $r._Room = $null; $r.MODEL = 'opus-4-8'; $r.CWD = '/w'; $r.'LAST ACTION' = 'Read: README.md'; $r }) $null }
     $view = New-View; $script:Start = 'live'; $want = Header (Details); $want | Should -Match 'PID +TURNS .*RATE'
     $script:AutoWidth = @{}; $script:HighWater = @{}; $script:RowCache = New-RowCache
-    $null = if ($After -eq 'the first list') { Get-FirstList $view } else { Format-Frame $view @($script:Reg | ForEach-Object { New-ListedRow $_ }) $null }
+    $null = if ($After -eq 'the first list') { Get-FirstList $view } else { Format-Frame $view @($script:Reg | ForEach-Object { New-ListedRow $_ @{} }) $null }
     $script:Start = 'live'; $null = Details; Header (Details) | Should -Be $want
   }
   # the reviewer's case; the same when the last session of a narrow window ends
@@ -433,7 +433,7 @@ Describe 'the first list, which the display process draws while the worker reads
   }
   # the count was the last frame's: a window made wider or narrower showed one that its columns belied
   It 'counts the columns hidden in the frame itself, whatever the last one hid' {
-    $view = New-View; $rows = @(foreach ($s in $script:Reg) { New-ListedRow $s })
+    $view = New-View; $rows = @(foreach ($s in $script:Reg) { New-ListedRow $s @{} })
     foreach ($w in 400, 120, 60, 200, 400) {
       $script:FixedSize = @{ W = $w; H = 40 }; $p = Format-Frame $view $rows $null; $t = Text $p
       $n = $script:Columns.Count - @($t[$p.BodyY0 - 1].Trim() -split '\s+').Count
@@ -455,17 +455,17 @@ Describe 'the first list, which the display process draws while the worker reads
     }
     $list = Look (Get-FirstList $view); $list -replace '\|.*' | Should -Be @(0, 0, -1, 1, 1)
     $script:RowCache = New-RowCache; $script:Start = 'live'
-    $rows = foreach ($s in $script:Reg) { $r = New-ListedRow $s; $r._Unread = $false; $r._Room = $null; $r.TITLE = $(if ($s.name -eq $Name) { $title } else { $s.name }); $r.CTX = '120K'; $r.MODEL = 'fable-5-2'; $r.CWD = $s.cwd; $r.'LAST ACTION' = 'Bash: ' + ('git status and more ' * 9); $r }
+    $rows = foreach ($s in $script:Reg) { $r = New-ListedRow $s @{}; $r._Unread = $false; $r._Room = $null; $r.TITLE = $(if ($s.name -eq $Name) { $title } else { $s.name }); $r.CTX = '120K'; $r.MODEL = 'fable-5-2'; $r.CWD = $s.cwd; $r.'LAST ACTION' = 'Bash: ' + ('git status and more ' * 9); $r }
     Look (Format-Frame $view @($rows) $null) | Should -Be $list
   }
   # the reviewer's cases (round 1 on PR #22)
   It 'has two lines for a session with no reply yet, whose compaction point is not known, and still has with its details' {
     $WrapLines = 2; $view = New-View; (Get-FirstList $view).BodyMap | Should -Be @(0, 0, -1, 1, 1); $script:Start = 'live'
-    $rows = foreach ($s in $script:Reg) { $r = New-ListedRow $s; $r._Unread = $false; $r._Room = $null; $r.TITLE = $s.name; $r.CTX = $r.'LAST ACTION' = $r.MODEL = '-'; $r.CWD = $s.cwd; $r }
+    $rows = foreach ($s in $script:Reg) { $r = New-ListedRow $s @{}; $r._Unread = $false; $r._Room = $null; $r.TITLE = $s.name; $r.CTX = $r.'LAST ACTION' = $r.MODEL = '-'; $r.CWD = $s.cwd; $r }
     (Format-Frame $view @($rows) $null).BodyMap | Should -Be @(0, 0, -1, 1, 1)
   }
   It 'takes a title for the name again only till it is read (a title that is an ellipsis: <Unread>)' -ForEach @(@{ Unread = $true; Want = 0 }, @{ Unread = $false; Want = -1 }) {
-    $r = New-ListedRow $script:Reg[0]; $r.NAME = 'a name longer than its column'; $r._Unread = $Unread
+    $r = New-ListedRow $script:Reg[0] @{}; $r.NAME = 'a name longer than its column'; $r._Unread = $Unread
     Find-MergedName @(@{ Name = 'NAME'; Width = 16 }, @{ Name = 'TITLE'; Width = 12 }) $r | Should -Be $Want
   }
   It 'is one line for each session where a row is one line' {
@@ -498,8 +498,8 @@ Describe 'the line between two sessions' {
     @{ Case = '-WrapLines 1, alone'; Lines = 1; Mode = 0; Child = $false; Want = 0 }, @{ Case = 'room for one line, alone'; Lines = 2; Mode = 0; Child = $false; Room = 1; Want = 0 }
   ) {
     $WrapLines = $Lines; $script:LayoutMode = $Mode
-    $rows = @(foreach ($id in 'a', 'b') { New-ListedRow ([pscustomobject]@{ sessionId = $id; kind = 'interactive'; name = $id; status = 'idle' }) })
-    if ($Child) { $k = New-ListedRow ([pscustomobject]@{ sessionId = 'k'; kind = 'subagent'; name = '  └ k'; status = 'idle' }); $k._Parent = 'a'; if ($Job) { $k | Add-Member _Job $true }; $rows = @($rows[0], $k, $rows[1]) }
+    $rows = @(foreach ($id in 'a', 'b') { New-ListedRow ([pscustomobject]@{ sessionId = $id; kind = 'interactive'; name = $id; status = 'idle' }) @{} })
+    if ($Child) { $k = New-ListedRow ([pscustomobject]@{ sessionId = 'k'; kind = 'subagent'; name = '  └ k'; status = 'idle' }) @{}; $k._Parent = 'a'; if ($Job) { $k | Add-Member _Job $true }; $rows = @($rows[0], $k, $rows[1]) }
     $of = (Render-Table $rows 'a' $(if ($Room) { $Room } else { 30 })).RowOf
     @($of | Where-Object { $_ -eq -1 }).Count | Should -Be $Want; $of[0] | Should -Be 0; $of[-1] | Should -Be ($rows.Count - 1)
   }
@@ -613,6 +613,7 @@ Describe 'the subagents of a live session, at a start' {
   It 'reads a long transcript with one call for all its lines, where a call for each costs more' {
     Reset-Agents 1; $f = Get-ChildItem -LiteralPath $ProjectsDir -Recurse -Filter 'agent-a1.jsonl'
     if ((Get-EntryReader) -ne 'cs') { Set-ItResult -Skipped -Because 'CtopJson does not compile here'; return }
+    if ($PSVersionTable.PSVersion.Major -lt 7) { Set-ItResult -Skipped -Because 'Windows PowerShell hands no call to the scanner'; return }   # a busy machine made it look so once
     $line = '{"type":"progress","data":"' + ('x' * 100000) + '"}'; [IO.File]::WriteAllText($f.FullName, (($line + "`n") * 300)); $f.Refresh()
     $sw = [Diagnostics.Stopwatch]::new(); $one = $each = $all = [double]::MaxValue
     foreach ($n in 1..3) {

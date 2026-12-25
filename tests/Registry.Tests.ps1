@@ -178,6 +178,67 @@ Describe 'Start-RosterPoll: a claude command that will not start' {
   }
 }
 
+# claude took 0.4 s of a processor for each answer, every 2 s, and a file of its registry changed in 4 of 120 such spans (25 Dec 2026)
+Describe 'Start-RosterPoll: when claude is asked again' {
+  BeforeAll {
+    # a stand-in for claude: it prints a file, and fails where there is one named fail
+    $bin = Join-Path $TestDrive 'bin'; $null = New-Item -ItemType Directory -Force -Path $bin
+    if ($IsWindows -or $env:OS -eq 'Windows_NT') { $claude = Join-Path $bin 'claude.cmd'; [IO.File]::WriteAllText($claude, "@type `"%~dp0answer.json`"`r`n@if exist `"%~dp0fail`" exit /b 1`r`n") }
+    else { $claude = Join-Path $bin 'claude'; [IO.File]::WriteAllText($claude, "#!/bin/sh`ncd `"`$(dirname `"`$0`")`"; cat answer.json; [ ! -e fail ]`n"); chmod +x $claude }
+    function Set-Answer([string]$json, [bool]$fails = $false) { [IO.File]::WriteAllText((Join-Path $bin 'answer.json'), $json); if ($fails) { [IO.File]::WriteAllText((Join-Path $bin 'fail'), '') } else { [IO.File]::Delete((Join-Path $bin 'fail')) } }
+    function Write-Entry([string]$name, [string]$text, [int]$second = 0) { $f = Join-Path $ConfigDir "sessions/$name"; [IO.File]::WriteAllText($f, $text); [IO.File]::SetLastWriteTimeUtc($f, $t0.AddSeconds($second)) }
+    function Ask([switch]$Now) { Start-RosterPoll -Now:$Now; [bool]$script:Poll.Proc }
+    function Take { $sw = [Diagnostics.Stopwatch]::StartNew(); while (-not ($ok = Read-Roster) -and $script:Poll -and $sw.Elapsed.TotalSeconds -lt 20) { Start-Sleep -Milliseconds 10 }; $ok }
+  }
+  BeforeEach {
+    $t0 = [datetime]'2026-12-25T08:00:00Z'; $script:ConfigDir = $ConfigDir = Join-Path $TestDrive ([guid]::NewGuid().ToString('N')); $null = New-Item -ItemType Directory -Force -Path (Join-Path $ConfigDir 'sessions')
+    Mock Update-TranscriptIndex { }; Mock Start-ProcPoll { }; Mock Write-ClosedLog { }; Mock Find-Transcript { }
+    $script:ClaudeCmd = $claude; $script:PollTimeoutS = 20; $All = $false; $script:Roster = @(); $script:Departed = @{}; $script:Launched = $null; $script:Poll = $script:Asked = $null; $script:RosterUnasked = $false
+    Write-Entry "$PID.json" ('{"pid":' + $PID + ',"sessionId":"s1","entrypoint":"cli","status":"idle"}')
+    Set-Answer ('[{"sessionId":"s1","pid":' + $PID + ',"kind":"interactive","status":"idle"},{"sessionId":"b1","id":"7","kind":"interactive","state":"blocked"}]')
+    Ask | Should -BeTrue; Take | Should -BeTrue
+  }
+  AfterEach { $script:ClaudeCmd = $script:Poll = $script:Asked = $null; $script:Roster = @(); $script:Departed = @{} }
+  It 'not while its last answer stands, and all that follows an answer is done again' {
+    $script:PollMs = 812
+    foreach ($n in 1, 2) { Ask | Should -BeFalse; Take | Should -BeTrue }
+    "$(@($script:Roster | ForEach-Object { "$($_.sessionId) $($_.entrypoint)" }) -join ', '); $($script:PollMs)" | Should -Be 's1 cli, b1 ; 812' -Because 'the time shown is the one that claude took'
+    Should -Invoke Start-ProcPoll -Times 3 -Exactly; Should -Invoke Update-TranscriptIndex -Times 3 -Exactly
+  }
+  It '<Asked>: <Case>' -ForEach @(
+    @{ Asked = $true; Case = 'a status changed to one of the same length'; Change = { Write-Entry "$PID.json" ('{"pid":' + $PID + ',"sessionId":"s1","entrypoint":"cli","status":"busy"}') 1 } }
+    @{ Asked = $true; Case = 'an entry was written again in the same moment, longer'; Change = { Write-Entry "$PID.json" ('{"pid":' + $PID + ',"sessionId":"s1","entrypoint":"cli","status":"waiting"}') } }
+    @{ Asked = $true; Case = 'a session has come'; Change = { Write-Entry '4.json' '{}' } }
+    @{ Asked = $true; Case = 'a session''s entry has gone'; Change = { Remove-Item (Join-Path $ConfigDir "sessions/$PID.json") } }
+    @{ Asked = $true; Case = 'a session''s entry has gone and another''s, as long and of the same moment, has come'; Change = { Rename-Item (Join-Path $ConfigDir "sessions/$PID.json") '4.json' } }
+    @{ Asked = $false; Case = 'a file that is no entry changed'; Change = { Write-Entry '4.key' 'x' } }
+    @{ Asked = $true; Case = 'a session''s process has ended, whose entry a crash left behind'; Change = { Mock Find-Process { } } }
+    @{ Asked = $true; Case = 'the registry cannot be looked at'; Change = { Remove-Item (Join-Path $ConfigDir 'sessions') -Recurse } }
+    @{ Asked = $true; Case = 'the registry could not be looked at the last time either'; Change = { Remove-Item (Join-Path $ConfigDir 'sessions') -Recurse; $null = Ask; $null = Take } }
+    @{ Asked = $true; Case = '11 s have passed: the registry has nothing of a background session with no process'; Change = { $script:Asked.At = (Get-Date).AddSeconds(-11) } }
+    @{ Asked = $false; Case = '8 s have passed'; Change = { $script:Asked.At = (Get-Date).AddSeconds(-8) } }
+  ) { . $Change; Ask | Should -Be $Asked }
+  It 'when r is pressed, whatever has changed' { Ask -Now | Should -BeTrue }
+  It 'and a frame takes an answer that is here at once: none waits for the next one, with a * for a poll that runs (<Case>)' -ForEach @(
+    @{ Case = 'the last one stands'; Change = { } }
+    @{ Case = 'there is no claude command'; Change = { $script:ClaudeCmd = $null } }
+  ) {
+    Mock Read-ProcPoll { }; Mock Get-Feeds { }; Mock Write-SwallowedErrors { }; Mock Import-ClosedHistory { }; Mock Build-Rows { }; Mock Format-Frame { @{} }
+    . $Change; $RosterInterval = 2; $script:PollAt = $was = (Get-Date).AddSeconds(-3); $script:Start = $null
+    $null = Invoke-Frame (New-View); $script:Poll | Should -BeNullOrEmpty; $script:PollAt | Should -BeGreaterThan $was
+  }
+  It 'and with no claude running there is nothing to stop as ctop ends' { { Stop-RosterPoll @{ Registry = @() } } | Should -Not -Throw }
+  It 'and a session with no row can have a pid that is no number' {
+    Set-Answer '[{"sessionId":"b2","pid":"none","kind":"background"}]'; Ask -Now | Should -BeTrue; Take | Should -BeTrue
+    $script:Roster.Count | Should -Be 0; Ask | Should -BeFalse
+  }
+  It 'after it failed, and where an entry changed while it was answering' {
+    Set-Answer '' $true; Ask -Now | Should -BeTrue; Take | Should -BeFalse
+    Set-Answer '[]'; Ask | Should -BeTrue; Write-Entry '4.json' '{}'; Take | Should -BeTrue
+    Ask | Should -BeTrue; Take | Should -BeTrue; Ask | Should -BeFalse
+  }
+}
+
 # A process ctop may not open has no StartTime, and reading it raises no error on either runtime (seen for pid 4
 # from an unelevated shell, 2026-11-23): a start time that can't be read, which Test-ProcessSince takes as live
 # for a registry entry or a Cline session and not for a Copilot CLI lock.
