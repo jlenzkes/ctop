@@ -23,7 +23,7 @@ Describe 'a start, layer by layer' {
       $script:ClineAt = $script:CopilotAt = $script:CopilotCliAt = [datetime]::MinValue; $script:HistoryFrom = [datetime]::MinValue
       $script:FreshIds = [Collections.Generic.HashSet[string]]::new(); $script:RefreshIds = [Collections.Generic.HashSet[string]]::new()
       $script:AgentFiles = @{}; $script:SidecarCache = @{}; $script:SpawnerCache = @{}; $script:MetaCache = @{}; $script:MetaWrite = @{}; $script:MetaMiss = @{}
-      $script:ScanCache = @{}; $script:ScanVerified = @{}; $script:TailCache = @{}; $script:LaunchedBy = @{}; $script:JobMap = @{}; $script:GoneBuildMs = 60000
+      $script:ScanCache = @{}; $script:ScanVerified = @{}; $script:TailCache = @{}; $script:LaunchedBy = @{}; $script:ShellOwner = @{}; $script:JobMap = @{}; $script:GoneBuildMs = 60000
       $script:Pricing = @(@{ Match = '^m$'; In = 1000; W5 = 0; W1h = 0; Read = 0; Out = 0 }); $script:PriceVer = 2; $script:ScanVer = 2
       $script:SortModes = @('activity', 'roster', 'start', 'cost', 'ctx', 'cache'); $script:SortMode = 0; $script:RowCache = New-RowCache; $script:AutoWidth = @{}
       $script:ClinePending = $script:CopilotPending = $script:CopilotCliPending = 0; $script:RosterUnasked = $false; $script:Unsaved = @{}; $script:ProcTable = $script:ProcJob = $null

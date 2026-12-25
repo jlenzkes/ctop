@@ -108,7 +108,7 @@ Describe 'Update-JobMap: a job''s CPU between two polls' {
       $script:JobMap[10].Jobs[0].Cpu
     }
   }
-  BeforeEach { $script:Roster = @([pscustomobject]@{ pid = 10 }); $script:JobCpuPrev = @{}; $script:ProcCpuPrev = @{}; $script:JobMap = @{}; $script:Unsaved = @{}; $script:LaunchedBy = @{} }
+  BeforeEach { $script:Roster = @([pscustomobject]@{ pid = 10 }); $script:JobCpuPrev = @{}; $script:ProcCpuPrev = @{}; $script:JobMap = @{}; $script:Unsaved = @{}; $script:LaunchedBy = @{}; $script:ShellOwner = @{} }
   It 'reads the same rate when a start reads a second apart from poll to poll' {
     Poll 0 60 0 | Should -BeNullOrEmpty -Because 'one poll gives no rate'
     Poll 2 62 1 | Should -Be 100
@@ -294,6 +294,57 @@ Describe 'Update-JobMap: a job''s CPU between two polls' {
     $script:Roster = @(foreach ($n in $Order) { [pscustomobject]@{ pid = $n; sessionId = "s-$n"; cwd = '/w' } })
     Update-JobMap
     @(foreach ($n in 30, 50) { "$($script:LaunchedBy[$n].SessPid)/$($script:LaunchedBy[$n].JobPid)" }) | Should -Be @('10/20', '30/40')
+  }
+  Context 'a run whose starting shell has ended (... &)' {
+    BeforeAll {
+      # each process: pid, parent, name, command, and what names it (its pid, if not given)
+      function Look([object[]]$procs, [int[]]$sessions = @(10, 11)) {
+        $script:ProcTable = @(foreach ($p in $procs) { [pscustomobject]@{ Pid = $p[0]; Ppid = $p[1]; Name = $p[2]; Cmd = $p[3]; Start = $t0; Born = $(if ($p.Count -gt 4) { $p[4] } else { "$($p[0])" }); Cpu = 1.0 } })
+        $script:Roster = @(foreach ($n in $sessions) { [pscustomobject]@{ pid = $n; sessionId = "s-$n"; cwd = '/w' } }); Update-JobMap
+      }
+      function By([int]$id) { $x = $script:LaunchedBy[$id]; if ($x) { "$($x.SessPid)/$($x.JobPid) $($x.Label)" } }
+      function Shell([string]$file, [string]$cmd) { "bash -c source /x/shell-snapshots/snapshot-bash-$file.sh && eval '$cmd'" }
+      $one = @(10, 1, 'claude', 'claude'); $two = @(11, 1, 'claude', 'claude')
+    }
+    It 'keeps the launcher it had, as does what it starts after that' {
+      Look @($one, $two, @(20, 10, 'bash', (Shell 'a' './batch')), @(30, 20, 'python', 'python batch.py'), @(40, 30, 'claude', 'claude -p one'))
+      By 40 | Should -Be '10/20 batch'
+      foreach ($n in 1, 2) {
+        Look @($one, $two, @(30, 20, 'python', 'python batch.py'), @(40, 30, 'claude', 'claude -p one'), @(50, 30, 'claude', 'claude -p two'))
+        By 40 | Should -Be '10/20 batch'; By 50 | Should -Be '10/20 batch' -Because "look $n"
+      }
+      $script:JobMap[10].Jobs | Should -BeNullOrEmpty -Because 'the session does not wait for it'
+    }
+    It 'is known by the file that the shells of one session begin with, though never seen under it' {
+      Look @($one, $two, @(20, 10, 'bash', (Shell 'a' 'ls')), @(21, 11, 'bash', (Shell 'b' 'ls')))
+      Look @($one, $two, @(22, 99, 'bash', (Shell 'b' './batch')), @(30, 22, 'python', 'python batch.py'), @(40, 30, 'claude', 'claude -p one'), @(23, 98, 'bash', (Shell 'c' './batch')), @(41, 23, 'claude', 'claude -p two'),
+             @(24, 97, 'grep', 'grep x /x/shell-snapshots/snapshot-bash-b.sh'))
+      By 40 | Should -Be '11/22 batch'; By 41 | Should -BeNullOrEmpty -Because 'no session is known by that file'; By 24 | Should -BeNullOrEmpty -Because 'it is no shell'
+      foreach ($n in 1, 2) { Look @($one, $two, @(40, 30, 'claude', 'claude -p one')); By 40 | Should -Be '11/22 batch' -Because "look $n without its shell" }
+    }
+    It 'has none where <Case>' -ForEach @(
+      @{ Case = 'its pid is another process''s now'; Procs = @(@(10, 1, 'claude', 'claude'), @(40, 30, 'claude', 'claude -p new', 'later')) }
+      @{ Case = 'the launcher has ended'; Procs = @(, @(40, 30, 'claude', 'claude -p one')) }
+      @{ Case = 'the launcher''s pid is another session''s now'; Procs = @(@(10, 1, 'claude', 'claude', 'later'), @(40, 30, 'claude', 'claude -p one'), @(22, 99, 'bash', "bash -c source /x/shell-snapshots/snapshot-bash-a.sh && eval 'x'")) }
+    ) {
+      Look @($one, @(20, 10, 'bash', (Shell 'a' './batch')), @(40, 20, 'claude', 'claude -p one')); By 40 | Should -Be '10/20 batch'
+      Look $Procs; By 40 | Should -BeNullOrEmpty; By 22 | Should -BeNullOrEmpty
+    }
+    It 'has none that it had before where no start tells whether it is the same process (macOS)' {
+      Look @($one, @(20, 10, 'bash', (Shell 'a' './batch')), @(40, 20, 'claude', 'claude -p one', '')); By 40 | Should -Be '10/20 batch'
+      Look @($one, @(40, 30, 'claude', 'claude -p one', '')); By 40 | Should -BeNullOrEmpty
+    }
+    It 'goes to the nearest session, also to one that is listed later than the run' {
+      $procs = @($one, @(20, 10, 'bash', (Shell 'a' './batch')), @(11, 20, 'claude', 'claude -p one'), @(21, 11, 'bash', (Shell 'b' './more')), @(40, 21, 'claude', 'claude -p two'))
+      Look $procs @(10); By 40 | Should -Be '10/20 batch'
+      Look $procs; By 40 | Should -Be '11/21 more'
+      Look @($procs | Where-Object { $_[0] -ne 20 }); By 11 | Should -Be '10/20 batch'; By 40 | Should -Be '11/21 more'
+    }
+    It 'goes to the nearest session: one that a session launched has shells of its own' {
+      Look @($one, @(20, 10, 'bash', (Shell 'a' './batch')), @(11, 20, 'claude', 'claude -p one'), @(21, 11, 'bash', (Shell 'b' './more')), @(40, 21, 'claude', 'claude -p two'))
+      Look @($one, @(11, 20, 'claude', 'claude -p one'), @(40, 21, 'claude', 'claude -p two'), @(22, 97, 'bash', (Shell 'b' './last')), @(41, 22, 'claude', 'claude -p three'))
+      By 11 | Should -Be '10/20 batch'; By 40 | Should -Be '11/21 more'; By 41 | Should -Be '11/22 last'
+    }
   }
   It 'reads the arguments of such a run whole on Linux' -Skip:(-not $IsLinux) {
     $p = Start-Process -FilePath 'sleep' -ArgumentList '31' -PassThru
