@@ -889,7 +889,7 @@ Describe 'newest live Copilot copy' {
       Read-Keys $view $frame | Out-Null
       $script:CopiedChat | Should -BeExactly $newer.File.FullName
       $frame.Ids | Should -Be @('shared-chat')
-      $frame.Lines[0].Text | Should -Match ' 1 sessions  ·  0 working  ·  1 idle'
+      $frame.Lines[0].Text | Should -Match ' 1 session  ·  0 working  ·  1 idle'
       $frame.Lines[$frame.BodyY0].Text | Should -Match 'newer copy'
       ($frame.Lines -join "`n") | Should -Match '│ newer copy'
       $view.PeekId = $view.SelectedId

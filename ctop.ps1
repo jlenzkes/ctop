@@ -113,7 +113,7 @@
   sees. Width: -MaxWidth, else the window's, else 200 columns.
 
 .NOTES
-  VERSION 2026.12.24.6 — calendar versioning: YYYY.MM.DD of the build, then that day's build
+  VERSION 2026.12.24.7 — calendar versioning: YYYY.MM.DD of the build, then that day's build
   number. Shown as "build …" at the end of the instrument strip (line 2), on the help screen and
   on any crash message; -Version prints it.
   Release notes: CHANGELOG.md, beside this script.
@@ -153,7 +153,7 @@ param(
   [switch]$Version,
   [Parameter(DontShow)][switch]$Worker
 )
-$script:CtopVersion = '2026.12.24.6'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
+$script:CtopVersion = '2026.12.24.7'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
 if ($Version) { "ctop $script:CtopVersion"; return }
 # CTOP_TRACE=<file>: each process appends when it reaches a startup phase (Unix ms, ms since its own start,
 # role, phase), to see where startup time goes. Off unless set; failures to write are ignored.
@@ -5206,7 +5206,7 @@ function Get-RunCost($act, [datetime]$start, $gone) {
 # one), and a row that scrolls into view is caught up before the frame is drawn (main loop), so a
 # visible time is always current and an off-screen row costs next to nothing. sessionId -> @{ Key; Row }
 $script:GoneRows = @{}
-$script:GoneBuildMs = 120   # per frame, for building gone rows not built yet
+$script:GoneBuildMs = 120   # per frame, for building gone rows not built yet (LiveBuildMs while ctop starts)
 $script:GonePending = 0
 $script:RefreshIds = [System.Collections.Generic.HashSet[string]]::new()   # refresh these this frame
 $script:GoneCheckedAt = [datetime]::MinValue   # when every gone row's transcript was last checked
@@ -5382,8 +5382,9 @@ function Build-Rows([string]$asked = '') {
   # A gone row is built once (reading its transcript), then reused. Building is capped per frame so a
   # long history (startup, or + widening the window) fills in over a few frames, newest first, instead
   # of holding the screen; live sessions are always built. GonePending: rows still to build. One gone row is
-  # built on every frame, whatever the frame has taken, or a frame that is always slow would show none.
+  # built on every frame, whatever it takes; the time counts from there ($goneTime), not from the live ones before it.
   $budget = [Diagnostics.Stopwatch]::StartNew()
+  $goneTime = [Diagnostics.Stopwatch]::new(); $goneMs = if ($script:Start) { $script:LiveBuildMs } else { $script:GoneBuildMs }
   $script:GonePending = $script:LivePending = $script:AgentPending = 0; $goneBuilt = $agentBuilt = $liveBuilt = $false
   $script:FreshIds.Clear()
   # an off-screen gone row is passed through as built; whether its transcript changed (resumed elsewhere,
@@ -5426,8 +5427,8 @@ function Build-Rows([string]$asked = '') {
         if ($script:RefreshIds.Contains([string]$s.sessionId)) { Update-GoneRow $gc.Row; [void]$script:FreshIds.Add([string]$s.sessionId) }
         $gc.Row; continue
       }
-      if ($goneBuilt -and $budget.ElapsedMilliseconds -ge $script:GoneBuildMs) { $script:GonePending++; continue }
-      $goneBuilt = $true
+      if ($goneBuilt -and $goneTime.ElapsedMilliseconds -ge $goneMs) { $script:GonePending++; continue }
+      $goneBuilt = $true; $goneTime.Start()
       # (re)building: find its agent files first, then key the row on what is there BEFORE anything is
       # read. A write that lands while it is built changes the files, so the next check rebuilds; a key
       # taken after the build could take in that write and never count it.
@@ -5683,8 +5684,8 @@ function Build-Rows([string]$asked = '') {
         $hit.Row; continue
       }
       # no time to build it this frame: the old row, if there is one, until a later frame does
-      if ($agentBuilt -and $budget.ElapsedMilliseconds -ge $script:GoneBuildMs) { $script:AgentPending++; if ($hit) { $hit.Row }; continue }   # (not in GonePending: the strip's gone x/y is Claude's history)
-      $agentBuilt = $true
+      if ($agentBuilt -and $goneTime.ElapsedMilliseconds -ge $goneMs) { $script:AgentPending++; if ($hit) { $hit.Row }; continue }   # (not in GonePending: the strip's gone x/y is Claude's history)
+      $agentBuilt = $true; $goneTime.Start()
       $row = & $feed.Row $ce $sample
       if ($agent -eq 'copilot-cli') { $key = & $cliKey $ce $row._Git }   # keyed on the git answer the row shows
       $script:AgentRows[$id] = @{ Key = $key; Row = $row; Act = $ce.Act; Sig = (Get-ActSignature $ce.Act) }
@@ -6977,7 +6978,9 @@ function Show-Help {
     '',
     (Paint 'HEADER (the title bar and the strip under it)' 'bold'),
     '  The title bar counts sessions; the strip measures ctop itself: how fresh the data is, how long a frame takes.',
-    '  title bar   clock; live sessions / working / idle; live subagents (stopped, orphaned); gone sessions',
+    '  title bar   clock; live sessions / working / idle; live subagents (stopped, orphaned); gone sessions.',
+    '              While ctop starts, what it still reads is beside the clock (loading details: 6 of 16',
+    '              sessions): till that is gone, rows can still come, and the counts grow',
     '  tick        display refresh period (ms). [ / ] adjust by 50ms; floor 50',
     '  frame       measured ms to build the last frame: roster / process harvest, cache save, rows, table.',
     '              Building only: not drawing it, nor (with the worker) sending it to the display.',
@@ -7969,10 +7972,12 @@ function Invoke-Frame($view) {
   Read-ProcPoll
   $selectedId = if ($script:Start -and -not $view.Rev) { $null } else { $view.SelectedId }   # while starting, till a key: the first row, whichever that comes to be
   Step-Start ([bool]($view.PeekId -or $view.CopyFor))
+  if ($script:Start -eq 'rest' -and $null -eq $script:ProcTable) { Start-ProcPoll }   # the first look, which a start waits for: without a good answer of claude's no other begins
+  $time = if ($script:Start) { @{ budgetMs = $script:LiveBuildMs } } else { @{} }   # for each feed's files: its own BuildMs, but while ctop starts as much as the live rows get
   foreach ($feed in $(if (-not (Test-LiveOnly)) { Get-Feeds })) {
     if ((Get-Variable -Scope Script -ValueOnly -Name $feed.Pending -ErrorAction Ignore) -or
         (Test-Waited (Get-Variable -Scope Script -ValueOnly -Name $feed.At -ErrorAction Ignore) $RosterInterval) -or
-        @($view.Actions) -contains 'poll') { & $feed.Poll }
+        @($view.Actions) -contains 'poll') { & $feed.Poll @time }
   }
   if (-not $script:Poll -and $script:PollAt -and (Test-Waited $script:PollAt $RosterInterval)) { Start-RosterPoll }
 
@@ -8010,15 +8015,16 @@ function Format-Frame($view, [object[]]$rows, $selectedId) {
   $pollFlag  = if ($script:Poll) { '*' } else { ' ' }
   $w = if ($MaxWidth -gt 0) { [math]::Min((Get-WindowWidth), $MaxWidth + 1) } else { (Get-WindowWidth) }
   # title bar: name + clock on the left, counts right-aligned (within MaxWidth)
-  $left  = "  ctop  $(Get-Date -Format 'HH:mm:ss')"
-  $parts = @("$($top.Count) session$(if ($script:Start) { $(if ($top.Count -ne 1) { 's' }) + ' so far' } else { 's' })", "$working working", "$idle idle")
+  $clock = "  ctop  $(Get-Date -Format 'HH:mm:ss')"; $loading = Get-LoadingText $top $goneN; $left = if ($loading) { "$clock   $loading" } else { $clock }
+  $parts = @("$($top.Count) session$(if ($top.Count -ne 1) { 's' })", "$working working", "$idle idle")
   if ($await) { $parts += "$await awaiting" }
-  if ($subs -or $subsDone) { $parts += "$subs subagents" + $(if ($subsDone) { " ($subsDone stopped" + $(if ($subsOrph) { ", $subsOrph orphaned" }) + ")" }) }
+  if ($subs -or $subsDone) { $parts += "$subs subagent$(if ($subs -ne 1) { 's' })" + $(if ($subsDone) { " ($subsDone stopped" + $(if ($subsOrph) { ", $subsOrph orphaned" }) + ")" }) }
   if ($goneN) { $parts += "$goneN gone" }
-  # narrow window: tighten the separators, then drop trailing counts, rather than cut mid-word
+  # narrow window: tighten the separators, then say only that it loads, then drop trailing counts, rather than cut mid-word
   $right = ($parts -join '  ·  ') + '  '
   if ($left.Length + 1 + $right.Length -gt $w - 1) { $right = ($parts -join ' · ') + ' ' }
-  while ($left.Length + 1 + $right.Length -gt $w - 1 -and $parts.Count -gt 3) { $parts = $parts[0..($parts.Count - 2)]; $right = ($parts -join ' · ') + ' ' }
+  if ($loading -and $left.Length + 1 + $right.Length -gt $w - 1) { $left = "$clock   loading…" }
+  while ($left.Length + 1 + $right.Length -gt $w - 1 -and $parts.Count -gt 1) { $parts = $parts[0..($parts.Count - 2)]; $right = ($parts -join ' · ') + ' ' }
   $title = $left + (' ' * [math]::Max(1, ($w - 1) - $left.Length - $right.Length)) + $right
   # instrument strip: fixed-width cells with explicit dividers. In its middle, once the table is laid out: how many columns are hidden
   $strip = @(('  ' + (Cell 'tick'   "$([int]$view.Tick)ms" 14) + '│ ' +
@@ -8396,8 +8402,9 @@ function Initialize-Feed([bool]$drawn = $false) {   # $drawn: another process dr
 #   list   the live sessions, as Claude Code records them; no transcript is opened
 #   live   those sessions in full, with their subagents; the first start, or one after an update that reads transcripts
 #          differently, has a lot to read: then more of them each frame (LiveBuildMs)
-#   rest   everything: the ended sessions, Cline, Copilot. The title says "so far" until all of it is in, and claude has
-#          answered: it can name sessions that the registry did not. Those too are listed first and read a frame later
+#   rest   everything: the ended sessions, Cline, Copilot. The title says what is still to come (Get-LoadingText) until all of
+#          it is in, the processes too, and claude has answered: it can name sessions that the registry did not. Those too are
+#          listed first and read a frame later
 #   $null  from then on
 # Before the first frame it is 'roster'. With a worker, the display process draws the list itself (Get-FirstList), and the
 # worker begins with 'live'. No figure is shown from the last run, nor half counted: a cell not read is …
@@ -8416,9 +8423,19 @@ function Step-Start([bool]$asked = $false) {   # before a frame's rows: the laye
 # Whether every live session is in this frame's rows, and read: claude has answered, or failed to. Until then another can fit f better.
 function Test-AllRead { -not $script:LivePending -and [bool]($script:PollFail -or ($script:RosterAt -and -not $script:RosterUnasked)) }
 function Complete-Start {   # after a frame's rows: whether they were the last to come
-  if ($script:Start -ne 'rest' -or -not (Test-AllRead) -or $script:GonePending -or $script:AgentPending) { return }
+  if ($script:Start -ne 'rest' -or -not (Test-AllRead) -or $script:GonePending -or $script:AgentPending -or $null -eq $script:ProcTable) { return }
   foreach ($feed in (Get-Feeds)) { if (Get-Variable -Scope Script -ValueOnly -Name $feed.Pending -ErrorAction Ignore) { return } }
   $script:Start = $null
+}
+# What a start still waits for, for the title; '' once it is over. $top, $goneN: the live sessions of the frame, and how many
+# ended ones it has. Counts, not one percentage of it all: how many Cline and Copilot sessions there are is known only as they are read.
+function Get-LoadingText([object[]]$top, [int]$goneN) {
+  if (-not $script:Start) { return '' }
+  $unread = @($top | Where-Object { $_._Unread }).Count; $goneLeft = $script:GonePending + $script:AgentPending
+  if ($unread) { "loading details: $($top.Count - $unread) of $($top.Count) session$(if ($top.Count -ne 1) { 's' })" }
+  elseif ($goneLeft) { "loading ended sessions: $goneN of $($goneN + $goneLeft)" }
+  elseif ($top.Count) { 'loading other sessions' }
+  else { 'loading sessions' }
 }
 
 # ---- one process -------------------------------------------------------------------------
@@ -8619,6 +8636,7 @@ try {
     while (-not (Read-Roster) -and $script:Poll) { Start-Sleep -Milliseconds 25 }   # the one frame shows the roster
     # ...and what the sessions run (jobs, CPU, memory): the process table is read after the roster, in the
     # background. Wait for it, a bounded while; if it is not in by then, say so rather than show none.
+    if ($null -eq $script:ProcTable) { Start-ProcPoll }   # (as in Invoke-Frame: none has begun without a good answer of claude's, or on Windows PowerShell 5.1)
     $psw = [Diagnostics.Stopwatch]::StartNew()
     while ($script:ProcJob -and $psw.ElapsedMilliseconds -lt 10000) { Read-ProcPoll; if ($script:ProcJob) { Start-Sleep -Milliseconds 25 } }
     $procNote = if ($script:ProcJob) { 'note: process data (jobs, CPU, memory) not read within 10 s: not shown' }

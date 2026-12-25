@@ -15,7 +15,7 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 5. **Not in the queue:** no fix is known, it waits on evidence ctop does not have, or the fix costs more than the fault.
    Each entry keeps what would change that: D4, D5, D6, D7, D8, D11, D12, D13, D14, D15, D17, D18, D22, D23, D26, D30, D31, D32, D38,
    D39, D43, D50, D51, D52, D55, D57, D58, D59, D65, D66, D74, D75, D76, D77, D78, D79, D83, D84, D87, D89, D91, D95, D96,
-   D99, D100, D102, D103, D104, D106, D107, D108. (D7, D12 and D32 on the owner's word, 24 Dec 2026. Look at
+   D99, D100, D102, D103, D104, D106, D107, D108, D110. (D7, D12 and D32 on the owner's word, 24 Dec 2026. Look at
    one again when what its entry says would call for it has happened.)
 
 ## Behaviour
@@ -677,6 +677,25 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   of size shows for a moment at the new one, cut at the right, as the table does (both: Sol's reviews of the design).
 - **Why kept:** a peek's lines have no names of their own to look for in a later frame, two of a job's can be the same, and scrolling
   puts it right. Leaving out that late page would leave the window empty during a drag.
+
+### D110. The edges of a start: what can keep it open, and what waits for it
+
+- **Where:** `Complete-Start`; `Read-ProcPoll`, which has no time limit.
+- **What happens:** a start is over once a frame has nothing left to read. Were a session to end in each refresh, faster than ctop
+  reads them, the title bar would say `loading …` until that stops (Sol, round 1 on PR #27, with made-up sessions; well under 1% of
+  starts, his estimate).
+  The same goes for a look at the processes that never ends: on Linux and macOS `ps` has no time limit here (on Windows both parts have
+  one). Until it ends, a cursor or a peek whose row has gone is not moved to another (Gemini, round 2; well under 0.1% of starts, its
+  estimate).
+  While a start reads its ended sessions, a peek, a moved cursor or a copy waits for the refresh under way and shows
+  with the next. One took 4 to 8 s on a busy machine with 66 ended sessions; it can take 8 s and more where all four agents have
+  many (Gemini, round 3: under 5% of starts). A copy asked for right before `q` is lost where that takes over 2 s.
+  On Windows PowerShell 5.1 the processes are looked at twice where the sessions are read before claude has answered, 0.5 to 1 s more (its
+  estimate). With an empty registry the text can go about a second before the jobs of a session that only claude names.
+  Once the start is over, a `claude` that goes on failing brings no new look at the processes: jobs started later do not show (as before).
+- **Why kept:** it is true then that ctop still reads. A `ps` that hangs leaves the jobs unknown with any wording; what would end it is a time
+  limit in `Read-ProcPoll`, as `Read-Roster` has. A shorter time for the refresh that answers a key would make that key's answer quicker and
+  the start longer: worth it if a start is ever long enough to be used while it runs.
 
 ## Not yet checked (not bugs)
 

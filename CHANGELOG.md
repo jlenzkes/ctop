@@ -2,6 +2,28 @@
 
 Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build number. Newest first.
 
+## 2026.12.24.7 — a start says how far it is, and no longer drags
+
+- While ctop starts, the title bar says beside the clock what it still reads: `loading details: 6 of 16 sessions`, then
+  `loading other sessions` (the ended ones, Cline, Copilot), with a count where the ended ones take longer than a refresh:
+  `loading ended sessions: 30 of 202`. Once that is gone, everything has been read once, the processes too. A narrow window has
+  `loading…`. It said `16 sessions so far`.
+- The ended sessions come many to a refresh and not one by one. ctop gave them 0.12 s of each refresh, counted from the refresh's start;
+  your running sessions alone could take longer than that, and then each refresh added one ended session. The time now counts from the
+  first ended one, and is 2 s as ctop starts. The files of Cline, of Copilot's chats and of Copilot CLI have 0.12 s each, and get 2 s each
+  as ctop starts. ctop looks at the time between two sessions: one that takes long is read to its end.
+- Measured on a busy Windows machine with PowerShell 7, 11 to 13 running sessions, two starts each. With `-Keep 3h`, 66 ended ones: the
+  start is over, with all of them in, after 20 and 23 s. The last build had 49 of them after 60 s. With `-Keep 6h`, 221 ended ones: after
+  27 s; it was 39 of them after 60 s (one start). With the default 15 minutes, one or none ended, there is little to gain: 10 and
+  12 s, it was 12 and 13 s.
+- With `-InProcess`, ctop takes keys between two refreshes only. While it starts, a refresh can be about 2 s longer than it was for each of
+  the four that has many ended sessions (Claude Code, Cline, Copilot's chats, Copilot CLI), or more where one session takes long. Without
+  it ctop takes keys at once, but until the start is over a peek or a moved cursor shows with the next refresh, which can take as long.
+- In a window with no room for three counts (about 50 columns) the title bar leaves out the last ones whole. It cut one in the middle.
+- The title bar says `1 session` and `1 subagent`; it said `1 sessions`.
+- Background jobs, and what is known of a `claude -p` run by its command line, show also while `claude agents --json` fails from the start,
+  and in a `-Snapshot` on Windows PowerShell 5.1. ctop had not looked at the processes there.
+
 ## 2026.12.24.6 — each background job under the agent that started it
 
 - A background job is listed under the session or subagent that called its command, for as long as it runs. It went to whoever made a shell
