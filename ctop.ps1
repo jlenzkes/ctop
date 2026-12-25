@@ -114,7 +114,7 @@
   sees. Width: -MaxWidth, else the window's, else 200 columns.
 
 .NOTES
-  VERSION 2026.12.25.1 — calendar versioning: YYYY.MM.DD of the build, then that day's build
+  VERSION 2026.12.25.2 — calendar versioning: YYYY.MM.DD of the build, then that day's build
   number. Shown as "build …" at the end of the instrument strip (line 2), on the help screen and
   on any crash message; -Version prints it.
   Release notes: CHANGELOG.md, beside this script.
@@ -154,7 +154,7 @@ param(
   [switch]$Version,
   [Parameter(DontShow)][switch]$Worker
 )
-$script:CtopVersion = '2026.12.25.1'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
+$script:CtopVersion = '2026.12.25.2'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
 if ($Version) { "ctop $script:CtopVersion"; return }
 # CTOP_TRACE=<file>: each process appends when it reaches a startup phase (Unix ms, ms since its own start,
 # role, phase), to see where startup time goes. Off unless set; failures to write are ignored.
@@ -4730,6 +4730,8 @@ $script:ProcScript = {
                                                      Cpu = ([double]$w.KernelModeTime + [double]$w.UserModeTime) / 1e7 }   # 100 ns units -> seconds
       if (-not $gitPs -and [string]$w.ExecutablePath -match '^(.+\\usr\\bin)\\[^\\]+$' -and [IO.File]::Exists("$($Matches[1])\ps.exe")) { $gitPs = "$($Matches[1])\ps.exe" }
     }
+    # Windows goes on naming a parent that has ended, and its PID can be another process's by now: one that began after its child
+    foreach ($p in $byPid.Values) { if ($p.Start -and $byPid[$p.Ppid].Start -gt $p.Start) { $p.Ppid = 0 } }
     # What one Git Bash program starts from another has a parent id that names no process, or a helper (env) that hangs
     # from nothing. Git's own ps knows the parent (columns PID PPID PGID WINPID: its own ids, then Windows'); 1: not Git's.
     if ($gitPs) {
@@ -5080,11 +5082,13 @@ function Get-JobSource($c, [string]$kind, $leaf) {
 # The file with which Claude Code's Bash tool begins each shell of a session, by that shell's command line; '' if it is none of its.
 # (bash -c "source ~/.claude/shell-snapshots/snapshot-… && …": what a command later in the line names says nothing.)
 function Get-ShellFile([string]$cmd) { if ($cmd -match '^[^&|;]*\ssource\s[^&|;]*shell-snapshots[\\/](snapshot-[\w.-]+)') { $Matches[1] } else { '' } }
-# Adds to $launched what goes on after the shell that started it has ended (… &): no chain of parents leads from the session to it. Two things
-# say whose it is: a shell of Claude Code's Bash tool names in its command line a file that one session alone has (Git Bash on Windows leaves
-# such a shell behind, though not for nohup or env: D87); and a process seen under a session before stays its own while both live. What such a
-# process starts has the same launcher, up to a listed session: what that one starts is its own. An unread start tells neither from the
-# next process with its PID. It is no job: the session does not wait for it (Left). $live: each listed session's process, and its Born.
+# Adds to $launched what goes on after the shell that started it has ended (… &): no chain of parents leads from the session to it.
+# Two things say whose it is. A shell of Claude Code's Bash tool names in its command line a file that one session alone has (Git Bash on
+# Windows leaves such a shell behind, though not for nohup or env: D87). And a process seen under a session before stays its own while both
+# live. The file counts first: what is remembered can be of a time when the nearest session was not listed yet.
+# What such a process starts has the same launcher, up to a listed session: what that one starts is its own. An unread start time does not
+# tell a process from the next one with its PID, so nothing is remembered by it.
+# It is no job: the session does not wait for it (Left). $live: each listed session's process, and its Born.
 function Add-DetachedLaunches([hashtable]$launched, [hashtable]$kids, [hashtable]$live) {
   foreach ($name in @($script:ShellOwner.Keys)) { $o = $script:ShellOwner[$name]; if (-not $o.Born -or $live[$o.Pid] -cne $o.Born) { $script:ShellOwner.Remove($name) } }
   $found = [System.Collections.Generic.List[object]]::new(); $seen = [System.Collections.Generic.List[object]]::new()
@@ -5094,7 +5098,7 @@ function Add-DetachedLaunches([hashtable]$launched, [hashtable]$kids, [hashtable
     if ($o) { $found.Add(@($p, @{ SessPid = $o.Pid; SessBorn = $o.Born; JobPid = [int]$p.Pid; Label = (Get-JobLabel ([string]$p.Cmd) ([string]$p.Name)) })) }
     elseif ($by -and $p.Born -and $by.Born -ceq $p.Born -and $by.SessBorn -and $live[$by.SessPid] -ceq $by.SessBorn) { $seen.Add(@($p, $by)) }
   }
-  $found.AddRange($seen); $todo = [System.Collections.Generic.Queue[object]]::new()   # by the file first: what is remembered can be of a time when the nearest session was not listed yet
+  $found.AddRange($seen); $todo = [System.Collections.Generic.Queue[object]]::new()
   foreach ($one in $found) {
     if (-not $launched[$one[0].Pid]) { $todo.Enqueue($one) }
     while ($todo.Count) {

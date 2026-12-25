@@ -16,7 +16,7 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
    Each entry keeps what would change that: D4, D5, D6, D7, D8, D11, D12, D13, D14, D15, D17, D18, D22, D23, D26, D30, D31, D32, D38,
    D39, D43, D50, D51, D52, D55, D57, D58, D59, D65, D66, D74, D75, D76, D77, D78, D79, D83, D84, D87, D89, D91, D95, D96,
    D99, D100, D102, D103, D104, D106, D107, D108, D110, D111, D112,
-   D113, D114, D115. (D7, D12 and D32 on the owner's word, 24 Dec 2026. Look at
+   D113, D114, D115, D117. (D7, D12 and D32 on the owner's word, 24 Dec 2026. Look at
    one again when what its entry says would call for it has happened.)
 
 ## Behaviour
@@ -531,9 +531,10 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   `x` lists only the ends ctop saw, with the cost, and no total holds it. One that ends within a poll or two of its start
   (about 5 s) may never be known for a `claude -p` run: it stays in the table as a closed session with nothing in its row.
 - **The launcher is not known** of a run that no ctop saw running (D115), nor of one whose starting shell ended before ctop
-  looked, where a script or `env` stood between the two (`bash run.sh &`): only a shell of Claude Code's own names a file of its
-  session (`Get-ShellFile`), which ctop learns from any shell it sees under that session. Of 15 launches with `&` in 14 days on one
-  computer 8 were of that kind, counted by their commands (24 Dec 2026).
+  looked, unless a shell of Claude Code's own is left between the two: that names a file of its session (`Get-ShellFile`), which ctop
+  learns from any shell it sees under that session. Git Bash on Windows leaves one where the command starts a Windows program with `&`;
+  where it starts `nohup`, `env` or a script, that takes the shell's place (seen with the first two, 25 Dec 2026).
+  Of 15 launches with `&` in 14 days on one computer at least 8 were through a script or `env`, counted by their commands (24 Dec 2026).
 - **Other cells:** without `--name`, a run whose prompt came by stdin has no TITLE, and on macOS none has (`ps` does not say
   there where one argument ends). A run given several prompts (`--input-format stream-json`) counts as one. Its row is empty
   until the first look at the processes, some 5 s. A command that one of its subagents runs shows as the run's own.
@@ -781,6 +782,21 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 - **Possible fix:** ask `claude` again only once a file of Claude Code's registry has changed, and every 10 s: for 8 of 8 sessions the
   registry said the same in all seven fields (one look, 25 Dec 2026). What it lacks of background sessions is to be looked into first.
   And build only the rows whose files, process or state have changed.
+
+### D117. A run in the background can be listed under the wrong session, or lose its launcher, in a few rare cases
+
+- **Where:** `Add-DetachedLaunches`, `Update-JobMap`. From the audit of PR #33, by reading; how often is the reader's estimate, and
+  none was seen. Build 2026.12.25.2 closed the others that it found.
+- **Under the wrong session, in its `Σ` and in the log:**
+  - a `claude -p` or `copilot -p` run that you start yourself in an editor, a terminal or a `tmux` server that a session's command
+    opened, as long as both live;
+  - what a launched session starts before it is listed, if its shell had ended by then: it stays the outer session's.
+- **After `/clear`** a run that goes on is the new session's, as a job is (1 to 5% of such runs).
+- **On its own while it runs:** once one look at the processes or the sessions misses it or its session. Its cost stays in the `Σ`.
+- **Also:** on Windows, in the hour that comes twice as clocks go back, a process can look older than its parent. It is then under no
+  session until it ends.
+- **Why kept:** each needs a memory of its own for a case that nobody has met.
+- **Possible fix:** none that is worth its cost, at these rates.
 
 ## Not yet checked (not bugs)
 

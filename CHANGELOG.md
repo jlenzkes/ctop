@@ -2,6 +2,21 @@
 
 Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build number. Newest first.
 
+## 2026.12.25.2 — rare cases in which a session was listed under the wrong one
+
+- A session that you talk to is listed under another one only while the shell of the command that opened it goes on. In an editor or a
+  terminal that a session had opened, a `claude` that you started yourself was under that session, and in its `Σ`, as long as both ran.
+- What a hook or an MCP server of a launched session starts is no longer under the session that launched that one. It is on its own.
+- A run is no longer put under a session because its shell's command names that session's snapshot file (`cat …/snapshot-…`): only the
+  file that the shell begins with counts.
+- A run that a launched session sent to the background goes under that session once it is listed. Where ctop had first seen it before, it
+  stayed under the outer one.
+- Windows goes on naming a process's parent after that has ended, and gives its PID to another process later. If that one belonged to a
+  session, what the ended one had started was under that session for as long as both ran. ctop now takes no process for the parent of
+  one that began before it.
+- Where the start of a process cannot be read, as on macOS, a new session that gets the PID of an ended one does not get its runs.
+- Each was found by reading the code, not seen in use, and is tried with made-up processes only.
+
 ## 2026.12.25.1 — an update of the screen takes half as long
 
 - With 8 running sessions, which have had 326 subagents, an update takes 0.10 s on PowerShell 7 and took 0.19 s; on Windows PowerShell
@@ -13,11 +28,13 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
 
 ## 2026.12.24.13 — a run sent to the background stays under its session
 
-- A `claude -p` or `copilot -p` run goes on after the shell that started it has ended where a session's command sent it to the
-  background, as with `nohup … &`. It stood on its own then, or left its session's rows as the shell ended. It is under its session now, and in its
-  `Σ`, where a ctop saw it there before the shell ended, or where the command started a program with `&` itself.
-- For the second, ctop knows a session's shells by the file that Claude Code begins each of them with, once it has seen one of them at work.
-  What a script starts (`bash run.sh &`) still stands on its own if the shell ended before ctop looked, every few seconds.
+- A `claude -p` or `copilot -p` run goes on after the shell that started it has ended where a session's command sent it to the background
+  with `&`. It stood on its own then, or left its session's rows as the shell ended. It is under its session now, and in its `Σ`, where
+  ctop saw it there before the shell ended. ctop looks every few seconds, and such a shell often ends at once.
+- On Windows it is also there where ctop came too late, if the command started the program itself (`copilot -p … &`): Git Bash leaves a
+  shell behind, and ctop knows whose it is by the file that Claude Code begins each of a session's shells with, once it has seen one of them at work.
+- Where ctop came too late, a run still stands on its own if `nohup`, `env` or a script started it (`nohup copilot -p … &`,
+  `bash run.sh &`), and on Linux and macOS, where bash leaves no such shell behind (not tried there).
 - The session does not wait for such a run, so it is no job of it: `JOBS` and STATE leave it out, as before.
 - Tried on Windows with a real `copilot -p` run (CLI 1.0.129) that a Claude Code session sent to the background, the model's answer made up: it was under
   that session 4 s after it came into the list, and as it ended.

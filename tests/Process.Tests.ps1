@@ -295,7 +295,7 @@ Describe 'Update-JobMap: a job''s CPU between two polls' {
     Update-JobMap
     @(foreach ($n in 30, 50) { "$($script:LaunchedBy[$n].SessPid)/$($script:LaunchedBy[$n].JobPid)" }) | Should -Be @('10/20', '30/40')
   }
-  Context 'a run whose starting shell has ended (nohup ... &)' {
+  Context 'a run whose starting shell has ended (... &)' {
     BeforeAll {
       # each process: pid, parent, name, command, and what names it (its pid, if not given)
       function Look([object[]]$procs, [int[]]$sessions = @(10, 11)) {
@@ -440,6 +440,12 @@ Describe 'the process table finds the parent of what a Git Bash script starts' -
       $script:PsSays = "      PID    PPID    PGID     WINPID   TTY`n      200     100     100         20  ?`n      300     177     100         30  ?`n      177       1     177         77  ?`n      400     200     100         40  ?`n      100       1     100         10  ?`n"
       $by = @{}; foreach ($p in @(& ([scriptblock]::Create($text)) $null)) { $by[$p.Pid] = $p.Ppid }
       "$($by[20]) $($by[30]) $($by[40])" | Should -Be '10 20 20'
+    }
+    It 'takes no process for the parent of an older one: it has the PID of a parent that ended' {
+      $at = [datetime]'2026-12-25T10:00:00'
+      Mock Get-CimInstance { foreach ($p in @(10, 1, 0), @(20, 10, 5), @(30, 20, 2), @(40, 30, 3), @(50, 20, $null), @(60, 50, 9)) { [pscustomobject]@{ ProcessId = $p[0]; ParentProcessId = $p[1]; Name = 'x.exe'; CreationDate = $(if ($null -ne $p[2]) { $at.AddSeconds($p[2]) }) } } }
+      $by = @{}; foreach ($p in @(& $script:ProcScript $null)) { $by[$p.Pid] = $p.Ppid }
+      "$($by[20]) $($by[30]) $($by[40]) $($by[50]) $($by[60])" | Should -Be '10 0 30 20 50' -Because '30 began before 20 did; the start of 50 cannot be read'
     }
     It 'gives up in time on one that closes its output and does not end' {
       $bash = Find-GitBash
