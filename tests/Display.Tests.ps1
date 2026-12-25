@@ -98,7 +98,7 @@ Describe 'Sort-Rows: a session''s tree cost keeps what the sessions it launched 
     function Live([string]$id, [int]$procId, [double]$cost, $by = $null, [double]$agents = 0) {
       [pscustomobject]@{ _SessionId = $id; _Gone = $null; _StartedAt = $t0; STATE = 'idle'; NAME = $id; PID = $procId; _Parent = $null
                          _LaunchedBy = $(if ($by) { @{ SessPid = $by; JobPid = 9; Label = 'claude -p' } }); _Spawner = ''; _Order = 0; _Depth = 0
-                         _Act = @{ Cost = $cost; Ctx = '-' }; _AgentCost = $agents }
+                         _Act = @{ Cost = $cost; Ctx = '-' }; _AgentCost = $agents; _Dirty = $false }
     }
     function Gone([string]$id, [int]$procId, [double]$cost) { $r = Live $id $procId $cost; $r._Gone = $t0; $r.STATE = 'gone 1m'; $r }
     function Tree([object[]]$rows, [string]$id = 'P') { $r = @(Sort-Rows $rows) | Where-Object { $_._SessionId -eq $id }; $r._TreeCost, $r._LaunchCost, $r._LaunchN }
@@ -281,7 +281,7 @@ Describe 'Sort-Rows: a launched session that has ended stays under its launcher'
     function Names([object[]]$rows) { @(Sort-Rows $rows | ForEach-Object { $_.NAME }) }
     function Launched-By($r) { $l = Get-PeekLauncher $r; if ($l) { Strip-Ansi $l.Text } }
   }
-  BeforeEach { $script:Launched = $null; $script:LoggedLaunches = @{} }
+  BeforeEach { $script:Launched = $null; $script:LoggedLaunches = @{}; $script:RowCache = New-RowCache }
   AfterAll { $script:Launched = $null; $script:LoggedLaunches = @{} }
   It 'keeps its place there, by start, and one that nobody launched goes to the ended ones' {
     $null = Names @((Live 'P' 1 0), (Live 'A' 2 1 1), (Live 'B' 3 2 1), (Live 'C' 4 3 1), (Live 'Z' 5 4))
@@ -326,6 +326,12 @@ Describe 'Sort-Rows: a launched session that has ended stays under its launcher'
     $rows[0]._LaunchN, $rows[0]._LaunchCost, $rows[0]._LaunchMore | Should -Be @(1, 1.0, '') -Because 'D is not listed: nothing is known of what it cost'
     Launched-By $rows[1] | Should -Be '  LAUNCHED BY  P'
     $p = @(Sort-Rows @(Live 'P' 1 0))[0]; $p._LaunchN, $p._LaunchCost | Should -Be @(1, 1.0) -Because 'its row can go as any other''s'
+    (@(Get-ColumnDescriptions | Where-Object Name -eq 'COST Σ')[0].Meaning -join ' ') | Should -Match 'of those that ended before this ctop started, the ones listed under it' -Because 'help said that none of them counts'
+  }
+  It 'is drawn anew when its launcher comes into the list after it' {
+    $script:LoggedLaunches = @{ A = @{ By = 'P'; Start = Get-StartKey (Live 'A' 0 1) } }; $a = Gone 'A' 1
+    Names @($a) | Should -Be @('A'); $null = Get-RowLines $col $a '  ' 1 ''; $a._Dirty = $false
+    Names @((Gone 'P' 0), $a) | Should -Be @('P', '  └ A'); $a._Dirty | Should -BeTrue -Because 'its lines were drawn without the indent'
   }
 }
 

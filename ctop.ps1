@@ -3127,7 +3127,7 @@ function Write-ClosedLog($sess, [datetime]$when, [string]$why = 'closed', [strin
 # the run under its launcher by this once it has ended. Not its command, which can hold a key. Not on the registry's word alone (Read-Roster).
 # A build before this one passes over these lines, for they have no sessionId.
 function Write-Launches {
-  if ($script:ReadOnly -or $script:RosterUnasked -or -not $script:Launched) { return }
+  if ($script:ReadOnly -or $script:RosterUnasked -or (Test-LiveOnly) -or -not $script:Launched) { return }   # while a start has read the live ones only: nor the log
   foreach ($id in $script:Launched.Keys) {
     $x = $script:Launched[$id]; $had = $script:LoggedLaunches[$id]
     if ($had -and $had.Start -eq $x.Start -and $had.By -ceq $x.By) { continue }
@@ -5971,7 +5971,7 @@ function Sort-Rows([object[]]$rows) {
     $p._Group = $rootId
     if ($base -gt 0) {
       $p.NAME = ('  ' * $base) + '└ ' + ([string]$p.NAME).Trim()
-      $p | Add-Member -NotePropertyName _Depth -NotePropertyValue $base -Force
+      $p | Add-Member -NotePropertyName _Depth -NotePropertyValue $base -Force; $p._Dirty = $true
     }
     $out.Add($p)
     # @(if …): an if's output unrolls, so one agent would come back as a bare object, and Windows
@@ -6767,8 +6767,8 @@ function Get-ColumnDescriptions {
       'can change it. Where TITLE repeats a name too long for NAME, the name runs on across TITLE') }
   @{ Source = 'T'; Name = 'COST Σ'; Meaning = @('second line of a session''s COST: the session, every subagent',   # 62 cells a line: whole at 80 columns
       'it ran and every session its jobs launched, also those no',
-      'longer listed (but not one that ended before this ctop',
-      'started). Breakdown in peek') }
+      'longer listed; of those that ended before this ctop started,',
+      'the ones listed under it. Breakdown in peek') }
   @{ Source = 'T'; Name = 'TITLE'; Meaning = @('the VS Code picker''s name: custom-title (rename) > ai-title (generated) > summary',
       'record > summary of its FIRST SendMessage (peer sessions) > first human prompt.',
       '(untitled) = the picker shows Untitled too. = NAME (dimmed) = the same as NAME (a longer one runs on into TITLE).',

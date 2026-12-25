@@ -540,7 +540,7 @@ Describe 'Initialize-Feed: the first list comes from the registry, before claude
     BeforeAll {
       function Row([string]$id, [int]$procId, [double]$cost, $by = $null) {
         [pscustomobject]@{ _SessionId = $id; _Gone = $null; _StartedAt = [datetime]'2026-12-23'; STATE = 'idle'; NAME = $id; PID = $procId; _Parent = $null; _LaunchedBy = $(if ($by) { @{ SessPid = $by; JobPid = 9; Label = 'claude -p' } })
-                           _Spawner = ''; _Order = 0; _Depth = 0; _Act = @{ Cost = $cost; Ctx = '-' }; _AgentCost = 0.0; _Transcript = 'x' }
+                           _Spawner = ''; _Order = 0; _Depth = 0; _Act = @{ Cost = $cost; Ctx = '-' }; _AgentCost = 0.0; _Transcript = 'x'; _Dirty = $false }
       }
       function Total([object[]]$rows) { $r = @(Sort-Rows $rows) | Where-Object { $_._SessionId -eq 'r1' }; "$($r._TreeCost)$($r._LaunchMore)" }
     }

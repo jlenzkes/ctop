@@ -428,9 +428,13 @@ Describe 'the launches in the closed-sessions log' {
     Import-ClosedHistory 15; $script:LoggedLaunches.A.By, $script:LoggedLaunches.A.Start | Should -Be @('P2', 639000000000000002) -Because 'the last one stands'
     Write-Launches; @(Log-Lines).Count | Should -Be 3 -Because 'the next ctop finds it there'
   }
-  It 'writes none <Case>' -ForEach @(@{ Case = 'for a snapshot'; Var = 'ReadOnly' }, @{ Case = 'before claude''s first answer'; Var = 'RosterUnasked' }) {
-    Set-Variable -Scope Script -Name $Var -Value $true; Write-Launches; Log-Lines | Should -BeNullOrEmpty
-    Set-Variable -Scope Script -Name $Var -Value $false; Write-Launches; @(Log-Lines).Count | Should -Be 1
+  It 'writes none <Case>' -ForEach @(
+    @{ Case = 'for a snapshot'; Var = 'ReadOnly'; On = $true }
+    @{ Case = 'before claude''s first answer'; Var = 'RosterUnasked'; On = $true }
+    @{ Case = 'before a start has read which ones the log holds'; Var = 'Start'; On = 'live' }
+  ) {
+    Set-Variable -Scope Script -Name $Var -Value $On; Write-Launches; Log-Lines | Should -BeNullOrEmpty
+    Set-Variable -Scope Script -Name $Var -Value $null; Write-Launches; @(Log-Lines).Count | Should -Be 1
   }
   It 'writes it at a later frame where another program holds the log' {
     [IO.File]::WriteAllText($script:ClosedLogPath, ''); $held = [IO.File]::Open($script:ClosedLogPath, 'Open', 'ReadWrite', 'None')
