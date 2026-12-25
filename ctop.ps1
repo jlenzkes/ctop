@@ -4588,7 +4588,7 @@ function New-CopilotCliRow($e, [bool]$sample) {
     _Gone       = $gone
     _Cleared    = $false
     _Successor  = ''
-    _LaunchedBy = if ($null -ne $e.Pid) { $script:LaunchedBy[[int]$e.Pid] } else { $null }   # as a Claude Code session's (Build-Rows)
+    _LaunchedBy = Get-Launch $e.Pid ([bool]$act.Headless)   # as a Claude Code session's (Build-Rows)
     _AgentCost  = 0.0
     _AgentN     = 0
     _Act        = $act
@@ -5020,7 +5020,7 @@ function Get-ChildKind($c, $root, $own) {
   # Claude Code's Bash tool runs every command through a wrapper that sources a snapshot from
   # ~/.claude/shell-snapshots (verified on Windows, 2026-10-01): that is always a job, even if
   # the command mentions "mcp" or started early. Everything else is checked against helpers.
-  if (Get-ShellFile ([string]$c.Cmd)) { return 'bash' }
+  if ([string]$c.Cmd -match 'shell-snapshots[\\/]snapshot-') { return 'bash' }
   # Not one of the two verified tool wrappers. A shell started by Claude Code that isn't a tool
   # call is a hook run (e.g. bash -c "gk.exe ai hook run --host claude-code", seen 2026-10-01):
   # shown in peek, never treated as work the session is waiting on. What it starts directly (git for
@@ -5029,18 +5029,18 @@ function Get-ChildKind($c, $root, $own) {
   if ([string]$c.Name -match $script:ShellRx -and -not ($early -or "$($c.Name) $($c.Cmd)" -match $script:HelperRx)) { return 'hook' }
   return ''
 }
-# One walk over a job's processes, from the one it began with. $known: the poll before saw the job.
-#   Procs  each process P and its Depth under the first
+# One walk over a job's processes, from the one it began with. $known: the poll before saw the job. $live: the listed sessions' processes.
+#   Procs  each process P, and whether a listed session among them started it (Theirs)
 #   Grow   the CPU seconds they used since the poll before; $null where that cannot be told
 #   Leaf   the deepest of them, console hosts aside
 #   Now    the program doing the work, and how many of it; '' where there is none to name
-function Read-JobTree($c, $kids, [bool]$known) {
+function Read-JobTree($c, $kids, [bool]$known, [hashtable]$live = @{}) {
   $procs = [System.Collections.Generic.List[object]]::new(); $leaf = $c; $best = 0; $grow = 0.0; $unsure = $false
   $deep = @{}                 # depth -> processes at that depth (not console hosts)
   $byProg = @{}; $busyN = @{}   # program name -> CPU growth this window / processes of it that used CPU
-  $q = [System.Collections.Generic.Queue[object]]::new(); $q.Enqueue(@($c, 0))
+  $q = [System.Collections.Generic.Queue[object]]::new(); $q.Enqueue(@($c, 0, $false))
   while ($q.Count) {
-    $it = $q.Dequeue(); $p = $it[0]; $d = $it[1]; $procs.Add(@{ P = $p; Depth = $d })
+    $p, $d, $theirs = $q.Dequeue(); $procs.Add(@{ P = $p; Theirs = $theirs }); $theirs = $theirs -or $live.ContainsKey($p.Pid)
     # CPU growth per process since the previous poll. Summing totals instead would let a process
     # that exits between polls take its whole history with it and drag the job's rate below zero;
     # a job of many short-lived processes would read 0% exactly when it is busiest.
@@ -5054,7 +5054,7 @@ function Read-JobTree($c, $kids, [bool]$known) {
       $deep[$d] = @($deep[$d]) + $p
       if ($d -gt $best) { $leaf = $p; $best = $d }
     }
-    if ($kids.ContainsKey($p.Pid) -and $d -lt 10) { foreach ($k in $kids[$p.Pid]) { $q.Enqueue(@($k, ($d + 1))) } }
+    if ($kids.ContainsKey($p.Pid) -and $d -lt 10) { foreach ($k in $kids[$p.Pid]) { $q.Enqueue(@($k, ($d + 1), $theirs)) } }
   }
   if ($byProg.Count) {
     # where the CPU went this window, and how many of that program's processes were busy
@@ -5078,27 +5078,34 @@ function Get-JobSource($c, [string]$kind, $leaf) {
   return $leaf
 }
 # The file with which Claude Code's Bash tool begins each shell of a session, by that shell's command line; '' if it is none of its.
-function Get-ShellFile([string]$cmd) { if ($cmd -match 'shell-snapshots[\\/](snapshot-[\w.-]+)') { $Matches[1] } else { '' } }
-# Adds to $launched what goes on after the shell that started it has ended (nohup … &): no chain of parents leads from the session to it.
-# A process seen under a session stays its own, and what it starts too; and a shell of Claude Code's Bash tool names in its command line
-# a file that one session alone has. It is no job: the session does not wait for it. $live: each listed session's process, and its Born.
+# (bash -c "source ~/.claude/shell-snapshots/snapshot-… && …": what a command later in the line names says nothing.)
+function Get-ShellFile([string]$cmd) { if ($cmd -match '^[^&|;]*\ssource\s[^&|;]*shell-snapshots[\\/](snapshot-[\w.-]+)') { $Matches[1] } else { '' } }
+# Adds to $launched what goes on after the shell that started it has ended (… &): no chain of parents leads from the session to it. Two things
+# say whose it is: a shell of Claude Code's Bash tool names in its command line a file that one session alone has (Git Bash on Windows leaves
+# such a shell behind, though not for nohup or env: D87); and a process seen under a session before stays its own while both live. What such a
+# process starts has the same launcher, up to a listed session: what that one starts is its own. An unread start tells neither from the
+# next process with its PID. It is no job: the session does not wait for it (Left). $live: each listed session's process, and its Born.
 function Add-DetachedLaunches([hashtable]$launched, [hashtable]$kids, [hashtable]$live) {
-  foreach ($name in @($script:ShellOwner.Keys)) { $o = $script:ShellOwner[$name]; if ($live[$o.Pid] -cne $o.Born) { $script:ShellOwner.Remove($name) } }
+  foreach ($name in @($script:ShellOwner.Keys)) { $o = $script:ShellOwner[$name]; if (-not $o.Born -or $live[$o.Pid] -cne $o.Born) { $script:ShellOwner.Remove($name) } }
+  $found = [System.Collections.Generic.List[object]]::new(); $seen = [System.Collections.Generic.List[object]]::new()
   foreach ($p in $script:ProcTable) {
     if ($launched[$p.Pid]) { continue }
-    $by = $script:LaunchedBy[$p.Pid]
-    if (-not $by -or -not $p.Born -or $by.Born -cne $p.Born -or $live[$by.SessPid] -cne $by.SessBorn) {
-      $file = if ([string]$p.Name -match $script:ShellRx) { Get-ShellFile ([string]$p.Cmd) }
-      $o = if ($file) { $script:ShellOwner[$file] }; if (-not $o) { continue }
-      $by = @{ SessPid = $o.Pid; SessBorn = $o.Born; JobPid = [int]$p.Pid; Label = (Get-JobLabel ([string]$p.Cmd) ([string]$p.Name)); Depth = 0; Born = $p.Born }
-    }
-    $todo = [System.Collections.Generic.Queue[object]]::new(); $todo.Enqueue(@($p, $by))
+    $o = if ([string]$p.Name -match $script:ShellRx) { $script:ShellOwner[(Get-ShellFile ([string]$p.Cmd))] }; $by = $script:LaunchedBy[$p.Pid]
+    if ($o) { $found.Add(@($p, @{ SessPid = $o.Pid; SessBorn = $o.Born; JobPid = [int]$p.Pid; Label = (Get-JobLabel ([string]$p.Cmd) ([string]$p.Name)) })) }
+    elseif ($by -and $p.Born -and $by.Born -ceq $p.Born -and $by.SessBorn -and $live[$by.SessPid] -ceq $by.SessBorn) { $seen.Add(@($p, $by)) }
+  }
+  $found.AddRange($seen); $todo = [System.Collections.Generic.Queue[object]]::new()   # by the file first: what is remembered can be of a time when the nearest session was not listed yet
+  foreach ($one in $found) {
+    if (-not $launched[$one[0].Pid]) { $todo.Enqueue($one) }
     while ($todo.Count) {
-      $q, $x = $todo.Dequeue(); $launched[$q.Pid] = $x
-      foreach ($k in $kids[$q.Pid]) { if ($k -and -not $launched[$k.Pid]) { $todo.Enqueue(@($k, @{ SessPid = $x.SessPid; SessBorn = $x.SessBorn; JobPid = $x.JobPid; Label = $x.Label; Depth = $x.Depth + 1; Born = $k.Born })) } }
+      $p, $by = $todo.Dequeue(); $launched[$p.Pid] = @{ SessPid = $by.SessPid; SessBorn = $by.SessBorn; JobPid = $by.JobPid; Label = $by.Label; Born = $p.Born; Left = $true }
+      if (-not $live.ContainsKey($p.Pid)) { foreach ($k in $kids[$p.Pid]) { if ($k -and -not $launched[$k.Pid]) { $todo.Enqueue(@($k, $by)) } } }
     }
   }
 }
+# What launched the session that a process holds, or nothing. $run: it is a claude -p or copilot -p run. One that you talk to is a session's only
+# while the shell of the command that started it goes on: an editor or a terminal that a session opened is yours after that.
+function Get-Launch($id, [bool]$run) { $by = if ($null -ne $id) { $script:LaunchedBy[[int]$id] }; if ($run -or -not $by.Left) { $by } }
 function Update-JobMap {
   $byPid = @{}; $kids = @{}
   foreach ($p in $script:ProcTable) {
@@ -5108,12 +5115,12 @@ function Update-JobMap {
   }
   # what this poll finds, each in the place of what the poll before found: read below, replaced at the end
   $map = @{}; $launched = @{}; $unsaved = @{}; $cpu = @{}; $sampled = @{}; $live = @{}
+  foreach ($s in $script:Roster) { if ($s.pid -and ($root = $byPid[[int]$s.pid])) { $live[[int]$s.pid] = $root.Born } }
   foreach ($s in $script:Roster) {
     if (-not $s.pid) { continue }
     $sp = [int]$s.pid; $root = $byPid[$sp]
     $run = Get-UnsavedRun $s $root $script:Unsaved[$sp]
     if ($run) { $unsaved[$sp] = $run; if (-not $root -and $script:LaunchedBy[$sp]) { $launched[$sp] = $script:LaunchedBy[$sp] } }
-    if ($root) { $live[$sp] = $root.Born }
     if (-not $root -or -not $kids.ContainsKey($sp)) { continue }
     $jobs = @(); $helpers = 0; $hooks = @()
     foreach ($c in $kids[$sp]) {
@@ -5125,15 +5132,15 @@ function Update-JobMap {
       }
       $file = Get-ShellFile ([string]$c.Cmd); if ($file) { $script:ShellOwner[$file] = @{ Pid = $sp; Born = $root.Born } }
       $key = "$($c.Pid)@$($c.Born)"; $prev = $script:JobCpuPrev[$key]
-      $tree = Read-JobTree $c $kids ([bool]$prev); $src = Get-JobSource $c $kind $tree.Leaf
+      $tree = Read-JobTree $c $kids ([bool]$prev) $live; $src = Get-JobSource $c $kind $tree.Leaf
       # CPU rate across the job's whole process tree since the previous poll (needs two polls)
       $rate = $null
       if ($prev -and $null -ne $tree.Grow) { $dt = (Get-Elapsed $prev.At $script:ProcAt).TotalSeconds; if ($dt -gt 0.5) { $rate = $tree.Grow / $dt * 100 } }
       $label = Get-JobLabel $src.Cmd $src.Name
       foreach ($t in $tree.Procs) {
         $id = [int]$t.P.Pid; $cpu[$id] = @{ Born = $t.P.Born; Cpu = [double]$t.P.Cpu }
-        # a job can hold a session that has a job of its own: the nearest session's is what launched the process
-        if (-not $launched[$id] -or $t.Depth -lt $launched[$id].Depth) { $launched[$id] = @{ SessPid = $sp; SessBorn = $root.Born; JobPid = [int]$c.Pid; Label = $label; Depth = $t.Depth; Born = $t.P.Born } }
+        # a job can hold a listed session: what that one started is not this one's
+        if (-not $t.Theirs) { $launched[$id] = @{ SessPid = $sp; SessBorn = $root.Born; JobPid = [int]$c.Pid; Label = $label; Born = $t.P.Born } }
       }
       $jobs += $sampled[$key] = @{ At = $script:ProcAt; Call = $prev.Call; Label = $label; Since = $c.Start; Pid = $c.Pid; Now = $tree.Now; Cpu = $rate; Kind = $kind; Via = $(if ($kind -eq 'ps') { 'PowerShell tool' } else { '' })
                   Full = $(if ($kind -eq 'ps') { '' } else { Get-JobCommand ([string]$src.Cmd) ([string]$src.Name) }) }   # the PowerShell tool's script can't be read
@@ -5488,7 +5495,7 @@ function New-ListedRow($s, [hashtable]$procs = @{}) {
     _Gone       = $null
     _Unread     = $true
     _Room       = $null   # Get-FirstList
-    _LaunchedBy = $(if ($s.pid) { $script:LaunchedBy[[int]$s.pid] })
+    _LaunchedBy = Get-Launch $s.pid ([string]$s.entrypoint -eq 'sdk-cli')
     _AgentCost  = 0.0
     _AgentN     = 0
     _Act        = $act
@@ -5750,7 +5757,7 @@ function Build-Rows([string]$asked = '') {
       _Gone       = $gone
       _Cleared    = $cleared
       _Successor  = $e.Successor
-      _LaunchedBy = $(if ($s.pid -and -not $gone) { $script:LaunchedBy[[int]$s.pid] } else { $null })   # @{ SessPid; JobPid; Label } or $null
+      _LaunchedBy = $(if (-not $gone) { Get-Launch $s.pid ([string]$s.entrypoint -eq 'sdk-cli') })   # @{ SessPid; JobPid; Label } or $null
       # gone or live, a session's subagents cost what they cost: a gone row is built once (then cached),
       # so finding its agent files then is cheap; its agents are not listed as rows
       _AgentCost  = Get-AgentCost $s.sessionId $(if (-not $gone) { $firstCost })

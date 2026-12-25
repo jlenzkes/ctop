@@ -300,7 +300,7 @@ Describe 'Update-JobMap: a job''s CPU between two polls' {
       # each process: pid, parent, name, command, and what names it (its pid, if not given)
       function Look([object[]]$procs, [int[]]$sessions = @(10, 11)) {
         $script:ProcTable = @(foreach ($p in $procs) { [pscustomobject]@{ Pid = $p[0]; Ppid = $p[1]; Name = $p[2]; Cmd = $p[3]; Start = $t0; Born = $(if ($p.Count -gt 4) { $p[4] } else { "$($p[0])" }); Cpu = 1.0 } })
-        $script:Roster = @(foreach ($n in $sessions) { [pscustomobject]@{ pid = $n; sessionId = "s-$n"; cwd = '/w' } }); Update-JobMap
+        $script:Roster = @(foreach ($n in $sessions) { [pscustomobject]@{ pid = $n; sessionId = "s-$n"; cwd = '/w' } }); $script:ProcAt = $t0; Update-JobMap
       }
       function By([int]$id) { $x = $script:LaunchedBy[$id]; if ($x) { "$($x.SessPid)/$($x.JobPid) $($x.Label)" } }
       function Shell([string]$file, [string]$cmd) { "bash -c source /x/shell-snapshots/snapshot-bash-$file.sh && eval '$cmd'" }
@@ -344,6 +344,36 @@ Describe 'Update-JobMap: a job''s CPU between two polls' {
       Look @($one, @(20, 10, 'bash', (Shell 'a' './batch')), @(11, 20, 'claude', 'claude -p one'), @(21, 11, 'bash', (Shell 'b' './more')), @(40, 21, 'claude', 'claude -p two'))
       Look @($one, @(11, 20, 'claude', 'claude -p one'), @(40, 21, 'claude', 'claude -p two'), @(22, 97, 'bash', (Shell 'b' './last')), @(41, 22, 'claude', 'claude -p three'))
       By 11 | Should -Be '10/20 batch'; By 40 | Should -Be '11/21 more'; By 41 | Should -Be '11/22 last'
+    }
+    # the cases of the audit of PR #33
+    It 'goes by the file a shell begins with, not by one that its command names (<Case>)' -ForEach @(
+      @{ Case = 'a shell of no session'; Procs = { , @(22, 99, 'bash', "bash -c 'grep x /x/shell-snapshots/snapshot-bash-a.sh; ./batch'") } }
+      @{ Case = 'a shell of another session'; Procs = { @(21, 11, 'bash', (Shell 'b' 'ls')), @(22, 99, 'bash', (Shell 'b' 'cat /x/shell-snapshots/snapshot-bash-a.sh; ./batch')) }; Want = '11/22 *' }
+      @{ Case = 'a search by another session'; Procs = { @(25, 11, 'rg', 'rg x /x/shell-snapshots/snapshot-bash-a.sh'), @(22, 99, 'bash', (Shell 'a' './batch')) }; Want = '10/22 batch' }
+    ) {
+      Look @($one, $two, @(20, 10, 'bash', (Shell 'a' 'ls'))); Look (@($one, $two) + @(& $Procs) + , @(40, 22, 'claude', 'claude -p one'))
+      if ($Want) { By 40 | Should -BeLike $Want } else { By 40 | Should -BeNullOrEmpty }
+    }
+    It 'is no launch by the session above, where a launched session''s hook or server started it (its shell <Shell>)' -ForEach @(@{ Shell = 'runs' }, @{ Shell = 'has ended' }) {
+      $all = @($one, @(20, 10, 'bash', (Shell 'a' './batch')), @(11, 20, 'claude', 'claude -p one'), @(25, 11, 'node', 'node mcp-server.js'), @(40, 25, 'claude', 'claude -p two'))
+      Look $all; if ($Shell -eq 'has ended') { Look @($all | Where-Object { $_[0] -ne 20 }) }
+      By 11 | Should -Be '10/20 batch'; By 40 | Should -BeNullOrEmpty
+    }
+    It 'goes to the session whose shell started it, once that is listed, though the shell was the outer session''s till then' {
+      $all = @($one, @(20, 10, 'bash', (Shell 'a' './batch')), @(11, 20, 'claude', 'claude -p one'), @(21, 11, 'bash', (Shell 'b' './more')), @(40, 21, 'claude', 'claude -p two'))
+      Look $all @(10); By 40 | Should -Be '10/20 batch'
+      Look (@($one, @(11, 20, 'claude', 'claude -p one'), @(26, 11, 'bash', (Shell 'b' 'ls')), @(21, 99, 'bash', (Shell 'b' './more')), @(40, 21, 'claude', 'claude -p two')))
+      By 40 | Should -Be '11/21 more'
+    }
+    It 'has none where no start tells a session from the next one with its pid (macOS)' {
+      Look @(@(10, 1, 'claude', 'claude', ''), @(20, 10, 'bash', (Shell 'a' './batch')), @(40, 20, 'claude', 'claude -p one')); By 40 | Should -Be '10/20 batch'
+      Look @(@(10, 1, 'claude', 'claude', ''), @(22, 99, 'bash', (Shell 'a' './batch')), @(40, 20, 'claude', 'claude -p one'), @(41, 22, 'claude', 'claude -p two')); By 40 | Should -BeNullOrEmpty; By 41 | Should -BeNullOrEmpty
+    }
+    # an editor or a terminal that a command of a session opened: what you start there later is yours
+    It 'is a run: a session that you talk to is under another only while its shell goes on' {
+      $all = @($one, @(20, 10, 'bash', (Shell 'a' 'code .')), @(30, 20, 'Code', 'Code .'), @(40, 30, 'claude', 'claude -p one'), @(50, 30, 'claude', 'claude'))
+      Look $all; foreach ($run in $true, $false) { (Get-Launch 50 $run).SessPid | Should -Be 10 }
+      Look @($all | Where-Object { $_[0] -ne 20 }); (Get-Launch 40 $true).SessPid | Should -Be 10; Get-Launch 50 $false | Should -BeNullOrEmpty; Get-Launch $null $true | Should -BeNullOrEmpty
     }
   }
   It 'reads the arguments of such a run whole on Linux' -Skip:(-not $IsLinux) {
