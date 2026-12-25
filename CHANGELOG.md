@@ -34,7 +34,8 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
 - On Windows it is also there where ctop came too late, if the command started the program itself (`copilot -p … &`): Git Bash leaves a
   shell behind, and ctop knows whose it is by the file that Claude Code begins each of a session's shells with, once it has seen one of them at work.
 - Where ctop came too late, a run still stands on its own if `nohup`, `env` or a script started it (`nohup copilot -p … &`,
-  `bash run.sh &`), and on Linux and macOS, where bash leaves no such shell behind (not tried there).
+  `bash run.sh &`), and on Linux and macOS, where bash leaves no such shell behind (not tried there). On macOS it does so wherever its
+  shell has ended: ctop cannot read there when a process began, so it cannot tell it from a later one with the same PID.
 - The session does not wait for such a run, so it is no job of it: `JOBS` and STATE leave it out, as before.
 - Tried on Windows with a real `copilot -p` run (CLI 1.0.129) that a Claude Code session sent to the background, the model's answer made up: it was under
   that session 4 s after it came into the list, and as it ended.
