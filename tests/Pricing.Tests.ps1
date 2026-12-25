@@ -58,6 +58,12 @@ Describe 'Get-Price with a pricing file' {
     [double](Get-Price 'claude-sonnet-4-6').In | Should -Be 9
     Get-Price 'claude-opus-5-5' | Should -BeNullOrEmpty
   }
+  It 'takes a price from the table in force, for a model and a speed it has priced before too' {
+    $row = { param($m, $in, $max) @{ Match = $m; In = $in; W5 = 1; W1h = 1; Read = 1; Out = 1; MaxPrompt = $max } }
+    $script:Pricing = @((& $row '^m-fast$' 5), (& $row '^m$' 1 100), (& $row '^m$' 2)); $ask = { (Get-Price 'm' 100).In, (Get-Price 'm' 101).In, (Get-Price 'm' 0 'fast').In, (Get-Price 'other').In }
+    foreach ($n in 1, 2) { & $ask | Should -Be @(1, 2, 5, $null) }
+    $script:Pricing = @((& $row '^m$' 3), (& $row '^other$' 4)); & $ask | Should -Be @(3, 3, 3, 4)
+  }
 }
 
 Describe 'Load-ScanCache and the price version' {

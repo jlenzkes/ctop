@@ -113,7 +113,7 @@
   sees. Width: -MaxWidth, else the window's, else 200 columns.
 
 .NOTES
-  VERSION 2026.12.24.8 — calendar versioning: YYYY.MM.DD of the build, then that day's build
+  VERSION 2026.12.24.9 — calendar versioning: YYYY.MM.DD of the build, then that day's build
   number. Shown as "build …" at the end of the instrument strip (line 2), on the help screen and
   on any crash message; -Version prints it.
   Release notes: CHANGELOG.md, beside this script.
@@ -153,7 +153,7 @@ param(
   [switch]$Version,
   [Parameter(DontShow)][switch]$Worker
 )
-$script:CtopVersion = '2026.12.24.8'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
+$script:CtopVersion = '2026.12.24.9'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
 if ($Version) { "ctop $script:CtopVersion"; return }
 # CTOP_TRACE=<file>: each process appends when it reaches a startup phase (Unix ms, ms since its own start,
 # role, phase), to see where startup time goes. Off unless set; failures to write are ignored.
@@ -666,6 +666,8 @@ function Find-Transcript([string]$sessionId) {
   if ($f) { $f.Refresh(); if ($f.Exists) { return $f } }
   return $null
 }
+# How much of a session's transcript is still to be read, in bytes.
+function Get-UnreadLength([string]$sessionId) { $f = Find-Transcript $sessionId; if ($f) { $f.Length - [long]$script:ScanCache[$sessionId].Offset } else { 0 } }
 
 # Session titles, in the order the VS Code picker uses (verified against real transcripts):
 #   custom-title (rename) > ai-title (generated) > summary record > first SendMessage summary
@@ -736,7 +738,7 @@ function Get-Spawner([System.IO.FileInfo]$sf, $meta, [object[]]$siblings) {
 # Subagent transcripts live in a sidecar dir beside the parent transcript:
 #   <project>/<sessionId>/subagents/agent-<hex>.jsonl
 # (third-party parser consensus, not official docs). Returns the files to list (Test-SubagentListed).
-$script:AgentFiles = @{}   # sessionId -> @{ All; Open; Settled }: its agent-*.jsonl, as Get-AgentFiles and Split-AgentFiles leave them
+$script:AgentFiles = @{}   # sessionId -> @{ All; Open; Settled; Left }: its agent-*.jsonl, as Get-AgentFiles, Split-AgentFiles and Get-AgentCost leave them
 # The folders that hold a session's subagents. They can sit under a different project dir than its transcript when the
 # session changed working directory (Claude Code files by cwd), so every project dir is looked at: once for all
 # sessions, and again only when a roster has landed (every -RosterInterval s).
@@ -758,7 +760,7 @@ function Get-AgentFiles([System.IO.FileInfo]$parent, [string]$sessionId) {
   foreach ($dir in Get-AgentDirs $sessionId) {
     $found += @(Get-ChildItem -LiteralPath $dir -Filter 'agent-*.jsonl' -File -Recurse -ErrorAction SilentlyContinue)
   }
-  $script:AgentFiles[$sessionId] = @{ All = $found; Open = $null; Settled = 0.0 }
+  $script:AgentFiles[$sessionId] = @{ All = $found; Open = $null; Settled = 0.0; Left = 0 }
   return ,$found
 }
 # A session can have run hundreds of agents, and nearly all have ended and are past the keep window: they are no rows,
@@ -781,10 +783,18 @@ function Split-AgentFiles([string]$sessionId, [datetime]$now = (Get-Date)) {
 function Get-AgentPrint([System.IO.FileInfo]$sf, [datetime]$marked) { "$($sf.Length)|$($sf.LastWriteTimeUtc.Ticks)|$($marked.Ticks)|$(Get-EntryReader)" }
 # What every agent a session ever ran has cost, listed or aged out, of the files Get-AgentFiles found last (each
 # file's scan is cached and incremental, so an unchanged agent costs one length check).
-function Get-AgentCost([string]$sessionId) {
-  $a = Split-AgentFiles $sessionId; $sum = [double]$a.Settled
+# While ctop starts ($first: the frame's time for files never read before), those wait until every session is read, and
+# then until a frame has time for them, one at least. Left: how many still wait, and the sum is without them.
+function Get-AgentCost([string]$sessionId, [Diagnostics.Stopwatch]$first = $null) {
+  $a = Split-AgentFiles $sessionId; $sum = [double]$a.Settled; $a.Left = 0
   foreach ($af in $a.Open) {
-    $st = Update-Scan $af ('sub:' + $af.FullName); $sum += [double]$st.Cost
+    $key = 'sub:' + $af.FullName; $new = $first -and -not $script:ScanCache.ContainsKey($key)
+    if ($new) {
+      if ((Test-LiveOnly) -or ($first.ElapsedTicks -and $first.ElapsedMilliseconds -ge $script:LiveBuildMs)) { $a.Left++; continue }
+      $first.Start()
+    }
+    $st = Update-Scan $af $key; $sum += [double]$st.Cost
+    if ($new) { $first.Stop() }
     $mp = Get-MetaPath $af   # (of the marks that Find-Subagents has read: none is opened for this)
     if ($st.Offset -eq $af.Length -and (Test-Finished $af $script:MetaCache[$mp])) { $st.Done = Get-AgentPrint $af $script:MetaWrite[$mp] }
   }
@@ -855,7 +865,8 @@ function Get-RunAgents([string]$sessionId) {
 $script:PriceVer = 7   # the price table's version: raise it with any change to the table
 $script:PriceFrom = 'the built-in table, read 2026-12-21 (-PricingFile for your own)'   # the date in the Source line above; peek and help show it
 # ScanVer: the version of what a scan extracts. Raise it whenever that changes: cached scan state saved under
-# another version is redone once.
+# another version is redone once. So the first start after that reads every transcript from its beginning (24 Dec 2026, 1.8 GB: 21 s till
+# ten sessions had their details, 5 s from saved scans): raise it once for several changes.
 $script:ScanVer = 22
 $script:Pricing = @(
   @{ Match = '(fable|mythos)-5-2(-\d{8})?-fast'; In = 16; W5 = 20; W1h = 32; Read = 0.4; Out = 80 }   # fast mode: Foundry's id, and speed: "fast" on the standard id
@@ -927,12 +938,20 @@ function Get-CopilotPricingModel([string]$id) { ($id.Trim() -split '/')[-1] }
 # in the row.
 function Get-Price([string]$model, [long]$prompt = 0, [string]$speed = '') {
   if ($speed -ceq 'fast' -and $model -and $model -notmatch '-fast$') {
-    foreach ($p in $script:Pricing) {
-      if ("$model-fast" -match $p.Match -and (-not $p.MaxPrompt -or $prompt -le $p.MaxPrompt)) { if ($model -notmatch $p.Match) { return $p }; break }
+    foreach ($p in (Get-PriceRows "$model-fast")) {
+      if (-not $p.MaxPrompt -or $prompt -le $p.MaxPrompt) { if ($model -notmatch $p.Match) { return $p }; break }
     }
   }
-  foreach ($p in $script:Pricing) { if ($model -match $p.Match -and (-not $p.MaxPrompt -or $prompt -le $p.MaxPrompt)) { return $p } }
+  foreach ($p in (Get-PriceRows $model)) { if (-not $p.MaxPrompt -or $prompt -le $p.MaxPrompt) { return $p } }
   return $null
+}
+# The table's rows that fit a model id, in order. Looked up once for each id and table: a transcript has thousands of calls on the same few.
+$script:PriceRows = $null
+function Get-PriceRows([string]$model) {
+  if (-not $script:PriceRows -or -not [object]::ReferenceEquals($script:PriceRows.Of, $script:Pricing)) { $script:PriceRows = @{ Of = $script:Pricing; Rows = @{} } }
+  $r = $script:PriceRows.Rows[$model]
+  if ($null -eq $r) { $r = $script:PriceRows.Rows[$model] = @(foreach ($p in $script:Pricing) { if ($model -match $p.Match) { $p } }) }
+  return ,$r
 }
 # What multiplies a call's price: 1.1 for US-only inference ("inference_geo":"us": every kind of token, on fast
 # mode too), 0.5 for the Batch API ("service_tier":"batch": the cache multipliers stack with it). Fast mode is not
@@ -1825,7 +1844,7 @@ function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
     $st.Write = $write
     $text = [Text.Encoding]::UTF8.GetString($buf, 0, $lastNl)
     $cs = (Get-EntryReader) -eq 'cs'; $run = $file.Run
-    $lines = $text.Split("`n"); $cwdAt = -1; $branchAt = -1
+    $lines = $text.Split("`n"); $cwdAt = -1; $branchAt = -1; $usage = ''
     if ($run) { $lines = @(Select-RunLines $lines $run) }
     $read = if ($cs) { , [CtopJson.Reader]::ReadAll($lines) }
     $calls = [Collections.Generic.List[hashtable]]::new()
@@ -1853,9 +1872,9 @@ function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
         # an ignored boundary changes neither. Peek's COMPACTIONS line (count, time, trigger,
         # preTokens) still tells of the transcript's last compaction, whichever it was.
         if ($isSub -or -not $e.IsSidechain) {
-          $ct = ConvertFrom-CacheTime $ts
+          $ct = Get-CacheStamp $ts
           if ($ct) {
-            $st.CacheCompactAt = Format-CacheTime $ct
+            $st.CacheCompactAt = $ct
             $st.LastCompactPostTokens = if ($e.HasPostTokens) { $e.PostTokens } else { 0 }   # older Claude Code: not written
           }
         }
@@ -1881,9 +1900,9 @@ function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
         # the prompt cache's request time, as the extension keeps it: the latest main-thread user entry
         # (a prompt, a tool result, a compact summary) since the last recorded call
         if ($isSub -or -not $side) {
-          $ut = ConvertFrom-CacheTime $ts
-          if ($e.IsCompactSummary) { Set-CompactKind $st $ut }
-          if ($ut -and -not ($st.CacheReqAt -and (ConvertFrom-CacheTime $st.CacheReqAt) -ge $ut)) { $st.CacheReqAt = Format-CacheTime $ut }
+          $ut = Get-CacheStamp $ts
+          if ($e.IsCompactSummary) { Set-CompactKind $st (ConvertFrom-CacheTime $ut) }
+          if ([string]::CompareOrdinal($ut, $st.CacheReqAt) -gt 0) { $st.CacheReqAt = $ut }
         }
         if ($e.IsCompactSummary) { continue }   # machine-written summary, not a human turn
         # a tool_result content block, not the word: a prompt may well mention tool_result
@@ -1942,10 +1961,14 @@ function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
       $id = [string]$e.Id
       $in = $e.InputTokens; $out = $e.OutputTokens; $cr = $e.CacheReadInputTokens; $cw = $e.CacheCreationInputTokens
       $cw1h = $e.Ephemeral1h; $cw5m = $e.Ephemeral5m
+      # a reply's lines mostly say the same but for the block each holds: one that repeats the usage of the line before it changes nothing below
+      $was = $usage; $usage = "$id|$model|$($st.Model)|$side|$in|$out|$cr|$cw|$cw1h|$cw5m|$($e.Speed)|$($e.InferenceGeo)|$($e.ServiceTier)"
+      if ($id -and $usage -ceq $was -and $st.CacheAnchor) { continue }
+      $factor = Get-PriceFactor ([string]$e.InferenceGeo) ([string]$e.ServiceTier)
       # the extension records no cache frame for a synthetic entry (an API error, a session limit, an
       # interrupt) or a sidechain one in the main thread; Update-CacheAnchor drops a call with no tokens
       if ($model -ne '<synthetic>' -and ($isSub -or -not $side)) {
-        Update-CacheAnchor $st $ts $id $in $cr $cw $cw1h $cw5m $model ([string]$e.Speed) (Get-PriceFactor ([string]$e.InferenceGeo) ([string]$e.ServiceTier))
+        Update-CacheAnchor $st $ts $id $in $cr $cw $cw1h $cw5m $model ([string]$e.Speed) $factor
       }
       # the 5-minute writes, subtracted in decimal (exact for any two longs), then a double for the dollars: as doubles
       # the two counts round apart past 2^53, which loses or doubles a token; and [math]::Max(0, a long) takes the
@@ -1955,10 +1978,10 @@ function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
       $w1h = [double][math]::Max([decimal]0, [math]::Min([decimal]$cw1h, [decimal]$cw))
       # priced as the call was billed: at its speed's rates, times its geography's and service tier's factor
       $price = Get-Price $(if ($own -or -not $model) { $st.Model } else { $model }) (Get-PromptTokens $in $cr $cw) ([string]$e.Speed)
-      $c = if ($price) { (Get-PriceFactor ([string]$e.InferenceGeo) ([string]$e.ServiceTier)) * ([double]$in * $price.In + [double]$out * $price.Out + [double]$cr * $price.Read + $cw5 * $price.W5 + $w1h * $price.W1h) / 1e6 } else { 0.0 }
+      $c = if ($price) { $factor * ([double]$in * $price.In + [double]$out * $price.Out + [double]$cr * $price.Read + $cw5 * $price.W5 + $w1h * $price.W1h) / 1e6 } else { 0.0 }
       # what the prompt cache saved on this call, at the same prices: each token read cost the read price instead
       # of the input price, and each token written cost its write price instead (peek's CACHE USE line)
-      $sv = if ($price) { (Get-PriceFactor ([string]$e.InferenceGeo) ([string]$e.ServiceTier)) * ([double]$cr * ($price.In - $price.Read) - $cw5 * ($price.W5 - $price.In) - $w1h * ($price.W1h - $price.In)) / 1e6 } else { 0.0 }
+      $sv = if ($price) { $factor * ([double]$cr * ($price.In - $price.Read) - $cw5 * ($price.W5 - $price.In) - $w1h * ($price.W1h - $price.In)) / 1e6 } else { 0.0 }
       # One reply is one call. Claude Code writes it as one line per content block, each with the usage so far, and
       # another reply's lines can come between them: a later line of a recent reply replaces its cost and output
       # (the last carries the final output_tokens). A reply can also come again much later, copied whole or with
@@ -1977,7 +2000,7 @@ function Update-Scan([System.IO.FileInfo]$file, [string]$key) {
       } elseif (-not $id -or $st.SeenIds.Add($id)) {
         $st.InTok += $in; $st.CacheR += $cr; $st.CacheW += $cw; $st.Cost += $c; $st.CacheSaved += $sv; $st.OutTok += $out
         if ($price) { $st.PricedCalls++ } else { $st.UnpricedCalls++ }   # which calls CacheSaved covers: a call is priced when a row fits it, whatever it cost
-        if ($id) { $st.RecentCalls = @(@($st.RecentCalls) + @(@{ Id = $id; Cost = $c; Saved = $sv; Out = $out }) | Select-Object -Last 8) }
+        if ($id) { $rc = @($st.RecentCalls); if ($rc.Count -gt 7) { $rc = $rc[-7..-1] }; $st.RecentCalls = @($rc) + @(@{ Id = $id; Cost = $c; Saved = $sv; Out = $out }) }   # the last 8
       }
     }
     # the last 40 Bash / PowerShell calls, when each was made and of which command: used to tell whose a running job is (Split-Jobs)
@@ -2023,22 +2046,20 @@ function Update-CacheAnchor($st, [string]$ts, [string]$id, [long]$in, [long]$cr,
   # The next turn is priced as the call that set the cache was.
   $st.CacheSpeed = $speed; $st.CacheFactor = $factor
   $same = $id -and $id -ceq $st.CacheAnchorId
-  if (-not ($same -and $st.CacheAnchor)) {
+  $t = if (-not ($same -and $st.CacheAnchor)) { Get-CacheStamp $ts }
+  if ($null -ne $t) {
     # anchored on the request when it came no later than the reply (the extension's eqt), else the reply; with
     # neither time, none: the extension's anchorAt is then undefined, and the cache unknown (not the last call's
     # anchor under this call's TTL)
-    $req = ConvertFrom-CacheTime ([string]$st.CacheReqAt); $t = ConvertFrom-CacheTime $ts
-    $st.CacheAnchor = if ($req -and (-not $t -or $req -le $t)) { Format-CacheTime $req } elseif ($t) { Format-CacheTime $t } else { '' }
+    $req = [string]$st.CacheReqAt
+    $st.CacheAnchor = if ($req -and (-not $t -or [string]::CompareOrdinal($req, $t) -le 0)) { $req } else { $t }
   }
   if (-not $same) { $st.CacheReqAt = '' }   # a new call: later user entries are the next request
   $st.CacheAnchorId = $id
   if ($cr + $cw -gt 0) { if ($w1h -gt 0) { $st.CacheTtl = '1h' } elseif ($w5m -gt 0) { $st.CacheTtl = '5m' } }
   else { $st.CacheTtl = '' }
   $st.RecacheTok = $tok
-  if ($st.CacheCompactAt -and -not $same) {
-    $t = ConvertFrom-CacheTime $ts; $c = ConvertFrom-CacheTime $st.CacheCompactAt
-    if ($t -and $c -and $t -gt $c) { $st.CacheCompactAt = '' }
-  }
+  if ($st.CacheCompactAt -and -not $same -and [string]::CompareOrdinal($t, $st.CacheCompactAt) -gt 0) { $st.CacheCompactAt = '' }
 }
 # A call's prompt (input + cache reads + cache writes), held within a long: counts that each fit in one can add
 # up past it, and PowerShell then makes the sum a double, which a [long] refuses; in Update-Scan that would throw,
@@ -2073,6 +2094,13 @@ function ConvertFrom-CacheTime([string]$ts) {
 # A cache time as it is kept: the instant ConvertFrom-CacheTime read, in one spelling (2026-11-13T12:00:00.000Z),
 # so the saved scan state means the same instant whichever runtime reads it back
 function Format-CacheTime([datetime]$t) { $t.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", [Globalization.CultureInfo]::InvariantCulture) }
+# An entry's time in that spelling, '' for none: two of them compare, as text (ordinal), as their times do. Nearly every
+# entry has it so already, and to see that takes a tenth of the time that reading it does.
+function Get-CacheStamp([string]$ts) {
+  if ($ts.Length -eq 24 -and $ts[23] -ceq 'Z') { try { $null = [datetime]::ParseExact($ts, "yyyy-MM-dd'T'HH:mm:ss.fff'Z'", [Globalization.CultureInfo]::InvariantCulture); return $ts } catch {} }
+  $t = ConvertFrom-CacheTime $ts
+  if ($t) { Format-CacheTime $t } else { '' }
+}
 # warm / cold / unknown at $now, as the extension decides it. $act: anything with the Cache* fields.
 function Get-CacheState($act, [datetime]$now) {
   if (-not $act) { return @{ Kind = 'unknown' } }
@@ -5406,15 +5434,16 @@ function Build-Rows([string]$asked = '') {
   # built on every frame, whatever it takes; the time counts from there ($goneTime), not from the live ones before it.
   $budget = [Diagnostics.Stopwatch]::StartNew()
   $goneTime = [Diagnostics.Stopwatch]::new(); $goneMs = if ($script:Start) { $script:LiveBuildMs } else { $script:GoneBuildMs }
-  $script:GonePending = $script:LivePending = $script:AgentPending = 0; $goneBuilt = $agentBuilt = $liveBuilt = $false
+  $script:GonePending = $script:LivePending = $script:AgentPending = $script:CostPending = 0; $goneBuilt = $agentBuilt = $liveBuilt = $false
   $script:FreshIds.Clear()
   # an off-screen gone row is passed through as built; whether its transcript changed (resumed elsewhere,
   # or deleted by Claude Code's cleanup) is checked every frame for the rows on screen and every 30 s for
   # all of them (a check of 300 rows costs ~60 ms: every roster poll it would be a visible hitch)
   $validate = Test-Waited $script:GoneCheckedAt 30
   if ($validate) { $script:GoneCheckedAt = Get-Date }
-  $all = [System.Collections.Generic.List[object]]::new()
-  foreach ($x in $script:Roster) { $all.Add(@{ S = $x; Gone = $null; Cleared = $false; Successor = '' }) }
+  $all = [System.Collections.Generic.List[object]]::new(); $firstCost = if ($script:Start) { [Diagnostics.Stopwatch]::new() }
+  # while starting, the ones with the least left to read first: most are there long before the longest
+  foreach ($x in $(if ($script:Start) { $script:Roster | Sort-Object { Get-UnreadLength ([string]$_.sessionId) }, { [array]::IndexOf($script:Roster, $_) } } else { $script:Roster })) { $all.Add(@{ S = $x; Gone = $null; Cleared = $false; Successor = '' }) }
   $isAsked = { param($id) $asked -and $asked.Contains($id) -and -not $script:LiveRead[$id] }   # (a subagent's or a job's id has its session's in it)
   $only = $script:Start -and @($script:Roster | Where-Object { & $isAsked ([string]$_.sessionId) }).Count
   if ($script:ShowGone -and -not (Test-LiveOnly)) { foreach ($d in $script:KeptGone) { $all.Add($d) } }   # Departed records: Session, GoneAt, Cleared, Successor
@@ -5637,8 +5666,9 @@ function Build-Rows([string]$asked = '') {
       _LaunchedBy = $(if ($s.pid -and -not $gone) { $script:LaunchedBy[[int]$s.pid] } else { $null })   # @{ SessPid; JobPid; Label } or $null
       # gone or live, a session's subagents cost what they cost: a gone row is built once (then cached),
       # so finding its agent files then is cheap; its agents are not listed as rows
-      _AgentCost  = Get-AgentCost $s.sessionId
+      _AgentCost  = Get-AgentCost $s.sessionId $(if (-not $gone) { $firstCost })
       _AgentN     = $script:AgentFiles[$s.sessionId].All.Count
+      _AgentsLeft = $script:AgentFiles[$s.sessionId].Left   # not read yet: what they cost is in no figure
       _Act        = $act
       _Transcript = if ($file) { $file.FullName } else { '-' }
       _StartedAt  = ConvertFrom-UnixMs $s.startedAt
@@ -5650,6 +5680,7 @@ function Build-Rows([string]$asked = '') {
     $live = @($kids | Where-Object { $_.STATE -in 'working','thinking' -or $_.STATE -like 'awaiting*' }).Count
     # the +N badge stands in for hidden subagent rows; when the rows are shown they speak for themselves
     $prow | Add-Member -NotePropertyName _LiveKids -NotePropertyValue $(if ($script:ShowSubagents) { 0 } else { $live }) -Force
+    $script:CostPending += $prow._AgentsLeft
     if ($gone) { $script:GoneRows[$s.sessionId] = @{ Key = $gk; Row = $prow }; [void]$script:FreshIds.Add([string]$s.sessionId) }
     # the session's own job rows: only while it is waiting on its jobs after its turn (awaiting job, awaiting N
     # jobs, or polling once the turn ended) and its transcript has no call open. A session in a turn has its
@@ -5832,7 +5863,7 @@ function Sort-Rows([object[]]$rows) {
       if ($r._Parent -or $r._Unread) { continue }
       $x = $script:Launched[[string]$r._SessionId]
       if ($x -and $x.Pid -ceq [string]$r.PID -and $r._Transcript -ne '-') {
-        Set-LaunchCost $x ([double]$r._Act.Cost + [double]$r._AgentCost) ($r._NoSave -or (Test-PartCost $r._Act))   # (one that saves no transcript: until its own result says the whole)
+        Set-LaunchCost $x ([double]$r._Act.Cost + [double]$r._AgentCost) ($r._NoSave -or $r._AgentsLeft -or (Test-PartCost $r._Act))   # (one that saves no transcript: until its own result says the whole)
       }
     }
     foreach ($id in $script:Launched.Keys) { $by = $script:Launched[$id].By; $launchedBy[$by] = @($launchedBy[$by]) + $id }
@@ -6205,9 +6236,9 @@ function Find-MergedName([object[]]$cols, $r) {
   if ($ni -ge 0 -and $ni + 1 -lt $cols.Count -and $cols[$ni + 1].Name -eq 'TITLE' -and ((Test-SameTitle $r) -or ($r._Unread -and $r.TITLE -ceq '…' -and $r.NAME -cnotmatch '-[0-9a-f]{2}$')) -and
     (Get-CellWidth (Clean ([string]$r.NAME))) + (Get-NameTail $r).Length -gt $cols[$ni].Width) { $ni } else { -1 }
 }
+# Whether a session's cost has more to it than its own: its agents', read or not yet, or that of sessions it launched, known or not.
+function Test-TreeCost($r) { -not $r._Parent -and ($r._LaunchN -or $r._AgentsLeft -or [double]$r._TreeCost -ge [double]$r._Act.Cost + 0.005) }
 # + after a tree's cost that is a least amount: a launched session in it has a cost that is not whole, or not known.
-# Whether a session's cost has more to it than its own: its agents', or that of sessions it launched, known or not.
-function Test-TreeCost($r) { -not $r._Parent -and ($r._LaunchN -or [double]$r._TreeCost -ge [double]$r._Act.Cost + 0.005) }
 function Get-TreeMore($r) { if ($r._NoSave -or $r._LaunchMore) { '+' } else { '' } }
 function Get-ShownText([string]$col, $r) {
   if ($col -eq 'TITLE' -and (Test-SameTitle $r)) { return '= NAME' }
@@ -6264,7 +6295,7 @@ function Format-Row([object[]]$cols, $r, [string]$sep, [int]$maxLines) {
       $cont = $lead + $cont
     }
     elseif ($c.Name -eq 'COST' -and $maxLines -gt 1 -and (Test-TreeCost $r)) {
-      $sig = Format-Dollars $r._TreeCost 'Σ$' (Get-TreeMore $r) $c.Width
+      $sig = if ($r._AgentsLeft) { 'Σ…' } else { Format-Dollars $r._TreeCost 'Σ$' (Get-TreeMore $r) $c.Width }
       $pieces = @(((Fit $v $c.Width $c.Align)).TrimEnd(), ((Fit $sig $c.Width $c.Align)).TrimEnd())
     }
     elseif ($c.Name -eq 'CTX' -and $maxLines -gt 1 -and (Test-Ceiling $r)) {
@@ -6342,7 +6373,7 @@ function Row-Key([object[]]$cols, $r, [string]$sig) {
   if ($ctx) { $ceil = Get-RowCeiling $r; if ($ceil) { [void]$sb.Append([char]31).Append($ceil.Tokens) } }   # CTX's second line
   # with MODEL, the ids CACHE's cold cost is priced by (Get-PriceModel): two ids of one MODEL can be priced apart.
   # The tree's cost as it is: its cell can be in whole dollars, which round apart where the cents round together.
-  [void]$sb.Append([char]30).Append("$([bool]$r._Gone)|$(if ($r._Cache) { "$($r._Cache.Ttl)/$($r._Cache.RecacheTokens)" })|$($r._Act.Model)|$($r._Act.CacheModel)|$($r._Act.CacheSpeed)|$($r._Act.CacheFactor)|$($r._Act.ModelId)|$((Minutes $r.IDLE) -ge 2)|$($r._LaunchCwd)|$(Test-CompactedLately $r._Act)|$($r._Started)|$($r._LiveKids)|$($r._Focus)|$(Get-NameTail $r)|$($r._TreeLast)|$($r._Depth)|$($r._Done)|$($r._Orphaned)|$($r._Parent -ne $null)|$($r._TreeCost)$(Get-TreeMore $r)$([bool]$r._LaunchN)")
+  [void]$sb.Append([char]30).Append("$([bool]$r._Gone)|$(if ($r._Cache) { "$($r._Cache.Ttl)/$($r._Cache.RecacheTokens)" })|$($r._Act.Model)|$($r._Act.CacheModel)|$($r._Act.CacheSpeed)|$($r._Act.CacheFactor)|$($r._Act.ModelId)|$((Minutes $r.IDLE) -ge 2)|$($r._LaunchCwd)|$(Test-CompactedLately $r._Act)|$($r._Started)|$($r._LiveKids)|$($r._Focus)|$(Get-NameTail $r)|$($r._TreeLast)|$($r._Depth)|$($r._Done)|$($r._Orphaned)|$($r._Parent -ne $null)|$($r._TreeCost)$(Get-TreeMore $r)$([bool]$r._LaunchN)$([bool]$r._AgentsLeft)")
   return $sb.ToString()
 }
 function Get-RowLines([object[]]$cols, $r, [string]$sep, [int]$maxLines, [string]$sig) {
@@ -6549,7 +6580,7 @@ function Build-Peek([object]$r, [object]$owner = $null) {
     $(if ($r._Git.Worktree) { "  WORKTREE     yes — branch $(Get-PlainSessionText $r._Git.Branch)$(if ($r._Git.Main) { "; main repo $(Get-PlainSessionText $r._Git.Main)" })" } else { $null }),
     $(if ($launchCwd -and -not [string]::Equals($launchCwd, $cwd, [StringComparison]::OrdinalIgnoreCase)) { "  LAUNCHED IN  $launchCwd   (session has since moved)" } else { $null }),
     $(if ($r._Parent) { "  PARENT       session $(Get-PlainSessionText $r._Parent)" + $(if ($r._Depth) { "   depth $(Get-PlainSessionText $r._Depth)" }) + $(if ($r._Spawner) { "   spawned by agent " + $spawner.Substring(0, [math]::Min(8, $spawner.Length)) } else { '   spawned by the session' }) } else { "  SESSION ID   $(Get-PlainSessionText $r._SessionId)" }),
-    $(if (Test-TreeCost $r) {
+    $(if ($r._AgentsLeft) { Peek-Block 'TREE COST' "not read yet: $($r._AgentsLeft) of its $($r._AgentN) subagent$(if ($r._AgentN -ne 1) { 's' }) $(if ($r._AgentsLeft -eq 1) { 'is' } else { 'are' }) still to come" } elseif (Test-TreeCost $r) {
         Peek-Block 'TREE COST' (('${0:N2}' -f [double]$r._TreeCost) + (Get-TreeMore $r) + " at list price: this session " + ('${0:N2}' -f [double]$r._Act.Cost) + $(if ($r._NoSave) { '+' }) +
         " · $(Get-PlainSessionText $r._AgentN) subagent$(if ($r._AgentN -ne 1) { 's' }) " + ('${0:N2}' -f [double]$r._AgentCost) +
         $(if ($r._LaunchN) {
@@ -7856,7 +7887,8 @@ function Get-HoverParts($r, [string]$name) {
     'MODEL'       { $t = [string]$r.MODEL; $e = Get-ThinkingLevel $r._Act
                     if ($e) { "$t · thinking $e" } else { $t } }
     'COST'        { $t = [string]$r.COST
-                    if (Test-TreeCost $r) { $t += ' · whole tree Σ$' + ([double]$r._TreeCost).ToString('0.00', $inv) + (Get-TreeMore $r) }
+                    if ($r._AgentsLeft) { $t += ' · what its subagents cost is not read yet' }
+                    elseif (Test-TreeCost $r) { $t += ' · whole tree Σ$' + ([double]$r._TreeCost).ToString('0.00', $inv) + (Get-TreeMore $r) }
                     $t }
     'STATE'       { if ($r._Focus) { "$([string]$r.STATE) · $($r._Focus) open in VS Code: $(Get-FocusWords $r._Focus)" } else { [string]$r.STATE } }
     default       { [string]$r.$name }
@@ -8421,9 +8453,9 @@ function Initialize-Feed([bool]$drawn = $false) {   # $drawn: another process dr
 }
 # A start is drawn in layers, so that what is known shows before what takes longer to read:
 #   list   the live sessions, as Claude Code records them; no transcript is opened
-#   live   those sessions in full, with their subagents; the first start, or one after an update that reads transcripts
-#          differently, has a lot to read: then more of them each frame (LiveBuildMs)
-#   rest   everything: the ended sessions, Cline, Copilot. The title says what is still to come (Get-LoadingText) until all of
+#   live   those sessions in full, with the subagents listed; the first start, or one after an update that reads transcripts
+#          differently, has a lot to read: then more of them each frame (LiveBuildMs), the shortest first
+#   rest   everything: what all their subagents cost, the ended sessions, Cline, Copilot. The title says what is still to come (Get-LoadingText) until all of
 #          it is in, the processes too, and claude has answered: it can name sessions that the registry did not. Those too are
 #          listed first and read a frame later
 #   $null  from then on
@@ -8433,7 +8465,7 @@ function Initialize-Feed([bool]$drawn = $false) {   # $drawn: another process dr
 # With a peek open or a copy waiting (the worker stopped, and this process starts over) its session is read in the first frame.
 $script:Start = $null; $script:LiveBuildMs = 2000
 $script:LiveRead = @{}   # while starting: session id -> whether it is read ($false: listed only)
-$script:LivePending = $script:AgentPending = 0   # this frame's sessions not read yet; Cline's and Copilot's ended ones left for a later frame
+$script:LivePending = $script:AgentPending = $script:CostPending = 0   # this frame's sessions not read yet; Cline's and Copilot's ended ones left for a later frame; subagents not read yet, for their cost
 function Test-LiveOnly { $script:Start -in 'roster', 'list', 'live' }   # nothing but the live sessions yet
 function Step-Start([bool]$asked = $false) {   # before a frame's rows: the layer it draws. $asked: as Build-Rows'
   if (-not (Test-LiveOnly)) { return }
@@ -8444,7 +8476,7 @@ function Step-Start([bool]$asked = $false) {   # before a frame's rows: the laye
 # Whether every live session is in this frame's rows, and read: claude has answered, or failed to. Until then another can fit f better.
 function Test-AllRead { -not $script:LivePending -and [bool]($script:PollFail -or ($script:RosterAt -and -not $script:RosterUnasked)) }
 function Complete-Start {   # after a frame's rows: whether they were the last to come
-  if ($script:Start -ne 'rest' -or -not (Test-AllRead) -or $script:GonePending -or $script:AgentPending -or $null -eq $script:ProcTable -or (Test-FeedLeft)) { return }
+  if ($script:Start -ne 'rest' -or -not (Test-AllRead) -or $script:GonePending -or $script:AgentPending -or $script:CostPending -or $null -eq $script:ProcTable -or (Test-FeedLeft)) { return }
   $script:Start = $null
 }
 function Test-FeedLeft {   # whether a feed has files that it has not read yet
@@ -8459,6 +8491,7 @@ function Get-LoadingText([object[]]$top, [int]$goneN) {
   $unread = @($top | Where-Object { $_._Unread }).Count; $goneLeft = $script:GonePending + $script:AgentPending
   if ($unread) { "loading details: $($top.Count - $unread) of $($top.Count) session$(if ($top.Count -ne 1) { 's' })" }
   elseif ($goneLeft -and -not (Test-FeedLeft)) { "loading ended sessions: $goneN of $($goneN + $goneLeft)" }
+  elseif ($script:CostPending -and -not (Test-LiveOnly) -and -not (Test-FeedLeft)) { $n = ($top | Measure-Object _AgentN -Sum).Sum; "loading subagents' costs: $($n - $script:CostPending) of $n" }
   elseif ($top.Count) { 'loading other sessions' }
   else { 'loading sessions' }
 }

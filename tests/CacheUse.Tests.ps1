@@ -54,6 +54,23 @@ Describe 'what the prompt cache saved' {
     $st = Update-Scan (Write-Lines @($a, $a, $b, $b, $a)) 'once'
     [math]::Round($st.CacheSaved, 6) | Should -Be 11.6
   }
+  # most lines of a reply say what the line before them did: one of those is passed over
+  It 'takes a reply''s last line where that says something else (<Case>)' -ForEach @(
+    foreach ($r in 'cs', 'rx') {
+      @{ Reader = $r; Case = 'more output';    Last = @(0, 0, 0, 1000000, 1000000); Model = 'claude-opus-5-5'; Modes = ''; Cost = 20.2 }
+      @{ Reader = $r; Case = 'more read';      Last = @(0, 0, 0, 2000000, 0); Model = 'claude-opus-5-5'; Modes = ''; Cost = 0.4 }
+      @{ Reader = $r; Case = 'another model';  Last = @(0, 0, 0, 1000000, 0); Model = 'claude-opus-5-6'; Modes = ''; Cost = 0.2 }
+      @{ Reader = $r; Case = 'fast mode';      Last = @(0, 0, 0, 1000000, 0); Model = 'claude-opus-5-5'; Modes = '"speed":"fast"'; Cost = 0.4 }
+      @{ Reader = $r; Case = 'US only';        Last = @(0, 0, 0, 1000000, 0); Model = 'claude-opus-5-5'; Modes = '"inference_geo":"us"'; Cost = 0.22 }
+      @{ Reader = $r; Case = 'the Batch API';  Last = @(0, 0, 0, 1000000, 0); Model = 'claude-opus-5-5'; Modes = '"service_tier":"batch"'; Cost = 0.1 }
+      @{ Reader = $r; Case = 'the same again'; Last = @(0, 0, 0, 1000000, 0); Model = 'claude-opus-5-5'; Modes = ''; Cost = 0.2 }
+    }
+  ) {
+    if ($Reader -eq 'cs' -and $script:KeepReader -ne 'cs') { Set-ItResult -Skipped -Because 'CtopJson does not compile here'; return }
+    $script:EntryReader = $Reader; $a = New-Line 'msg_1' 'claude-opus-5-5' @(0, 0, 0, 1000000, 0); $b = New-Line 'msg_1' $Model $Last $Modes; $want = New-Line 'msg_1' $Model $Last $Modes
+    $st = Update-Scan (Write-Lines @($a, $a, $b, $b)) "l-$([guid]::NewGuid())"; $one = Update-Scan (Write-Lines @($want)) "w-$([guid]::NewGuid())"
+    [math]::Round($st.Cost, 6) | Should -Be $Cost; $st.CacheModel, $st.CacheSpeed, $st.CacheFactor, $st.OutTok | Should -Be @($one.CacheModel, $one.CacheSpeed, $one.CacheFactor, $one.OutTok)
+  }
   It 'counts nothing for a model with no price' {
     (Update-Scan (Write-Lines @(New-Line 'msg_1' 'some-other-model' @(0, 0, 0, 1000000, 0))) 'noprice').CacheSaved | Should -Be 0
   }
