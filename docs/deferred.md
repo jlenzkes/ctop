@@ -11,7 +11,7 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 1. **Wrong figures, wrong states and crashes:** none
 2. **Display and help:** none
 3. **Code that only a maintainer meets:** none
-4. **Larger, each with a design first:** none
+4. **Larger, each with a design first:** D116
 5. **Not in the queue:** no fix is known, it waits on evidence ctop does not have, or the fix costs more than the fault.
    Each entry keeps what would change that: D4, D5, D6, D7, D8, D11, D12, D13, D14, D15, D17, D18, D22, D23, D26, D30, D31, D32, D38,
    D39, D43, D50, D51, D52, D55, D57, D58, D59, D65, D66, D74, D75, D76, D77, D78, D79, D83, D84, D87, D89, D91, D95, D96,
@@ -192,7 +192,8 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   are taken at first sight, as COST's are (D23).
 - COST, Claude Code: a reply's later line that comes more than 8 replies after its last one is not counted (none in 4,582 real
   transcripts, counted 2026-11-23).
-- A copy key queued behind another waits up to one frame tick, 250 ms by default.
+- A copy key queued behind another waits for the next frame that is due by itself: up to the tick, 250 ms by default, or longer where a
+  frame takes over half of that.
 - A settings file that is being rewritten at the moment when ctop forgets those it has read (once an hour): what it set is not known
   until the next look, 5 s later.
 - What ctop remembers of a subagent's marks and launcher, of a session's compactions and list of subagent files, and of a Cline session's
@@ -743,6 +744,16 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   session's `Σ` leaves out what that subagent cost, with nothing that says so. ctop tries again with each refresh.
 - **Why kept:** Claude Code does not hold its files so; none has been seen.
 - **Possible fix:** an `Unread` mark on the scan, as a Copilot CLI log's has, and a `+` after the `Σ`.
+
+### D116. Every update of the screen builds the whole table anew
+
+- **Where:** `Invoke-Frame`.
+- **What happens:** with ten sessions and 600 subagents an update takes 0.3 s of a processor core, whether something has changed or not.
+  ctop rests as long after each, so they use up to half a core. Of the rest of its 0.9 (24 Dec 2026) the display takes under 0.1 and
+  `claude agents --json`, every 2 s, 0.15 to 0.2; what takes the remainder was not measured.
+- **What was tried:** looking for new subagent files every 2 s, not with each update, made an update a quarter shorter.
+- **Why kept:** the rest after each update was a few lines; this is a larger change.
+- **Possible fix:** build only the rows whose files, process or state have changed.
 
 ## Not yet checked (not bugs)
 

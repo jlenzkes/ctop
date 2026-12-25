@@ -73,7 +73,8 @@
   Start with background job rows hidden: the default now, kept so command lines that pass it still run.
 
 .PARAMETER Tick
-  Display refresh period in milliseconds. Default 250. Each tick re-reads transcript tails
+  Display refresh period in milliseconds. Default 250. Longer where a frame takes over half of it:
+  ctop then rests as long as the frame took, 2 s at most. Each tick re-reads transcript tails
   and process stats for the sessions in the current roster (all local, cheap).
 
 .PARAMETER RosterInterval
@@ -113,7 +114,7 @@
   sees. Width: -MaxWidth, else the window's, else 200 columns.
 
 .NOTES
-  VERSION 2026.12.24.10 — calendar versioning: YYYY.MM.DD of the build, then that day's build
+  VERSION 2026.12.24.11 — calendar versioning: YYYY.MM.DD of the build, then that day's build
   number. Shown as "build …" at the end of the instrument strip (line 2), on the help screen and
   on any crash message; -Version prints it.
   Release notes: CHANGELOG.md, beside this script.
@@ -153,7 +154,7 @@ param(
   [switch]$Version,
   [Parameter(DontShow)][switch]$Worker
 )
-$script:CtopVersion = '2026.12.24.10'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
+$script:CtopVersion = '2026.12.24.11'   # YYYY.MM.DD.<build that day>; keep in step with .NOTES and CHANGELOG.md
 if ($Version) { "ctop $script:CtopVersion"; return }
 # CTOP_TRACE=<file>: each process appends when it reaches a startup phase (Unix ms, ms since its own start,
 # role, phase), to see where startup time goes. Off unless set; failures to write are ignored.
@@ -7059,7 +7060,8 @@ function Show-Help {
     '  title bar   clock; live sessions / working / idle; live subagents (stopped, orphaned); gone sessions.',
     '              While ctop starts, what it still reads is beside the clock (loading details: 6 of 16',
     '              sessions): till that is gone, rows can still come, and the counts grow',
-    '  tick        display refresh period (ms). [ / ] adjust by 50ms; floor 50',
+    '  tick        display refresh period (ms); where a frame takes over half of it, ctop rests as long',
+    '              again, 2 s at most. [ / ] adjust by 50ms; floor 50',
     '  frame       measured ms to build the last frame: roster / process harvest, cache save, rows, table.',
     '              Building only: not drawing it, nor (with the worker) sending it to the display.',
     '              ctop runs as two processes: this one reads keys and draws, a worker builds frames, so a',
@@ -8068,6 +8070,10 @@ function Invoke-Frame($view) {
   if (Test-AllRead) { Update-CodeFocus $rows }   # ◆ / ◇ on the sessions VS Code's windows show; what f goes to
   $packet = Format-Frame $view $rows $selectedId
   $script:LastFrameMs = [int]$frameSw.ElapsedMilliseconds
+  # how long, from its start, the frame is left alone at least: what it took and as long again, or a table that takes longer than the tick
+  # keeps a processor core busy all the time. Not over 2 s: a computer that sleeps during a frame makes it hours. Not while something is
+  # still to come: it is these frames that read it
+  $packet.Rest = if (Test-AllIn) { $script:LastFrameMs + [math]::Min(2000, $script:LastFrameMs) } else { 0 }
   Write-SwallowedErrors
   return $packet
 }
@@ -8420,10 +8426,10 @@ function Test-HoverOnKeys($view) { $view.Hover -and [int]$view.Hover.Y -eq $(try
 function Read-Keys($view, $packet) {
   $any = $false
   while ($null -ne ($inp = Next-Input)) {
-    if (-not ($inp.Flags -band 1)) { $any = $true }   # the pointer moved: with one process too, the hover box waits for the tick
+    if (-not ($inp.Flags -band 1)) { $any = $true }   # the pointer moved: with one process too, the hover box waits for the next frame
     $k = $inp
     if ($inp -isnot [ConsoleKeyInfo] -and ($inp.Flags -band 1) -and -not ($inp.Buttons -band 0xFFFF)) {
-      # a pointer move: the next frame (at most a tick away) shows the hover line; no Rev++, or every move
+      # a pointer move: the next frame (Get-FrameGap) shows the hover line; no Rev++, or every move
       # would ask the worker for a frame
       $view.Hover = [pscustomobject]@{ X = [int]$inp.X; Y = [int]$inp.Y - $(try { [Console]::WindowTop } catch { 0 }) }
       $script:HoverAt = [datetime]::UtcNow
@@ -8501,10 +8507,9 @@ function Step-Start([bool]$asked = $false) {   # before a frame's rows: the laye
 }
 # Whether every live session is in this frame's rows, and read: claude has answered, or failed to. Until then another can fit f better.
 function Test-AllRead { -not $script:LivePending -and [bool]($script:PollFail -or ($script:RosterAt -and -not $script:RosterUnasked)) }
-function Complete-Start {   # after a frame's rows: whether they were the last to come
-  if ($script:Start -ne 'rest' -or -not (Test-AllRead) -or $script:GonePending -or $script:AgentPending -or $script:CostPending -or $null -eq $script:ProcTable -or (Test-FeedLeft)) { return }
-  $script:Start = $null
-}
+# Whether the frame has everything: no row or cost is left for a later one.
+function Test-AllIn { (Test-AllRead) -and -not ((Test-LiveOnly) -or $script:GonePending -or $script:AgentPending -or $script:CostPending -or $null -eq $script:ProcTable -or (Test-FeedLeft)) }
+function Complete-Start { if (Test-AllIn) { $script:Start = $null } }   # after a frame's rows: whether they were the last to come
 function Test-FeedLeft {   # whether a feed has files that it has not read yet
   foreach ($feed in (Get-Feeds)) { if (Get-Variable -Scope Script -ValueOnly -Name $feed.Pending -ErrorAction Ignore) { return $true } }
   return $false
@@ -8522,8 +8527,11 @@ function Get-LoadingText([object[]]$top, [int]$goneN) {
   else { 'loading sessions' }
 }
 
+# How long after a frame's start the next one is due that nobody asked for, in ms. (A key asks for one at once.)
+function Get-FrameGap($view, $packet) { if ($packet.More) { 0 } else { [math]::Max([int]$view.Tick, [int]$packet.Rest) } }
+
 # ---- one process -------------------------------------------------------------------------
-# Build, draw, then service keys until the next tick. Every key already typed is handled before the next
+# Build, draw, then service keys until the next frame is due. Every key already typed is handled before the next
 # frame however long the last one took; a burst (+ + +) is applied together and drawn once.
 function Invoke-InProcessLoop($view) {
   $winW = Get-WindowWidth; $winH = Get-WindowHeight
@@ -8532,7 +8540,7 @@ function Invoke-InProcessLoop($view) {
       $winW = Get-WindowWidth; $winH = Get-WindowHeight
       Clear-Screen   # the terminal reflows old lines on resize; wipe them, including the last column
     }
-    $loopStart = [Diagnostics.Stopwatch]::StartNew()   # a tick runs from frame start to frame start: building and drawing count in it
+    $loopStart = [Diagnostics.Stopwatch]::StartNew()   # a gap runs from frame start to frame start: building and drawing count in it
     $packet = Invoke-Frame $view
     $view.Actions = @(); Sync-View $view $packet
     Complete-PendingCopies $packet $view
@@ -8546,10 +8554,12 @@ function Invoke-InProcessLoop($view) {
         if (@($view.PendingCopies).Count) { Complete-PendingCopies (Invoke-Frame $view) $view }
         return
       }
-      if ($r -or $packet.More -or $loopStart.ElapsedMilliseconds -ge [int]$view.Tick) { break }
-      # a poll that just finished mid-sleep: draw it now rather than waiting out the tick
+      $left = (Get-FrameGap $view $packet) - $loopStart.ElapsedMilliseconds
+      if ($r -or $left -le 0 -or $view.Rev -ne $packet.Rev -or (Get-WindowWidth) -ne $winW -or (Get-WindowHeight) -ne $winH) { break }
+      if (-not (Test-Flash) -and $script:ShownFooter -like '  ►*') { Show-Packet $packet }   # a flash ran out
+      # a poll that just finished mid-sleep: draw it now rather than waiting out the gap
       if ($script:Poll -and $script:Poll.Proc.HasExited -and $script:Poll.Out.IsCompleted) { break }
-      Start-Sleep -Milliseconds ([math]::Min(20, [math]::Max(1, [int]$view.Tick - $loopStart.ElapsedMilliseconds)))
+      Start-Sleep -Milliseconds ([math]::Min(20, $left))
     }
   }
 }
@@ -8636,6 +8646,8 @@ function Invoke-FrontendLoop {
         }
         return
       }
+      # a key that leaves the view as it is does not wait for the next frame either: what a copy says is shown, and a box it closes goes
+      if ($keys) { $sent = -1; if (Test-Flash) { $dirty = $true } }
       if ((Get-WindowWidth) -ne $winW -or (Get-WindowHeight) -ne $winH) {
         $winW = Get-WindowWidth; $winH = Get-WindowHeight; Clear-Screen; $view.Rev++; $dirty = $true
       }
@@ -8655,7 +8667,7 @@ function Invoke-FrontendLoop {
       }
       if (-not $w.Reply) {
         if ($w.Proc.HasExited) { return (Invoke-Fallback $view "worker stopped ($(Get-WorkerFault $w))" $w) }
-        if ($view.Rev -ne $sent -or $packet.More -or $tickSw.ElapsedMilliseconds -ge [int]$view.Tick) {
+        if ($view.Rev -ne $sent -or $tickSw.ElapsedMilliseconds -ge (Get-FrameGap $view $packet)) {
           $req = @{ W = $winW; H = $winH; View = $view }
           try { $w.Proc.StandardInput.WriteLine((ConvertTo-AsciiJson $req)); $w.Proc.StandardInput.Flush() }
           catch { return (Invoke-Fallback $view "worker stopped ($(Get-WorkerFault $w))" $w) }

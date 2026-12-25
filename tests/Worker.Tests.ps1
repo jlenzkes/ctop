@@ -178,10 +178,43 @@ Describe 'Invoke-InProcessLoop (one process)' {
     $median = @($gaps | Sort-Object)[[math]::Floor($gaps.Count / 2)]
     $median | Should -BeLessThan 330 -Because 'a tick from frame start to frame start, not tick + frame'
   }
+  It 'leaves a frame alone as long as it says, where that is more than the tick' {
+    $script:starts = [Collections.Generic.List[double]]::new(); $script:clock = [Diagnostics.Stopwatch]::StartNew(); $script:Poll = $null
+    Mock Invoke-Frame { $script:starts.Add($script:clock.Elapsed.TotalMilliseconds); @{ Ids = @(); SelectedId = $null; PeekId = $null; Rest = 900; Rev = 0 } }
+    Mock Show-Packet { }; Mock Complete-PendingCopies { }; Mock Get-WindowWidth { 120 }; Mock Get-WindowHeight { 40 }
+    Mock Read-Keys { if ($script:starts.Count -ge 3) { 'quit' } elseif ($script:starts.Count -eq 2) { 'draw' } }   # a key after the second frame
+    $view = New-View; $view.Tick = 250; Invoke-InProcessLoop $view
+    $script:starts[1] | Should -BeGreaterOrEqual 890 -Because 'the clock runs since before the first frame, whose mock can take 60 ms to start'
+    $script:starts[2] - $script:starts[1] | Should -BeLessThan 600 -Because 'a key does not wait'
+  }
+  It 'builds the next frame at once where the last one says that more is to come' {
+    $script:starts = [Collections.Generic.List[double]]::new(); $script:clock = [Diagnostics.Stopwatch]::StartNew(); $script:Poll = $null
+    Mock Invoke-Frame { $script:starts.Add($script:clock.Elapsed.TotalMilliseconds); @{ Ids = @(); SelectedId = $null; PeekId = $null; Rest = 0; More = $true; Rev = 0 } }
+    Mock Show-Packet { }; Mock Complete-PendingCopies { }; Mock Get-WindowWidth { 120 }; Mock Get-WindowHeight { 40 }
+    Mock Read-Keys { if ($script:starts.Count -ge 2) { 'quit' } }
+    $view = New-View; $view.Tick = 4000; Invoke-InProcessLoop $view
+    $script:starts[1] - $script:starts[0] | Should -BeLessThan 2000
+  }
+  # frames came back to back before ctop rested between them
+  It 'does not leave <Name> for the end of a rest' -ForEach @(
+    @{ Name = 'the row that f moved to'; Frames = 2; Does = { $view.Rev++ } }
+    @{ Name = 'a window of another width'; Frames = 2; Does = { $script:W = 100 } }
+    @{ Name = 'a window of another height'; Frames = 2; Does = { $script:H = 30 } }
+    @{ Name = 'a message that has run out'; Frames = 1; Does = { $script:ShownFooter = '  ► copied' } }
+  ) {
+    $script:starts = 0; $script:draws = 0; $script:W = 120; $script:H = 40; $script:clock = [Diagnostics.Stopwatch]::StartNew(); $script:Poll = $null; $script:FlashUntil = [datetime]::MinValue; $script:ShownFooter = ''
+    Mock Invoke-Frame { $script:starts++; @{ Ids = @(); SelectedId = $null; PeekId = $null; Rest = 4000; Rev = $view.Rev } }
+    Mock Complete-Front { if ($script:starts -eq 1) { . $Does } }; Mock Show-Packet { $script:draws++; $script:ShownFooter = 'f' }; Mock Clear-Screen { }
+    Mock Complete-PendingCopies { }; Mock Complete-Follow { }; Mock Get-WindowWidth { $script:W }; Mock Get-WindowHeight { $script:H }
+    # (the message is on the line once the frame is drawn)
+    Mock Read-Keys { if ($Frames -eq 1 -and $script:draws -eq 1 -and -not $script:shown) { $script:shown = $true; . $Does }; if ($script:clock.Elapsed.TotalMilliseconds -gt 1200) { 'quit' } }
+    $script:shown = $false; Invoke-InProcessLoop (New-View)
+    $script:starts, $script:draws | Should -Be @($Frames, 2)
+  }
   Context 'the pointer over the window' {
     BeforeEach {
       $script:starts = [Collections.Generic.List[double]]::new(); $script:over = [Collections.Generic.List[int]]::new(); $script:clock = [Diagnostics.Stopwatch]::StartNew()
-      Mock Invoke-Frame { $script:starts.Add($script:clock.Elapsed.TotalMilliseconds); $script:over.Add($(if ($view.Hover) { $view.Hover.X } else { 0 })); @{ Ids = @('a', 'b'); SelectedId = 'a'; PeekId = $null } }
+      Mock Invoke-Frame { $script:starts.Add($script:clock.Elapsed.TotalMilliseconds); $script:over.Add($(if ($view.Hover) { $view.Hover.X } else { 0 })); @{ Ids = @('a', 'b'); SelectedId = 'a'; PeekId = $null; Rev = $view.Rev } }
       Mock Show-Packet { }; Mock Complete-PendingCopies { }; Mock Get-WindowWidth { 120 }; Mock Get-WindowHeight { 40 }
       $script:Poll = $null; $script:Mouse = $false; $script:ThemeNow = ''; $script:ShownClicks = @(); $script:BodyY0 = 5; $script:BodyMap = @(0, 1)
       $q = [ConsoleKeyInfo]::new('q', [ConsoleKey]::Q, $false, $false, $false)
@@ -291,6 +324,38 @@ Describe 'Invoke-FrontendLoop against a worker that misbehaves' {
     $stale[0] | Should -Match 'not updated for 5 s: the worker is busy'
     $stale | Should -Contain ($stale[0] -replace '5 s', '6 s')
     $script:clock.Elapsed.TotalSeconds | Should -BeLessThan 15
+  }
+  It 'asks for no frame sooner than the last one says, but for a key at once' {
+    $script:asked = [Collections.Generic.List[double]]::new()
+    $in = [pscustomobject]@{} | Add-Member -PassThru ScriptMethod WriteLine { $script:asked.Add($script:clock.Elapsed.TotalMilliseconds) } | Add-Member -PassThru ScriptMethod Flush { }
+    # answers at once, with the view it was last asked for
+    $out = [pscustomobject]@{} | Add-Member -PassThru ScriptMethod ReadLineAsync { [Threading.Tasks.Task]::FromResult([string]('{"Lines":["a frame"],"Footer":"f","Ids":[],"Rev":' + $script:rev + ',"BodyMap":[],"BodyY0":1,"Rest":900}')) }
+    $script:EarlyWorker = @{ Proc = @{ HasExited = $false; StandardInput = $in; StandardOutput = $out }; Reply = $null }; $script:rev = 0; Mock Stop-Worker { }
+    Mock Read-Keys { if ($script:asked.Count -ge 3 -or $script:clock.Elapsed.TotalSeconds -gt 20) { 'quit' } elseif ($script:asked.Count -eq 2 -and -not $view.Rev) { $view.Rev = $script:rev = 1 } }
+    Invoke-FrontendLoop
+    $script:asked[1] - $script:asked[0] | Should -BeGreaterOrEqual 890 -Because 'that is longer than the tick'
+    $script:asked[2] - $script:asked[1] | Should -BeLessThan 600
+  }
+  # a copy leaves the view as it is, and Esc over the table closes the box over a cell only
+  It 'takes a key that leaves the view as it is at once too: <Name>' -ForEach @(
+    @{ Name = 'what it copied is said'; Key = [ConsoleKeyInfo]::new('p', [ConsoleKey]::P, $false, $false, $false); Says = '  ► no peer ID: only*' }
+    @{ Name = 'a new frame is asked for'; Key = [ConsoleKeyInfo]::new([char]27, [ConsoleKey]::Escape, $false, $false, $false); Says = '' }
+  ) {
+    $script:asked = [Collections.Generic.List[double]]::new(); $script:keyAt = $script:saidAt = $null; $script:FlashUntil = [datetime]::MinValue; $script:Mouse = $false; $script:ThemeNow = ''
+    $in = [pscustomobject]@{} | Add-Member -PassThru ScriptMethod WriteLine { $script:asked.Add($script:clock.Elapsed.TotalMilliseconds) } | Add-Member -PassThru ScriptMethod Flush { }
+    $out = [pscustomobject]@{} | Add-Member -PassThru ScriptMethod ReadLineAsync {
+      if ($script:asked.Count -gt 1) { return [Threading.Tasks.TaskCompletionSource[string]]::new().Task }   # the second frame takes long
+      [Threading.Tasks.Task]::FromResult([string]'{"Lines":["a frame"],"Footer":"f","Ids":["a"],"SelectedId":"a","Copy":{"Id":"a","PeerId":""},"Rev":0,"BodyMap":[],"BodyY0":1,"Rest":4000}')
+    }
+    $script:EarlyWorker = @{ Proc = @{ HasExited = $false; StandardInput = $in; StandardOutput = $out }; Reply = $null }; Mock Stop-Worker { }
+    Mock Show-Packet { if ($null -eq $script:saidAt -and (Test-Flash) -and "  ► $($script:Flash)" -like $Says) { $script:saidAt = $script:clock.Elapsed.TotalMilliseconds } }
+    Mock Next-Input {
+      if ($null -eq $script:keyAt) { if ($script:asked.Count -eq 1 -and $script:clock.Elapsed.TotalMilliseconds -gt $script:asked[0] + 200) { $script:keyAt = $script:clock.Elapsed.TotalMilliseconds; return $Key } }
+      elseif ($script:clock.Elapsed.TotalMilliseconds -gt $script:keyAt + 1500) { [ConsoleKeyInfo]::new('q', [ConsoleKey]::Q, $false, $false, $false) }
+    }
+    try { Invoke-FrontendLoop } finally { $script:FlashUntil = [datetime]::MinValue }
+    if ($Says) { $script:saidAt | Should -Not -BeNullOrEmpty }
+    $script:asked.Count | Should -Be 2 -Because 'the last frame is to be left alone for 4 s'
   }
   # the list the display draws itself, while the worker reads
   Context 'the first list' {
