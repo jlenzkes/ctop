@@ -970,7 +970,7 @@ function Get-Price([string]$model, [long]$prompt = 0, [string]$speed = '', $tabl
 # The table's rows that fit a model id, in order. Looked up once for each id and table: a transcript has thousands of calls on the same few.
 $script:PriceRows = $null
 function Get-PriceRows([string]$model, $table) {
-  if (-not $script:PriceRows -or -not [object]::ReferenceEquals($script:PriceRows.Of, $table)) { $script:PriceRows = @{ Of = $table; Rows = @{} } }
+  if (-not $script:PriceRows -or -not [object]::ReferenceEquals($script:PriceRows.Of, $table)) { $script:PriceRows = @{ Of = $table; Rows = [hashtable]::new([StringComparer]::Ordinal) } }
   $r = $script:PriceRows.Rows[$model]
   if ($null -eq $r) { $r = $script:PriceRows.Rows[$model] = @(foreach ($p in $table) { if ($model -match $p.Match) { $p } }) }
   return ,$r

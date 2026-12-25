@@ -63,6 +63,7 @@ Describe 'Get-Price with a pricing file' {
     $script:Pricing = @((& $row '^m-fast$' 5), (& $row '^m$' 1 100), (& $row '^m$' 2)); $ask = { (Get-Price 'm' 100).In, (Get-Price 'm' 101).In, (Get-Price 'm' 0 'fast').In, (Get-Price 'other').In }
     foreach ($n in 1, 2) { & $ask | Should -Be @(1, 2, 5, $null) }
     $script:Pricing = @((& $row '^m$' 3), (& $row '^other$' 4)); & $ask | Should -Be @(3, 3, 3, 4)
+    $script:Pricing = @((& $row '(?-i)^m$' 5), (& $row '^m$' 6)); (Get-Price 'M').In, (Get-Price 'm').In | Should -Be @(6, 5) -Because 'a rule of your own can tell case apart'
   }
 }
 
