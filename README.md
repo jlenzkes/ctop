@@ -176,7 +176,7 @@ Everything below is reference.
 
 | Parameter         | Default            | Description |
 |-------------------|--------------------|-------------|
-| `-Tick`           | `250`              | Display refresh period in ms. Adjust at runtime with `[` / `]`. |
+| `-Tick`           | `250`              | Display refresh period in ms. Where a frame takes more than half of it, ctop rests as long as the frame took, 2 s at most. Adjust at runtime with `[` / `]`. |
 | `-RosterInterval` | `2`                | Seconds between `claude agents --json` polls. The poll is asynchronous and never blocks the display. A poll still running after max(5 s, 5 × this) is stopped and counted as failed; the last roster stays on screen. |
 | `-NoSubagents`    |                    | Start with subagent rows hidden (their transcripts are still read, for STATE and the tree's cost). Toggle with `s`. |
 | `-Jobs`           |                    | Start with background job rows shown (they start hidden; a waiting session's jobs are in its STATE and peek either way). Toggle with `j`. `-NoJobs`, the old way to hide them, is still accepted. |
