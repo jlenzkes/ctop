@@ -66,8 +66,8 @@ Describe 'a start, layer by layer' {
     Mock Update-CodeFocus { Start-Sleep -Milliseconds 30 }
     foreach ($known in $true, $false) {
       Reset-Start; $view = New-View; if ($known) { $script:ProcTable = @() }
-      $rest = foreach ($n in 1..4) { $p = Invoke-Frame $view; if ($p.Rest) { $p.Rest / $script:LastFrameMs } else { "$($p.Starting)" } }
-      $rest | Should -Be @('True', 'True', 2, 2) -Because "the processes known before the live sessions are read: $known"
+      $rest = foreach ($n in 1..4) { $p = Invoke-Frame $view; if ($p.Rest) { ($p.Rest - $script:LastFrameMs) / [math]::Min(2000, $script:LastFrameMs) } else { "$($p.Starting)" } }   # (on a busy computer one took 2.1 s)
+      $rest | Should -Be @('True', 'True', 1, 1) -Because "the processes known before the live sessions are read: $known"
     }
     # a longer keep window, whose ended sessions are built some at a time
     foreach ($n in 2..4) { $script:Departed["g$n"] = @{ Session = [pscustomobject]@{ sessionId = "g$n"; pid = $n; cwd = '/w'; kind = 'interactive'; name = 'ended'; startedAt = 1793400000000 }; GoneAt = (Get-Date).AddMinutes(-$n); Cleared = $false; Successor = '' } }; $script:GoneBuildMs = 0
