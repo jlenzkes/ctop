@@ -979,7 +979,8 @@ Describe 'a Copilot CLI session that a Claude Code session''s command started' {
     function Launched-By { @(Build-CopilotCliPeek (Listed | Where-Object { $_._SessionId -eq 'seat0001' }) | ForEach-Object { if ($_ -is [string]) { $_ } else { $_.Text } }) -match 'LAUNCHED BY' }
     function Parent-Row { @(Listed | Where-Object { $_._SessionId -eq 'P' })[0] }
     function Add-Events([string[]]$lines) { [IO.File]::AppendAllText((Join-Path $dir 'events.jsonl'), (($lines -join "`n") + "`n")) }
-    function End-Run([string[]]$last) { Add-Events ($last + (Ev 'session.shutdown' @{ shutdownType = 'routine' })); Remove-Item (Join-Path $dir 'inuse.77.lock') }
+    function End-Run([string[]]$last) { Add-Events ($last + (Ev 'session.shutdown' @{ shutdownType = 'routine' })); Remove-Item (Join-Path $dir 'inuse.77.lock')
+      [IO.Directory]::SetLastWriteTimeUtc($dir, [datetime]::UtcNow) }   # (Windows can list a folder's new write time a look late)
   }
   BeforeEach {
     Reset-CopilotCli; $script:SortModes = @('activity'); $script:SortMode = 0
@@ -1007,6 +1008,24 @@ Describe 'a Copilot CLI session that a Claude Code session''s command started' {
     $null = Listed; End-Run (Usage 'claude-opus-5-5' 100000 10000); Update-CopilotCliRoster $none 60000
     $p = Sort-Rows @(Launcher); [math]::Round($p._TreeCost, 4), $p._LaunchN | Should -Be @(2.2, 1)
     $rows = Listed; [math]::Round($rows[0]._TreeCost, 4) | Should -Be 2.2; $rows[1].NAME | Should -Be 'cpcli-seat0001' -Because 'an ended one goes to the ended ones, as a claude -p run does'
+  }
+  # the first looks after the end can find the log held by another program, and with keep 0 no ended session is read for its row
+  It 'counts its last call with keep <Keep> too, at the look that can read it' -ForEach @(@{ Keep = 60 }, @{ Keep = 0 }) {
+    $null = Listed; End-Run (Usage 'claude-opus-5-5' 100000 10000); $script:KeepMin = $Keep
+    $held = [IO.File]::Open((Join-Path $dir 'events.jsonl'), 'Open', 'ReadWrite', 'None')
+    try { foreach ($n in 1, 2) { Update-CopilotCliRoster $none 60000 } } finally { $held.Dispose() }
+    [math]::Round((Sort-Rows @(Launcher))._TreeCost, 4) | Should -Be 1.6
+    Update-CopilotCliRoster $none 60000; [math]::Round((Sort-Rows @(Launcher))._TreeCost, 4) | Should -Be 2.2
+    @($script:CopilotCliRows).Count | Should -Be ([int][bool]$Keep) -Because 'it is listed by the keep window alone'
+    Mock Update-CopilotCliScan { throw 'read again' }; foreach ($n in 1, 2) { Update-CopilotCliRoster $none 60000 }
+    if (-not $Keep) { $script:CopilotCliActs.Count | Should -Be 0 -Because 'it is read to its end once' }
+  }
+  It 'is explained in help within 80 columns' {
+    Mock Get-WindowWidth { 80 }; Mock Get-WindowHeight { 900 }; Mock Write-Frame { $script:Page = @($lines); throw 'help captured' }
+    { Show-Help } | Should -Throw 'help captured'
+    $page = @($script:Page | ForEach-Object { Strip-Ansi $(if ($_ -is [string]) { $_ } else { $_.Text }) }); $at = [array]::FindIndex([string[]]$page, [Predicate[string]] { $args[0] -match 'drawn under another was launched' })
+    $page[$at..($at + 2)] | ForEach-Object { Get-CellWidth $_ | Should -BeLessThan 80 -Because $_ }
+    ($page[$at..($at + 2)] -join ' ') -replace '\s+', ' ' | Should -Match 'copilot -p\)\. Peek shows LAUNCHED BY, and on the other LAUNCHED\.'
   }
   It 'does not count what you add when you resume it yourself' {
     $null = Listed; End-Run (Ev 'user.message' @{ content = 'bye' }); Update-CopilotCliRoster $none 60000; $null = Listed

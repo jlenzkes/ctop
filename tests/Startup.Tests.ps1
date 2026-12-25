@@ -97,6 +97,15 @@ Describe 'a start, layer by layer' {
     $said = foreach ($n in 1..7) { if ((Title (Invoke-Frame $view)) -match '\d   (loading.*?)  ') { $Matches[1] } else { '-' } }
     $said | Should -Be @('loading details: 0 of 3 sessions', 'loading details: 1 of 3 sessions', 'loading details: 2 of 3 sessions', 'loading other sessions', 'loading ended sessions: 1 of 3', 'loading ended sessions: 2 of 3', '-')
   }
+  # how many of another agent's files hold an ended session is known once they are read: a total before that is too low
+  It 'gives no total of the ended sessions while files of another agent are still to be read' {
+    Mock Update-CopilotRoster { if ($script:CopilotPending) { $script:CopilotPending-- } }
+    Reset-Start; foreach ($n in 2, 3, 4) { $script:Departed["g$n"] = @{ Session = [pscustomobject]@{ sessionId = "g$n"; pid = 1; cwd = '/w'; kind = 'interactive'; name = 'x'; startedAt = 1793400000000 }; GoneAt = (Get-Date).AddMinutes(-3); Cleared = $false; Successor = '' } }
+    $script:CopilotPending = 3; $script:LiveBuildMs = 0; $view = New-View
+    $said = foreach ($n in 1..6) { $p = Invoke-Frame $view; "$([bool]$script:CopilotPending) $(if ((Title $p) -match '\d   (loading.*?)  ') { $Matches[1] } else { '-' })" }
+    @($said | Where-Object { $_ -match '^True .* of [2-9]' }) | Should -BeNullOrEmpty; $said | Should -Contain 'True loading other sessions'; @($said | Where-Object { $_ -match '^False .*ended sessions: \d of 4' }) | Should -Not -BeNullOrEmpty
+    "$said" | Should -Match ' -$'
+  }
   It 'counts the ended sessions of every agent, as the title does at its right' {
     Mock New-CopilotRow { [pscustomobject]@{ _SessionId = $e.Act.SessionId; _Agent = 'copilot'; NAME = 'chat'; STATE = 'gone 2m'; _Gone = $e.GoneAt; _Parent = $null; IDLE = ''; ACTIVITY = ''; _Copilot = $e; _Dirty = $true } }; Mock Get-ActSignature { '' }
     Reset-Start; $script:Departed['g2'] = @{ Session = [pscustomobject]@{ sessionId = 'g2'; pid = 1; cwd = '/w'; kind = 'interactive'; name = 'x'; startedAt = 1793400000000 }; GoneAt = (Get-Date).AddMinutes(-3); Cleared = $false; Successor = '' }

@@ -329,7 +329,7 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   (Sol's round 1 on PR #2), and so is the key that closes: under 12 columns in a peek, 11 in help and 9 in the table. Below 21
   columns peek's sparkline goes on in a second line. A character two cells wide does not show in a line of one; under 19 columns
   a job's command that has any, or wide gaps, breaks its lines in odd places (Sol, round 1 on PR #24). In a window under 4 lines the
-  table shows no row, and in one of 2 a peek shows its title only; in one of 4, the box over a key of the bottom line can cover the
+  table shows no row, and in one of 2 a peek shows its title only; under 38 columns the title bar's count is cut in the middle; in one of 4, the box over a key of the bottom line can cover the
   selected row. (The bottom line and the rest: Sol's rounds on PR #19.)
 - **Possible fix:** none planned; a window that small shows nothing usable.
 
@@ -697,16 +697,20 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   limit in `Read-ProcPoll`, as `Read-Roster` has. A shorter time for the refresh that answers a key would make that key's answer quicker and
   the start longer: worth it if a start is ever long enough to be used while it runs.
 
-### D111. What a launched Copilot CLI session can leave out of its launcher's total
+### D111. What a launched Copilot CLI session's cost can get wrong in its launcher's total
 
-- **Where:** `Update-CopilotCliRoster`, `Set-LaunchCost`.
-- **What happens:** with `keep 0` a session's log is not read once its process has ended. Its last call is logged about 0.1 s before that,
-  and ctop looks every 2 s, so that call is nearly always missing from the launcher's `Σ`, with no `+`. (Any other keep window has it.)
-  Of a launched Claude Code session the calls of its own subagents that have no price are not known as such: no `+` for those.
-  A run that a subagent started is drawn under the session, not the subagent, as a `claude -p` run is.
-- **Why kept:** one call of each run, for who hides ended sessions and launches runs: the fix is one more read of a log as its process
-  ends, which the four tests of the window in that function would each have to let through. No model without a price is
-  in the 1,500 newest subagent transcripts of one computer (24 Dec 2026).
+- **Where:** `Update-CopilotCliRoster`, `Set-LaunchCost`, `New-CopilotCliRow`. ctop knows a run by its session's ID and by the process that
+  holds the session's lock.
+- **What happens (Sol, round 1 on PR #28, with made-up logs and processes; none seen):** you resume a run yourself before ctop's next look after
+  its end, 2 s: its last call is not counted, or, where yours has ended by then too, yours is. A launcher that resumes a session you had used
+  counts all of it. A process that gets the PID of a launched one, and opens another session before the next look at the processes, hangs
+  from the wrong launcher until that look. A log rewritten to hold no call keeps the amount and loses the `+`; while a log can't be read, the
+  amount before its last call shows with no `+`. A session whose calls cost $0.00 and then has one with no price reads `$0.00+`, not unknown.
+- **Also:** the calls of a launched Claude Code session's subagents that have no price give no `+`; a run that a subagent started is drawn under the
+  session, as a `claude -p` run is.
+- **Why kept:** each needs a resume within seconds, a PID used again at once or a log that something else changes. No model without a price is in
+  the 1,500 newest subagent transcripts of one computer (24 Dec 2026).
+- **Possible fix:** as D65's: remember each run (session ID, PID and start) with what it cost.
 
 ## Not yet checked (not bugs)
 

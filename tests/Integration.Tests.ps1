@@ -153,15 +153,13 @@ BeforeAll {
     Write-Host "    frame ms: $($ms -join ' ')  (median $median, max $($sorted[-1]))"
     return $median
   }
-  # What $measure gives, frame medians by name. Where $ok says no it measures once more, and each is the lower of its two: a machine
-  # busy with something else for some seconds slows one measurement, and what these tests guard against slows every one.
+  # What $measure gives, frame medians by name; where $ok says no, what it gives the second time: a machine busy with something
+  # else for some seconds slows one measurement, and what these tests guard against slows every one.
   function Get-FrameMedians([scriptblock]$measure, [scriptblock]$ok) {
     $a = & $measure
-    if (-not (& $ok $a)) {
-      Write-Host '    over the limit: measured once more'
-      $b = & $measure; foreach ($k in @($a.Keys)) { $a[$k] = [math]::Min($a[$k], $b[$k]) }
-    }
-    return $a
+    if (& $ok $a) { return $a }
+    Write-Host '    over the limit: measured once more'
+    & $measure
   }
   # Time from a key to its visible effect, by watching the screen every 20 ms
   # ms from a key to the screen answering it: the keep window, shown on the strip and in the footer, goes

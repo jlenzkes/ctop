@@ -4366,17 +4366,21 @@ function Update-CopilotCliRoster([scriptblock]$getStart = ${function:Get-Process
     $c = $script:CopilotCliDirs[$d.FullName]
     if (-not $c -or $c.Write -ne $d.LastWriteTimeUtc.Ticks) {
       $locks = [IO.FileInfo[]]@(); try { $locks = $d.GetFiles('inuse.*.lock') } catch { }
-      $c = @{ Write = $d.LastWriteTimeUtc.Ticks; Locks = $locks; EvWrite = $null; Pid = $(if ($c) { $c.Pid }) }   # Pid: the last process seen to have it open
+      $c = @{ Write = $d.LastWriteTimeUtc.Ticks; Locks = $locks; EvWrite = $null; Pid = $(if ($c) { $c.Pid }) }   # Pid: the process that had it open, until the log is read to its end
       $script:CopilotCliDirs[$d.FullName] = $c
     }
+    # a run that a session launched is read to its end, listed or not: its last call is logged as it ends, after the last
+    # frame that showed it running, and counts in the launcher's Σ (as in Read-Roster)
+    $launch = if ($null -ne $c.Pid -and $script:Launched) { $script:Launched[$d.Name] }
+    if ($launch -and $launch.Pid -cne [string]$c.Pid) { $launch = $null }   # you had it open since: not the launcher's
     # no lock, and its log last written before the window: it ended before it (it ends at its last write or before)
-    if (-not $c.Locks.Length -and $null -ne $c.EvWrite -and -not ($keepCut -and $c.EvWrite -ge $keepCut)) { continue }
+    if (-not $launch -and -not $c.Locks.Length -and $null -ne $c.EvWrite -and -not ($keepCut -and $c.EvWrite -ge $keepCut)) { continue }
     $ev = [IO.FileInfo]::new([IO.Path]::Combine($d.FullName, 'events.jsonl'))
     if (-not $ev.Exists) { $c.EvWrite = [datetime]::MinValue; continue }
     $c.EvWrite = $ev.LastWriteTimeUtc
     if ($ev.Length -eq 0) { continue }
-    if (-not $c.Locks.Length -and -not ($keepCut -and $ev.LastWriteTimeUtc -ge $keepCut)) { continue }
-    $cands.Add(@{ Dir = $d; Ev = $ev; Locks = $c.Locks; Was = $c })
+    if (-not $launch -and -not $c.Locks.Length -and -not ($keepCut -and $ev.LastWriteTimeUtc -ge $keepCut)) { continue }
+    $cands.Add(@{ Dir = $d; Ev = $ev; Locks = $c.Locks; Seen = $c; Launch = $launch })
   }
   if ($script:CopilotCliDirs.Count -gt $dirSeen.Count) { foreach ($k in @($script:CopilotCliDirs.Keys)) { if (-not $dirSeen.ContainsKey($k)) { $script:CopilotCliDirs.Remove($k) } } }
   $arr = $cands.ToArray(); $keys = [long[]]::new($arr.Count)
@@ -4386,10 +4390,10 @@ function Update-CopilotCliRoster([scriptblock]$getStart = ${function:Get-Process
   foreach ($x in $arr) {
     $ev = $x.Ev; $dir = $x.Dir.FullName
     $owner = if ($x.Locks.Length) { Get-CopilotCliOwner $x.Locks $getStart } else { $null }
-    if ($null -ne $owner) { $x.Was.Pid = $owner }
+    if ($null -ne $owner) { $x.Seen.Pid = $owner }
     $lastWrite = $ev.LastWriteTime
     $prev = $script:CopilotCliActs[$ev.FullName]
-    if ($null -eq $owner -and -not ($keepCut -and $ev.LastWriteTimeUtc -ge $keepCut)) { continue }   # ended before the window (its lock was stale)
+    if ($null -eq $owner -and -not $x.Launch -and -not ($keepCut -and $ev.LastWriteTimeUtc -ge $keepCut)) { continue }   # ended before the window (its lock was stale)
     $seen[$ev.FullName] = $true
     $fresh = $prev -and $prev.Length -eq $ev.Length -and $prev.Write -eq $ev.LastWriteTimeUtc -and $prev.PriceVer -eq $script:PriceVer
     if ($fresh) { $act = $prev.Act }
@@ -4418,10 +4422,7 @@ function Update-CopilotCliRoster([scriptblock]$getStart = ${function:Get-Process
     if (-not $act.Turns -and -not $act.Calls) { continue }   # nothing asked yet
     $goneAt = $null
     if ($null -eq $owner) {
-      # its last call is logged as it ends, after the last frame that showed it running, and no later one shows it when ended
-      # sessions are hidden: for its launcher's Σ (as Read-Roster)
-      $launch = if ($script:Launched) { $script:Launched[$x.Dir.Name] }
-      if ($launch -and $launch.Pid -ceq [string]$x.Was.Pid) { Set-LaunchCost $launch $act.Cost (Test-PartCost $act) }
+      if ($x.Launch) { Set-LaunchCost $x.Launch $act.Cost (Test-PartCost $act); if ($fresh) { $x.Seen.Pid = $null } }   # as it was at the last look: that was its end
       $goneAt = if ($act.ShutdownAt) { $act.ShutdownAt } else { $lastWrite }
       if (-not ($keepCut -and ([datetime]$goneAt).ToUniversalTime() -ge $keepCut)) { continue }
     }
@@ -6893,8 +6894,9 @@ function Show-Help {
     '  One bright row per session; its agents and jobs are indented under it.',
     '  A bright top-level row is a live session (one per claude process). Indented rows beginning with',
     '  ├ / └ are its subagents (└ marks the last); a deeper one is an agent spawned by the agent above it.',
-    '  A whole session drawn under another was launched by it: its process runs inside one of that',
-    '  session''s jobs (a script running claude -p or copilot -p). Peek shows LAUNCHED BY / LAUNCHED.',
+    '  A whole session drawn under another was launched by it: its process runs in',
+    '  one of that session''s jobs (a script running claude -p or copilot -p). Peek',
+    '  shows LAUNCHED BY, and on the other LAUNCHED.',
     '  A claude -p run that saves no transcript leaves the table as it ends; x lists it.',
     '  A faint ╌╌╌ rule separates the sessions; with one line for each row (v), only while a row is drawn',
     '  under another. Dimmed rows are history (gone / cleared sessions, stopped subagents). The tinted row',
@@ -8441,17 +8443,21 @@ function Step-Start([bool]$asked = $false) {   # before a frame's rows: the laye
 # Whether every live session is in this frame's rows, and read: claude has answered, or failed to. Until then another can fit f better.
 function Test-AllRead { -not $script:LivePending -and [bool]($script:PollFail -or ($script:RosterAt -and -not $script:RosterUnasked)) }
 function Complete-Start {   # after a frame's rows: whether they were the last to come
-  if ($script:Start -ne 'rest' -or -not (Test-AllRead) -or $script:GonePending -or $script:AgentPending -or $null -eq $script:ProcTable) { return }
-  foreach ($feed in (Get-Feeds)) { if (Get-Variable -Scope Script -ValueOnly -Name $feed.Pending -ErrorAction Ignore) { return } }
+  if ($script:Start -ne 'rest' -or -not (Test-AllRead) -or $script:GonePending -or $script:AgentPending -or $null -eq $script:ProcTable -or (Test-FeedLeft)) { return }
   $script:Start = $null
 }
+function Test-FeedLeft {   # whether a feed has files that it has not read yet
+  foreach ($feed in (Get-Feeds)) { if (Get-Variable -Scope Script -ValueOnly -Name $feed.Pending -ErrorAction Ignore) { return $true } }
+  return $false
+}
 # What a start still waits for, for the title; '' once it is over. $top, $goneN: the live sessions of the frame, and how many
-# ended ones it has. Counts, not one percentage of it all: how many Cline and Copilot sessions there are is known only as they are read.
+# ended ones it has. Counts, not one percentage of it all: how many Cline and Copilot sessions there are is known only as they are read,
+# so the ended ones have a total once those are.
 function Get-LoadingText([object[]]$top, [int]$goneN) {
   if (-not $script:Start) { return '' }
   $unread = @($top | Where-Object { $_._Unread }).Count; $goneLeft = $script:GonePending + $script:AgentPending
   if ($unread) { "loading details: $($top.Count - $unread) of $($top.Count) session$(if ($top.Count -ne 1) { 's' })" }
-  elseif ($goneLeft) { "loading ended sessions: $goneN of $($goneN + $goneLeft)" }
+  elseif ($goneLeft -and -not (Test-FeedLeft)) { "loading ended sessions: $goneN of $($goneN + $goneLeft)" }
   elseif ($top.Count) { 'loading other sessions' }
   else { 'loading sessions' }
 }
