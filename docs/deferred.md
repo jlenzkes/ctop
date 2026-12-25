@@ -785,16 +785,20 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 
 ### D117. A run in the background can be listed under the wrong session, or lose its launcher, in a few rare cases
 
-- **Where:** `Add-DetachedLaunches`, `Update-JobMap`. From the audit of PR #33, by reading; how often is the reader's estimate, and
-  none was seen. Build 2026.12.25.2 closed the others that it found.
+- **Where:** `Add-DetachedLaunches`, `Update-JobMap`, `Get-ShellFile`. From the audits of PR #33 and #35, by reading; how often is the
+  reader's estimate, and none was seen. Build 2026.12.25.2 closed the others that they found.
 - **Under the wrong session, in its `Σ` and in the log:**
   - a `claude -p` or `copilot -p` run that you start yourself in an editor, a terminal or a `tmux` server that a session's command
     opened, as long as both live;
-  - what a launched session starts before it is listed, if its shell had ended by then: it stays the outer session's.
+  - what a launched session starts before it is listed, if its shell had ended by then: it stays the outer session's;
+  - what a `copilot -p` run starts goes to the Claude Code session that started that one.
+- **In the `Σ` of a session that it is no longer under:** one that you talk to, begun while the command that opened its editor or terminal
+  still ran (`code --wait`). Once that has ended it is on its own, but counts there, and is under that session again when it ends
+  (under 0.05% of sessions).
 - **After `/clear`** a run that goes on is the new session's, as a job is (1 to 5% of such runs).
-- **On its own while it runs:** once one look at the processes or the sessions misses it or its session. Its cost stays in the `Σ`.
-- **Also:** on Windows, in the hour that comes twice as clocks go back, a process can look older than its parent. It is then under no
-  session until it ends.
+- **On its own while it runs:** once one look at the processes or the sessions misses it or its session. Its cost stays in the `Σ`. And
+  one that ctop came too late for, where the path of the session's snapshot file has `&`, `;` or `|` in it, or that of `bash.exe` the
+  word `eval`.
 - **Why kept:** each needs a memory of its own for a case that nobody has met.
 - **Possible fix:** none that is worth its cost, at these rates.
 

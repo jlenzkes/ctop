@@ -4731,7 +4731,7 @@ $script:ProcScript = {
       if (-not $gitPs -and [string]$w.ExecutablePath -match '^(.+\\usr\\bin)\\[^\\]+$' -and [IO.File]::Exists("$($Matches[1])\ps.exe")) { $gitPs = "$($Matches[1])\ps.exe" }
     }
     # Windows goes on naming a parent that has ended, and its PID can be another process's by now: one that began after its child
-    foreach ($p in $byPid.Values) { if ($p.Start -and $byPid[$p.Ppid].Start -gt $p.Start) { $p.Ppid = 0 } }
+    foreach ($p in $byPid.Values) { $up = $byPid[$p.Ppid].Start; if ($p.Start -and $up -and $up.ToUniversalTime() -gt $p.Start.ToUniversalTime()) { $p.Ppid = 0 } }
     # What one Git Bash program starts from another has a parent id that names no process, or a helper (env) that hangs
     # from nothing. Git's own ps knows the parent (columns PID PPID PGID WINPID: its own ids, then Windows'); 1: not Git's.
     if ($gitPs) {
@@ -5086,19 +5086,22 @@ function Get-ShellFile([string]$cmd) { if ($cmd -match '^(?:(?!\beval\s).)*?\bso
 # Two things say whose it is. A shell of Claude Code's Bash tool names in its command line a file that one session alone has (Git Bash on
 # Windows leaves such a shell behind, though not for nohup or env: D87). And a process seen under a session before stays its own while both
 # live. The file counts first: what is remembered can be of a time when the nearest session was not listed yet.
-# What such a process starts has the same launcher, up to a listed session: what that one starts is its own. An unread start time does not
-# tell a process from the next one with its PID, so nothing is remembered by it.
+# What such a process starts has the same launcher, up to a listed session: what that one starts is its own, and what hangs from a listed
+# session was not left behind (Held), whatever it was seen under. An unread start time does not tell a process from the next one with its
+# PID, so nothing is remembered by it.
 # It is no job: the session does not wait for it (Left). $live: each listed session's process, and its Born.
 function Add-DetachedLaunches([hashtable]$launched, [hashtable]$kids, [hashtable]$live) {
   foreach ($name in @($script:ShellOwner.Keys)) { $o = $script:ShellOwner[$name]; if (-not $o.Born -or $live[$o.Pid] -cne $o.Born) { $script:ShellOwner.Remove($name) } }
+  $held = @{}; $todo = [System.Collections.Generic.Queue[object]]::new(); foreach ($id in $live.Keys) { $todo.Enqueue($id) }
+  while ($todo.Count) { foreach ($k in $kids[$todo.Dequeue()]) { if (-not $held[$k.Pid]) { $held[$k.Pid] = $true; $todo.Enqueue($k.Pid) } } }
   $found = [System.Collections.Generic.List[object]]::new(); $seen = [System.Collections.Generic.List[object]]::new()
   foreach ($p in $script:ProcTable) {
-    if ($launched[$p.Pid]) { continue }
+    if ($launched[$p.Pid] -or $held[$p.Pid]) { continue }
     $o = if ([string]$p.Name -match $script:ShellRx) { $script:ShellOwner[(Get-ShellFile ([string]$p.Cmd))] }; $by = $script:LaunchedBy[$p.Pid]
     if ($o) { $found.Add(@($p, @{ SessPid = $o.Pid; SessBorn = $o.Born; JobPid = [int]$p.Pid; Label = (Get-JobLabel ([string]$p.Cmd) ([string]$p.Name)) })) }
     elseif ($by -and $p.Born -and $by.Born -ceq $p.Born -and $by.SessBorn -and $live[$by.SessPid] -ceq $by.SessBorn) { $seen.Add(@($p, $by)) }
   }
-  $found.AddRange($seen); $todo = [System.Collections.Generic.Queue[object]]::new()
+  $found.AddRange($seen)
   foreach ($one in $found) {
     if (-not $launched[$one[0].Pid]) { $todo.Enqueue($one) }
     while ($todo.Count) {

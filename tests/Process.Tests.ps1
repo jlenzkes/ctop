@@ -1,6 +1,11 @@
 ﻿# Stopping a roster poll ends everything it started (Windows only: it needs cmd.exe and Win32_Process).
 # Runs in both Windows CI jobs: PowerShell 7 takes Kill($true), Windows PowerShell 5.1 the parent-id walk.
-BeforeDiscovery { $script:notWindows = [Environment]::OSVersion.Platform -ne 'Win32NT' }
+BeforeDiscovery {
+  $script:notWindows = [Environment]::OSVersion.Platform -ne 'Win32NT'
+  # when clocks go back an hour in autumn, if they do here
+  $back = $null; $u = [datetime]::new(2026, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
+  for ($h = 0; $h -lt 8760 -and -not $back; $h++) { if ([TimeZoneInfo]::Local.GetUtcOffset($u.AddHours($h + 1)) -lt [TimeZoneInfo]::Local.GetUtcOffset($u.AddHours($h))) { $back = $u.AddHours($h + 1) } }
+}
 BeforeAll { . (Join-Path $PSScriptRoot 'Import-Ctop.ps1') }
 
 Describe 'Stop-RosterPoll' -Skip:$script:notWindows {
@@ -86,10 +91,6 @@ Describe 'Get-ProcessDescendants (which processes a stopped poll takes with it)'
 # as a new one, and all the CPU it had ever used went into one window (195% to 1883% for a one-core job, 6 of 54
 # readings on Ubuntu 24.04), or its job as a new job, with no rate.
 Describe 'Update-JobMap: a job''s CPU between two polls' {
-  BeforeDiscovery {
-    $back = $null; $u = [datetime]::new(2026, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
-    for ($h = 0; $h -lt 8760 -and -not $back; $h++) { if ([TimeZoneInfo]::Local.GetUtcOffset($u.AddHours($h + 1)) -lt [TimeZoneInfo]::Local.GetUtcOffset($u.AddHours($h))) { $back = $u.AddHours($h + 1) } }
-  }
   BeforeAll {
     # (the main script's own values, which Import-Ctop does not run)
     foreach ($a in $ctopAst.FindAll({ param($n) $n.GetType().Name -eq 'AssignmentStatementAst' }, $false)) {
@@ -377,6 +378,14 @@ Describe 'Update-JobMap: a job''s CPU between two polls' {
       Look $all; if ($Shell -eq 'has ended') { Look @($all | Where-Object { $_[0] -ne 20 }) }
       By 11 | Should -Be '10/20 batch'; By 40 | Should -BeNullOrEmpty
     }
+    # the audit of PR #35: such a server runs before Claude Code lists its session, and was the outer session's for good
+    It 'is no launch by the session above either where ctop saw the server before the launched session was listed (its shell <Shell>)' -ForEach @(@{ Shell = 'runs' }, @{ Shell = 'has ended' }) {
+      $all = @($one, @(20, 10, 'bash', (Shell 'a' './batch')), @(11, 20, 'claude', 'claude -p one'), @(25, 11, 'node', 'node mcp-server.js'))
+      Look $all @(10); By 25 | Should -Be '10/20 batch'
+      if ($Shell -eq 'has ended') { $all = @($all | Where-Object { $_[0] -ne 20 }) }
+      Look $all; Look ($all + , @(40, 25, 'claude', 'claude -p two'))
+      By 11 | Should -Be '10/20 batch'; By 25 | Should -BeNullOrEmpty; By 40 | Should -BeNullOrEmpty
+    }
     It 'goes to the session whose shell started it, once that is listed, though the shell was the outer session''s till then' {
       $all = @($one, @(20, 10, 'bash', (Shell 'a' './batch')), @(11, 20, 'claude', 'claude -p one'), @(21, 11, 'bash', (Shell 'b' './more')), @(40, 21, 'claude', 'claude -p two'))
       Look $all @(10); By 40 | Should -Be '10/20 batch'
@@ -464,6 +473,11 @@ Describe 'the process table finds the parent of what a Git Bash script starts' -
       Mock Get-CimInstance { foreach ($p in @(10, 1, 0), @(20, 10, 5), @(30, 20, 2), @(40, 30, 3), @(50, 20, $null), @(60, 50, 9)) { [pscustomobject]@{ ProcessId = $p[0]; ParentProcessId = $p[1]; Name = 'x.exe'; CreationDate = $(if ($null -ne $p[2]) { $at.AddSeconds($p[2]) }) } } }
       $by = @{}; foreach ($p in @(& $script:ProcScript $null)) { $by[$p.Pid] = $p.Ppid }
       "$($by[20]) $($by[30]) $($by[40]) $($by[50]) $($by[60])" | Should -Be '10 0 30 20 50' -Because '30 began before 20 did; the start of 50 cannot be read'
+    }
+    It 'keeps the parent of one that began in the second of the two hours that clocks repeat in autumn' -Skip:(-not $back) -ForEach @(@{ Back = $back }) {
+      Mock Get-CimInstance { foreach ($p in @(10, 1, -10), @(20, 10, 10), @(30, 20, 5)) { [pscustomobject]@{ ProcessId = $p[0]; ParentProcessId = $p[1]; Name = 'x.exe'; CreationDate = $Back.AddMinutes($p[2]).ToLocalTime() } } }
+      $by = @{}; foreach ($p in @(& $script:ProcScript $null)) { $by[$p.Pid] = $p.Ppid }
+      "$($by[20]) $($by[30])" | Should -Be '10 0' -Because 'the second began 20 minutes after the first, whose clock said 40 minutes more'
     }
     It 'gives up in time on one that closes its output and does not end' {
       $bash = Find-GitBash
