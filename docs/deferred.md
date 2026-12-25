@@ -719,9 +719,20 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   (24 Dec 2026, a busy Windows machine).
 - **What was tried:** reading with several threads of one process was twice as fast, with up to 6 GB of memory; with 4 helper processes,
   10 s to the details and 15 s in all, not counting ctop's own start, with 1.1 to 2.2 GB of memory each; 6 were no faster.
+- **The order it reads in (Gemini, PR #29; each under 5% of such starts, its estimate, and no figure is wrong for it):** a session that comes
+  once the others have their details (one that only claude names, or after a /clear) can wait 2 s a refresh for subagents' costs. One whose
+  transcript was cut, written anew or moved to another folder since the last start can be taken before shorter ones.
 - **Why kept:** it is once after such an update, your sessions are listed within 3 s, and most have their details within 12.
 - **Possible fix:** go on showing what the last version saved while the transcripts are read again. Its figures would be the old version's until
   then, wrong ones that the update corrects among them.
+
+### D114. A subagent's transcript that can't be opened counts as $0.00
+
+- **Where:** `Update-Scan`, `Get-AgentCost`.
+- **What happens (Gemini, PR #29, read, not run; before that PR too):** while another program holds the file so that nothing else can read it, the
+  session's `Σ` leaves out what that subagent cost, with nothing that says so. ctop tries again with each refresh.
+- **Why kept:** Claude Code does not hold its files so; none has been seen.
+- **Possible fix:** an `Unread` mark on the scan, as a Copilot CLI log's has, and a `+` after the `Σ`.
 
 ## Not yet checked (not bugs)
 
