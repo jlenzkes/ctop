@@ -295,7 +295,7 @@ Describe 'Update-JobMap: a job''s CPU between two polls' {
     Update-JobMap
     @(foreach ($n in 30, 50) { "$($script:LaunchedBy[$n].SessPid)/$($script:LaunchedBy[$n].JobPid)" }) | Should -Be @('10/20', '30/40')
   }
-  Context 'a run whose starting shell has ended (nohup ... &)' {
+  Context 'a run whose starting shell has ended (... &)' {
     BeforeAll {
       # each process: pid, parent, name, command, and what names it (its pid, if not given)
       function Look([object[]]$procs, [int[]]$sessions = @(10, 11)) {

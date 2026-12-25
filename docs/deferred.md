@@ -8,7 +8,7 @@ Flaky tests are listed in `CLAUDE.md`.
 
 The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 
-1. **Wrong figures, wrong states and crashes:** none
+1. **Wrong figures, wrong states and crashes:** D117
 2. **Display and help:** none
 3. **Code that only a maintainer meets:** none
 4. **Larger, each with a design first:** D116
@@ -531,9 +531,10 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
   `x` lists only the ends ctop saw, with the cost, and no total holds it. One that ends within a poll or two of its start
   (about 5 s) may never be known for a `claude -p` run: it stays in the table as a closed session with nothing in its row.
 - **The launcher is not known** of a run that no ctop saw running (D115), nor of one whose starting shell ended before ctop
-  looked, where a script or `env` stood between the two (`bash run.sh &`): only a shell of Claude Code's own names a file of its
-  session (`Get-ShellFile`), which ctop learns from any shell it sees under that session. Of 15 launches with `&` in 14 days on one
-  computer 8 were of that kind, counted by their commands (24 Dec 2026).
+  looked, unless a shell of Claude Code's own is left between the two: that names a file of its session (`Get-ShellFile`), which ctop
+  learns from any shell it sees under that session. Git Bash on Windows leaves one where the command starts a Windows program with `&`;
+  where it starts `nohup`, `env` or a script, that takes the shell's place (seen with the first two, 25 Dec 2026).
+  Of 15 launches with `&` in 14 days on one computer at least 8 were through a script or `env`, counted by their commands (24 Dec 2026).
 - **Other cells:** without `--name`, a run whose prompt came by stdin has no TITLE, and on macOS none has (`ps` does not say
   there where one argument ends). A run given several prompts (`--input-format stream-json`) counts as one. Its row is empty
   until the first look at the processes, some 5 s. A command that one of its subagents runs shows as the run's own.
@@ -781,6 +782,25 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 - **Possible fix:** ask `claude` again only once a file of Claude Code's registry has changed, and every 10 s: for 8 of 8 sessions the
   registry said the same in all seven fields (one look, 25 Dec 2026). What it lacks of background sessions is to be looked into first.
   And build only the rows whose files, process or state have changed.
+
+### D117. A run in the background can be listed under the wrong session, or lose its launcher, in rare cases
+
+- **Where:** `Add-DetachedLaunches`, `Get-ShellFile`, `Update-JobMap`. From the audit of PR #33, by reading; how often is the reader's
+  estimate, and none was seen.
+- **Under the wrong session, in its `Σ` and in the log:**
+  - what you start in an editor, a terminal or a `tmux` server that a session's command started where none ran before: that program counts
+    as the session's as long as both live (0.02 to 0.25% of sessions);
+  - what a hook or an MCP server of a launched session starts, and what a launched session's own command starts before it is listed: they
+    go to the session that launched it (under 0.1% of launches);
+  - what a shell starts whose command names another session's snapshot file, or what such a session starts after a search for that name
+    (under 1 in 10,000 runs);
+  - a process whose parent ended, and whose parent's PID went to one of a session: Windows keeps the number (under 0.01% of sessions);
+  - where the start of a process cannot be read, as on macOS, and a new session gets the PID of one that has just ended.
+- **After `/clear`** a run that goes on is the new session's, as a job is (1 to 5% of such runs).
+- **On its own while it runs:** once one look at the processes or the sessions misses it or its session. Its cost stays in the `Σ`.
+- **Possible fix:** a condition for each. Only a shell says whose a snapshot file is, and only by the one it begins with; a child began no
+  earlier than its parent; the walk ends at a listed session; an unread start matches none; a shell's file comes before what was
+  remembered of it; of what a program left behind starts, only `claude -p` and `copilot -p` runs count.
 
 ## Not yet checked (not bugs)
 

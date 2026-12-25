@@ -5079,9 +5079,10 @@ function Get-JobSource($c, [string]$kind, $leaf) {
 }
 # The file with which Claude Code's Bash tool begins each shell of a session, by that shell's command line; '' if it is none of its.
 function Get-ShellFile([string]$cmd) { if ($cmd -match 'shell-snapshots[\\/](snapshot-[\w.-]+)') { $Matches[1] } else { '' } }
-# Adds to $launched what goes on after the shell that started it has ended (nohup … &): no chain of parents leads from the session to it.
+# Adds to $launched what goes on after the shell that started it has ended (… &): no chain of parents leads from the session to it.
 # A process seen under a session stays its own, and what it starts too; and a shell of Claude Code's Bash tool names in its command line
-# a file that one session alone has. It is no job: the session does not wait for it. $live: each listed session's process, and its Born.
+# a file that one session alone has (Git Bash on Windows leaves such a shell behind, though not for nohup or env: D87). It is no job: the
+# session does not wait for it. $live: each listed session's process, and its Born.
 function Add-DetachedLaunches([hashtable]$launched, [hashtable]$kids, [hashtable]$live) {
   foreach ($name in @($script:ShellOwner.Keys)) { $o = $script:ShellOwner[$name]; if ($live[$o.Pid] -cne $o.Born) { $script:ShellOwner.Remove($name) } }
   foreach ($p in $script:ProcTable) {
