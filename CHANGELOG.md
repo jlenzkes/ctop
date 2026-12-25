@@ -2,6 +2,20 @@
 
 Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build number. Newest first.
 
+## 2026.12.24.9 — a start that has to read everything shows your sessions sooner
+
+- On its first start, and after an update that takes something else from a transcript, ctop reads every transcript from its beginning. Such
+  a start now begins with the sessions that have the least to read, and reads what their subagents cost only once all of them have their
+  details. It began with whichever session came first in Claude Code's list, and read all its subagents with it.
+- Until a session's subagents are read, `COST` shows `Σ…` under the session's own cost, and peek says how many are still to come. The
+  title bar counts them: `loading subagents' costs: 281 of 609`. The total comes once it is whole. Where another session launched that one,
+  the launcher's total ends in `+` until then.
+- Reading a transcript takes about a quarter less time.
+- Measured on a busy Windows machine with PowerShell 7: 10 running sessions with 609 subagents, 1.8 GB of transcripts, nothing saved, one
+  start of each build. Three sessions had their details after 5 s; the last build had its first after 16 s. Seven had them after 12 s (43 s),
+  all ten after 21 s (48 s), and the start was over after 42 s (49 s). Both builds find the same in each of the 620 transcripts.
+- A start from what an earlier one saved takes as long as before, under 10 s there. This update can use what builds since 2026.12.24.6 saved.
+
 ## 2026.12.24.8 — Copilot CLI runs are listed under the session that launched them
 
 - A Copilot CLI session that a Claude Code session's command started (a script with `copilot -p` in it, say) is drawn under that session,

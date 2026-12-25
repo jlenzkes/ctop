@@ -217,6 +217,21 @@ Describe 'Sort-Rows: a session''s tree cost keeps what the sessions it launched 
     (Get-HoverParts $p 'COST').Value | Should -BeExactly "`$1.00 · whole tree Σ$Want"
     @(Get-PeekText $p | Where-Object { $_ -match 'TREE COST' }) | Should -Match "TREE COST\s+$([regex]::Escape($Want)) at list price"
   }
+  It 'says that what the subagents cost is not read yet while a start is at it, in the cell, peek and hover, and to the launcher' {
+    Mock Get-WindowWidth { 200 }; $col = @([pscustomobject]@{ Name = 'COST'; Fixed = 7; Width = 7; Align = 'R' }); $script:RowCache = New-RowCache
+    function Child($left, $agents) {
+      $c = Live 'C' 2 1.0 1 $agents; $c._Act = [pscustomobject]@{ Cost = 1.0 }
+      foreach ($p in @{ COST = '$1.00'; _AgentN = 12; _AgentsLeft = $left }.GetEnumerator()) { $c | Add-Member -NotePropertyName $p.Key -NotePropertyValue $p.Value }; $c
+    }
+    $c = Child 9 0.5; $p = @(Sort-Rows @((Live 'P' 1 1.0), $c)) | Where-Object { $_._SessionId -eq 'P' }
+    (Strip-Ansi (Get-RowLines $col $c '  ' 2 '')[1]).Trim() | Should -BeExactly 'Σ…'
+    (Get-HoverParts $c 'COST').Value | Should -BeExactly '$1.00 · what its subagents cost is not read yet'
+    @(Get-PeekText $c | Where-Object { $_ -match 'TREE COST' }) | Should -BeExactly '  TREE COST    not read yet: 9 of its 12 subagents are still to come'
+    $p._LaunchCost, (Get-TreeMore $p) | Should -Be @(1.5, '+') -Because 'more is still to come'
+    $c = Child 12 0.0; $null = Sort-Rows @((Live 'P' 1 1.0), $c); (Strip-Ansi (Get-RowLines $col $c '  ' 2 '')[1]).Trim() | Should -BeExactly 'Σ…' -Because 'nothing of it is known'
+    $c = Child 0 0.0; $p = @(Sort-Rows @((Live 'P' 1 1.0), $c)) | Where-Object { $_._SessionId -eq 'P' }
+    (Strip-Ansi (Get-RowLines $col $c '  ' 2 '')[1]).Trim() | Should -BeExactly '' -Because 'they cost nothing'; Get-TreeMore $p | Should -Be ''
+  }
   It 'draws a total that grew past the next whole dollar anew, though both round to one cent' {   # Sol's round 3 on PR #18
     $col = @([pscustomobject]@{ Name = 'COST'; Fixed = 7; Width = 7; Align = 'R' }); $script:RowCache = New-RowCache
     foreach ($step in @(0.001, 'Σ$10+'), @(0.003, 'Σ$11+')) {

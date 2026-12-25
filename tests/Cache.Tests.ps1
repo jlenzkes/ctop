@@ -80,6 +80,9 @@ Describe 'Update-Scan: the cache anchor' {
     (At $st.CacheAnchor) | Should -Be (At '2026-11-13T12:02:00.000Z')
     $st = Scan @((User '2026-11-13T12:00:00.000Z'), (Usage '2026-11-13T12:01:00.000Z' 'msg_1'), (Usage '2026-11-13T12:10:00.000Z' 'msg_2'))
     (At $st.CacheAnchor) | Should -Be (At '2026-11-13T12:10:00.000Z')
+    # by their times, not by their places: an earlier one written after it, and one that is later than the reply
+    $st = Scan @((User '2026-11-13T12:02:00.000Z'), (User '2026-11-13T12:00:00.000Z'), (Usage '2026-11-13T12:03:00.000Z' 'msg_1')); $st.CacheAnchor | Should -BeExactly '2026-11-13T12:02:00.000Z'
+    $st = Scan @((User '2026-11-13T12:04:00.000Z'), (Usage '2026-11-13T12:03:00.000Z' 'msg_1')); $st.CacheAnchor | Should -BeExactly '2026-11-13T12:03:00.000Z'
   }
   It 'ignores sidechain entries in a main transcript, and counts them in a subagent''s own' {
     $side = (Usage '2026-11-13T12:10:00.000Z' 'msg_s' -w1h 0 -w5 200) -replace '^\{', '{"isSidechain":true,'
@@ -362,8 +365,11 @@ Describe 'ConvertFrom-CacheTime: the one shape Claude Code writes, to the millis
     @{ Ts = '2024-02-29T12:00:00Z';             Want = '2024-02-29T12:00:00.000Z' }
     @{ Ts = '0001-01-01T00:00:00Z';             Want = '0001-01-01T00:00:00.000Z' }
     @{ Ts = '9999-12-31T23:59:59.999Z';         Want = '9999-12-31T23:59:59.999Z' }
+    @{ Ts = '2024-02-29T23:59:59.001Z';         Want = '2024-02-29T23:59:59.001Z' }
+    @{ Ts = '2026-07-01T00:00:00.010Z';         Want = '2026-07-01T00:00:00.010Z' }
   ) {
     (ConvertFrom-CacheTime $Ts).ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", [Globalization.CultureInfo]::InvariantCulture) | Should -Be $Want
+    Get-CacheStamp $Ts | Should -BeExactly $Want
   }
   It 'reads no time from <_>' -ForEach @('12:05', 'not a time', ' 2026-11-13T12:00:00Z', '2026-11-13T12:00:00Z ', '2026-11-13T24:00:01Z',
       '2026-11-13T24:00:00.001Z', '2026-11-13T12:00:00.Z', '2026-13-01T00:00:00Z', '2026-11-32T00:00:00Z', '2026-11-00', '2026-00-10',
@@ -376,8 +382,12 @@ Describe 'ConvertFrom-CacheTime: the one shape Claude Code writes, to the millis
       '0000-01-01T12:00:00Z', '2026-11-13T12:00:00', '2026-11-13T12:00:00.9999999', '2026-11-01T01:30:00',
       # a final newline (a $ anchor would match before it), a fraction past 24:00, UTC outside .NET's range
       "2026-11-01T09:30:00Z`n", "2026-11-01T09:30:00Z`r`n", '2026-11-13T24:00:00.0001Z', '0001-01-01T00:00:00+00:01',
-      '9999-12-31T23:59:59.999-00:01', ([string][char]0xFF12 + '026-11-13T12:00:00Z')) {
+      '9999-12-31T23:59:59.999-00:01', ([string][char]0xFF12 + '026-11-13T12:00:00Z'),
+      # of the length that nearly every one has
+      '2026-02-29T12:00:00.000Z', '2026-11-13T24:00:00.000Z', '2026-11-13T12:00:60.000Z', '2026-13-13T12:00:00.000Z', '0000-01-01T12:00:00.000Z', '2026-11-13 12:00:00.000Z',
+      '2026-11-13T12:00:00.000z', '2026-11-13T12:00:00,000Z', '2026-11-13T12:00: 0.000Z', ' 026-11-13T12:00:00.000Z', ([string][char]0xFF12 + '026-11-13T12:00:00.000Z')) {
     ConvertFrom-CacheTime $_ | Should -BeNullOrEmpty
+    Get-CacheStamp $_ | Should -BeExactly ''
   }
   It 'gives no anchor for a call at a local time the DST change folds, where V8 and .NET pick different hours' {
     $st = Scan @(Usage '2026-11-01T01:30:00.000' 'msg_1' -w1h 0 -w5 200)

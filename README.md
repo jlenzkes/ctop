@@ -77,8 +77,9 @@ pwsh ./ctop/ctop.ps1
 
 ctop lists your running sessions first, then fills in their details, then adds the ended ones, Cline and
 Copilot. `…` in a cell means not read yet. The first start reads the whole transcript of each session it
-lists, which can take a minute where there is a lot; later starts pick up where it left off, from what it
-saved. With nothing running, it says so. To update: `git pull` in the
+lists, the shortest first, and then those of all their subagents, for what they cost (`Σ…` until that is
+known). That can take a minute where there is a lot; later starts pick up where it left off, from what it
+saved. A new version that takes something else from a transcript has to read them all once more. With nothing running, it says so. To update: `git pull` in the
 `ctop` folder.
 
 Then: **`↑` `↓`** pick a session, **`Enter`** opens peek (everything about it, live), **`h`** is the
@@ -106,7 +107,7 @@ The columns that matter most:
 | **AGE** | How long the session has run; once it has ended, how long it ran. |
 | **CTX** / **CMP** | Context size in thousands of tokens, and under it the latest point at which Claude Code compacts it (Claude Code rows; by default a 1M model is compacted sooner, at about 367K; nothing where automatic compaction is off); compactions so far. |
 | **LAST ACTION** | The newest tool call and its main argument, the start of the last reply (`text:`), a question for you (`asks:`), or a subagent's report (`handback:`). |
-| **COST** | Spend at API list price, per session; `Σ` sums the session with its subagents and the sessions its jobs launched, ended ones too; ctop knows of a launch only while it runs, so after a restart it leaves out those that ended before. A `claude -p` run that saves no transcript counts with the cost its own output gives (below); a `+` after `Σ`'s figure means that a launched session's cost is not known, or not whole: calls with no price, or a run without a transcript that has not ended. Yellow at $100. |
+| **COST** | Spend at API list price, per session; `Σ` sums the session with its subagents and the sessions its jobs launched, ended ones too; ctop knows of a launch only while it runs, so after a restart it leaves out those that ended before. A `claude -p` run that saves no transcript counts with the cost its own output gives (below); a `+` after `Σ`'s figure means that a launched session's cost is not known, or not whole: calls with no price, or a run without a transcript that has not ended. `Σ…`: ctop has just started, and has not read all the session's subagents yet. Yellow at $100. |
 
 Subagents are listed under the session that started them (`└ Explore`), with their own STATE and COST.
 A job is a background command; Claude Code lists it under background tasks, as "shell".
@@ -411,8 +412,8 @@ By default ctop starts a second, hidden PowerShell process (the same script) tha
 roster and the process table, so a slow read never holds up the keyboard. Use `-InProcess` to run as
 one; ctop falls back to one process by itself if the worker can't start, stops, or sends something it
 can't read. As ctop starts, the first process lists your sessions while the second already reads their
-details. Until all is in, the title bar says what is still being read: `loading details: 6 of 16 sessions`,
-say. If a frame is more than 5 s late, the footer says how old the screen is.
+details. Until all is in, the title bar says what is still being read: `loading details: 6 of 16 sessions`
+or `loading subagents' costs: 281 of 609`, say. If a frame is more than 5 s late, the footer says how old the screen is.
 
 ### Files it writes
 

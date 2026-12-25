@@ -37,6 +37,16 @@ Describe 'a start, layer by layer' {
       $t = Join-Path $ProjectsDir "-w/$id.jsonl"; [IO.File]::WriteAllText($t, (Say 'done too') + "`n"); $script:TranscriptIndex[$id] = Get-Item -LiteralPath $t
       $script:Roster += [pscustomobject]@{ sessionId = $id; pid = $procId; cwd = '/w'; kind = 'interactive'; entrypoint = 'cli'; name = $id; startedAt = [DateTimeOffset]::Now.AddMinutes(-9).ToUnixTimeMilliseconds(); status = 'idle' }
     }
+    # $n subagents of a session that stopped long ago: not listed, but what they cost counts
+    function Add-Agents([string]$id, [int]$n) {
+      $dir = Join-Path $ProjectsDir "-w/$id/subagents"; New-Item -ItemType Directory -Force -Path $dir | Out-Null
+      foreach ($k in 1..$n) {
+        $f = Join-Path $dir "agent-b$k.jsonl"; [IO.File]::WriteAllText($f, (Say 'found it') + "`n"); [IO.File]::SetLastWriteTime($f, (Get-Date).AddHours(-3))
+        [IO.File]::WriteAllText((Join-Path $dir "agent-b$k.meta.json"), '{"agentType":"Explore","description":"look","finished":true}')
+      }
+    }
+    function Tree-Cell([string]$id) { $r = $script:Shown | Where-Object { $_._SessionId -eq $id }; (Strip-Ansi (Format-Row @([pscustomobject]@{ Name = 'COST'; Fixed = 7; Width = 7; Align = 'R' }) $r '  ' 2)[1]).Trim() }
+    function Loading($packet) { if ((Title $packet) -match '\d   (loading.*?)  ') { $Matches[1] } else { '-' } }
     function Ids($packet) { @($packet.Ids | ForEach-Object { $_ -replace '^sub:.*(agent-\w+)\.jsonl$', '$1' } | Sort-Object) }
     function Title($packet) { [string]$packet.Lines[0].Text }
     function Told([string]$id) { $r = $script:Shown | Where-Object { $_._SessionId -eq $id }; if (-not $r) { 'absent' } elseif ($r.COST -eq '…') { 'listed' } else { 'read' } }
@@ -56,6 +66,34 @@ Describe 'a start, layer by layer' {
     Reset-Start; Add-Session 'l2'; Add-Session 'l3'; $script:LiveBuildMs = 0; $view = New-View
     $read = foreach ($n in 1..5) { $p = Invoke-Frame $view; "$(@($script:Shown | Where-Object { $_.COST -ne '…' -and -not $_._Parent -and $_._SessionId -like 'l*' }).Count) $($p.More) $($p.Ids -contains 'g1')" }
     $read | Should -Be @('0 True False', '1 True False', '2 True False', '3 True False', '3 False True')
+  }
+  # 17 of 48 s passed before the first of eleven was there (24 Dec 2026): it was the longest one, with all its subagents
+  It 'reads the sessions with the least left to read first' {
+    Reset-Start; foreach ($n in 2..4) { Add-Session "l$n" }; $script:LiveBuildMs = 0
+    foreach ($x in @('l1', 40), @('l2', 20), @('l3', 1), @('l4', 30)) { [IO.File]::WriteAllText($script:TranscriptIndex[$x[0]].FullName, ((Say 'done') + "`n") * $x[1]) }
+    $null = Update-Scan (Find-Transcript 'l1') 'l1'; $script:ScanVerified = @{}   # as a run before left it
+    $view = New-View; $null = Invoke-Frame $view; $had = @()
+    $order = foreach ($n in 1..4) { $null = Invoke-Frame $view; $new = @('l1', 'l2', 'l3', 'l4' | Where-Object { (Told $_) -eq 'read' -and $had -notcontains $_ }); $had += $new; "$new" }
+    $order | Should -Be @('l1', 'l3', 'l2', 'l4')
+  }
+  It 'reads what the subagents cost after the details, a file a frame where that takes long, and shows no part of it' {
+    Reset-Start; Add-Session 'l2'; Add-Agents 'l1' 2; Add-Agents 'l2' 1; $script:LiveBuildMs = 0; $view = New-View
+    $null = Invoke-Frame $view; $null = Invoke-Frame $view
+    $seen = foreach ($n in 1..4) { $p = Invoke-Frame $view; "$(Tree-Cell 'l1') $(Tree-Cell 'l2') $(Loading $p)" }
+    $seen | Should -Be @('Σ… Σ… loading other sessions', "Σ… Σ… loading subagents' costs: 2 of 4", "Σ`$20.00 Σ… loading subagents' costs: 3 of 4", 'Σ$20.00 Σ$10.00 -')
+  }
+  It 'has what the subagents cost with the details where a run before saved it' {
+    Reset-Start; Add-Agents 'l1' 3; $script:LiveBuildMs = 0; $view = New-View
+    foreach ($f in Get-ChildItem (Join-Path $ProjectsDir '-w/l1/subagents') -Filter *.jsonl) { $null = Update-Scan $f "sub:$($f.FullName)" }; $script:ScanVerified = @{}
+    $null = Invoke-Frame $view; $null = Invoke-Frame $view; Tree-Cell 'l1' | Should -Be 'Σ$25.00'
+  }
+  It 'gives an ended session the whole cost of its subagents in the frame that adds it' {   # its row is built once, and kept
+    Reset-Start; Add-Agents 'g1' 3; $t = Join-Path $ProjectsDir '-w/g1.jsonl'; [IO.File]::WriteAllText($t, (Say 'bye') + "`n"); $script:TranscriptIndex['g1'] = Get-Item -LiteralPath $t
+    $script:LiveBuildMs = 0; $view = New-View; foreach ($n in 1..3) { $p = Invoke-Frame $view }; $p.Ids | Should -Contain 'g1'; Tree-Cell 'g1' | Should -Be 'Σ$20.00'
+  }
+  It 'reads all that the subagents cost at once in a snapshot, and once the start is over' {
+    Reset-Start; Add-Agents 'l1' 3; $script:LiveBuildMs = 0; $script:Start = $null; $null = Build-Rows; $r = @(Build-Rows)[0]
+    $r._AgentsLeft | Should -Be 0; [math]::Round($r._AgentCost, 2) | Should -Be 20
   }
   It 'takes the cost of a launched session it has not read yet for not known, not for $0.00' {
     Reset-Start; Add-Session 'l2' $other; $script:LaunchedBy = @{ $other = @{ SessPid = $PID; JobPid = 1; Label = 'x' } }; $script:LiveBuildMs = 0; $view = New-View

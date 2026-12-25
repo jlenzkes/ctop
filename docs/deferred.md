@@ -15,7 +15,7 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 5. **Not in the queue:** no fix is known, it waits on evidence ctop does not have, or the fix costs more than the fault.
    Each entry keeps what would change that: D4, D5, D6, D7, D8, D11, D12, D13, D14, D15, D17, D18, D22, D23, D26, D30, D31, D32, D38,
    D39, D43, D50, D51, D52, D55, D57, D58, D59, D65, D66, D74, D75, D76, D77, D78, D79, D83, D84, D87, D89, D91, D95, D96,
-   D99, D100, D102, D103, D104, D106, D107, D108, D110, D111. (D7, D12 and D32 on the owner's word, 24 Dec 2026. Look at
+   D99, D100, D102, D103, D104, D106, D107, D108, D110, D111, D112. (D7, D12 and D32 on the owner's word, 24 Dec 2026. Look at
    one again when what its entry says would call for it has happened.)
 
 ## Behaviour
@@ -711,6 +711,28 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 - **Why kept:** each needs a resume within seconds, a PID used again at once or a log that something else changes. No model without a price is in
   the 1,500 newest subagent transcripts of one computer (24 Dec 2026).
 - **Possible fix:** as D65's: remember each run (session ID, PID and start) with what it cost.
+
+### D112. A start that has to read every transcript takes as long as the reading does
+
+- **Where:** `Update-Scan`, on the first start and on the first after `$script:ScanVer` or `$script:PriceVer` was raised.
+- **What happens:** 1.8 GB takes about 40 s: 21 s till all of ten sessions had their details, then their 609 subagents, for their cost
+  (24 Dec 2026, a busy Windows machine).
+- **What was tried:** reading with several threads of one process was twice as fast, with up to 6 GB of memory; with 4 helper processes,
+  10 s to the details and 15 s in all, not counting ctop's own start, with 1.1 to 2.2 GB of memory each; 6 were no faster.
+- **The order it reads in (Gemini, PR #29; each under 5% of such starts, its estimate, and no figure is wrong for it):** a session that comes
+  once the others have their details (one that only claude names, or after a /clear) can wait 2 s a refresh for subagents' costs. One whose
+  transcript was cut, written anew or moved to another folder since the last start can be taken before shorter ones.
+- **Why kept:** it is once after such an update, your sessions are listed within 3 s, and most have their details within 12.
+- **Possible fix:** go on showing what the last version saved while the transcripts are read again. Its figures would be the old version's until
+  then, wrong ones that the update corrects among them.
+
+### D114. A subagent's transcript that can't be opened counts as $0.00
+
+- **Where:** `Update-Scan`, `Get-AgentCost`.
+- **What happens (Gemini, PR #29, read, not run; before that PR too):** while another program holds the file so that nothing else can read it, the
+  session's `Σ` leaves out what that subagent cost, with nothing that says so. ctop tries again with each refresh.
+- **Why kept:** Claude Code does not hold its files so; none has been seen.
+- **Possible fix:** an `Unread` mark on the scan, as a Copilot CLI log's has, and a `+` after the `Σ`.
 
 ## Not yet checked (not bugs)
 
