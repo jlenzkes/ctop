@@ -758,15 +758,15 @@ function Get-AgentDirs([string]$sessionId) {
 function Get-AgentFiles([System.IO.FileInfo]$parent, [string]$sessionId) {
   if (-not $sessionId -and $parent) { $sessionId = $parent.BaseName }
   if (-not $sessionId) { return ,@() }
-  $found = [Collections.Generic.List[IO.FileInfo]]::new(); $marked = @{}
+  $found = [Collections.Generic.List[IO.FileInfo]]::new(); $names = [Collections.Generic.List[string]]::new(); $marked = @{}
   foreach ($dir in Get-AgentDirs $sessionId) {
-    # (Get-ChildItem takes ten times as long. It leaves out a folder that cannot be read, or goes meanwhile, and goes on)
+    # (Get-ChildItem takes ten times as long. It leaves out a folder that cannot be read, or goes meanwhile, and goes on. And it sorts by name)
     $files = try { ([IO.DirectoryInfo]$dir).GetFiles('agent-*.json*', 'AllDirectories') } catch { Get-ChildItem -LiteralPath $dir -Filter 'agent-*.json*' -File -Recurse -ErrorAction SilentlyContinue }
     foreach ($f in $files) {
-      if ($f.Extension -eq '.jsonl') { $found.Add($f) } elseif ($f.Name -like '*.meta.json') { $marked[($f.FullName -replace '\.meta\.json$', '.jsonl')] = $f.LastWriteTimeUtc }
+      if ($f.Extension -eq '.jsonl') { $found.Add($f); $names.Add($f.FullName) } elseif ($f.Name -like '*.meta.json') { $marked[($f.FullName -replace '\.meta\.json$', '.jsonl')] = $f.LastWriteTimeUtc }
     }
   }
-  $found = $found.ToArray()
+  $found = $found.ToArray(); [array]::Sort($names.ToArray(), $found, [StringComparer]::OrdinalIgnoreCase)
   $script:AgentFiles[$sessionId] = @{ All = $found; Marked = $marked; Open = $null; Settled = 0.0; Left = 0 }
   return ,$found
 }

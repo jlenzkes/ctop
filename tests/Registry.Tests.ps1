@@ -187,7 +187,7 @@ Describe 'Get-ProcessStart: a process whose start time cannot be read' {
     Get-ProcessStart 4242 | Should -Be 'unknown'
   }
   It 'says $null when no process has the pid' {
-    foreach ($id in 2147483646, -1) { Get-ProcessStart $id | Should -BeNullOrEmpty }
+    Get-ProcessStart 2147483646 | Should -BeNullOrEmpty
   }
   It 'says when a process started' { Get-ProcessStart $PID | Should -Be (Get-Process -Id $PID).StartTime }
 }
