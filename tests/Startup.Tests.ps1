@@ -158,6 +158,14 @@ Describe 'a start, layer by layer' {
     $script:GoneBuildMs = 0; $view = New-View; foreach ($n in 1..3) { $p = Invoke-Frame $view }
     Ids $p | Should -Be @('agent-a1', 'c1', 'g1', 'g2', 'g3', 'g4', 'l1'); Title $p | Should -Not -Match 'loading'
   }
+  # Copilot CLI's ended sessions came one a frame, 2 to 3 s each on a busy machine, while Claude's came many
+  It 'takes as long over the other agents'' files too, and gives them their own short time once it is over' {
+    Reset-Start; $view = New-View; foreach ($n in 1..3) { $p = Invoke-Frame $view }
+    Title $p | Should -Not -Match 'loading'; $script:ClineAt = $script:CopilotAt = $script:CopilotCliAt = [datetime]::MinValue; $null = Invoke-Frame $view
+    foreach ($poll in 'Update-ClineRoster', 'Update-CopilotRoster', 'Update-CopilotCliRoster') {
+      Should -Invoke $poll -Times 2 -Exactly; Should -Invoke $poll -Times 1 -Exactly -ParameterFilter { $PesterBoundParameters['budgetMs'] -eq 2000 }
+    }
+  }
   It 'does not speak of other sessions where there is none yet' {
     Reset-Start; $script:Roster = $script:CopilotRows = @(); $script:RosterAt = $null; Title (Invoke-Frame (New-View)) | Should -Match '^  ctop  \d\d:\d\d:\d\d   loading sessions  +0 sessions '
   }

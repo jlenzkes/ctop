@@ -7973,10 +7973,11 @@ function Invoke-Frame($view) {
   $selectedId = if ($script:Start -and -not $view.Rev) { $null } else { $view.SelectedId }   # while starting, till a key: the first row, whichever that comes to be
   Step-Start ([bool]($view.PeekId -or $view.CopyFor))
   if ($script:Start -eq 'rest' -and $null -eq $script:ProcTable) { Start-ProcPoll }   # the first look, which a start waits for: without a good answer of claude's no other begins
+  $time = if ($script:Start) { @{ budgetMs = $script:LiveBuildMs } } else { @{} }   # for each feed's files: its own BuildMs, but while ctop starts as much as the live rows get
   foreach ($feed in $(if (-not (Test-LiveOnly)) { Get-Feeds })) {
     if ((Get-Variable -Scope Script -ValueOnly -Name $feed.Pending -ErrorAction Ignore) -or
         (Test-Waited (Get-Variable -Scope Script -ValueOnly -Name $feed.At -ErrorAction Ignore) $RosterInterval) -or
-        @($view.Actions) -contains 'poll') { & $feed.Poll }
+        @($view.Actions) -contains 'poll') { & $feed.Poll @time }
   }
   if (-not $script:Poll -and $script:PollAt -and (Test-Waited $script:PollAt $RosterInterval)) { Start-RosterPoll }
 

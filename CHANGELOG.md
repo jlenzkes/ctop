@@ -10,12 +10,13 @@ Calendar versioning: `YYYY.MM.DD.N`, the build date, then that day's build numbe
   `loading…`. It said `16 sessions so far`.
 - The ended sessions come many to a refresh and not one by one. ctop gave them 0.12 s of each refresh, counted from the refresh's start;
   your running sessions alone could take longer than that, and then each refresh added one ended session. The time now counts from the
-  first ended one, and is 2 s as ctop starts. ctop looks at it between two sessions: one that takes long is read to its end.
-- Measured on a busy Windows machine with PowerShell 7, 10 to 15 running sessions. With `-Keep 1h`, 42 to 51 ended ones: all of them show
-  20 s after the start, and the start is over at 23 to 25 s. With the last build 34 of 51 and 37 of 42 showed after 60 s. With
-  `-Keep 6h`, 202 ended ones: all in after 32 to 36 s; it was 20 and 26 of them after 60 s.
-- With `-InProcess`, ctop takes keys between two refreshes only. While it starts, a refresh with many ended sessions is about 2 s longer
-  than it was, or more where one of them takes long.
+  first ended one, and is 2 s as ctop starts. The files of Cline, of Copilot's chats and of Copilot CLI have 0.12 s each, and get 2 s each
+  as ctop starts. ctop looks at the time between two sessions: one that takes long is read to its end.
+- Measured on a busy Windows machine with PowerShell 7, 11 to 13 running sessions, two starts each but for the last figure. With `-Keep 3h`,
+  66 ended ones: the start is over, with all of them in, after 20 and 23 s. The last build had 49 of them after 60 s. With `-Keep 6h`, 221
+  ended ones: after 27 s; it was 39 of them after 60 s.
+- With `-InProcess`, ctop takes keys between two refreshes only. While it starts, a refresh can be about 2 s longer than it was for each of
+  the four that has many ended sessions (Claude Code, Cline, Copilot's chats, Copilot CLI), or more where one session takes long.
 - In a window with no room for three counts (about 50 columns) the title bar leaves out the last ones whole. It cut one in the middle.
 - The title bar says `1 session` and `1 subagent`; it said `1 sessions`.
 - Background jobs, and what is known of a `claude -p` run by its command line, show also while `claude agents --json` fails from the start,
