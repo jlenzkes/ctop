@@ -701,11 +701,11 @@ The owner wants faults fixed, not queued (23 Dec 2026). This is the order.
 
 - **Where:** `Update-CopilotCliRoster`, `Set-LaunchCost`, `New-CopilotCliRow`. ctop knows a run by its session's ID and by the process that
   holds the session's lock.
-- **What happens (Sol, round 1 on PR #28, with made-up logs and processes; none seen):** you resume a run yourself before ctop's next look after
+- **What happens (Sol, rounds 1 and 2 on PR #28, with made-up logs and processes; none seen):** you resume a run yourself before ctop's next look after
   its end, 2 s: its last call is not counted, or, where yours has ended by then too, yours is. A launcher that resumes a session you had used
   counts all of it. A process that gets the PID of a launched one, and opens another session before the next look at the processes, hangs
   from the wrong launcher until that look. A log rewritten to hold no call keeps the amount and loses the `+`; while a log can't be read, the
-  amount before its last call shows with no `+`. A session whose calls cost $0.00 and then has one with no price reads `$0.00+`, not unknown.
+  amount before its last call shows with no `+`. A log that is deleted, or left with no prompt, is looked for at each poll until the folder goes. A session whose calls cost $0.00 and then has one with no price reads `$0.00+`, not unknown.
 - **Also:** the calls of a launched Claude Code session's subagents that have no price give no `+`; a run that a subagent started is drawn under the
   session, as a `claude -p` run is.
 - **Why kept:** each needs a resume within seconds, a PID used again at once or a log that something else changes. No model without a price is in

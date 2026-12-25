@@ -4391,6 +4391,7 @@ function Update-CopilotCliRoster([scriptblock]$getStart = ${function:Get-Process
     $ev = $x.Ev; $dir = $x.Dir.FullName
     $owner = if ($x.Locks.Length) { Get-CopilotCliOwner $x.Locks $getStart } else { $null }
     if ($null -ne $owner) { $x.Seen.Pid = $owner }
+    elseif ($x.Launch) { $ev.Refresh(); if (-not $ev.Exists -or $ev.Length -eq 0) { continue } }   # its last call can have come since the folder was listed
     $lastWrite = $ev.LastWriteTime
     $prev = $script:CopilotCliActs[$ev.FullName]
     if ($null -eq $owner -and -not $x.Launch -and -not ($keepCut -and $ev.LastWriteTimeUtc -ge $keepCut)) { continue }   # ended before the window (its lock was stale)

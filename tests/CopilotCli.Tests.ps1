@@ -1020,6 +1020,18 @@ Describe 'a Copilot CLI session that a Claude Code session''s command started' {
     Mock Update-CopilotCliScan { throw 'read again' }; foreach ($n in 1, 2) { Update-CopilotCliRoster $none 60000 }
     if (-not $Keep) { $script:CopilotCliActs.Count | Should -Be 0 -Because 'it is read to its end once' }
   }
+  # the folder is listed, then the process looked for: the last call can come between the two
+  It 'counts its last call where that comes while ctop looks (keep <_>)' -ForEach 60, 0 {
+    $null = Listed; $script:KeepMin = $_
+    Update-CopilotCliRoster { param($id) Add-Events (Usage 'claude-opus-5-5' 100000 10000), (Ev 'session.shutdown' @{ shutdownType = 'routine' }); $null } 60000
+    Remove-Item (Join-Path $dir 'inuse.77.lock'); foreach ($n in 1, 2, 3) { Update-CopilotCliRoster $none 60000 }
+    [math]::Round((Sort-Rows @(Launcher))._TreeCost, 4) | Should -Be 2.2
+  }
+  It 'passes over a log that goes while ctop looks' {
+    $null = Listed
+    { Update-CopilotCliRoster { param($id) Remove-Item (Join-Path $dir 'events.jsonl'); $null } 60000 } | Should -Not -Throw
+    [math]::Round((Sort-Rows @(Launcher))._TreeCost, 4) | Should -Be 1.6; @($script:CopilotCliRows).Count | Should -Be 0
+  }
   It 'is explained in help within 80 columns' {
     Mock Get-WindowWidth { 80 }; Mock Get-WindowHeight { 900 }; Mock Write-Frame { $script:Page = @($lines); throw 'help captured' }
     { Show-Help } | Should -Throw 'help captured'
